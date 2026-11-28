@@ -21,14 +21,19 @@ metadata, and lock file from that revision. The development version does not
 determine which patch or minor release will be published next.
 The optional profiles below describe this documentation's source tree.
 
-The development source targets Ray 2.59.0. Connector extras
+The development source requires Ray 2.59.0 or newer. Connector extras
 declare minimum stable versions: `ray-doris>=2.0`, `ray-hive>=1.2`,
-and `ray-clickhouse>=1.1`. These packages are available on
+and `ray-clickhouse>=1.2`. These packages are available on
 PyPI. The committed `uv.lock` selects their exact versions and hashes for the
 development, CI, and image environment. Use the locked `uv sync` commands
 below to reproduce that environment.
 
-Bindings record installed versions and retain driver/worker consistency checks.
+The locked runtime image and integration baseline use Ray 2.59.0. Ray 2.60.0
+is also checked against Core public APIs and binding contracts in CI; this is
+not a distributed execution certification. `ray-clickhouse` 1.2 itself
+requires Ray earlier than 2.60, so an environment selecting that release must
+respect its constraint. Bindings record installed versions and retain
+driver/worker consistency checks.
 Each connector maintains its own Ray compatibility requirements. The
 minimums describe supported starting versions, not an automatic promise that
 every newer connector release has been validated. New releases do not
@@ -89,7 +94,7 @@ reserved problem type into a verified implementation. Check the
 [support matrix](../reference/support-matrix.md) before deployment. Ray Tune
 itself is included by the core Ray dependency; the `tune` extra adds the
 optional BayesOpt search implementation. In this locked checkout, the `clickhouse` extra installs the
-shared ClickHouse driver and locked `ray-clickhouse==1.1` for the
+shared ClickHouse driver and locked `ray-clickhouse==1.2` for the
 explicit Ray read/write route. `mysql`
 installs `ray-doris==2.0`, while `doris-flight` adds
 its Flight dependencies. The `hive-ray` extra installs `ray-hive==1.2` for

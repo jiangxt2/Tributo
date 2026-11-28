@@ -11,6 +11,7 @@ from unittest.mock import MagicMock
 
 import pyarrow as pa
 import pytest
+from packaging.specifiers import SpecifierSet
 
 from tributo.data import RayDataHandle
 from tributo.data.base import S3Config
@@ -69,6 +70,15 @@ def test_clickhouse_binding_declares_append_only_native_contract() -> None:
     assert descriptor.capabilities.supported_modes == frozenset({WriteMode.APPEND})
     assert descriptor.capabilities.requires_existing_target is True
     assert descriptor.capabilities.supports_empty_input is True
+
+
+@pytest.mark.parametrize(
+    ("version", "accepted"),
+    [("2.58.2", False), ("2.59.0", True), ("2.60.0", True)],
+)
+def test_native_write_binding_ray_version_range(version: str, accepted: bool) -> None:
+    spec = SpecifierSet(RayClickHouseWriteBinding._descriptor.engine_version_spec)
+    assert (version in spec) is accepted
 
 
 @pytest.mark.parametrize("version", ["1.0", "1.4", "1.4.dev0"])

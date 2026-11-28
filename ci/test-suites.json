@@ -112,6 +112,26 @@
       "rationale": "Always validates the manifest, planner, workflows, and fail-safe selection rules."
     },
     {
+      "id": "ray-version-compatibility",
+      "owner": "core",
+      "domain": "core",
+      "tier": "ci_fast",
+      "workflow": "unit",
+      "owns_tests": true,
+      "entrypoint": ["python", "-m", "pytest"],
+      "args": ["tests/test_ray_compatibility.py", "tests/vector_index/test_lance_ray_adapter.py", "-o", "addopts=", "-m", "not manual_it and not quarantine", "-q", "--tb=short"],
+      "extras": ["dev", "vector-index"],
+      "test_paths": ["tests/test_ray_compatibility.py"],
+      "trigger_domains": [],
+      "trigger_paths": [],
+      "requires": [],
+      "budget_seconds": 180,
+      "ci_allowed": true,
+      "forbid_skips": true,
+      "log_contract": "pytest terminal output",
+      "rationale": "Checks installed Ray APIs and data and vector-index binding compatibility without starting a Ray runtime."
+    },
+    {
       "id": "unit",
       "owner": "core",
       "domain": "core",

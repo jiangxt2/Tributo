@@ -27,7 +27,7 @@ from packaging.utils import (
 )
 from packaging.version import InvalidVersion, Version
 
-from tributo._common.runtime_versions import SUPPORTED_RAY_VERSION
+from tributo._common.runtime_versions import RAY_VERSION_SPEC
 from tributo._common.version_compatibility import tributo_version_matches
 from tributo.algorithms.api.artifacts import (
     AlgorithmArtifact,
@@ -261,10 +261,10 @@ def _remote_wheel_metadata(artifact: AlgorithmArtifact) -> _WheelMetadata:
 
 
 def _profile_version_check(profile: ImageProfile) -> None:
-    if Version(profile.ray_version) != Version(SUPPORTED_RAY_VERSION):
+    if Version(profile.ray_version) not in SpecifierSet(RAY_VERSION_SPEC):
         raise _configuration_error(
             f"image Profile Ray version {profile.ray_version!r} is not supported; "
-            f"expected {SUPPORTED_RAY_VERSION!r}"
+            f"expected {RAY_VERSION_SPEC!r}"
         )
     current_python = Version(
         f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}"

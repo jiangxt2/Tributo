@@ -64,6 +64,33 @@ def test_repository_policy_audit_is_clean(
     assert ci_test_plan.audit_repository(manifest) == []
 
 
+def test_ray_compatibility_matrix_is_required_by_core_gate() -> None:
+    workflow = yaml.load(
+        (ROOT / ".github/workflows/pr-test-suite.yml").read_text(encoding="utf-8"),
+        Loader=yaml.BaseLoader,
+    )
+    jobs = workflow["jobs"]
+    matrix = jobs["ray-compatibility"]
+    assert matrix["strategy"]["matrix"]["ray-version"] == ["2.59.0", "2.60.0"]
+    assert matrix["if"] == "needs.test-plan.outputs.run_unit == 'true'"
+    install = next(
+        step
+        for step in matrix["steps"]
+        if step.get("name") == "Install Core with selected Ray"
+    )
+    assert ".[dev,vector-index]" in install["run"]
+    assert any(
+        "scripts/ci_test_plan.py run --suite ray-version-compatibility"
+        in step.get("run", "")
+        for step in matrix["steps"]
+    )
+    gate = jobs["core-gate"]
+    assert "ray-compatibility" in gate["needs"]
+    command = gate["steps"][0]["run"]
+    assert 'require_success ray-compatibility "$RAY_COMPATIBILITY_RESULT"' in command
+    assert 'require_skipped ray-compatibility "$RAY_COMPATIBILITY_RESULT"' in command
+
+
 @pytest.mark.parametrize(
     "path",
     [

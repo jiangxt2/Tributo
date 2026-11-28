@@ -11,8 +11,10 @@ from dataclasses import dataclass, field
 from typing import Any, Iterable, Mapping
 
 import pyarrow as pa
+from packaging.specifiers import SpecifierSet
+from packaging.version import InvalidVersion, Version
 
-from tributo._common.runtime_versions import SUPPORTED_RAY_VERSION
+from tributo._common.runtime_versions import RAY_VERSION_SPEC
 from tributo._common.storage_profiles import StorageProfileResolver
 from tributo.data._s3 import to_lance_storage_options
 from tributo.data.persistence import LanceRayBinding
@@ -35,7 +37,7 @@ from tributo.vector_index.errors import (
 )
 
 _EXPECTED_DISTRIBUTIONS = {
-    "ray": SUPPORTED_RAY_VERSION,
+    "ray": RAY_VERSION_SPEC,
     "pylance": "9.0.0",
     "lance-ray": "0.5.0",
     "pyarrow": "19.0.1",
@@ -344,8 +346,17 @@ class LanceRayAdapter:
         mismatches = {
             name: (expected, versions.get(name))
             for name, expected in _EXPECTED_DISTRIBUTIONS.items()
-            if versions.get(name) != expected
+            if name != "ray" and versions.get(name) != expected
         }
+        ray_version = versions.get("ray")
+        try:
+            ray_matches = ray_version is not None and Version(ray_version) in (
+                SpecifierSet(RAY_VERSION_SPEC)
+            )
+        except InvalidVersion:
+            ray_matches = False
+        if not ray_matches:
+            mismatches["ray"] = (RAY_VERSION_SPEC, ray_version)
         if mismatches:
             summary = ", ".join(
                 f"{name} expected {expected}, found {actual}"

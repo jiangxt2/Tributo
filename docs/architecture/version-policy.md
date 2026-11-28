@@ -179,8 +179,10 @@ resolution.
 
 ## Dependency Version Policy
 
-- **Ray**: Pinned to the exact version declared in `pyproject.toml`. Ray's own SemVer does not
-  guarantee Train/Data/Serve API stability across minor versions.
+- **Ray**: Core declares a minimum version. CI checks the baseline and a newer
+  version against public APIs and binding contracts; distributed execution and
+  optional integrations have their own validated profiles. Ray's own SemVer does
+  not guarantee Train/Data/Serve API stability across minor versions.
 - **PyIceberg**: Constrained to `>=0.11.1,<0.12.0`. Built-in Iceberg bindings
   select `PyArrowFileIO`; named profiles are materialized into its public S3
   properties and alternative FileIO implementations fail closed.
@@ -195,10 +197,11 @@ resolution.
 
 ### Maintaining the runtime baseline
 
-SDK defaults, runtime checks, and installation hints share
-`src/tributo/_common/runtime_versions.json`. Ordinary test fixtures read
-`uv.lock` independently; tests compare that lock and the dependency declarations
-with the SDK baseline. Compatibility boundary tests and source audit notes keep
+SDK defaults and installation hints use the baseline in
+`src/tributo/_common/runtime_versions.json`; general data bindings accept the
+declared minimum range. Ordinary test fixtures read `uv.lock` independently;
+tests compare the lock and dependency declarations with the baseline.
+Compatibility boundary tests and source audit notes keep
 their explicit versions and require review during an upgrade.
 
 Image builders share pinned base image inputs from
@@ -226,7 +229,7 @@ to those references; historical recipes retain the versions actually tested.
   support a second FileIO by inheriting backend-specific string semantics;
   that requires a separately declared and tested Connector/Binding.
 - Connector extras declare minimum stable versions: `ray-hive>=1.2`,
-  `ray-doris>=2.0`, and `ray-clickhouse>=1.1`. These minimums
+  `ray-doris>=2.0`, and `ray-clickhouse>=1.2`. These minimums
   apply to master and release branches and increase only when required APIs or
   fixes justify a change. SDK bindings record installed versions and retain
   driver/worker consistency checks; exact versions and hashes belong to the
