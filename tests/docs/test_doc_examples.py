@@ -7,12 +7,10 @@ import runpy
 import subprocess
 import sys
 from pathlib import Path
-from types import SimpleNamespace
 
 import pyarrow.dataset as ds
 import pyarrow.parquet as pq
 
-import tributo.vector_index as vector_index
 from tributo.config import AlgorithmExecutionConfig
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
@@ -72,38 +70,3 @@ def test_pu_execution_request_is_valid() -> None:
     assert request.worker_count == 2
     assert training["loss"]["class_prior"] == 0.3
     assert training["output"]["bundle_uri"] == "/shared/models/pu-fraud"
-
-
-def test_vector_index_example_builds_valid_requests(monkeypatch) -> None:
-    captured: dict[str, object] = {}
-    build_receipt = SimpleNamespace(coverage=SimpleNamespace(status="complete"))
-    search_receipt = SimpleNamespace(inline_rows=())
-
-    def fake_build(request):
-        captured["build"] = request
-        return build_receipt
-
-    def fake_search(request):
-        captured["search"] = request
-        return search_receipt
-
-    monkeypatch.setattr(vector_index, "build_vector_index", fake_build)
-    monkeypatch.setattr(vector_index, "search_vectors", fake_search)
-    example = runpy.run_path(
-        str(
-            REPOSITORY_ROOT
-            / "docs"
-            / "examples"
-            / "doc_code"
-            / "vector_index_requests.py"
-        ),
-        run_name="tributo_docs_vector_index",
-    )
-
-    dataset_uri = "/data/vectors.lance"
-    assert example["build"](dataset_uri) is build_receipt
-    assert example["search"](dataset_uri, 7) is search_receipt
-    assert captured["build"].dataset.uri == dataset_uri
-    assert captured["build"].num_workers == 4
-    assert captured["search"].dataset.version == 7
-    assert captured["search"].query_vector == (0.2, 0.1, 0.4, 0.3)

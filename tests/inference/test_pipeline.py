@@ -18,7 +18,7 @@ from tributo.data.source_config import (
 )
 from tributo.exceptions import JobConfigurationError
 from tributo.inference.contracts import ResultSinkReceipt
-from tributo.inference.pipeline import InferenceConfig
+from tributo.inference.pipeline import InferenceConfig, run_inference_from_json
 
 
 def _opened_input(dataset):
@@ -47,6 +47,36 @@ class TestInferenceConfig:
         # 兼容属性默认值
         assert cfg.return_probs is True
         assert cfg.prediction_column == "prediction"
+
+    @pytest.mark.parametrize(
+        "output",
+        [
+            pytest.param({"format": "lance"}, id="format"),
+            pytest.param({"mode": "overwrite"}, id="mode"),
+            pytest.param({"data_storage_version": "2.1"}, id="storage-version"),
+            pytest.param({"vector_columns": []}, id="vector-columns"),
+        ],
+    )
+    def test_removed_lance_json_output_fails_closed(self, tmp_path, output):
+        path = tmp_path / "request.json"
+        path.write_text(
+            json.dumps(
+                {
+                    "data": {"uri": "input.parquet"},
+                    "model": {"uri": "model.onnx"},
+                    "output": {"uri": "results", **output},
+                }
+            )
+        )
+        with patch("tributo.inference.pipeline.run_batch_inference") as run:
+            with pytest.raises(JobConfigurationError) as error:
+                run_inference_from_json(str(path))
+            run.assert_not_called()
+
+        details = json.loads(
+            str(error.value).removeprefix("Invalid inference config: ")
+        )
+        assert any(item["loc"] == ["output", next(iter(output))] for item in details)
 
     def test_frozen(self):
         """InferenceConfig 应不可变。"""

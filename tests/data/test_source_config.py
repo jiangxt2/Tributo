@@ -450,7 +450,7 @@ class TestSourceProjection:
 
     @pytest.mark.parametrize(
         "provider",
-        ["tributo.postgresql", "postgresql", "tributo.lance", "lance"],
+        ["tributo.postgresql", "postgresql"],
     )
     def test_provider_projection_covers_sql_and_table_bindings(
         self, provider: str

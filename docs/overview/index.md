@@ -18,7 +18,6 @@ workflows.
 ```text
 bounded source -> Ray Data -> algorithm -> Bundle -> inference
                                                 -> explainability
-Lance vector dataset -> vector-index job -> search or maintenance receipt
 ```
 
 Use the [support matrix](../reference/support-matrix.md) to distinguish stable

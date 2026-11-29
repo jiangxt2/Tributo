@@ -2,7 +2,7 @@
 
 Ray Data executes batch prediction while the driver orchestrates. The pipeline
 accepts supported canonical bounded sources, a raw ONNX model or verified
-Bundle, and local or S3 Parquet or Lance output.
+Bundle, and local or S3 Parquet output.
 """
 
 from __future__ import annotations
@@ -36,7 +36,6 @@ from tributo.data.source_config import (
 )
 from tributo.exceptions import JobConfigurationError
 from tributo.inference._credential_safety import credential_paths
-from tributo.inference.contracts import LanceVectorColumnSpec
 from tributo.integrations.sinks.legacy import build_legacy_result_sink
 from tributo.util.annotations import PublicAPI
 
@@ -141,10 +140,7 @@ class InferenceConfig(BaseModel):
     num_gpus_per_actor: float = 0.0
     output_compression: str = "zstd"
     min_rows_per_file: int | None = None
-    output_format: Literal["parquet", "lance"] = "parquet"
-    output_mode: Literal["create", "append", "overwrite"] = "overwrite"
-    output_data_storage_version: str | None = None
-    output_vector_columns: list[LanceVectorColumnSpec] = Field(default_factory=list)
+    output_format: Literal["parquet"] = "parquet"
     s3_config: dict[str, str] = Field(default_factory=dict)
 
     # ClickHouse-specific fields
@@ -206,10 +202,7 @@ class _JsonOutputSection(_StrictJsonSection):
     compression: str = "zstd"
     min_rows_per_file: int | None = None
     storage_profile: str | None = None
-    format: Literal["parquet", "lance"] = "parquet"
-    mode: Literal["create", "append", "overwrite"] = "overwrite"
-    data_storage_version: str | None = None
-    vector_columns: list[LanceVectorColumnSpec] = Field(default_factory=list)
+    format: Literal["parquet"] = "parquet"
 
 
 class _JsonRaySection(_StrictJsonSection):
@@ -332,7 +325,7 @@ def run_batch_inference(
     Data flow:
     1. IngestionGateway opens an explicit Ray request and returns a typed handle;
     2. map_batches + ActorPoolStrategy for distributed inference;
-    3. the selected ResultSink streams results to Parquet or Lance.
+    3. the selected ResultSink streams results to Parquet.
 
     The Driver never holds actual data, it only orchestrates tasks.
 
@@ -475,11 +468,8 @@ def run_batch_inference(
             output_uri=config.output_uri,
             output_storage_profile=config.output_storage_profile,
             legacy_s3_config=legacy_s3_config,
-            output_mode=config.output_mode,
             output_compression=config.output_compression,
             min_rows_per_file=config.min_rows_per_file,
-            output_data_storage_version=config.output_data_storage_version,
-            output_vector_columns=config.output_vector_columns,
         )
         receipt = sink.write(
             ds,
@@ -657,9 +647,6 @@ def run_inference_from_json(config_path: str) -> dict[str, Any]:
             output_compression=output_cfg.get("compression", "zstd"),
             min_rows_per_file=output_cfg.get("min_rows_per_file"),
             output_format=output_cfg.get("format", "parquet"),
-            output_mode=output_cfg.get("mode", "overwrite"),
-            output_data_storage_version=output_cfg.get("data_storage_version"),
-            output_vector_columns=output_cfg.get("vector_columns", []),
         )
     except (ValidationError, ValueError) as e:
         detail = _validation_message(e) if isinstance(e, ValidationError) else str(e)

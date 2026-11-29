@@ -1,4 +1,4 @@
-"""Real local Iceberg and Lance conformance for Ray Data."""
+"""Real local Iceberg conformance for Ray Data."""
 
 from __future__ import annotations
 
@@ -14,7 +14,6 @@ import pytest
 # when the optional engine/connector dependencies are absent. The dedicated
 # integration jobs install them via their extras.
 try:
-    import lance
     import pyarrow as pa
     import pyarrow.fs as pafs
     from pyiceberg.catalog.sql import SqlCatalog
@@ -26,7 +25,6 @@ from tributo.data import (
     IcebergSourceConfig,
     IngestionRequest,
     IngestionRuntimeContext,
-    ProviderSourceConfig,
     RayDataHandle,
     open_ingestion,
 )
@@ -284,128 +282,6 @@ def test_s3_iceberg_named_profile_and_path_style_conformance(
                 selected_fields=["id", "category"],
             ),
             storage_profile="iceberg_minio",
-        )
-    finally:
-        filesystem.delete_dir(bucket)
-
-
-def test_local_lance_ray_conformance(tmp_path: Path) -> None:
-    path = tmp_path / "events.lance"
-    dataset = lance.write_dataset(_input_table(), path)
-
-    _assert_table_conformance(
-        ProviderSourceConfig(
-            provider="tributo.lance",
-            uri=str(path),
-            options={"version": dataset.version},
-        )
-    )
-
-
-@pytest.mark.minio_compat
-@pytest.mark.usefixtures("s3_environment")
-def test_s3_lance_ray_conformance() -> None:
-    endpoint = os.environ["S3_ENDPOINT"]
-    access_key = os.environ["AWS_ACCESS_KEY_ID"]
-    secret_key = os.environ["AWS_SECRET_ACCESS_KEY"]
-    bucket = f"tributo-lance-{uuid.uuid4().hex}"
-    uri = f"s3://{bucket}/events.lance"
-    filesystem = pafs.S3FileSystem(
-        access_key=access_key,
-        secret_key=secret_key,
-        allow_bucket_creation=True,
-        allow_bucket_deletion=True,
-        endpoint_override=endpoint.removeprefix("http://").removeprefix("https://"),
-        scheme="http" if endpoint.startswith("http://") else "https",
-        region="us-east-1",
-    )
-    filesystem.create_dir(bucket)
-    storage_options = {
-        "endpoint": endpoint,
-        "access_key_id": access_key,
-        "secret_access_key": secret_key,
-        "region": "us-east-1",
-        "allow_http": "true",
-    }
-    dataset = lance.write_dataset(_input_table(), uri, storage_options=storage_options)
-
-    try:
-        _assert_table_conformance(
-            ProviderSourceConfig(
-                provider="tributo.lance",
-                uri=uri,
-                options={
-                    "version": dataset.version,
-                    "s3": {
-                        "endpoint": endpoint,
-                        "access_key_id": access_key,
-                        "secret_access_key": secret_key,
-                        "region": "us-east-1",
-                    },
-                },
-            )
-        )
-    finally:
-        filesystem.delete_dir(bucket)
-
-
-@pytest.mark.minio_compat
-@pytest.mark.usefixtures("s3_environment")
-def test_s3_lance_named_profile_and_path_style_conformance(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    endpoint = os.environ["S3_ENDPOINT"]
-    access_key = os.environ["AWS_ACCESS_KEY_ID"]
-    secret_key = os.environ["AWS_SECRET_ACCESS_KEY"]
-    bucket = f"tributo-lance-profile-{uuid.uuid4().hex}"
-    uri = f"s3://{bucket}/events.lance"
-    filesystem = pafs.S3FileSystem(
-        access_key=access_key,
-        secret_key=secret_key,
-        allow_bucket_creation=True,
-        allow_bucket_deletion=True,
-        endpoint_override=endpoint.removeprefix("http://").removeprefix("https://"),
-        scheme="http" if endpoint.startswith("http://") else "https",
-        region="us-east-1",
-    )
-    filesystem.create_dir(bucket)
-    storage_options = {
-        "endpoint": endpoint,
-        "access_key_id": access_key,
-        "secret_access_key": secret_key,
-        "region": "us-east-1",
-        "allow_http": "true",
-    }
-    dataset = lance.write_dataset(_input_table(), uri, storage_options=storage_options)
-    credentials_file = tmp_path / "aws-credentials"
-    credentials_file.write_text(
-        "[minio-lance]\n"
-        f"aws_access_key_id={access_key}\n"
-        f"aws_secret_access_key={secret_key}\n"
-    )
-    monkeypatch.setenv("AWS_SHARED_CREDENTIALS_FILE", str(credentials_file))
-    monkeypatch.setenv(
-        "TRIBUTO_STORAGE_PROFILE_LANCE_MINIO",
-        json.dumps(
-            {
-                "endpoint": endpoint,
-                "region": "us-east-1",
-                "use_ssl": not endpoint.startswith("http://"),
-                "path_style": True,
-                "profile_name": "minio-lance",
-            }
-        ),
-    )
-
-    try:
-        _assert_table_conformance(
-            ProviderSourceConfig(
-                provider="tributo.lance",
-                uri=uri,
-                options={"version": dataset.version},
-            ),
-            storage_profile="lance_minio",
         )
     finally:
         filesystem.delete_dir(bucket)

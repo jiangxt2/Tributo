@@ -36,7 +36,6 @@ __all__ = [
     "require_dependency",
     # Convenience specs for dependencies probed across the codebase.
     "BOTO3",
-    "LANCE",
     "ONNXMLTOOLS",
     "ONNXRUNTIME",
     "PYICEBERG",
@@ -186,9 +185,6 @@ SAFETENSORS = DependencySpec(
 )
 ONNXMLTOOLS = DependencySpec("onnxmltools", "onnxmltools", "1.13.0", extra="training")
 TRANSFORMERS = DependencySpec("transformers", "transformers", "4.40.0", extra="hf")
-# pylance is the PyPI distribution name of the Lance vector database
-# (unrelated to the VS Code Pylance language server).
-LANCE = DependencySpec("lance", "pylance", "4.0.0", extra="data")
 PYICEBERG = DependencySpec("pyiceberg", "pyiceberg", "0.8.0", extra="data")
 
 

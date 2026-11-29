@@ -163,32 +163,6 @@ def _ray_iceberg_descriptor() -> BindingDescriptor:
     )
 
 
-def _ray_lance_descriptor() -> BindingDescriptor:
-    from tributo.data.bindings.ray_lance import RayLanceBinding
-
-    return BindingDescriptor(
-        key=BindingKey(
-            "tributo.ray_data", ScanKind.TABLE, "lance", "tributo.ray.lance"
-        ),
-        factory=RayLanceBinding,
-        capabilities=frozenset(
-            {
-                SourceCapability.PROJECTION,
-                SourceCapability.PREDICATE_PUSHDOWN,
-                SourceCapability.SNAPSHOT,
-            }
-        ),
-        distribution_name="tributo",
-        distribution_version=_distribution_version("tributo") or "1.4.0.dev0",
-        engine_version_spec=_RAY_VERSION_SPEC,
-        dependency_distributions=("pylance",),
-        supported_read_hints=frozenset(
-            {ReadHint.TARGET_PARALLELISM, ReadHint.CONCURRENCY}
-        ),
-        install_hint=_DATA_INSTALL_HINT,
-    )
-
-
 def _ray_clickhouse_descriptor() -> BindingDescriptor:
     from tributo.data.bindings.ray_clickhouse import RayClickHouseBinding
 
@@ -447,20 +421,6 @@ def default_engine_bindings() -> EngineBindings:
                 _DATA_INSTALL_HINT,
                 None,
                 ("pyiceberg",),
-            ),
-            (
-                _ray_lance_descriptor,
-                BindingKey(
-                    "tributo.ray_data",
-                    ScanKind.TABLE,
-                    "lance",
-                    "tributo.ray.lance",
-                ),
-                "ray",
-                _RAY_VERSION_SPEC,
-                _DATA_INSTALL_HINT,
-                None,
-                ("pylance",),
             ),
             (
                 _ray_clickhouse_descriptor,

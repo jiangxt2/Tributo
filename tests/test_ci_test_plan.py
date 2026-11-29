@@ -164,7 +164,6 @@ def test_public_api_generator_change_selects_documentation_gate(
         "dev",
         "grpc",
         "training",
-        "vector-index",
     )
 
 

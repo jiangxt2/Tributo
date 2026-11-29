@@ -63,7 +63,6 @@ _RAY_STYLE_ROOT_TARGETS = (
     "algorithms/index",
     "model-lifecycle/index",
     "inference/index",
-    "vector-index/index",
     "reference/index",
     "ray-jobs/index",
     "operations/index",
@@ -106,7 +105,6 @@ _REQUIRED_TOP_LEVEL_COMMANDS = frozenset(
         "stop",
         "submit",
         "tune",
-        "vector",
     }
 )
 _REQUIRED_NESTED_COMMANDS = frozenset(
@@ -116,17 +114,11 @@ _REQUIRED_NESTED_COMMANDS = frozenset(
         "tributo serve grpc start",
         "tributo serve streaming start",
         "tributo tune run",
-        "tributo vector build",
-        "tributo vector compact",
-        "tributo vector optimize",
-        "tributo vector result",
-        "tributo vector search",
     }
 )
 _REQUIRED_CLI_GUIDE_LINKS = frozenset(
     {
         "(algorithms/index.md)",
-        "(vector-index/index.md)",
         "(inference/index.md)",
         "(model-lifecycle/index.md)",
         "(ray-jobs/index.md)",

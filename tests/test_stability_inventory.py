@@ -105,11 +105,6 @@ STABILITY_MAP: dict[str, str] = {
     "tributo.data.writing.contracts": "alpha",
     "tributo.data.writing.gateway": "alpha",
     "tributo.data.writing": "alpha",
-    # Distributed Lance vector indexing — alpha
-    "tributo.vector_index.contracts": "alpha",
-    "tributo.vector_index.index_job": "alpha",
-    "tributo.vector_index.maintenance": "alpha",
-    "tributo.vector_index.search": "alpha",
     # Exporting — beta
     "tributo.exporting.service": "beta",
     "tributo.exporting.models": "beta",
@@ -160,7 +155,6 @@ STABILITY_MAP: dict[str, str] = {
     "tributo.integrations.storage": "beta",
     "tributo.integrations.hooks": "beta",
     "tributo.integrations.sinks.parquet": "alpha",
-    "tributo.integrations.sinks.lance": "alpha",
     "tributo.integrations.sinks.data_write": "alpha",
     "tributo.integrations.sinks.explainability": "alpha",
     "tributo.integrations.broker": "alpha",

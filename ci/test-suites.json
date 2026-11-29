@@ -263,7 +263,7 @@
         "--tb=short",
         "--timeout=300"
       ],
-      "extras": ["dev", "grpc", "training", "vector-index"],
+      "extras": ["dev", "grpc", "training"],
       "test_paths": ["tests/integration/test_docs_reference.py"],
       "trigger_domains": ["docs"],
       "trigger_paths": [],
@@ -396,7 +396,6 @@
         "tests/inference",
         "tests/registry",
         "tests/serving",
-        "tests/vector_index",
         "-o",
         "addopts=",
         "-m",
@@ -593,48 +592,6 @@
       "rationale": "HDFS native/fallback transport and Ray worker evidence require one isolated Docker Ray cluster."
     },
     {
-      "id": "lance-vector-cluster",
-      "owner": "vector-index",
-      "domain": "vector-index",
-      "tier": "manual_external",
-      "workflow": "external",
-      "owns_tests": true,
-      "entrypoint": ["./scripts/run_lance_vector_index_it.sh"],
-      "args": [],
-      "extras": [],
-      "test_paths": [
-        "scripts/run_lance_vector_index_it.sh",
-        "tests/integrations/test_lance_vector_index.py"
-      ],
-      "trigger_domains": [],
-      "trigger_paths": [
-        "src/tributo/vector_index/**",
-        "src/tributo/cli.py",
-        "src/tributo/job.py",
-        "src/tributo/_common/runtime_env.py",
-        "src/tributo/_common/storage.py",
-        "src/tributo/_common/storage_profiles.py",
-        "src/tributo/data/_s3.py",
-        "tests/vector_index/**",
-        "tests/integrations/test_lance_vector_index.py",
-        "tests/integrations/Dockerfile.data-ingestion*",
-        "tests/integrations/docker-compose.data-ingestion.yml",
-        "tests/integrations/component-versions.env",
-        "tests/integrations/runtime-profiles.json",
-        "scripts/run_lance_vector_index_it.sh",
-        "tools/tributo_it.py",
-        ".github/workflows/it-runtime-image.yml",
-        "pyproject.toml",
-        "uv.lock"
-      ],
-      "requires": ["docker", "multi_node_ray", "minio", "lance"],
-      "budget_seconds": 4800,
-      "ci_allowed": false,
-      "forbid_skips": true,
-      "log_contract": "/tmp/tributo-it-logs/<project>-test.log and services.log",
-      "rationale": "Distributed indexing, compaction, and Ray Jobs evidence exceed the CI budget."
-    },
-    {
       "id": "inference-cluster",
       "owner": "inference",
       "domain": "inference",
@@ -646,7 +603,7 @@
       "extras": [],
       "test_paths": [
         "scripts/run_inference_it.sh",
-        "tests/integration/test_lance_result_sink_ray.py"
+        "tests/integration/test_parquet_result_sink_ray.py"
       ],
       "trigger_domains": [],
       "trigger_paths": [
@@ -659,12 +616,12 @@
         "src/tributo/integrations/model_importers/**",
         "src/tributo/integrations/sinks/**",
         "tests/inference/**",
-        "tests/integration/test_lance_result_sink_ray.py",
+        "tests/integration/test_parquet_result_sink_ray.py",
         "tests/integrations/Dockerfile.inference*",
         "tests/integrations/docker-compose.inference.yml",
         "tests/integrations/inference-it-versions.conf",
         "tests/support/mlflow_service.py",
-        "tests/support/lance_predictor.py",
+        "tests/support/parquet_predictor.py",
         "scripts/run_inference_it.sh",
         "pyproject.toml",
         "uv.lock"
@@ -674,7 +631,7 @@
       "ci_allowed": false,
       "forbid_skips": true,
       "log_contract": "/tmp/<compose-project>-*.log",
-      "rationale": "Ray Data Predictor actors and Lance result writes require the owned cluster."
+      "rationale": "Ray Data Predictor actors and Parquet result writes require the owned cluster."
     },
     {
       "id": "model-export-cluster",

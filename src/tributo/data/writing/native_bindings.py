@@ -12,7 +12,7 @@ import importlib.metadata
 import os
 import re
 from collections.abc import Mapping
-from typing import Any, Literal, cast
+from typing import Any
 from urllib.parse import unquote, urlsplit
 
 from tributo._common.runtime_versions import (
@@ -24,8 +24,6 @@ from tributo.data.writing._native import (
     descriptor,
     ensure_iceberg_table,
     iceberg_context,
-    lance_path,
-    lance_storage_options,
     native_path,
     ray_filesystem,
     ray_mode,
@@ -49,8 +47,6 @@ def _ray_descriptor(
     dependencies: tuple[str, ...] = (
         ("pyiceberg",)
         if target_kind == "iceberg"
-        else ("lance-ray", "pylance")
-        if target_kind == "lance"
         else ("ray-clickhouse",)
         if target_kind == "clickhouse"
         else ("ray-doris",)
@@ -75,13 +71,9 @@ def _ray_descriptor(
 
 
 _FILE_MODES = frozenset({WriteMode.APPEND, WriteMode.OVERWRITE})
-_LANCE_MODES = frozenset({WriteMode.CREATE, WriteMode.APPEND, WriteMode.OVERWRITE})
 _CLICKHOUSE_MODES = frozenset({WriteMode.APPEND})
 _PARQUET_OPTIONS = frozenset({"compression", "min_rows_per_file"})
 _ICEBERG_OPTIONS = frozenset({"snapshot_properties"})
-_LANCE_OPTIONS = frozenset(
-    {"min_rows_per_file", "max_rows_per_file", "data_storage_version"}
-)
 _CLICKHOUSE_OPTIONS = frozenset(
     {
         "batch_bytes",
@@ -263,61 +255,6 @@ class RayIcebergWriteBinding:
             plan=plan,
             binding_id=self.binding_id,
             native_api="ray.data.Dataset.write_iceberg",
-        )
-
-
-class RayLanceWriteBinding:
-    """Delegate Lance writes to the official Lance-Ray integration."""
-
-    binding_id = "tributo.ray.lance"
-    _descriptor = _ray_descriptor(
-        "lance",
-        binding_id,
-        WriteCapability(
-            supported_modes=_LANCE_MODES,
-            supported_options=_LANCE_OPTIONS,
-            distributed=True,
-            native_metrics=False,
-            can_create_target=True,
-        ),
-    )
-
-    def describe(
-        self, plan: LogicalWritePlan, input_handle: WriteHandle
-    ) -> WriteDescriptor:
-        input_handle = _require_ray(plan, input_handle, "lance")
-        return self._descriptor.model_copy(deep=True)
-
-    def execute(
-        self,
-        plan: LogicalWritePlan,
-        input_handle: WriteHandle,
-        context: WriteExecutionContext,
-    ) -> WriteReceipt:
-        input_handle = _require_ray(plan, input_handle, "lance")
-        import lance_ray
-
-        kwargs: dict[str, Any] = {
-            "mode": cast(Literal["create", "append", "overwrite"], plan.mode.value),
-            "storage_options": lance_storage_options(context.runtime_options),
-            "stream": False,
-        }
-        for option in (
-            "min_rows_per_file",
-            "max_rows_per_file",
-            "data_storage_version",
-        ):
-            if option in plan.options:
-                kwargs[option] = plan.options[option]
-        lance_ray.write_lance(
-            input_handle.dataset,
-            lance_path(plan.target),
-            **kwargs,
-        )
-        return write_receipt(
-            plan=plan,
-            binding_id=self.binding_id,
-            native_api="lance_ray.write_lance",
         )
 
 

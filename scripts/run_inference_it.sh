@@ -278,7 +278,7 @@ set -o pipefail
 if [ "$suite" = "inference" ] || [ "$suite" = "all" ]; then
   "${compose[@]}" exec -T ray-head \
     python -m pytest \
-    tests/integration/test_lance_result_sink_ray.py \
+    tests/integration/test_parquet_result_sink_ray.py \
     -o "addopts=" \
     -m integration \
     -v --tb=short --timeout=600 \

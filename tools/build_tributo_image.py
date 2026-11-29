@@ -74,7 +74,6 @@ RUNTIME_IMAGE = re.compile(r"^[^\s@]+:[^\s@]+$")
 RUNTIME_EXTRAS = (
     "data",
     "hive-ray",
-    "vector-index",
     "postgresql",
     "clickhouse",
     "mysql",
@@ -97,7 +96,6 @@ RUNTIME_EXTRAS = (
 
 ALPHA_CAPABILITIES = (
     "explainability",
-    "vector_index",
     "graph",
     "causal",
 )

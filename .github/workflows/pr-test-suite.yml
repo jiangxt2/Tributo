@@ -257,7 +257,6 @@ jobs:
             --extra dev \
             --extra grpc \
             --extra training \
-            --extra vector-index \
             --locked
           uv pip install \
             --python .venv/bin/python \

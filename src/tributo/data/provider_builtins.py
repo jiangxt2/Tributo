@@ -1,6 +1,6 @@
 """Built-in logical providers for canonical bounded ingestion.
 
-Parquet, CSV, Iceberg, Lance, ClickHouse, Doris, PostgreSQL, and Hive normalize input
+Parquet, CSV, Iceberg, ClickHouse, Doris, PostgreSQL, and Hive normalize input
 and build logical plans. Execution is delegated directly to Ray Data or
 an installed engine Binding. Provider IDs identify logical sources, not
 execution engines.
@@ -18,7 +18,6 @@ import logging
 import math
 import os
 import re
-from datetime import datetime
 from typing import TYPE_CHECKING, Any, ClassVar, Mapping
 from urllib.parse import quote, unquote, urlsplit, urlunsplit
 
@@ -60,9 +59,6 @@ _ICEBERG_IDENTITY_KEYS: frozenset[str] = frozenset(
 # SQL text and parameters are represented by digests; projection is safe to
 # retain directly because it is a bounded list of result column names.
 _SQL_IDENTITY_KEYS: frozenset[str] = frozenset({"columns"})
-_LANCE_IDENTITY_KEYS: frozenset[str] = frozenset(
-    {"columns", "filter", "version", "asof"}
-)
 
 # Option-key whitelists for the provider/uri shape: an unrecognized key is a
 # configuration error (never silently ignored — that would read the wrong
@@ -88,9 +84,6 @@ _SQL_OPTION_KEYS: frozenset[str] = frozenset(
         "on_query_plan_error",
         "ray_remote_args",
     }
-)
-_LANCE_OPTION_KEYS: frozenset[str] = frozenset(
-    {"columns", "filter", "version", "asof", "s3", "scanner_options"}
 )
 _ICEBERG_OPTION_KEYS: frozenset[str] = frozenset(
     {
@@ -413,13 +406,6 @@ _SQL_OPTION_TYPES: dict[str, type] = {
     "on_query_plan_error": str,
     "ray_remote_args": dict,
 }
-_LANCE_OPTION_TYPES: dict[str, type] = {
-    "columns": list,
-    "filter": str,
-    "asof": str,
-    "s3": dict,
-    "scanner_options": dict,
-}
 _ICEBERG_OPTION_TYPES: dict[str, type] = {
     "selected_fields": list,
     "snapshot_id": int,
@@ -429,77 +415,6 @@ _ICEBERG_OPTION_TYPES: dict[str, type] = {
     "catalog_properties": dict,
     "s3": dict,
 }
-
-_LANCE_SCANNER_OPTION_KEYS: frozenset[str] = frozenset(
-    {
-        "batch_size",
-        "batch_readahead",
-        "fragment_readahead",
-        "io_buffer_size",
-        "late_materialization",
-    }
-)
-
-
-def _normalize_lance_scanner_options(
-    provider_id: str, value: Any
-) -> dict[str, Any] | None:
-    """Validate the bounded scanner subset exposed by the Ray Lance reader."""
-    if value is None:
-        return None
-    if not isinstance(value, dict):
-        raise JobConfigurationError(
-            f"{provider_id}: option 'scanner_options' must be a mapping"
-        )
-
-    unknown = [
-        key
-        for key in value
-        if not isinstance(key, str) or key not in _LANCE_SCANNER_OPTION_KEYS
-    ]
-    if unknown:
-        names = sorted(str(key) for key in unknown)
-        raise JobConfigurationError(
-            f"{provider_id}: unknown scanner option(s) {names}; "
-            f"supported: {sorted(_LANCE_SCANNER_OPTION_KEYS)}"
-        )
-
-    normalized: dict[str, Any] = {}
-    minimums = {
-        "batch_size": 1,
-        "batch_readahead": 1,
-        "fragment_readahead": 0,
-        "io_buffer_size": 1,
-    }
-    for key, minimum in minimums.items():
-        option = value.get(key)
-        if option is None:
-            continue
-        if isinstance(option, bool) or not isinstance(option, int):
-            raise JobConfigurationError(
-                f"{provider_id}: scanner option {key!r} must be an integer"
-            )
-        if option < minimum:
-            comparison = "positive" if minimum == 1 else "non-negative"
-            raise JobConfigurationError(
-                f"{provider_id}: scanner option {key!r} must be {comparison}"
-            )
-        normalized[key] = option
-
-    late_materialization = value.get("late_materialization")
-    if late_materialization is not None:
-        if isinstance(late_materialization, bool):
-            normalized["late_materialization"] = late_materialization
-        elif isinstance(late_materialization, (list, tuple)) and all(
-            isinstance(column, str) and column for column in late_materialization
-        ):
-            normalized["late_materialization"] = list(late_materialization)
-        else:
-            raise JobConfigurationError(
-                f"{provider_id}: scanner option 'late_materialization' must be "
-                "a bool or a list/tuple of non-empty column names"
-            )
-    return normalized
 
 
 def _check_option_keys(
@@ -886,101 +801,6 @@ class IcebergProvider(DataSourceProvider):
                 if snapshot_id is not None
                 else None
             ),
-            required_capabilities=frozenset(required),
-            options=resolved.identity_options,
-        )
-
-
-class LanceProvider(DataSourceProvider):
-    """Logical Lance table source delegated to Ray Data."""
-
-    provider_id = "tributo.lance"
-    aliases = frozenset({"lance"})
-    projection_option_name = "columns"
-    relative_uri_is_path = True
-
-    def normalize(self, source: CanonicalSourceInput) -> ResolvedSource:
-        if not isinstance(source, ProviderSourceConfig):
-            raise JobConfigurationError(
-                "tributo.lance requires the provider/uri source shape"
-            )
-        _check_provider(source.provider, self.provider_id, self.aliases)
-        _validate_file_uri(self.provider_id, source.uri)
-        _check_option_keys(self.provider_id, source.options, _LANCE_OPTION_KEYS)
-        _require_option_types(self.provider_id, source.options, _LANCE_OPTION_TYPES)
-        scanner_options = _normalize_lance_scanner_options(
-            self.provider_id, source.options.get("scanner_options")
-        )
-        version = source.options.get("version")
-        if version is not None and (
-            isinstance(version, bool) or not isinstance(version, (int, str))
-        ):
-            raise JobConfigurationError(
-                "tributo.lance: option 'version' must be int or str"
-            )
-        if version is not None and source.options.get("asof") is not None:
-            raise JobConfigurationError(
-                "tributo.lance: version and asof are mutually exclusive"
-            )
-        identity, runtime = _split_options(source.options, _LANCE_IDENTITY_KEYS)
-        normalized_uri = _strip_uri_credentials(source.uri)
-        s3_identity = _identity_s3(
-            source.options.get("s3"),
-            include_environment=urlsplit(normalized_uri).scheme.lower() == "s3",
-        )
-        if s3_identity:
-            identity["s3"] = s3_identity
-        runtime["s3"] = source.options.get("s3")
-        if scanner_options:
-            runtime["scanner_options"] = scanner_options
-        else:
-            runtime.pop("scanner_options", None)
-        return ResolvedSource(
-            provider_id=self.provider_id,
-            canonical_uri=normalized_uri,
-            identity_options=identity,
-            runtime_options=runtime,
-        )
-
-    def plan(self, resolved: ResolvedSource) -> "LogicalScanPlan":
-        from tributo.data.scan_plan import (
-            AsOfVersionRef,
-            NumericVersionRef,
-            SourceCapability,
-            TableScan,
-            TagVersionRef,
-            UriTableRef,
-        )
-
-        required: set[SourceCapability] = set()
-        if resolved.identity_options.get("columns"):
-            required.add(SourceCapability.PROJECTION)
-        if resolved.identity_options.get("filter"):
-            required.add(SourceCapability.PREDICATE_PUSHDOWN)
-        version = resolved.identity_options.get("version")
-        asof = resolved.identity_options.get("asof")
-        version_ref: Any = None
-        if isinstance(version, int):
-            version_ref = NumericVersionRef(version=version)
-        elif isinstance(version, str):
-            version_ref = TagVersionRef(tag=version)
-        elif isinstance(asof, str):
-            try:
-                timestamp = datetime.fromisoformat(asof)
-            except ValueError as exc:
-                raise JobConfigurationError(
-                    "tributo.lance: option 'asof' must be an ISO-8601 timestamp"
-                ) from exc
-            if timestamp.tzinfo is None or timestamp.utcoffset() is None:
-                raise JobConfigurationError(
-                    "tributo.lance: option 'asof' must include a timezone offset"
-                )
-            version_ref = AsOfVersionRef(timestamp=timestamp)
-        return TableScan(
-            provider_id=self.provider_id,
-            connector_id="lance",
-            table=UriTableRef(uri=resolved.canonical_uri),
-            version_ref=version_ref,
             required_capabilities=frozenset(required),
             options=resolved.identity_options,
         )
@@ -1673,7 +1493,6 @@ for _provider_cls in (
     ParquetProvider,
     CsvProvider,
     IcebergProvider,
-    LanceProvider,
     ClickHouseProvider,
     DorisProvider,
     PostgreSqlProvider,

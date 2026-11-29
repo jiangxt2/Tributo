@@ -73,7 +73,6 @@ Pydantic, ONNX Runtime, PyArrow, pandas, and S3 filesystem support.
 | Training data, export, and storage profile | `uv sync --locked --no-dev --extra training` |
 | BayesOpt search for Ray Tune | `uv sync --locked --no-dev --extra tune` |
 | Explainability | `uv sync --locked --no-dev --extra explainability` |
-| Lance vector indexing | `uv sync --locked --no-dev --extra vector-index` |
 | Torch model export | `uv sync --locked --no-dev --extra model-export-torch` |
 | Hugging Face sources/exporters | `uv sync --locked --no-dev --extra model-export-hf` |
 | MLflow registry | `uv sync --locked --no-dev --extra registry` |
@@ -131,4 +130,4 @@ not install official algorithm implementations.
 ## Use JSON configuration
 
 Tributo rejects `.yaml` and `.yml` configuration files. Use JSON for persisted
-job, algorithm, inference, explainability, and vector-index requests.
+job, algorithm, inference, and explainability requests.

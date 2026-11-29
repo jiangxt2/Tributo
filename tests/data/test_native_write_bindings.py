@@ -24,7 +24,6 @@ from tributo.data.writing import (
 )
 from tributo.data.writing.native_bindings import (
     RayClickHouseWriteBinding,
-    RayLanceWriteBinding,
 )
 
 
@@ -55,11 +54,12 @@ def _execute_optional_binding(
     return binding.execute(plan, handle, context)
 
 
-def test_lance_bindings_declare_native_dependency_distributions() -> None:
-    assert RayLanceWriteBinding._descriptor.dependency_distributions == (
-        "lance-ray",
-        "pylance",
+def test_removed_lance_target_fails_closed() -> None:
+    request = WriteRequest(
+        engine="ray", target_kind="lance", target="/tmp/output", mode=WriteMode.CREATE
     )
+    with pytest.raises(WriteCapabilityError, match="No write target provider"):
+        default_write_gateway().execute(request, RayDataHandle(_RayDataset()))
 
 
 def test_clickhouse_binding_declares_append_only_native_contract() -> None:
@@ -121,84 +121,6 @@ def test_builtin_binding_calls_only_native_writer(
     assert native.calls[0][0] == method
     observed_mode = native.calls[0][2][mode_key]
     assert observed_mode.value == "overwrite"
-
-
-@pytest.mark.parametrize("mode", tuple(WriteMode))
-def test_ray_lance_binding_delegates_common_contract_to_lance_ray(
-    mode: WriteMode,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    write_lance = MagicMock()
-    monkeypatch.setitem(
-        sys.modules, "lance_ray", SimpleNamespace(write_lance=write_lance)
-    )
-    native = _RayDataset()
-    target = f"file://{tmp_path / 'output.lance'}"
-    request = WriteRequest(
-        engine="ray",
-        target_kind="lance",
-        target=target,
-        binding_id="tributo.ray.lance",
-        mode=mode,
-        options={
-            "min_rows_per_file": 10,
-            "max_rows_per_file": 20,
-            "data_storage_version": "2.1",
-        },
-    )
-
-    receipt = _execute_optional_binding(
-        RayLanceWriteBinding(), request, RayDataHandle(native)
-    )
-
-    write_lance.assert_called_once_with(
-        native,
-        str(tmp_path / "output.lance"),
-        mode=mode.value,
-        min_rows_per_file=10,
-        max_rows_per_file=20,
-        data_storage_version="2.1",
-        storage_options=None,
-        stream=False,
-    )
-    assert receipt.binding_id == "tributo.ray.lance"
-    assert receipt.diagnostics == ("lance_ray.write_lance",)
-
-
-def test_ray_lance_binding_preserves_s3_uri_and_runtime_credentials(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    write_lance = MagicMock()
-    monkeypatch.setitem(
-        sys.modules, "lance_ray", SimpleNamespace(write_lance=write_lance)
-    )
-    native = _RayDataset()
-    request = WriteRequest(
-        engine="ray",
-        target_kind="lance",
-        target="s3://bucket/output.lance",
-        binding_id="tributo.ray.lance",
-        mode=WriteMode.CREATE,
-        runtime_options={
-            "s3": S3Config(
-                endpoint="http://minio:9000",
-                access_key_id="access-key",
-                secret_access_key="secret-key",
-            )
-        },
-    )
-
-    receipt = _execute_optional_binding(
-        RayLanceWriteBinding(), request, RayDataHandle(native)
-    )
-
-    assert write_lance.call_args.args == (native, "s3://bucket/output.lance")
-    storage_options = write_lance.call_args.kwargs["storage_options"]
-    assert storage_options["access_key_id"] == "access-key"
-    assert storage_options["secret_access_key"] == "secret-key"
-    assert "access-key" not in receipt.model_dump_json()
-    assert "secret-key" not in receipt.model_dump_json()
 
 
 @pytest.mark.parametrize(

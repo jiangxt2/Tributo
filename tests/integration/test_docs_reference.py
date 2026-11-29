@@ -91,7 +91,6 @@ def test_generated_sidebar_contains_global_navigation() -> None:
         "../../algorithms/",
         "../../model-lifecycle/",
         "../../inference/",
-        "../../vector-index/",
         "../../reference/",
         "../../ray-jobs/",
         "../../operations/",

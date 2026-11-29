@@ -117,7 +117,8 @@ def test_inference_evidence_is_external_and_absent_from_ci() -> None:
     assert suite["tier"] == "manual_external"
     assert suite["workflow"] == "external"
     assert suite["entrypoint"] == ["./scripts/run_inference_it.sh"]
-    assert "tests/integration/test_lance_result_sink_ray.py" in suite["test_paths"]
+    assert "tests/integration/test_parquet_result_sink_ray.py" in suite["test_paths"]
+    assert "tests/integration/test_parquet_result_sink_ray.py" in runner
     assert "tests/integration/test_inference_ray_jobs.py" not in runner
     assert "inference-distributed:" not in workflow
     assert "run_inference_it.sh" not in workflow
