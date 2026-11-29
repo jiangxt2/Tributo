@@ -118,21 +118,6 @@ _ICEBERG = _BuiltinBinding(
     dependencies=("pyiceberg",),
     hints=frozenset({_PARALLEL}),
 )
-_LANCE = _BuiltinBinding(
-    BindingKey("tributo.ray_data", ScanKind.TABLE, "lance", "tributo.ray.lance"),
-    "ray_lance",
-    "RayLanceBinding",
-    frozenset(
-        {
-            SourceCapability.PROJECTION,
-            SourceCapability.PREDICATE_PUSHDOWN,
-            SourceCapability.SNAPSHOT,
-        }
-    ),
-    _DATA_INSTALL_HINT,
-    dependencies=("pylance",),
-    hints=frozenset({_PARALLEL, _CONCURRENCY}),
-)
 _CLICKHOUSE = _BuiltinBinding(
     BindingKey(
         "tributo.ray_data", ScanKind.SQL, "clickhouse", "ray_clickhouse.ray.clickhouse"
@@ -256,10 +241,6 @@ def _ray_iceberg_descriptor() -> BindingDescriptor:
     return _descriptor(_ICEBERG)
 
 
-def _ray_lance_descriptor() -> BindingDescriptor:
-    return _descriptor(_LANCE)
-
-
 def _ray_clickhouse_descriptor() -> BindingDescriptor:
     return _descriptor(_CLICKHOUSE)
 
@@ -360,7 +341,6 @@ def default_engine_bindings() -> EngineBindings:
             (_HDFS_PARQUET, lambda: _ray_hdfs_descriptor("parquet")),
             (_HDFS_CSV, lambda: _ray_hdfs_descriptor("csv")),
             (_ICEBERG, _ray_iceberg_descriptor),
-            (_LANCE, _ray_lance_descriptor),
             (_CLICKHOUSE, _ray_clickhouse_descriptor),
             (_DORIS, _ray_doris_descriptor),
             (_HIVE, _ray_hive_descriptor),

@@ -798,7 +798,6 @@ def test_builtin_routes_preserve_source_capabilities_and_filesystems(
         "pyarrow": "19.0.1",
         "PyMySQL": "1.2.0",
         "thrift": "0.22.0",
-        "pylance": "9.0.0",
         "psycopg": "3.2.0",
         "psycopg-binary": "3.2.0",
     }
@@ -827,7 +826,6 @@ def test_builtin_routes_preserve_source_capabilities_and_filesystems(
             snapshots | {"schema_evolution", "partition_pruning"},
             set(),
         ),
-        "tributo.ray.lance": (ScanKind.TABLE, "lance", snapshots, set()),
         "ray_clickhouse.ray.clickhouse": (ScanKind.SQL, "clickhouse", filtered, set()),
         "ray_doris.ray.doris": (ScanKind.SQL, "doris", filtered | {"sql_query"}, set()),
         "tributo.ray.hive": (ScanKind.SQL, "hive", projection, set()),

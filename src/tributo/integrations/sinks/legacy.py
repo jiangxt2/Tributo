@@ -2,17 +2,13 @@
 
 from __future__ import annotations
 
-from typing import Literal
-
 from tributo._common.storage_profiles import StorageProfile
 from tributo.inference.contracts import (
-    LanceResultSinkRequest,
-    LanceVectorColumnSpec,
     ParquetResultSinkRequest,
     ResultSink,
     ResultSinkRequest,
 )
-from tributo.integrations.sinks import LanceResultSink, ParquetResultSink
+from tributo.integrations.sinks import ParquetResultSink
 
 
 class LegacyStorageProfileResolver:
@@ -33,34 +29,21 @@ class LegacyStorageProfileResolver:
 
 def build_legacy_result_sink(
     *,
-    output_format: Literal["parquet", "lance"],
+    output_format: str,
     output_uri: str,
     output_storage_profile: str | None,
     legacy_s3_config: dict[str, str],
-    output_mode: Literal["create", "append", "overwrite"],
     output_compression: str,
     min_rows_per_file: int | None,
-    output_data_storage_version: str | None,
-    output_vector_columns: list[LanceVectorColumnSpec],
 ) -> tuple[ResultSink, ResultSinkRequest]:
-    """Build the historical Parquet/Lance sink without inference dispatch."""
+    """Build the historical Parquet sink without inference dispatch."""
+    if output_format != "parquet":
+        raise ValueError(f"Unsupported result format: {output_format!r}")
     sink_profile = output_storage_profile
     legacy_resolver = None
     if sink_profile is None and legacy_s3_config:
         sink_profile = "legacy-flat-s3-config"
         legacy_resolver = LegacyStorageProfileResolver(legacy_s3_config)
-
-    if output_format == "lance":
-        sink = LanceResultSink(storage_resolver=legacy_resolver)
-        request: ResultSinkRequest = LanceResultSinkRequest(
-            uri=output_uri,
-            mode=output_mode,
-            storage_profile=sink_profile,
-            data_storage_version=output_data_storage_version,
-            min_rows_per_file=min_rows_per_file or 1024 * 1024,
-            vector_columns=tuple(output_vector_columns),
-        )
-        return sink, request
 
     parquet_sink: ResultSink = ParquetResultSink(storage_resolver=legacy_resolver)
     request = ParquetResultSinkRequest(

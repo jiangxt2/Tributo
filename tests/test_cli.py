@@ -72,6 +72,12 @@ def test_llm_cli_status_and_stop(runner):
     assert "Failed to stop" in result.output
 
 
+def test_removed_vector_command_is_not_available(runner):
+    result = runner.invoke(main, ["vector", "--help"])
+    assert result.exit_code != 0
+    assert "No such command" in result.output
+
+
 # --- submit ---
 
 

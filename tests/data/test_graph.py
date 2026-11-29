@@ -40,7 +40,7 @@ def test_graph_roles_compose_canonical_ingestion_requests(
 ) -> None:
     datasets = {
         "/data/nodes.parquet": _Dataset(3),
-        "s3://bucket/edges.lance": _Dataset(2),
+        "s3://bucket/edges.parquet": _Dataset(2),
     }
     requests: list[Any] = []
     results: list[_Result] = []
@@ -62,8 +62,8 @@ def test_graph_roles_compose_canonical_ingestion_requests(
         {
             "node_features_path": "/data/nodes.parquet",
             "edge_index_source": {
-                "provider": "tributo.lance",
-                "uri": "s3://bucket/edges.lance",
+                "provider": "tributo.parquet",
+                "uri": "s3://bucket/edges.parquet",
             },
             "schema": {"max_nodes": 3},
         }

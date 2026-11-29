@@ -1291,14 +1291,14 @@ def test_external_container_activity_is_reported_without_failure(
     )
 
     tributo_it._report_external_container_activity(
-        "tributo-lance-vector-current",
+        "tributo-ingestion-current",
         before,
     )
 
     diagnostic = capsys.readouterr().err
     assert "Concurrent external Docker activity detected and ignored" in diagnostic
     assert "tributo-other-run" in diagnostic
-    assert "tributo-lance-vector-current" in diagnostic
+    assert "tributo-ingestion-current" in diagnostic
 
 
 def test_new_external_container_is_reported_without_failure(
@@ -1319,7 +1319,7 @@ def test_new_external_container_is_reported_without_failure(
     )
 
     tributo_it._report_external_container_activity(
-        "tributo-lance-vector-current",
+        "tributo-ingestion-current",
         {},
     )
 
@@ -1347,7 +1347,7 @@ def test_external_container_diagnostic_failure_does_not_fail_cleanup(
     monkeypatch.setattr(tributo_it, "_container_states", fail)
 
     tributo_it._report_external_container_activity(
-        "tributo-lance-vector-current",
+        "tributo-ingestion-current",
         before,
     )
 
@@ -1396,7 +1396,7 @@ def test_new_image_artifacts_are_advisory(
     )
 
     tributo_it._report_new_image_artifacts(
-        "tributo-lance-vector-current",
+        "tributo-ingestion-current",
         set(),
     )
 
@@ -1416,7 +1416,7 @@ def test_image_diagnostic_failures_are_advisory(
 
     assert tributo_it._capture_image_diagnostic_baseline() is None
     tributo_it._report_new_image_artifacts(
-        "tributo-lance-vector-current",
+        "tributo-ingestion-current",
         set(),
     )
     diagnostic = capsys.readouterr().err
@@ -1436,14 +1436,14 @@ def test_project_resources_are_queried_by_exact_compose_label(
 
     monkeypatch.setattr(tributo_it, "_run", fake_run)
 
-    assert tributo_it._project_resource_ids("tributo-lance-vector-current") == {
+    assert tributo_it._project_resource_ids("tributo-ingestion-current") == {
         "containers": ["owned-resource-id"],
         "networks": ["owned-resource-id"],
         "volumes": ["owned-resource-id"],
     }
     assert len(commands) == 3
     assert all(
-        "label=com.docker.compose.project=tributo-lance-vector-current" in command
+        "label=com.docker.compose.project=tributo-ingestion-current" in command
         for command in commands
     )
 
@@ -1462,4 +1462,4 @@ def test_owned_project_residue_remains_a_cleanup_failure(
     )
 
     with pytest.raises(tributo_it.TributoITError, match="still owns resources"):
-        tributo_it._assert_project_absent("tributo-lance-vector-current")
+        tributo_it._assert_project_absent("tributo-ingestion-current")

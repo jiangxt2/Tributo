@@ -240,14 +240,6 @@ documentation for every public stability tier.
 :no-members:
 ```
 
-```{autoclass} tributo.inference.contracts.LanceResultSinkRequest
-:no-members:
-```
-
-```{autoclass} tributo.inference.contracts.LanceVectorColumnSpec
-:no-members:
-```
-
 ```{autoclass} tributo.inference.contracts.OutputBindingSpec
 :no-members:
 ```
@@ -478,13 +470,6 @@ documentation for every public stability tier.
 ## `tributo.integrations.sinks.explainability`
 
 ```{autoclass} tributo.integrations.sinks.explainability.ParquetExplainabilityResultStore
-:no-members:
-```
-
-
-## `tributo.integrations.sinks.lance`
-
-```{autoclass} tributo.integrations.sinks.lance.LanceResultSink
 :no-members:
 ```
 

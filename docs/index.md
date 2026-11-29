@@ -22,7 +22,6 @@ credential-free evidence, and publishes verified model bundles.
 | Algorithms and training | Run distributed XGBoost, X-Learner causal uplift, DNN, PU, Multinomial Naive Bayes, and Ray Tune workflows |
 | Model lifecycle | Export, validate, publish, read, and govern model Bundles |
 | Inference and serving | Run Bundle-backed batch inference, explainability jobs, and Ray Serve transports |
-| Vector indexing | Build, search, optimize, or compact Lance vector indexes as separate workflows |
 
 Tributo is not a Kubernetes control plane or a multi-tenant machine learning
 platform. It does not provision clusters, manage RBAC, assign quotas, or run
@@ -45,7 +44,6 @@ Data <data/index>
 Algorithms and training <algorithms/index>
 Model lifecycle <model-lifecycle/index>
 Inference and serving <inference/index>
-Vector indexing <vector-index/index>
 Reference <reference/index>
 Ray clusters <ray-jobs/index>
 Operations <operations/index>

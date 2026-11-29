@@ -12,7 +12,7 @@ documented engine boundary.
 ## Select a verified combination
 
 Ray bindings cover different target and dependency combinations.
-Parquet, CSV, Iceberg, and Lance also expose different mode and option sets.
+Parquet, CSV, and Iceberg also expose different mode and option sets.
 Call `WriteGateway.plan()` when you need to inspect the selected descriptor
 before execution.
 

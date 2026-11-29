@@ -57,7 +57,6 @@ _EXEMPT_NAMES: set[str] = {
     # DependencySpec module constants — Python objects cannot be
     # decorated; the spec type itself is annotated.
     "BOTO3",
-    "LANCE",
     "ONNXMLTOOLS",
     "ONNXRUNTIME",
     "PYICEBERG",

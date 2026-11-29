@@ -51,7 +51,6 @@ uv sync \
   --extra dev \
   --extra grpc \
   --extra training \
-  --extra vector-index \
   --locked
 uv pip install --python .venv/bin/python -r requirements-doc.lock
 SPHINX_REAL_IMPORTS=1 make strict \

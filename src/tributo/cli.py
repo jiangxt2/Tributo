@@ -34,7 +34,6 @@ from tributo.runtime import (
     RuntimeTarget,
 )
 from tributo.runtime_providers import open_job_submission_client, open_ray_client
-from tributo.vector_index.cli import vector as vector_group
 
 logger = logging.getLogger(__name__)
 
@@ -1856,9 +1855,6 @@ def registry_delete_model(ctx: click.Context, name: str):
         sys.exit(1)
     except Exception as e:
         _handle_registry_error(e)
-
-
-main.add_command(vector_group)
 
 
 if __name__ == "__main__":

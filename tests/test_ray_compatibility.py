@@ -30,7 +30,6 @@ def test_ray_public_interfaces_and_tributo_bindings() -> None:
     from tributo.data.scan_plan import ScanKind
     from tributo.data.writing.native_bindings import RayParquetWriteBinding
     from tributo.data.writing.registry import WriteBindingRegistry
-    from tributo.vector_index.lance_ray_adapter import LanceRayAdapter
 
     assert callable(Dataset.write_parquet)
     assert callable(DataConfig.configure)
@@ -41,4 +40,3 @@ def test_ray_public_interfaces_and_tributo_bindings() -> None:
     assert binding is not None
     registry = WriteBindingRegistry()
     registry.register(RayParquetWriteBinding._descriptor, RayParquetWriteBinding)
-    assert LanceRayAdapter() is not None

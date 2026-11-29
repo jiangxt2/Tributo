@@ -5,7 +5,6 @@ from tributo.data.persistence.checkpoint import (
     RayCheckpointStore,
     default_checkpoint_store,
 )
-from tributo.data.persistence.lance import LanceRayBinding, ResolvedLanceDataset
 from tributo.data.persistence.object_store import (
     LocalS3ObjectStore,
     ObjectFile,
@@ -22,8 +21,6 @@ __all__ = [
     "CheckpointStore",
     "RayCheckpointStore",
     "default_checkpoint_store",
-    "LanceRayBinding",
-    "ResolvedLanceDataset",
     "LocalS3ObjectStore",
     "ObjectFile",
     "ObjectStore",

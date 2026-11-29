@@ -28,8 +28,6 @@ model bundles.
   Wheels.
 - Publish validated, multi-format model bundles to local storage or S3.
 - Run bundle-backed batch inference and Ray Serve HTTP or gRPC endpoints.
-- Build, search, optimize, or compact Lance vector indexes as separate
-  workflows.
 - Produce batch explainability reports through registered adapters.
 
 Tributo is an SDK, not a multi-tenant platform or Kubernetes control plane.
@@ -108,7 +106,7 @@ uv sync --locked --no-dev --extra training
 # With BayesOpt search for Ray Tune
 uv sync --locked --no-dev --extra tune
 
-# With data formats (Lance / Iceberg)
+# With Iceberg data
 uv sync --locked --no-dev --extra data
 
 # With structured HiveServer2 table reads through Ray Data
@@ -116,9 +114,6 @@ uv sync --locked --no-dev --extra hive-ray
 
 # With Hugging Face sources/exporters
 uv sync --locked --no-dev --extra model-export-hf
-
-# With Lance vector-index operations
-uv sync --locked --no-dev --extra vector-index
 
 # Development dependencies
 uv sync --locked --extra dev
@@ -146,7 +141,7 @@ driver/worker consistency checks.
 | Source | Physical reader | Extra | Status |
 |---|---|---|---|
 | Local/S3 Parquet and CSV | Ray Data public readers | core | Alpha; real Ray Conformance |
-| Local/S3 Iceberg and Lance | Ray Data public readers | `tributo[data]` | Alpha; real Ray Conformance |
+| Local/S3 Iceberg | Ray Data public readers | `tributo[data]` | Alpha; real Ray Conformance |
 | PostgreSQL structured table | Ray Data SQL reader | `tributo[postgresql]` | Alpha; real PostgreSQL Conformance |
 | HDFS Parquet/CSV | Ray Data + PyArrow Hadoop filesystem | Ray runtime with HDFS libraries | Adapter present; cluster gate pending |
 | ClickHouse | `ray-clickhouse` | `tributo[clickhouse]` | Adapter only; real-database Tributo Conformance remains the support gate |
@@ -188,7 +183,7 @@ and accepts one or more Ray Train workers. See the
 ### Custom batch inference
 
 Distributed inference with a user-supplied Ray `BasePredictor`, output to
-Parquet or Lance.
+Parquet.
 
 ```python
 from tributo.inference import BasePredictor, InferenceConfig, run_batch_inference
@@ -277,7 +272,6 @@ src/tributo/
 ├── exporting/           # Model bundle planning, validation, and publication
 ├── inference/           # Bundle-backed distributed batch inference
 ├── serving/             # Ray Serve HTTP, gRPC, and streaming transports
-├── vector_index/        # Lance vector-index jobs and maintenance
 ├── explainability/      # Batch explanation planning and adapters
 ├── registry/            # MLflow tracking and registry integration
 ├── integrations/        # Optional framework, format, sink, and hook adapters

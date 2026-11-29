@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="736" height="860" viewBox="0 0 736 860" role="img" aria-labelledby="title description">
   <title id="title">Tributo system landscape on Ray</title>
-  <desc id="description">Users submit training, vector-index, inference, explainability, and serving workloads through Tributo. Tributo owns portable framework contracts and delegates distributed execution to Ray. Data systems, bundle stores, Lance, and MLflow remain external systems. Platform control-plane capabilities are outside the Tributo boundary.</desc>
+  <desc id="description">Users submit training, inference, explainability, and serving workloads through Tributo. Tributo owns portable framework contracts and delegates distributed execution to Ray. Data systems, bundle stores, and MLflow remain external systems. Platform control-plane capabilities are outside the Tributo boundary.</desc>
   <style>
     :root {
       --canvas: #ffffff;
@@ -166,7 +166,7 @@
   <text x="344" y="204">Batch inference</text>
   <text class="tiny" x="344" y="225">Bundle / user Predictor</text>
   <line class="divider" x1="516" y1="190" x2="516" y2="244"/>
-  <text x="534" y="204">Vector / explain</text>
+  <text x="534" y="204">Explain</text>
   <text class="tiny" x="534" y="225">index jobs + reports</text>
   <line class="divider" x1="156" y1="256" x2="686" y2="256"/>
   <text x="156" y="286">Online serving</text>
@@ -223,7 +223,7 @@
   <rect class="node external" x="132" y="744" width="132" height="86" rx="8"/>
   <text class="strong" x="148" y="773">Data systems</text>
   <text class="tiny" x="148" y="797">Files + S3</text>
-  <text class="tiny" x="148" y="816">Lance + SQL</text>
+  <text class="tiny" x="148" y="816">Iceberg + SQL</text>
 
   <rect class="node external" x="274" y="744" width="140" height="86" rx="8"/>
   <text class="strong" x="290" y="773">Bundle stores</text>
@@ -256,7 +256,7 @@
     <rect class="node workload" x="38" y="234" width="660" height="152" rx="8"/>
     <text class="strong" x="56" y="271">Scenario workloads</text>
     <text x="56" y="304">Train / Tune · Batch inference</text>
-    <text x="56" y="337">Vector index / Explain · Serve / LLM SSE</text>
+    <text x="56" y="337">Explain · Serve / LLM SSE</text>
 
     <path class="flow" d="M 368 386 V 398"/>
 
@@ -283,7 +283,7 @@
     <text class="strong" x="48" y="733">External systems</text>
     <text x="48" y="766">Data systems</text>
     <text x="48" y="799">Bundle stores</text>
-    <text x="48" y="832">Lance · MLflow</text>
+    <text x="48" y="832">MLflow</text>
 
     <rect class="node excluded" x="376" y="696" width="330" height="152" rx="8"/>
     <text class="strong" x="394" y="733">Out of scope</text>
