@@ -16,7 +16,7 @@ ARG TZ=UTC
 
 FROM ${BASE_IMAGE}
 
-ARG EXTRAS="training,identity,streaming"
+ARG EXTRAS="training,identity,hf"
 ARG TORCH_VERSION
 ARG PIP_INDEX_URL
 ARG TZ

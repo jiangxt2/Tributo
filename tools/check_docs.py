@@ -110,7 +110,7 @@ _REQUIRED_NESTED_COMMANDS = frozenset(
     {
         "tributo algo config-schema",
         "tributo serve grpc start",
-        "tributo serve streaming start",
+        "tributo serve start",
         "tributo tune run",
     }
 )

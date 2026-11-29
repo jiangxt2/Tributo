@@ -18,6 +18,13 @@ def runner():
     return CliRunner()
 
 
+@pytest.mark.parametrize("command", ["llm", "streaming"])
+def test_removed_llm_commands_are_not_available(runner, command):
+    result = runner.invoke(main, ["serve", command, "--help"])
+    assert result.exit_code != 0
+    assert "No such command" in result.output
+
+
 def test_removed_vector_command_is_not_available(runner):
     result = runner.invoke(main, ["vector", "--help"])
     assert result.exit_code != 0

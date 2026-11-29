@@ -87,7 +87,6 @@
         "tune",
         "explainability",
         "identity",
-        "streaming",
         "grpc",
         "graph",
         "causal"

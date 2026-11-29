@@ -532,22 +532,6 @@ documentation for every public stability tier.
 
 ## `tributo.serving.streaming_deployment`
 
-```{autoclass} tributo.serving.streaming_deployment.LLMStreamingService
-:no-members:
-```
-
 ```{autoclass} tributo.serving.streaming_deployment.StreamingInferenceService
 :no-members:
-```
-
-
-## `tributo.serving.streaming_runner`
-
-```{autofunction} tributo.serving.streaming_runner.get_streaming_serving_status
-```
-
-```{autofunction} tributo.serving.streaming_runner.start_streaming_serving
-```
-
-```{autofunction} tributo.serving.streaming_runner.stop_streaming_serving
 ```

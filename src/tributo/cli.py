@@ -636,7 +636,7 @@ def _get_tributo_version() -> str:
 
 @main.group()
 def serve():
-    """Manage ONNX inference service."""
+    """Manage inference services."""
     pass
 
 
@@ -772,139 +772,6 @@ def serve_status(app_name: str, ray_address: str | None):
 
     try:
         status = get_serving_status(app_name, ray_address=ray_address)
-        click.echo(f"App: {status['app_name']}")
-        click.echo(f"Running: {status['running']}")
-        click.echo(f"Route: {status['route']}")
-        click.echo(f"Status: {status['status']}")
-        click.echo(f"Deployments: {', '.join(status['deployments'])}")
-    except Exception as e:
-        click.echo(f"Error: {e}", err=True)
-        sys.exit(1)
-
-
-@serve.group(name="streaming")
-def serve_streaming_group():
-    """Manage LLM streaming inference service."""
-    pass
-
-
-@serve_streaming_group.command("start")
-@click.option(
-    "--model-path",
-    required=True,
-    help="Path to LLM model directory",
-)
-@click.option(
-    "--tokenizer-path",
-    required=True,
-    help="Path to tokenizer directory",
-)
-@click.option(
-    "--app-name",
-    default="tributo-streaming",
-    help="Serve application name",
-)
-@click.option(
-    "--route-prefix",
-    default="/v1/chat/completions",
-    help="HTTP route prefix",
-)
-@click.option(
-    "--num-replicas",
-    default=1,
-    type=int,
-    help="Number of serve replicas",
-)
-@click.option(
-    "--max-tokens",
-    default=512,
-    type=int,
-    help="Default max tokens to generate",
-)
-@click.option(
-    "--max-workers",
-    default=4,
-    type=int,
-    help="Inference thread pool size",
-)
-@click.option(
-    "--ray-address",
-    default=None,
-    help="Ray cluster address (e.g., ray://127.0.0.1:10001)",
-)
-def serve_streaming_start(
-    model_path: str,
-    tokenizer_path: str,
-    app_name: str,
-    route_prefix: str,
-    num_replicas: int,
-    max_tokens: int,
-    max_workers: int,
-    ray_address: str | None,
-):
-    """Start LLM streaming inference service."""
-    from tributo.serving.streaming_runner import start_streaming_serving
-
-    try:
-        start_streaming_serving(
-            model_path=model_path,
-            tokenizer_path=tokenizer_path,
-            app_name=app_name,
-            route_prefix=route_prefix,
-            num_replicas=num_replicas,
-            max_tokens=max_tokens,
-            max_workers=max_workers,
-            ray_address=ray_address,
-        )
-        click.echo(f"Streaming serve app '{app_name}' started at {route_prefix}")
-    except Exception as e:
-        click.echo(f"Error: {e}", err=True)
-        sys.exit(1)
-
-
-@serve_streaming_group.command("stop")
-@click.option(
-    "--app-name",
-    default="tributo-streaming",
-    help="Serve application name",
-)
-@click.option(
-    "--ray-address",
-    default=None,
-    help="Ray cluster address (e.g., ray://127.0.0.1:10001)",
-)
-def serve_streaming_stop(app_name: str, ray_address: str | None):
-    """Stop LLM streaming inference service."""
-    from tributo.serving.streaming_runner import stop_streaming_serving
-
-    try:
-        stopped = stop_streaming_serving(app_name, ray_address=ray_address)
-        if stopped:
-            click.echo(f"Streaming serve app '{app_name}' stopped.")
-        else:
-            click.echo(f"Failed to stop streaming serve app '{app_name}'.")
-    except Exception as e:
-        click.echo(f"Error: {e}", err=True)
-        sys.exit(1)
-
-
-@serve_streaming_group.command("status")
-@click.option(
-    "--app-name",
-    default="tributo-streaming",
-    help="Serve application name",
-)
-@click.option(
-    "--ray-address",
-    default=None,
-    help="Ray cluster address (e.g., ray://127.0.0.1:10001)",
-)
-def serve_streaming_status(app_name: str, ray_address: str | None):
-    """Get LLM streaming inference service status."""
-    from tributo.serving.streaming_runner import get_streaming_serving_status
-
-    try:
-        status = get_streaming_serving_status(app_name, ray_address=ray_address)
         click.echo(f"App: {status['app_name']}")
         click.echo(f"Running: {status['running']}")
         click.echo(f"Route: {status['route']}")
