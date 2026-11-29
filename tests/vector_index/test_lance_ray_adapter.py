@@ -96,6 +96,41 @@ def test_driver_runtime_mismatch_fails_closed(monkeypatch) -> None:
         _adapter_or_skip()
 
 
+@pytest.mark.parametrize("version", ["2.59.0", "2.60.0"])
+def test_driver_runtime_accepts_supported_ray_versions(monkeypatch, version) -> None:
+    from tributo.vector_index import lance_ray_adapter as module
+
+    monkeypatch.setattr(
+        module,
+        "_distribution_versions",
+        lambda: {
+            "ray": version,
+            "pylance": "9.0.0",
+            "lance-ray": "0.5.0",
+            "pyarrow": "19.0.1",
+        },
+    )
+    LanceRayAdapter.__new__(LanceRayAdapter)._validate_driver_runtime()
+
+
+@pytest.mark.parametrize("version", ["2.58.2", "not-a-version"])
+def test_driver_runtime_rejects_unsupported_ray_versions(monkeypatch, version) -> None:
+    from tributo.vector_index import lance_ray_adapter as module
+
+    monkeypatch.setattr(
+        module,
+        "_distribution_versions",
+        lambda: {
+            "ray": version,
+            "pylance": "9.0.0",
+            "lance-ray": "0.5.0",
+            "pyarrow": "19.0.1",
+        },
+    )
+    with pytest.raises(VectorIndexDependencyError, match="ray expected >=2.59.0"):
+        LanceRayAdapter.__new__(LanceRayAdapter)._validate_driver_runtime()
+
+
 def test_vector_schema_requires_fixed_floating_vectors() -> None:
     vector_type = pa.list_(pa.float32(), 8)
     dataset = _Dataset(pa.schema([pa.field("vector", vector_type)]))
@@ -281,7 +316,13 @@ def test_runtime_evidence_checks_real_worker_payload(monkeypatch) -> None:
     }
 
 
-def test_runtime_evidence_rejects_worker_mismatch(monkeypatch) -> None:
+@pytest.mark.parametrize(
+    ("distribution", "worker_version"),
+    [("ray", "2.60.0"), ("pylance", "10.0.0")],
+)
+def test_runtime_evidence_rejects_worker_mismatch(
+    monkeypatch, distribution, worker_version
+) -> None:
     from tributo.vector_index import lance_ray_adapter as module
 
     versions = {
@@ -292,7 +333,7 @@ def test_runtime_evidence_rejects_worker_mismatch(monkeypatch) -> None:
     }
     monkeypatch.setattr(module, "_distribution_versions", lambda: dict(versions))
     adapter = _adapter_or_skip()
-    adapter._ray = _FakeRay({**versions, "pylance": "10.0.0"})
+    adapter._ray = _FakeRay({**versions, distribution: worker_version})
     with pytest.raises(VectorIndexDependencyError, match="differ from driver"):
         adapter.runtime_evidence(
             num_workers=1,

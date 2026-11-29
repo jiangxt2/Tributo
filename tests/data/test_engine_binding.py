@@ -925,7 +925,7 @@ def test_incompatible_ray_version_fails_closed(
 
     with pytest.raises(
         EngineNotAvailableError,
-        match=r"installed ray 2\.54\.0; required ==2\.59\.0",
+        match=r"installed ray 2\.54\.0; required >=2\.59\.0",
     ):
         bindings.resolve(
             BindingKey(

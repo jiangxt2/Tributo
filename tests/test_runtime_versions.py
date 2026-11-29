@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 from packaging.requirements import Requirement
+from packaging.specifiers import SpecifierSet
 
 from tests.support.runtime_versions import RAY_VERSION, locked_version
 from tools import build_algorithm_bundle, runtime_image_contract, tributo_it
@@ -30,12 +31,27 @@ def test_sdk_defaults_match_dependency_declarations_and_lock() -> None:
         for item in project["dependencies"]
         if Requirement(item).name == "ray"
     )
-    assert str(ray.specifier) == f"=={runtime_versions.SUPPORTED_RAY_VERSION}"
+    assert str(ray.specifier) == runtime_versions.RAY_VERSION_SPEC
+    assert str(ray.specifier) == f">={runtime_versions.SUPPORTED_RAY_VERSION}"
     assert runtime_versions.SUPPORTED_RAY_VERSION == RAY_VERSION
+    assert importlib.metadata.version("ray") == RAY_VERSION
     for model in (ImageProfile, AlgorithmBundleManifest, KubeRayDeploymentConfig):
         assert model.model_fields["ray_version"].default == RAY_VERSION
-    assert native_bindings.RAY_ENGINE_VERSION == RAY_VERSION
+    assert native_bindings.RAY_VERSION_SPEC == str(ray.specifier)
     assert build_algorithm_bundle.RAY_VERSION == RAY_VERSION
+
+
+@pytest.mark.parametrize(
+    ("version", "accepted"),
+    [("2.58.2", False), ("2.59.0", True), ("2.60.0", True)],
+)
+def test_builtin_read_bindings_declare_supported_ray_range(
+    version: str, accepted: bool
+) -> None:
+    from tributo.data.bindings import _ray_parquet_descriptor
+
+    spec = SpecifierSet(_ray_parquet_descriptor().engine_version_spec)
+    assert (version in spec) is accepted
 
 
 def test_ray_jobs_uploads_the_independent_locked_test_baseline(tmp_path: Path) -> None:

@@ -25,8 +25,10 @@ Tributo validates the control plane and records evidence. Lance owns dataset
 metadata and transactions. Lance-Ray owns distributed index construction,
 search, and maintenance tasks. Ray owns scheduling and worker resources.
 
-Install the fixed compatibility profile from the source checkout with
+Install the locked compatibility profile from the source checkout with
 `uv sync --locked --no-dev --extra vector-index`.
+The adapter accepts Ray 2.59.0 or newer and checks that worker versions match
+the driver; its Lance-Ray, PyLance, and PyArrow versions remain fixed.
 
 See the generated
 [Vector-index API](../reference/api/vector-index.md) for

@@ -167,6 +167,33 @@ jobs:
         # The runner applies every manifest-owned marker exclusion.
         run: python3 scripts/ci_test_plan.py run --suite unit --prepare
 
+  ray-compatibility:
+    name: Ray compatibility (${{ matrix.ray-version }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    needs: test-plan
+    if: needs.test-plan.outputs.run_unit == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        ray-version: ["2.59.0", "2.60.0"]
+    steps:
+      - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a
+      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884
+        with:
+          python-version: "3.12"
+      - name: Install Core with selected Ray
+        env:
+          RAY_VERSION: ${{ matrix.ray-version }}
+        run: |
+          uv venv --python 3.12
+          uv pip install --python .venv/bin/python -e '.[dev,vector-index]' "ray[default,serve,tune]==$RAY_VERSION"
+          uv pip check --python .venv/bin/python
+      - name: Verify Ray APIs and binding contracts
+        env:
+          TRIBUTO_TEST_RAY_VERSION: ${{ matrix.ray-version }}
+        run: python3 scripts/ci_test_plan.py run --suite ray-version-compatibility
+
   ci-safe-integration:
     name: CI-safe integration (${{ matrix.suite }})
     runs-on: ubuntu-latest
@@ -336,6 +363,7 @@ jobs:
       - test-plan
       - lint
       - unit-tests
+      - ray-compatibility
       - ci-safe-integration
       - docs-build
       - docs-api-it
@@ -348,6 +376,7 @@ jobs:
           RUN_DOCS: ${{ needs.test-plan.outputs.run_docs }}
           LINT_RESULT: ${{ needs.lint.result }}
           UNIT_RESULT: ${{ needs.unit-tests.result }}
+          RAY_COMPATIBILITY_RESULT: ${{ needs.ray-compatibility.result }}
           CI_SAFE_RESULT: ${{ needs.ci-safe-integration.result }}
           DOCS_BUILD_RESULT: ${{ needs.docs-build.result }}
           DOCS_API_RESULT: ${{ needs.docs-api-it.result }}
@@ -378,10 +407,12 @@ jobs:
           if [ "$RUN_UNIT" = "true" ]; then
             require_success lint "$LINT_RESULT"
             require_success unit-tests "$UNIT_RESULT"
+            require_success ray-compatibility "$RAY_COMPATIBILITY_RESULT"
             require_success build "$BUILD_RESULT"
           else
             require_skipped lint "$LINT_RESULT"
             require_skipped unit-tests "$UNIT_RESULT"
+            require_skipped ray-compatibility "$RAY_COMPATIBILITY_RESULT"
             require_skipped build "$BUILD_RESULT"
           fi
 

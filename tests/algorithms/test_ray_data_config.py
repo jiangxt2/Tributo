@@ -1,4 +1,4 @@
-"""Fixed-Ray contract tests for exact-coverage Train dataset assignment."""
+"""Ray contract tests for exact-coverage Train dataset assignment."""
 
 from __future__ import annotations
 
@@ -88,11 +88,9 @@ def test_exact_coverage_can_replicate_declared_small_datasets() -> None:
     assert dataset.split_calls == []
 
 
-def test_exact_coverage_compatibility_is_locked_to_audited_ray() -> None:
-    import ray
+def test_exact_coverage_preserves_ray_data_config_contract() -> None:
     from ray.train import DataConfig
 
-    assert ray.__version__ == "2.59.0"
     assert "equal=True" in inspect.getsource(DataConfig.configure)
     source = inspect.getsource(ExactCoverageDataConfig.configure)
     assert "equal=False" in source

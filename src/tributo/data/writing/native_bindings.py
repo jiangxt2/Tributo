@@ -15,9 +15,7 @@ from collections.abc import Mapping
 from typing import Any, Literal, cast
 from urllib.parse import unquote, urlsplit
 
-from tributo._common.runtime_versions import (
-    SUPPORTED_RAY_VERSION as RAY_ENGINE_VERSION,
-)
+from tributo._common.runtime_versions import RAY_VERSION_SPEC
 from tributo.data.contracts.handles import RayDataHandle
 from tributo.data.contracts.modes import WriteMode
 from tributo.data.writing._native import (
@@ -61,7 +59,7 @@ def _ray_descriptor(
         engine_id="tributo.ray_data",
         target_kind=target_kind,
         binding_id=binding_id,
-        engine_version=RAY_ENGINE_VERSION,
+        engine_version_spec=RAY_VERSION_SPEC,
         dependency_distributions=dependencies,
         capabilities=capabilities,
         installation_hint=(

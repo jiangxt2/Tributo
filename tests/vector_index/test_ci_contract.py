@@ -73,7 +73,7 @@ def test_vector_runtime_is_exactly_versioned_in_the_shared_profile() -> None:
         "ray": RAY_VERSION,
         "ray_doris": "2.0",
         "ray_hive": "1.2",
-        "ray_clickhouse": "1.1",
+        "ray_clickhouse": "1.2",
         "thrift": "0.22.0",
     }
     assert profile["dependency_mode"] == "host-uv-export"

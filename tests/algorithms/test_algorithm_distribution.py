@@ -52,6 +52,13 @@ def _profile(
     )
 
 
+@pytest.mark.parametrize("ray_version", ["2.58.2", "2.60.0"])
+def test_image_profile_rejects_other_ray_versions(ray_version: str) -> None:
+    profile = _profile().model_copy(update={"ray_version": ray_version})
+    with pytest.raises(JobConfigurationError, match="not supported"):
+        distribution_module._profile_version_check(profile)
+
+
 def _write_wheel(
     directory: Path,
     package: str,
