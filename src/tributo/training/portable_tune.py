@@ -15,6 +15,7 @@ from ray.tune.schedulers import (
     ASHAScheduler,
     HyperBandScheduler,
     PopulationBasedTraining,
+    PopulationBasedTrainingReplay,
 )
 
 from tributo._common.immutable import deep_thaw
@@ -145,14 +146,45 @@ def _trial_checkpoint_enabled(plan: ResolvedAlgorithmPlan) -> bool:
     )
 
 
+def _validate_tune_config(tune_config: TuneConfig, progress_attr: str | None) -> str:
+    metric = tune_config.metric
+    if not isinstance(metric, str) or not metric:
+        raise JobConfigurationError("portable Tune requires a target metric")
+    if progress_attr is not None and (not progress_attr or progress_attr == metric):
+        raise JobConfigurationError(
+            "progress_attr must be non-empty and differ from the metric"
+        )
+    scheduler = tune_config.scheduler
+    if isinstance(scheduler, str):
+        raise JobConfigurationError("portable Tune requires a scheduler object")
+    if progress_attr and isinstance(scheduler, HyperBandScheduler):
+        raise JobConfigurationError(
+            "portable Tune intermediate metrics do not support HyperBand "
+            "pause and resume; use ASHA or FIFO"
+        )
+    if isinstance(scheduler, (PopulationBasedTraining, PopulationBasedTrainingReplay)):
+        raise JobConfigurationError(
+            "portable Tune does not support PopulationBasedTraining"
+        )
+    if (
+        progress_attr
+        and isinstance(scheduler, ASHAScheduler)
+        and scheduler._time_attr != progress_attr
+    ):
+        raise JobConfigurationError(
+            "ASHA time_attr must match portable Tune progress_attr"
+        )
+    return metric
+
+
 @PublicAPI(stability="alpha")
 class PortableTuneRunner:
     """Tune one Wheel algorithm through its normal distributed Core Runtime.
 
     Pass Ray's ``TuneConfig`` and a flat dot-path ``param_space`` dictionary
     for native Tune configuration. Supply a Ray ``RunConfig`` to ``run``.
-    For XGBoost intermediate reports, set ``progress_attr`` and configure
-    ASHA's ``time_attr`` to the same field.
+    Pass scheduler objects rather than strings. For XGBoost intermediate
+    reports, set ``progress_attr`` and configure ASHA's ``time_attr`` to match.
     """
 
     def __init__(
@@ -223,39 +255,16 @@ class PortableTuneRunner:
             raise JobConfigurationError(
                 "portable Tune worker count is outside the descriptor range"
             )
-        if not isinstance(tune_config.metric, str) or not tune_config.metric:
-            raise JobConfigurationError("portable Tune requires a target metric")
-        if progress_attr is not None and (
-            not progress_attr or progress_attr == tune_config.metric
-        ):
-            raise JobConfigurationError(
-                "progress_attr must be non-empty and differ from the metric"
-            )
-        if progress_attr and isinstance(tune_config.scheduler, HyperBandScheduler):
-            raise JobConfigurationError(
-                "portable Tune intermediate metrics do not support HyperBand "
-                "pause and resume; use ASHA or FIFO"
-            )
-        if isinstance(tune_config.scheduler, PopulationBasedTraining):
-            raise JobConfigurationError(
-                "portable Tune does not support PopulationBasedTraining"
-            )
-        if (
-            progress_attr
-            and isinstance(tune_config.scheduler, ASHAScheduler)
-            and tune_config.scheduler._time_attr != progress_attr
-        ):
-            raise JobConfigurationError(
-                "ASHA time_attr must match portable Tune progress_attr"
-            )
+        metric = _validate_tune_config(tune_config, progress_attr)
         self._descriptor = descriptor
         self._request = request
         self._input_context = input_context
         self._resolution_context = resolution_context
-        self._metric_name = tune_config.metric
+        self._metric_name = metric
         self._progress_attr = progress_attr
         self._ray_tune_config = tune_config
         self._ray_param_space = search_space
+        self._search_keys = frozenset(search_space)
 
     def _trainable(self) -> Any:
         request = self._request
@@ -263,8 +272,14 @@ class PortableTuneRunner:
         resolution_context = self._resolution_context
         metric_name = self._metric_name
         progress_attr = self._progress_attr
+        search_keys = self._search_keys
 
         def trainable(sampled_values: dict[str, Any]) -> None:
+            unexpected = sampled_values.keys() - search_keys
+            if unexpected:
+                raise JobConfigurationError(
+                    f"portable Tune received undeclared parameters: {sorted(map(str, unexpected))}"
+                )
             from ray import tune as ray_tune
             from ray.train import Checkpoint
 
@@ -326,6 +341,8 @@ class PortableTuneRunner:
             raise JobExecutionError(
                 "portable Tune requires an initialized Ray cluster connection"
             )
+        tune_config = replace(self._ray_tune_config)
+        self._metric_name = _validate_tune_config(tune_config, self._progress_attr)
         from ray.tune.execution.placement_groups import PlacementGroupFactory
 
         distribution = self._descriptor.registration.distribution_spec
@@ -349,7 +366,7 @@ class PortableTuneRunner:
         tuner = Tuner(
             trainable=trainable,
             param_space=self._ray_param_space,
-            tune_config=self._ray_tune_config,
+            tune_config=tune_config,
             run_config=run_config,
         )
         return tuner.fit()

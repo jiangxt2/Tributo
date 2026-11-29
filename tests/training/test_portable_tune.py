@@ -7,12 +7,17 @@ from types import SimpleNamespace
 
 import pytest
 from ray import cloudpickle, tune
+from ray.tune.experiment import Experiment
 from ray.tune.integration import ray_train
 from ray.tune.schedulers import (
     ASHAScheduler,
     HyperBandScheduler,
     PopulationBasedTraining,
+    PopulationBasedTrainingReplay,
 )
+from ray.tune.search import Searcher
+from ray.tune.search.search_generator import SearchGenerator
+from ray.tune.utils.mock_trainable import MOCK_TRAINABLE_NAME, register_mock_trainable
 
 from tests.algorithms.conftest import map_reduce_registration, request_for
 from tributo.algorithms.api import (
@@ -66,6 +71,7 @@ def _runner_for_trainable() -> PortableTuneRunner:
     runner._resolution_context = InputResolutionContext({})
     runner._metric_name = "loss"
     runner._progress_attr = "round"
+    runner._search_keys = frozenset()
     return runner
 
 
@@ -248,11 +254,15 @@ def _descriptor_and_request():
 def test_native_tune_passes_ray_configuration_through(
     monkeypatch: pytest.MonkeyPatch, tmp_path
 ) -> None:
+    import tributo.algorithms
     import tributo.training.portable_tune as portable_tune
 
     descriptor, request = _descriptor_and_request()
     space = {"learning_rate": tune.grid_search([0.1, 0.2])}
-    config = tune.TuneConfig(metric="loss", mode="min", num_samples=2)
+    searcher = Searcher()
+    config = tune.TuneConfig(
+        metric="loss", mode="min", num_samples=2, search_alg=searcher
+    )
     run_config = tune.RunConfig(name="native", storage_path=str(tmp_path))
     runner = PortableTuneRunner(
         descriptor,
@@ -262,26 +272,52 @@ def test_native_tune_passes_ray_configuration_through(
         InputExecutionContext({}),
         InputResolutionContext({}),
     )
+    config.metric = "score"
     captured = {}
+    reports = []
     result = object()
+
+    class Dispatcher:
+        def plan(self, *_args):
+            return SimpleNamespace(distribution_spec=None)
+
+        def execute_plan(self, *_args):
+            return SimpleNamespace(execution=SimpleNamespace(metrics={"score": 0.7}))
 
     class Tuner:
         def __init__(self, **kwargs):
             captured.update(kwargs)
+            config.metric = "changed-after-snapshot"
 
         def fit(self):
+            captured["trainable"]({"learning_rate": 0.2})
             return result
 
     monkeypatch.setattr(portable_tune.ray, "is_initialized", lambda: True)
     monkeypatch.setattr(portable_tune, "Tuner", Tuner)
+    monkeypatch.setattr(tributo.algorithms, "build_algorithm_dispatcher", Dispatcher)
+    monkeypatch.setattr(portable_tune, "_fit_only_plan", lambda value: value)
+    monkeypatch.setattr(
+        tune,
+        "get_context",
+        lambda: SimpleNamespace(get_trial_dir=lambda: str(tmp_path)),
+    )
+    monkeypatch.setattr(
+        tune, "report", lambda metrics, **_kwargs: reports.append(metrics)
+    )
     assert runner.run(run_config=run_config) is result
     assert captured["param_space"] is space
-    assert captured["tune_config"] is config
+    assert captured["tune_config"] is not config
+    assert captured["tune_config"].metric == "score"
+    assert captured["tune_config"].search_alg is searcher
     assert captured["run_config"] is run_config
+    assert reports == [{"score": 0.7}]
     assert callable(cloudpickle.loads(cloudpickle.dumps(captured["trainable"])))
 
 
-def test_native_tune_rejects_invalid_parameters_and_scheduler() -> None:
+def test_native_tune_rejects_invalid_parameters_and_scheduler(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
     descriptor, request = _descriptor_and_request()
 
     def make_runner(config, space=None, progress_attr=None):
@@ -321,11 +357,32 @@ def test_native_tune_rejects_invalid_parameters_and_scheduler() -> None:
                 scheduler=PopulationBasedTraining(hyperparam_mutations={"x": [1]}),
             )
         )
+    with pytest.raises(JobConfigurationError, match="scheduler object"):
+        make_runner(tune.TuneConfig(metric="loss", scheduler="hyperband"))
     make_runner(
         tune.TuneConfig(metric="loss", scheduler=ASHAScheduler(time_attr="round")),
         progress_attr="round",
     )
     make_runner(tune.TuneConfig(metric="loss", scheduler=HyperBandScheduler()))
+
+    config = tune.TuneConfig(metric="loss")
+    runner = make_runner(config, progress_attr="round")
+    policy = tmp_path / "pbt-policy.json"
+    policy.write_text("", encoding="utf-8")
+    monkeypatch.setattr("ray.is_initialized", lambda: True)
+    monkeypatch.setattr(
+        "tributo.training.portable_tune.Tuner",
+        lambda **_kwargs: pytest.fail("unsupported scheduler reached Tuner"),
+    )
+    for scheduler in (
+        "hyperband",
+        HyperBandScheduler(),
+        ASHAScheduler(),
+        PopulationBasedTrainingReplay(str(policy)),
+    ):
+        config.scheduler = scheduler
+        with pytest.raises(JobConfigurationError):
+            runner.run(run_config=tune.RunConfig(storage_path=str(tmp_path)))
 
 
 def test_native_tune_accepts_missing_optional_config_section() -> None:
@@ -351,3 +408,42 @@ def test_native_tune_accepts_missing_optional_config_section() -> None:
         make_runner({"model": 1}, "model.max_depth")
     with pytest.raises(JobConfigurationError, match="target is a mapping"):
         make_runner({"model": {"nested": {}}}, "model.nested")
+
+
+def test_searcher_cannot_add_undeclared_trial_parameters(tmp_path) -> None:
+    class ExtraSearcher(Searcher):
+        def suggest(self, trial_id):
+            return {
+                "learning_rate": 0.2,
+                "output.bundle_uri": "/unexpected",
+                "ray.num_workers": 9,
+            }
+
+    descriptor, request = _descriptor_and_request()
+    space = {"learning_rate": tune.uniform(0.1, 0.3)}
+    runner = PortableTuneRunner(
+        descriptor,
+        request,
+        tune.TuneConfig(metric="loss"),
+        space,
+        InputExecutionContext({}),
+        InputResolutionContext({}),
+    )
+    space["output.bundle_uri"] = "/modified-after-validation"
+    register_mock_trainable()
+    generator = SearchGenerator(ExtraSearcher())
+    generator.add_configurations(
+        Experiment(
+            "guard",
+            MOCK_TRAINABLE_NAME,
+            config={"learning_rate": 0.1},
+            storage_path=str(tmp_path),
+        )
+    )
+    trial = generator.next_trial()
+    assert trial is not None
+    assert {"output.bundle_uri", "ray.num_workers"} <= trial.config.keys()
+    with pytest.raises(JobConfigurationError, match="undeclared parameters") as error:
+        runner._trainable()(trial.config)
+    assert "output.bundle_uri" in str(error.value)
+    assert "ray.num_workers" in str(error.value)
