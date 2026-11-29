@@ -13,7 +13,6 @@ from tributo.data._s3 import (
     resolve_endpoint,
     resolve_region,
     to_iceberg_properties,
-    to_lance_storage_options,
     to_pyarrow_s3_kwargs,
 )
 from tributo.data.base import S3Config
@@ -158,57 +157,6 @@ class TestToPyarrowS3Kwargs:
         assert "scheme" not in kwargs
 
 
-class TestToLanceStorageOptions:
-    """to_lance_storage_options 参数映射测试。"""
-
-    def test_maps_to_lance_names(self):
-        cfg = S3Config(
-            access_key_id="AK",
-            secret_access_key="SK",
-            endpoint="http://minio:9000",
-            region="us-west-2",
-        )
-        opts = to_lance_storage_options(cfg)
-        assert opts["access_key_id"] == "AK"
-        assert opts["secret_access_key"] == "SK"
-        assert opts["endpoint"] == "http://minio:9000"
-        assert opts["allow_http"] == "true"
-        assert opts["region"] == "us-west-2"
-
-    def test_none_config_returns_none(self, monkeypatch: pytest.MonkeyPatch):
-        monkeypatch.delenv("AWS_ACCESS_KEY_ID", raising=False)
-        monkeypatch.delenv("AWS_SECRET_ACCESS_KEY", raising=False)
-        monkeypatch.delenv("S3_ENDPOINT", raising=False)
-        monkeypatch.delenv("AWS_ENDPOINT_URL", raising=False)
-        monkeypatch.delenv("AWS_REGION", raising=False)
-        assert to_lance_storage_options(None) is None
-
-    def test_named_profile_and_transport_flags_are_preserved(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        monkeypatch.setenv("AWS_ACCESS_KEY_ID", "ENV_KEY")
-        monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "ENV_SECRET")
-        monkeypatch.setattr(
-            "tributo.data._s3._named_profile_credentials",
-            lambda name: ("PROFILE_KEY", "PROFILE_SECRET", "SESSION_TOKEN"),
-        )
-        profile = StorageProfile(
-            endpoint="https://minio:9000",
-            profile_name="analytics",
-            use_ssl=False,
-            path_style=True,
-        )
-
-        assert to_lance_storage_options(profile) == {
-            "access_key_id": "PROFILE_KEY",
-            "secret_access_key": "PROFILE_SECRET",
-            "session_token": "SESSION_TOKEN",
-            "endpoint": "http://minio:9000",
-            "allow_http": "true",
-            "virtual_hosted_style_request": "false",
-        }
-
-
 class TestToIcebergProperties:
     """to_iceberg_properties 参数映射测试。"""
 
@@ -226,7 +174,7 @@ class TestToIcebergProperties:
         assert props["s3.region"] == "us-west-2"
 
     def test_no_default_region(self, monkeypatch: pytest.MonkeyPatch):
-        """无显式 region 时不应设置 s3.region（与 to_lance_storage_options 一致）。"""
+        """无显式 region 时不应设置 s3.region。"""
         monkeypatch.delenv("AWS_REGION", raising=False)
         cfg = S3Config(endpoint="http://minio:9000")
         props = to_iceberg_properties(cfg)
@@ -249,7 +197,6 @@ class TestToIcebergProperties:
         monkeypatch.setenv("AWS_SESSION_TOKEN", "ENV_TOKEN")
 
         assert to_iceberg_properties(None)["s3.session-token"] == "ENV_TOKEN"
-        assert to_lance_storage_options(None)["session_token"] == "ENV_TOKEN"
 
     def test_named_profile_and_path_style_are_preserved(
         self, monkeypatch: pytest.MonkeyPatch
@@ -305,7 +252,7 @@ class TestToIcebergProperties:
             JobConfigurationError,
             match="Configured S3 profile could not be resolved",
         ) as exc_info:
-            to_lance_storage_options(StorageProfile(profile_name="empty"))
+            to_iceberg_properties(StorageProfile(profile_name="empty"))
 
         assert "empty" not in str(exc_info.value)
         assert exc_info.value.__cause__ is None
@@ -320,7 +267,7 @@ class TestToIcebergProperties:
             JobConfigurationError,
             match=r"pip install 'tributo\[s3\]'",
         ) as exc_info:
-            to_lance_storage_options(StorageProfile(profile_name="analytics"))
+            to_iceberg_properties(StorageProfile(profile_name="analytics"))
 
         assert "analytics" not in str(exc_info.value)
         assert exc_info.value.__cause__ is None

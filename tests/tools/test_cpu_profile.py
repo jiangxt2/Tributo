@@ -9,6 +9,14 @@ from pathlib import Path
 import pytest
 
 from tools import generate_cpu_profile as generator
+from tools.host_uv_export import _cpu_export_root
+
+
+def test_checked_in_cpu_profile_matches_repository_inputs() -> None:
+    assert (
+        _cpu_export_root(generator.ROOT, generator.PROFILE, "linux/arm64")
+        == generator.PROFILE.resolve()
+    )
 
 
 @pytest.mark.parametrize("failure", [None, "hash", "version"])

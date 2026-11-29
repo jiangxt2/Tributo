@@ -1678,49 +1678,6 @@ wheels = [
 ]
 
 [[package]]
-name = "lance-namespace"
-version = "0.8.6"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "lance-namespace-urllib3-client" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/af/12/f7ab93b29be3edbf5fc3610714bf2d06088e7f4524bfb38dfd6852458b08/lance_namespace-0.8.6.tar.gz", hash = "sha256:18232e721c8188145f4ec9389cc2dfbeeabf54a619d94885ea1b3375bee9f4af", size = 11529, upload-time = "2026-06-12T17:36:41.651Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/a0/1b/5b1668ee2dc8910965f390640359112a31157092fcf8e000b89c79b58708/lance_namespace-0.8.6-py3-none-any.whl", hash = "sha256:571eae34f9aad70e5b05020416c2860889b9ec82993ccd0eb015e7b39c3ea309", size = 13383, upload-time = "2026-06-12T17:36:43.456Z" },
-]
-
-[[package]]
-name = "lance-namespace-urllib3-client"
-version = "0.8.6"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "pydantic" },
-    { name = "python-dateutil" },
-    { name = "typing-extensions" },
-    { name = "urllib3" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/c7/80/fb224b4a89c1c1638cde949cb6cce6c3aca7759effbfea46a3d9c3960b21/lance_namespace_urllib3_client-0.8.6.tar.gz", hash = "sha256:b6fb1d306e74a7576e5309919020be744527de484a63dbf5eed10f8b368548df", size = 228772, upload-time = "2026-06-12T17:36:42.609Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/c5/90/1e27de15cd1b16785a1c7312beb0a59e75c8344a815f600f58173a565bd1/lance_namespace_urllib3_client-0.8.6-py3-none-any.whl", hash = "sha256:9d78249c3fb15aa3d15d668f78f04a275af3d08d800a7027492f37996ac4968b", size = 369950, upload-time = "2026-06-12T17:36:40.438Z" },
-]
-
-[[package]]
-name = "lance-ray"
-version = "0.5.0"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "lance-namespace" },
-    { name = "packaging" },
-    { name = "pyarrow" },
-    { name = "pylance" },
-    { name = "ray", extra = ["data"] },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/48/5c/7eaeace1eff30543873bc191e4bf0d1a8ffc5b604168b7ad3e652c3d8e7e/lance_ray-0.5.0.tar.gz", hash = "sha256:9e90530e4fa6560fc69c9179373f1f92d837650d0f9bb2b72aa98456059a0121", size = 89875, upload-time = "2026-07-24T23:30:24.171Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/95/ba/32d66fbd8bc90372f4185c3d0fe90a9d4cba3b22cde5edb79d1c22b0fa6b/lance_ray-0.5.0-py3-none-any.whl", hash = "sha256:fe7ba364063defd209bbaba0f8abef54b6ddaae2665ab887b281d571cc122575", size = 58921, upload-time = "2026-07-24T23:30:23.229Z" },
-]
-
-[[package]]
 name = "lazy-object-proxy"
 version = "1.12.0"
 source = { registry = "https://pypi.org/simple" }
@@ -3533,25 +3490,6 @@ wheels = [
 ]
 
 [[package]]
-name = "pylance"
-version = "9.0.0"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "lance-namespace" },
-    { name = "numpy", version = "2.3.5", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.13' and platform_machine != 'x86_64') or (python_full_version < '3.13' and sys_platform != 'darwin') or (platform_machine == 'x86_64' and sys_platform == 'darwin')" },
-    { name = "numpy", version = "2.5.2", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.13' and platform_machine != 'x86_64') or (python_full_version >= '3.13' and sys_platform != 'darwin')" },
-    { name = "pyarrow" },
-]
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/e9/be/45733acd64801991852aac8e658601fd8fc12f76ceb81e57fca690896b90/pylance-9.0.0-cp310-abi3-macosx_11_0_arm64.whl", hash = "sha256:8257213501d3298c5b6a344d60938e4bbe4de9f00cd3265371a56d1dc3dd15ca", size = 68377982, upload-time = "2026-07-24T16:53:45.247Z" },
-    { url = "https://files.pythonhosted.org/packages/d0/3e/1ef707cb215cc7268c63ad84a91344ad6313d3984b343eeb19a9b708698e/pylance-9.0.0-cp310-abi3-manylinux_2_17_aarch64.manylinux2014_aarch64.whl", hash = "sha256:804eedfa1fda2e703cca8580c76f0b44a1b849b725a8908c06f8acfca811732f", size = 71844362, upload-time = "2026-07-24T16:56:07.6Z" },
-    { url = "https://files.pythonhosted.org/packages/c8/fb/a499e5c53ddb75c7de44100fd2bb1f7cc735966200d20292eed7af9ef552/pylance-9.0.0-cp310-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:0a0b75595e3766c1d5f4c90abdc52337b4de60f1a52d123a4f8c4e5bcbbbfa8f", size = 75663088, upload-time = "2026-07-24T17:10:31.283Z" },
-    { url = "https://files.pythonhosted.org/packages/e9/80/0714e09f64a68dbdf62558955e737a7436df763b9834a6aba506861b5352/pylance-9.0.0-cp310-abi3-manylinux_2_28_aarch64.whl", hash = "sha256:d2f69c5c390ae3710c35a429905fe15f769951777fafb1b72a359e035ec121f7", size = 71866858, upload-time = "2026-07-24T16:56:35.937Z" },
-    { url = "https://files.pythonhosted.org/packages/4b/3c/78d3a6d6ca0d843b7c3ac0c30d9cd2cf4635b0c2cabe6ec66583d5bfc1a1/pylance-9.0.0-cp310-abi3-manylinux_2_28_x86_64.whl", hash = "sha256:836268a7832d62f3d5ccbe1c3fca239621971d90297bcfff14a70b3cb6842aa8", size = 75642656, upload-time = "2026-07-24T17:13:11.879Z" },
-    { url = "https://files.pythonhosted.org/packages/cf/c1/dc9c9a31e171530ec0add024d922488c046437d32a7087c29e254a7eacc7/pylance-9.0.0-cp310-abi3-win_amd64.whl", hash = "sha256:96441d27a5ed3805300388ccf8f31835cd280c98751f80b6a1a11dcd6808fc43", size = 81668288, upload-time = "2026-07-24T17:05:38.707Z" },
-]
-
-[[package]]
 name = "pymysql"
 version = "1.2.0"
 source = { registry = "https://pypi.org/simple" }
@@ -4775,9 +4713,7 @@ clickhouse = [
     { name = "ray-clickhouse" },
 ]
 data = [
-    { name = "lance-ray" },
     { name = "pyiceberg" },
-    { name = "pylance" },
 ]
 dev = [
     { name = "httpx" },
@@ -4827,12 +4763,10 @@ hive-ray = [
 ]
 identity = [
     { name = "boto3" },
-    { name = "lance-ray" },
     { name = "ml-dtypes" },
     { name = "onnx" },
     { name = "onnxruntime" },
     { name = "pyiceberg" },
-    { name = "pylance" },
     { name = "torch" },
 ]
 kuberay = [
@@ -4896,7 +4830,6 @@ test-integration = [
     { name = "causal-learn" },
     { name = "clickhouse-connect", extra = ["arrow", "async"] },
     { name = "dowhy" },
-    { name = "lance-ray" },
     { name = "lightgbm" },
     { name = "ml-dtypes" },
     { name = "mlflow" },
@@ -4905,7 +4838,6 @@ test-integration = [
     { name = "onnxruntime" },
     { name = "psycopg", extra = ["binary"] },
     { name = "pyiceberg" },
-    { name = "pylance" },
     { name = "pymysql" },
     { name = "pytest" },
     { name = "ray-clickhouse" },
@@ -4920,13 +4852,11 @@ test-integration = [
 training = [
     { name = "boto3" },
     { name = "clickhouse-connect", extra = ["arrow", "async"] },
-    { name = "lance-ray" },
     { name = "ml-dtypes" },
     { name = "onnx" },
     { name = "onnxruntime" },
     { name = "psycopg", extra = ["binary"] },
     { name = "pyiceberg" },
-    { name = "pylance" },
     { name = "pymysql" },
     { name = "ray-clickhouse" },
     { name = "ray-doris" },
@@ -4935,13 +4865,6 @@ training = [
 ]
 tune = [
     { name = "bayesian-optimization" },
-]
-vector-index = [
-    { name = "boto3" },
-    { name = "lance-ray" },
-    { name = "pyarrow" },
-    { name = "pyiceberg" },
-    { name = "pylance" },
 ]
 
 [package.dev-dependencies]
@@ -4980,7 +4903,6 @@ requires-dist = [
     { name = "grpcio", marker = "extra == 'grpc'", specifier = ">=1.60.0" },
     { name = "httpx", marker = "extra == 'dev'", specifier = ">=0.25.0" },
     { name = "kubernetes", marker = "extra == 'kuberay'", specifier = ">=35.0.0,<37.0.0" },
-    { name = "lance-ray", marker = "extra == 'data'", specifier = "==0.5.0" },
     { name = "lightgbm", marker = "extra == 'test-integration'", specifier = ">=4.5,<5" },
     { name = "ml-dtypes", marker = "extra == 'model-export'", specifier = ">=0.5.0" },
     { name = "mlflow", marker = "extra == 'registry'", specifier = ">=3.17.2,<4.0.0" },
@@ -5002,10 +4924,8 @@ requires-dist = [
     { name = "pre-commit", marker = "extra == 'dev'", specifier = ">=4.6.1" },
     { name = "psycopg", extras = ["binary"], marker = "extra == 'postgresql'", specifier = ">=3.2,<4" },
     { name = "pyarrow", specifier = ">=15.0.0" },
-    { name = "pyarrow", marker = "extra == 'vector-index'", specifier = "==19.0.1" },
     { name = "pydantic", specifier = ">=2.0.0" },
     { name = "pyiceberg", marker = "extra == 'data'", specifier = ">=0.11.1,<0.12.0" },
-    { name = "pylance", marker = "extra == 'data'", specifier = "==9.0.0" },
     { name = "pymysql", marker = "extra == 'doris-flight'", specifier = ">=1.2,<1.3" },
     { name = "pymysql", marker = "extra == 'log-reporting'", specifier = ">=1.2,<1.3" },
     { name = "pymysql", marker = "extra == 'mysql'", specifier = ">=1.2,<1.3" },
@@ -5037,7 +4957,6 @@ requires-dist = [
     { name = "transformers", marker = "extra == 'model-export-hf'", specifier = ">=4.40.0,!=5.0.*,!=5.1.*,!=5.2.*,!=5.3.*,!=5.4.*,!=5.5.*,!=5.6.*,!=5.7.*,!=5.8.*,!=5.9.*,!=5.10.*,!=5.11.*,!=5.12.*,!=5.13.*,!=5.14.*,!=5.15.*,!=5.16.*,!=5.17.*,!=5.18.*,<5.23" },
     { name = "tributo", extras = ["clickhouse", "data", "model-export", "mysql", "postgresql", "s3"], marker = "extra == 'training'" },
     { name = "tributo", extras = ["data", "model-export"], marker = "extra == 'identity'" },
-    { name = "tributo", extras = ["data", "s3"], marker = "extra == 'vector-index'" },
     { name = "tributo", extras = ["hf"], marker = "extra == 'streaming'" },
     { name = "tributo", extras = ["log-reporting"], marker = "extra == 'dev'" },
     { name = "tributo", extras = ["model-export"], marker = "extra == 'model-export-torch'" },
@@ -5048,7 +4967,7 @@ requires-dist = [
     { name = "types-pyyaml", marker = "extra == 'dev'", specifier = ">=6.0.12.20250516" },
     { name = "xgboost", marker = "extra == 'test-integration'", specifier = ">=2.1,<4" },
 ]
-provides-extras = ["log-reporting", "dev", "data", "hive-ray", "vector-index", "kuberay", "postgresql", "clickhouse", "mysql", "doris-flight", "s3", "model-export", "model-export-torch", "hf", "model-export-hf", "training", "tune", "explainability", "identity", "streaming", "grpc", "registry", "graph", "causal", "test-integration"]
+provides-extras = ["log-reporting", "dev", "data", "hive-ray", "kuberay", "postgresql", "clickhouse", "mysql", "doris-flight", "s3", "model-export", "model-export-torch", "hf", "model-export-hf", "training", "tune", "explainability", "identity", "streaming", "grpc", "registry", "graph", "causal", "test-integration"]
 
 [package.metadata.requires-dev]
 dev = [

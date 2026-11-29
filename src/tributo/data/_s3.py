@@ -3,7 +3,7 @@
 Supports two environment variable naming conventions:
 - Tributo standard: ``S3_ENDPOINT``, ``AWS_ACCESS_KEY_ID``,
   ``AWS_SECRET_ACCESS_KEY``, ``AWS_REGION``
-- Lance / AWS standard: ``AWS_ENDPOINT_URL`` (equivalent to ``S3_ENDPOINT``)
+- AWS standard: ``AWS_ENDPOINT_URL`` (equivalent to ``S3_ENDPOINT``)
 """
 
 from __future__ import annotations
@@ -181,52 +181,6 @@ def to_pyarrow_s3_kwargs(
     return kwargs
 
 
-def to_lance_storage_options(
-    s3_config: S3Settings | None = None,
-) -> dict[str, str] | None:
-    """Convert ``S3Config`` to Lance ``storage_options`` dict.
-
-    Args:
-        s3_config: S3 configuration.  When ``None``, values are resolved
-            from environment variables.
-
-    Returns:
-        Lance ``storage_options`` dict, or ``None`` if no S3 config is
-        available.
-    """
-    (
-        endpoint,
-        key_id,
-        access_key,
-        session_token,
-        region,
-        use_ssl,
-        path_style,
-        profile_name,
-    ) = _resolve_s3_fields(s3_config)
-    if profile_name and not key_id and not access_key:
-        key_id, access_key, session_token = _named_profile_credentials(profile_name)
-
-    opts: dict[str, str] = {}
-    if key_id:
-        opts["access_key_id"] = key_id
-    if access_key:
-        opts["secret_access_key"] = access_key
-    if session_token:
-        opts["session_token"] = session_token
-    if endpoint:
-        if not use_ssl and endpoint.startswith("https://"):
-            endpoint = "http://" + endpoint[len("https://") :]
-        opts["endpoint"] = endpoint
-        if endpoint.startswith("http://") or not use_ssl:
-            opts["allow_http"] = "true"
-    if region:
-        opts["region"] = region
-    if path_style:
-        opts["virtual_hosted_style_request"] = "false"
-    return opts if opts else None
-
-
 def to_iceberg_properties(
     s3_config: S3Settings | None = None,
     *,
@@ -234,9 +188,8 @@ def to_iceberg_properties(
 ) -> dict[str, str]:
     """Convert ``S3Config`` to PyIceberg catalog S3 properties.
 
-    Consistent with ``to_lance_storage_options``: properties without
-    explicit configuration are omitted so PyIceberg uses its internal
-    defaults.
+    Properties without explicit configuration are omitted so PyIceberg
+    uses its internal defaults.
 
     Args:
         s3_config: S3 configuration.  When ``None``, values are resolved

@@ -87,9 +87,7 @@ EXCLUDED_DIRECTORY_NAMES = {
     "logs",
 }
 EXCLUDED_FILE_NAMES = {".coverage", ".pypirc", "id_rsa", "id_ed25519"}
-PROJECT_PREFIXES = frozenset(
-    {"tributo-ingestion", "tributo-lance-vector", "tributo-hdfs-ingestion"}
-)
+PROJECT_PREFIXES = frozenset({"tributo-ingestion", "tributo-hdfs-ingestion"})
 DIGEST_REFERENCE_PATTERN = re.compile(r"^.+:[^/@]+@sha256:[0-9a-f]{64}$")
 LOCAL_RUNTIME_BASE_IMAGE = LOCAL_BASE_IMAGE
 LOCAL_RUNTIME_UV_IMAGE = "tributo-uv:0.11.23"
@@ -644,8 +642,6 @@ def _version_check_code(identity: RuntimeIdentity) -> str:
             )
         )
     for key, distribution in (
-        ("pylance", "pylance"),
-        ("lance_ray", "lance-ray"),
         ("pyarrow", "pyarrow"),
         ("pyiceberg", "pyiceberg"),
         ("ray_hive", "ray-hive"),
@@ -2403,16 +2399,6 @@ def run_hdfs_ingestion(profile: RuntimeProfile) -> None:
     )
 
 
-def run_lance_vector_index(profile: RuntimeProfile) -> None:
-    """Run distributed Lance vector indexing and search on Ray and MinIO."""
-    _run_docker_ray_suite(
-        profile,
-        project_prefix="tributo-lance-vector",
-        test_module="tests.integrations.test_lance_vector_index",
-        display_name="Lance Vector Index",
-    )
-
-
 def publish_runtime(
     profile: RuntimeProfile,
     *,
@@ -2630,9 +2616,6 @@ def _parser() -> argparse.ArgumentParser:
     hdfs_parser = subparsers.add_parser("run-hdfs-ingestion")
     hdfs_parser.add_argument("--profile", default="data-ingestion-hdfs")
 
-    vector_parser = subparsers.add_parser("run-lance-vector-index")
-    vector_parser.add_argument("--profile", default="data-ingestion")
-
     gc_parser = subparsers.add_parser("runtime-gc-dry-run")
     gc_parser.add_argument("--profile")
     gc_parser.add_argument("--platform")
@@ -2672,10 +2655,6 @@ def main(argv: Sequence[str] | None = None) -> int:
 
         if args.command == "run-hdfs-ingestion":
             run_hdfs_ingestion(load_profile(args.profile))
-            return 0
-
-        if args.command == "run-lance-vector-index":
-            run_lance_vector_index(load_profile(args.profile))
             return 0
 
         if args.command == "prepare-infrastructure":

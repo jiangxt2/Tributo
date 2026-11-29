@@ -3,7 +3,7 @@
 The root package exposes the stable Ray Jobs client, job configuration, and
 shared exception hierarchy. Component APIs live in packages such as
 ``tributo.data``, ``tributo.algorithms``, ``tributo.exporting``,
-``tributo.inference``, and ``tributo.vector_index``.
+and ``tributo.inference``.
 """
 
 from __future__ import annotations

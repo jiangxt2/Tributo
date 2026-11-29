@@ -9,7 +9,6 @@
   "runtime_extras": [
     "data",
     "hive-ray",
-    "vector-index",
     "postgresql",
     "clickhouse",
     "mysql",

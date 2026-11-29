@@ -13,7 +13,6 @@ from urllib.parse import unquote, urlsplit
 
 from tributo.data._s3 import (
     merge_iceberg_properties,
-    to_lance_storage_options,
     to_pyarrow_s3_kwargs,
 )
 from tributo.data.contracts.modes import WriteMode
@@ -77,14 +76,6 @@ def native_path(target: str) -> str:
     return target
 
 
-def lance_path(target: str) -> str:
-    """Preserve object-store URIs and decode local file URIs for Lance."""
-    parsed = urlsplit(target)
-    if parsed.scheme.lower() == "file":
-        return unquote(parsed.path)
-    return target
-
-
 def ray_filesystem(
     runtime_options: Mapping[str, Any], *, required: bool = False
 ) -> Any | None:
@@ -94,11 +85,6 @@ def ray_filesystem(
     import pyarrow.fs as pafs
 
     return pafs.S3FileSystem(**to_pyarrow_s3_kwargs(runtime_s3(runtime_options)))
-
-
-def lance_storage_options(runtime_options: Mapping[str, Any]) -> dict[str, str] | None:
-    """Build native Lance storage options from the approved runtime object."""
-    return to_lance_storage_options(runtime_s3(runtime_options))
 
 
 def arrow_schema(input_handle: Any, engine_id: str) -> Any:

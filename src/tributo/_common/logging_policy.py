@@ -233,7 +233,6 @@ def submission_logging_env(
         in {
             "tributo.inference.batch_job",
             "tributo.explainability.batch_job",
-            "tributo.vector_index.job",
         }
     )
     if owned:

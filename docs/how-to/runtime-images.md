@@ -164,7 +164,7 @@ directory, then removes only that Compose project and its volumes.
 ## Runtime boundary
 
 The full image includes the first-party data, model export, training,
-Tune, serving, streaming, registry, vector-index, explainability, graph, and
+Tune, serving, streaming, registry, explainability, graph, and
 causal dependency closure, plus `ray-hive` for the built-in Ray
 HiveServer2 Binding. It does not include development/test dependencies, GPU
 compatibility or a GPU execution gate, HDFS/ORC file readers or a KubeRay control plane. Linux PyTorch dependencies may still contain

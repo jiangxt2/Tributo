@@ -40,7 +40,6 @@ class WriteTargetRegistry:
                 "parquet",
                 "csv",
                 "iceberg",
-                "lance",
                 "clickhouse",
                 "doris",
             ):

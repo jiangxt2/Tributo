@@ -148,15 +148,6 @@ configuration only: repr hides designated credential fields, while model dumps
 and validation details must be sanitized before public logging. DatasetRef and
 source identity reject credential material rather than persist it.
 
-### Distributed Lance vector indexing (tributo.vector_index.*)
-
-| Module | Level | Notes |
-|--------|-------|-------|
-| `tributo.vector_index.contracts` | `alpha` | Credential-free build, search, maintenance, result-delivery, and receipt contracts |
-| `tributo.vector_index.index_job` | `alpha` | Planning-baseline distributed index build orchestration and coverage evidence |
-| `tributo.vector_index.search` | `alpha` | Fixed-version Lance-Ray Top-K query orchestration |
-| `tributo.vector_index.maintenance` | `alpha` | Lance-Ray index optimization and distributed compaction orchestration |
-
 ### Exporting / Bundle (tributo.exporting.*)
 
 | Module | Level | Notes |
@@ -269,7 +260,6 @@ custom Flavor execution follows its own declared contract.
 | `tributo.integrations.model_importers.*` | `alpha` | Canonical ModelImporter protocol/registry plus explicit MLflow and typed artifact-to-Bundle implementations |
 | `tributo.integrations.model_runtimes.*` | `alpha` | Bundle-backed model reference, prediction-kernel, and explainability capability adapters |
 | `tributo.integrations.sinks.parquet` | `alpha` | Parquet inference ResultSink adapter |
-| `tributo.integrations.sinks.lance` | `alpha` | Generic Lance inference ResultSink adapter |
 | `tributo.integrations.sinks.data_write` | `alpha` | Generic data-module-backed inference ResultSink adapter |
 | `tributo.integrations.sinks.explainability` | `alpha` | Explainability ResultSink, inspection, receipt and cleanup adapter |
 | `tributo.integrations.broker` | `alpha` | Minimal transport-neutral Broker API v1; transport implementations and consume loops are external |

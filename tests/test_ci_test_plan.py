@@ -80,7 +80,7 @@ def test_ray_compatibility_matrix_is_required_by_core_gate(
         for step in matrix["steps"]
         if step.get("name") == "Install Core with selected Ray"
     )
-    assert ".[dev,vector-index]" in install["run"]
+    assert ".[dev]" in install["run"]
     assert any(
         "scripts/ci_test_plan.py run --suite ray-version-compatibility"
         in step.get("run", "")
@@ -196,7 +196,6 @@ def test_public_api_generator_change_selects_documentation_gate(
         "dev",
         "grpc",
         "training",
-        "vector-index",
     )
 
 

@@ -36,7 +36,7 @@ class TestGenerateSubmissionId:
             "custom",
             "model-a",
             "s3://bucket/path/input.parquet",
-            "s3://bucket/path/output.lance",
+            "s3://bucket/path/output.parquet",
         )
         assert len(sid) <= 40
 

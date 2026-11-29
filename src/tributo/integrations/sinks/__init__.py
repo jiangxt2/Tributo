@@ -7,16 +7,11 @@ if TYPE_CHECKING:
     from tributo.integrations.sinks.explainability import (
         ParquetExplainabilityResultStore,
     )
-    from tributo.integrations.sinks.lance import LanceResultSink
     from tributo.integrations.sinks.parquet import ParquetResultSink
 
 
 def __getattr__(name: str) -> Any:
     """Load only the requested sink and its runtime dependencies."""
-    if name == "LanceResultSink":
-        from tributo.integrations.sinks.lance import LanceResultSink
-
-        return LanceResultSink
     if name == "DataWriteResultSink":
         from tributo.integrations.sinks.data_write import DataWriteResultSink
 
@@ -36,7 +31,6 @@ def __getattr__(name: str) -> Any:
 
 __all__ = [
     "DataWriteResultSink",
-    "LanceResultSink",
     "ParquetExplainabilityResultStore",
     "ParquetResultSink",
 ]

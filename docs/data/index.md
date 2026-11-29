@@ -63,7 +63,7 @@ selects `binding_id` explicitly.
 
 | Input | Ray Data | Status |
 | --- | --- | --- |
-| Local/S3 Parquet, CSV, Iceberg and Lance | Native readers | Verified |
+| Local/S3 Parquet, CSV and Iceberg | Native readers | Verified |
 | PostgreSQL structured table | Native SQL reader | Verified |
 | HDFS Parquet/CSV | Native reader with PyArrow HDFS | Adapted; cluster gate pending |
 | ClickHouse | `ray-clickhouse` | Adapter only; database conformance pending |
@@ -77,18 +77,28 @@ Credentials belong to runtime configuration. They must not appear in dataset
 identifiers, logical plans, receipts, logs, or public errors. Bounded input
 providers only describe reads; inference output sinks are selected separately.
 
-## Lance output compatibility
 
-Lance output is written through `WriteGateway`, the same control-plane boundary
-used by inference. The Lance ResultSink always writes Lance and never infers an
-output format from vector-like columns. Older releases exposed format-specific
-compatibility facades; callers now select a `WriteRequest` /
-native Binding or a ResultSink explicitly.
+## Lance migration
 
-The stable Ray Binding currently delegates to the official Lance-Ray
-`write_lance(..., stream=False)` API. Tributo forwards `create`, `append`, and `overwrite`
-without rewriting target state and does not add guarantees for empty writes,
-schema compatibility or evolution, exclusive creation, fragment counts, or a
-post-write dataset version. The Binding remains data-plane replaceable: once
-the locked Ray/PyLance combination is compatible, adopting
-`Dataset.write_lance` changes only the Ray Binding.
+Tributo no longer provides built-in Lance providers, write bindings, inference
+sinks, or vector-index jobs. Existing Lance configurations and the
+`vector-index` extra require migration. This includes the `tributo.lance`
+provider, the `tributo.ray.lance` write binding, `lance-v1` result sink,
+`tributo vector` commands, and their public Python types.
+
+For Parquet inference, the Python fields `output_mode`,
+`output_data_storage_version`, and `output_vector_columns`, and the JSON
+`output.mode`, `output.data_storage_version`, and `output.vector_columns`
+fields remain accepted but are deprecated and ignored. Remove them from
+saved configurations; they will be retained for at least two minor releases.
+Lance output remains unsupported.
+
+User-owned Ray jobs may use Ray Data `read_lance` and `Dataset.write_lance`;
+check the installed Ray and PyLance versions for compatibility. The legacy
+inference configuration defaulted to overwrite, whereas `Dataset.write_lance`
+defaults to `SaveMode.CREATE`; specify `SaveMode.OVERWRITE` when overwrite is
+intended. In Ray 2.59.0 through 2.60.1, filtered Lance reads can report an
+incorrect row count and split; use `dataset = dataset.materialize()` before
+counting or splitting ([Ray #67227](https://github.com/ray-project/ray/issues/67227)).
+Vector indexing and search require a separate Lance-compatible library or
+service.

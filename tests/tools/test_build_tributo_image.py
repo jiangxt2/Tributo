@@ -416,7 +416,6 @@ def test_manifest_core_contains_alpha_and_runtime_closure() -> None:
     assert core["runtime_extras"] == list(RUNTIME_EXTRAS)
     assert core["alpha_capabilities"] == [
         "explainability",
-        "vector_index",
         "graph",
         "causal",
     ]

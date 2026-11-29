@@ -12,7 +12,7 @@ are separate, and outputs are selected by name rather than by position.
 The compatibility facade resolves data, model, and output configuration through
 the top-level composition root. The Ray executor itself receives a format-neutral
 PredictionKernelFactory and BoundResultSink; it does not branch on ONNX, UBJ,
-XGBoost JSON, Parquet, Lance, or database target kinds. Advanced orchestration
+XGBoost JSON, Parquet, or database target kinds. Advanced orchestration
 can call `run_prepared_inference()` with an already-opened Ray input and already
 bound runtime/output ports. Its `PreparedInferencePlan` contains only tensor
 bindings, Ray execution policy, output-port identity, and opaque provenance;
@@ -102,7 +102,7 @@ Batch inference in v1.0.0 requires the explicit Ray ingestion engine. Input feat
 shared Data Transform IR. The final result includes the Data Gateway's
 credential-free ingestion receipt alongside the sink receipt.
 
-## User-provided predictors and Lance output
+## User-provided predictors
 
 The first-phase extension point for an arbitrary Hugging Face model or task is
 the existing `run_batch_inference(config, predictor_cls=...)` entry point (or a
@@ -125,9 +125,8 @@ class MyPredictor(BasePredictor):
 
 config = InferenceConfig(
     input_uri="s3://data/input.parquet",
-    output_uri="s3://results/output.lance",
+    output_uri="s3://results/output.parquet",
     model_uri="model-id-or-local-artifact",
-    output_format="lance",
 )
 run_batch_inference(config, predictor_cls=MyPredictor)
 ```
@@ -139,47 +138,6 @@ shape selected by the configuration; inheriting `BasePredictor` does not
 change this boundary. The formal `InferenceRequest` executor remains fixed to
 `BundleBatchPredictor` until a separately designed trusted Predictor reference
 contract is approved.
-
-`output_format="lance"` selects a generic Lance ResultSink. Declare
-`output_vector_columns` when fixed-size floating-point vector validation is
-required. For declared columns, the sink accepts an exact `FixedSizeList`, a
-fixed-shape Ray V1/V2 tensor, or a one-dimensional Arrow fixed-shape tensor.
-The declared dimension and dtype must match exactly; the sink does not flatten
-higher-rank tensors or perform dtype conversion. It normalizes accepted tensor
-columns to Lance `FixedSizeList` columns in the existing distributed Arrow
-validation step. Only declared vector columns are converted; if another column
-in a worker batch differs from the driver target schema, the sink fails instead
-of coercing that column.
-
-The sink builds a credential-safe `WriteRequest` and selects the stable
-`tributo.ray.lance` Binding. That Binding delegates the physical write to
-`lance_ray.write_lance(stream=False)`. The sink receipt records the normalized
-schema fingerprint; the sink does not probe a post-write dataset version or
-build an ANN index. A Lance table may contain ordinary columns as well as
-user-produced vectors.
-
-Direct `LanceResultSinkRequest` construction defaults to provider-native `create`.
-The legacy `InferenceConfig.output_mode` remains `overwrite` to preserve its
-historical output behavior. Tributo forwards `create`, `append`, and
-`overwrite` without inspecting or rewriting target state. Empty-input,
-concurrent-create, fragment-count, and version behavior therefore follows the
-locked Lance-Ray provider rather than a stronger Tributo contract.
-
-`LanceResultSink` never imports Lance-Ray directly; it enters `WriteGateway`.
-The exposed request options are limited to the
-intersection needed by Lance-Ray and Ray Data: mode, URI, storage options,
-minimum/maximum rows per file, and Lance data-storage version. A future switch
-to `Dataset.write_lance` changes only `RayLanceWriteBinding` and its dependency
-declaration. Empty-input behavior, schema compatibility or evolution,
-concurrent-create semantics, fragment layout, and post-write dataset versions
-remain provider-owned behavior rather than Tributo guarantees.
-
-Earlier beta releases exposed format-specific write facades and could infer
-Parquet from the absence of a floating-point list column. Those facades are
-removed; select the Parquet or Lance ResultSink explicitly. The removed
-`tributo.embeddings` API has no compatibility shim; migrate its model semantics
-into a user-supplied Predictor and select the generic Lance ResultSink only
-when Lance output is desired.
 
 Submit the same request as a detached Ray Job with
 `submit_inference_request(request)`. The request is resolved once before
@@ -314,10 +272,7 @@ references rather than embedding it in a request.
 | `batch_size` | int | Rows per inference batch. Default: `4096`. |
 | `concurrency` | int | Number of parallel inference actors. Default: `4`. |
 | `num_cpus_per_actor` | float | CPUs per actor. Default: `1.0`. |
-| `output_format` | `parquet` or `lance` | Explicit result format. Default: `parquet`. |
-| `output_mode` | `create`, `append`, or `overwrite` | Lance write mode. Default: `overwrite`. |
-| `output_data_storage_version` | str | Optional Lance data-storage format version. |
-| `output_vector_columns` | list[object] | Optional fixed-size vector declarations owned by the caller. |
+| `output_format` | `parquet` | Explicit result format. Default: `parquet`. |
 
 ## Identity Predictor Output Contract
 

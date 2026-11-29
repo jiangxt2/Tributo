@@ -141,11 +141,6 @@ Kerberos
 Kubernetes
 KubeRay
 kwargs
-Lance
-pylance
-PyLance
-LanceResultSinkRequest
-LanceVectorColumnSpec
 labelled
 Lifecycle
 lifecycle
@@ -368,3 +363,6 @@ OTel
 loopback
 readback
 stdout
+boolean
+installable
+serializable

@@ -23,7 +23,6 @@
         "model-export-hf",
         "graph",
         "hive-ray",
-        "vector-index",
         "postgresql",
         "clickhouse"
       ],
@@ -34,9 +33,7 @@
       "runtime_repository": "tributo-it-runtime",
       "version_contract": {},
       "locked_version_contract": [
-        "lance-ray",
         "pyarrow",
-        "pylance",
         "ray",
         "ray-doris",
         "ray-hive",
@@ -73,7 +70,6 @@
       "locked_version_contract": [
         "pyarrow",
         "pyiceberg",
-        "pylance",
         "ray"
       ]
     },
@@ -84,7 +80,6 @@
       "extras": [
         "data",
         "hive-ray",
-        "vector-index",
         "postgresql",
         "clickhouse",
         "mysql",
@@ -108,9 +103,7 @@
       "runtime_repository": "tributo-runtime",
       "version_contract": {},
       "locked_version_contract": [
-        "lance-ray",
         "pyarrow",
-        "pylance",
         "ray",
         "ray-doris",
         "ray-hive",

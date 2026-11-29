@@ -14,7 +14,6 @@ from tributo.data.writing.native_bindings import (
     RayCsvWriteBinding,
     RayDorisWriteBinding,
     RayIcebergWriteBinding,
-    RayLanceWriteBinding,
     RayParquetWriteBinding,
 )
 from tributo.data.writing.plugins import register_discovered_write_bindings
@@ -38,7 +37,6 @@ def default_write_gateway() -> WriteGateway:
                 RayParquetWriteBinding,
                 RayCsvWriteBinding,
                 RayIcebergWriteBinding,
-                RayLanceWriteBinding,
                 RayClickHouseWriteBinding,
                 RayDorisWriteBinding,
             ):

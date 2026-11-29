@@ -27,11 +27,10 @@ the stable package baseline does not imply validation of every platform.
 | MLflow Hook | `test_e2e_mlflow.py` | `manual_external` | Committed Bundle upload, replay deduplication, explicit run reuse, and failure semantics | Isolated model-export runner |
 | Database filter and writes | `test_database_filter_pushdown.py`, `test_ray_clickhouse_write.py`, `test_ray_doris_write.py` | `ci_database` | ClickHouse and Doris source-side filtering and native writes; ClickHouse SQL query reads | Single-node Docker Ray and owned ClickHouse or Doris |
 | Data Ingestion Docker | `test_data_ingestion_dual_engine.py` | `manual_external` | Local/S3 Parquet, Iceberg-on-MinIO Ray reads, native writes, Ray HiveServer2 structured projection, and ClickHouse append/receipt/readback | Docker Ray cluster + MinIO + Hive 4.2.0 + ClickHouse 26.8.1.2041 |
-| Lance vector index | `test_lance_vector_index.py` | `manual_external` | Distributed IVF_FLAT/IVF_PQ build, append coverage, global Top-K, fallback, optimization, compaction, Ray Jobs, and S3 result delivery | Docker Ray cluster + Lance-Ray + MinIO |
 | File conformance | `../integration/test_data_ingestion_conformance.py` | `manual_external` | Local/MinIO Parquet and CSV through Ray Data | Local Ray runtime + MinIO |
-| Table conformance | `../integration/test_table_format_ingestion.py` | `manual_external` | Local/MinIO Iceberg and Lance through Ray Data | Local Ray runtime + MinIO |
+| Table conformance | `../integration/test_table_format_ingestion.py` | `manual_external` | Local/MinIO Iceberg through Ray Data | Local Ray runtime + MinIO |
 | PostgreSQL conformance | `../integration/test_postgresql_ingestion.py` | `manual_external` | Structured table read through Ray Data | Data Ingestion Docker gate + PostgreSQL 16.14 |
-| Inference Ray Jobs | `../integration/test_inference_ray_jobs.py`, `../integration/test_lance_result_sink_ray.py` | `manual_external` | Bundle, real post-training inline/detached inference, MLflow import, external artifacts, retry identity, credential domains, empty/NaN behavior, Lance-Ray local/S3 create/append/overwrite, and vector schemas | Isolated version-locked Docker Ray + Lance-Ray + MLflow + MinIO |
+| Inference Ray Jobs | `../integration/test_parquet_result_sink_ray.py` | `manual_external` | Custom Predictor execution and Parquet result readback | Isolated version-locked Docker Ray + MLflow + MinIO |
 | Streaming | `test_e2e_streaming.py` | `quarantine` | Streaming inference service | Model and service lifecycle pending |
 | Tune trial correctness | `../integration/test_tune_ray_cluster.py` | `manual_external` | Ray Jobs → two concurrent XGBoost Tune trials, strict target metric, isolated checkpoints, ResultGrid, and zero Bundle publication | Isolated version-locked Docker Ray cluster via `run_tune_it.sh` |
 | Explainability Ray Jobs | `../integration/test_explainability_ray_jobs.py` | `manual_external` | Explanation submission, distributed execution, and output evidence | Lifecycle-owned Ray Jobs runner |
@@ -65,11 +64,10 @@ Use only the lifecycle-owned runner:
 ./scripts/run_inference_it.sh
 ```
 
-Do not invoke `test_inference_ray_jobs.py` against a developer Ray cluster.
+Do not invoke `test_parquet_result_sink_ray.py` against a developer Ray cluster.
 The test module fails when the Compose ownership marker is absent. The runner
 uses `inference-it-versions.conf`, creates a unique Compose project, exposes no
-host ports, and runs pytest inside `ray-head`. The locked `lance-ray` and
-`pylance` versions are verified before the suite. The head has zero Ray CPUs,
+host ports, and runs pytest inside `ray-head`. The head has zero Ray CPUs,
 so model actors execute on the independent worker.
 
 An EXIT/INT/TERM trap captures logs and executes project-scoped `down
@@ -249,37 +247,6 @@ PostgreSQL 16.14, and HiveServer2 4.2.0 with
 read-only volume, and requires Driver/Worker version, snapshot, Hive
 projection, PostgreSQL Ray conformance, and Iceberg-on-MinIO evidence.
 Infrastructure absence cannot be represented as passing evidence.
-
-## Lance Vector Index External Validation Gate
-
-Run the complete distributed Lance vector gate from the repository root:
-
-```bash
-./scripts/run_lance_vector_index_it.sh
-```
-
-The runner reuses the same content-addressed dependency runtime and isolated
-Ray head, worker, and MinIO lifecycle as the ingestion gate. It invokes only
-the public Lance-Ray build, search, optimize, and compaction entry points from
-production code. The test-only coordinator appends a real Lance fragment after
-Lance-Ray freezes its fragment batches, proving that Tributo reports partial
-coverage instead of claiming a fixed build snapshot. The suite also verifies
-global Top-K against a brute-force baseline, IVF_PQ recall, unindexed fallback,
-fast search, S3 Parquet delivery, Ray Jobs receipts, and post-compaction
-fail-closed coverage evidence.
-
-Ray Job requests use the Ray control plane as a trusted administrative
-boundary. The complete serialized request is limited to 64 KiB; this is
-separate from the 65,536-dimension limit for direct in-process search calls.
-The query vector is excluded from ordinary Tributo logs and receipts, but Ray
-administrators who can inspect Job runtime environments can view the encoded
-request and therefore must be treated as trusted operators.
-
-Inline search delivery is bounded by both `inline_max_rows` and
-`inline_max_bytes` (1 MiB by default). Larger results must use materialized
-Parquet delivery. S3 materialization uses a conditional create and refuses to
-replace an existing object, including when two jobs race for the same output
-URI.
 
 ## Redis Stream Message Format (Protocol v2.0)
 

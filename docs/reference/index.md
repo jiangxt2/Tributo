@@ -12,7 +12,6 @@ Data API <api/data>
 Algorithms and training API <api/algorithms-training>
 Model lifecycle API <api/model-lifecycle>
 Inference and serving API <api/inference-serving>
-Vector-index API <api/vector-index>
 Extension API <api/extensions>
 ../cli
 support-matrix

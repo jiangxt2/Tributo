@@ -45,7 +45,7 @@ separate reader backend or invokes a legacy execution adapter.
 **Shared control-plane entry**: `data.writing.WriteGateway`
 
 ```
-ParquetResultSink / LanceResultSink / bounded-write caller
+ParquetResultSink / bounded-write caller
   └─ explicit WriteRequest
 
 Any entry above
@@ -66,7 +66,7 @@ credential-free receipts, and error redaction. Ray Data owns the
 distributed data plane and native file/table commit. Iceberg catalog loading or
 table creation in a binding is control-plane preflight only. No Tributo
 consumer may bypass the Gateway with `to_arrow()`, a PyIceberg data mutation,
-or a Lance fragment/commit helper.
+or a custom file commit helper.
 
 **Canonical ingestion implementation**:
 - `data/transform_ir.py` — versioned engine-neutral ETL contract.
@@ -233,28 +233,6 @@ enabled model-agnostic SHAP are batch operations; model loading and dynamic
 instance-capability checks remain inside the model-runtime adapter. Result
 materialization, inspection, receipt bytes, and attempt cleanup are owned by
 the injected data-persistence adapter rather than the Explainability executor.
-
-### Vector-index operations
-
-**Primary entries**: `vector_index/index_job.py`, `search.py`, and
-`maintenance.py`
-
-```
-tributo vector <build|search|optimize|compact>
-  → submit_vector_job() → Ray Job driver → run_job_request()
-  → one validated operation request
-       ├─ build_vector_index() → LanceRayAdapter.create_index()
-       ├─ search_vectors() → fixed Lance version → global Top-K
-       ├─ optimize_vector_indices() → index appended fragments
-       └─ compact_vector_dataset() → compact files and recheck indices
-  → coverage, runtime, search, or maintenance receipt
-```
-
-Direct Python calls use the active Ray context. CLI requests cross the Ray Jobs
-control plane as a size-bounded, validated payload and import Lance dependencies
-inside the job. Search opens one requested dataset version and returns bounded
-inline rows or a Parquet result. Build and maintenance re-open the active
-dataset after mutation and derive coverage evidence from Lance metadata.
 
 ### CLI data entry
 
