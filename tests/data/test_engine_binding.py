@@ -793,11 +793,9 @@ def test_builtin_routes_preserve_source_capabilities_and_filesystems(
     versions = {
         "ray-clickhouse": "1.1",
         "ray-doris": "2.0",
-        "ray-hive": "1.2",
         "clickhouse-connect": "1.5.0",
         "pyarrow": "19.0.1",
         "PyMySQL": "1.2.0",
-        "thrift": "0.22.0",
         "psycopg": "3.2.0",
         "psycopg-binary": "3.2.0",
     }
@@ -828,7 +826,6 @@ def test_builtin_routes_preserve_source_capabilities_and_filesystems(
         ),
         "ray_clickhouse.ray.clickhouse": (ScanKind.SQL, "clickhouse", filtered, set()),
         "ray_doris.ray.doris": (ScanKind.SQL, "doris", filtered | {"sql_query"}, set()),
-        "tributo.ray.hive": (ScanKind.SQL, "hive", projection, set()),
         "tributo.ray.postgresql": (ScanKind.SQL, "postgresql", projection, set()),
     }
     bindings = builtin_bindings.default_engine_bindings()
@@ -838,6 +835,20 @@ def test_builtin_routes_preserve_source_capabilities_and_filesystems(
         )
         assert {item.value for item in descriptor.capabilities} == capabilities
         assert descriptor.constraints.filesystem_ids == filesystems
+
+
+def test_removed_builtin_hive_binding_is_unavailable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(builtin_bindings, "_DEFAULT_BINDINGS", None)
+    monkeypatch.setattr(
+        "tributo.data.binding_plugins.register_discovered_bindings", lambda _: None
+    )
+    bindings = builtin_bindings.default_engine_bindings()
+    with pytest.raises(EngineNotAvailableError, match="No installed binding"):
+        bindings.resolve(
+            BindingKey("tributo.ray_data", ScanKind.SQL, "hive", "tributo.ray.hive")
+        )
 
 
 def test_missing_external_sql_packages_report_install_hints(
@@ -911,7 +922,6 @@ def test_incompatible_connector_dependencies_do_not_import_binding(
     [
         ("ray-clickhouse", "tributo.ray_data", "ray_clickhouse.ray.clickhouse"),
         ("ray-doris", "tributo.ray_data", "ray_doris.ray.doris"),
-        ("ray-hive", "tributo.ray_data", "tributo.ray.hive"),
     ],
 )
 @pytest.mark.parametrize("version", ["1.0", "1.4", "1.4.dev0"])
@@ -929,7 +939,6 @@ def test_external_connectors_register_and_record_installed_versions(
         "ray": RAY_VERSION,
         package: version,
         "PyMySQL": "1.2.0",
-        "thrift": "0.22.0",
         "tributo": "1.0.0",
     }
     monkeypatch.setattr(
@@ -945,11 +954,7 @@ def test_external_connectors_register_and_record_installed_versions(
         BindingKey(
             engine,
             ScanKind.SQL,
-            "clickhouse"
-            if package == "ray-clickhouse"
-            else "hive"
-            if package == "ray-hive"
-            else "doris",
+            "clickhouse" if package == "ray-clickhouse" else "doris",
             binding_id,
         )
     )
@@ -963,7 +968,6 @@ def test_external_connectors_register_and_record_installed_versions(
     [
         "_ray_clickhouse_descriptor",
         "_ray_doris_descriptor",
-        "_ray_hive_descriptor",
     ],
 )
 def test_external_connector_descriptors_do_not_invent_missing_versions(

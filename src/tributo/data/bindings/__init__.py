@@ -34,7 +34,6 @@ _RAY_DORIS_INSTALL_HINT = (
     "Install ray-doris: "
     "uv sync --locked --extra mysql; use --extra doris-flight for Flight"
 )
-_RAY_HIVE_INSTALL_HINT = "Install ray-hive: uv sync --locked --extra hive-ray"
 _POSTGRESQL_INSTALL_HINT = "pip install 'tributo[postgresql]'"
 
 
@@ -146,15 +145,6 @@ _DORIS = _BuiltinBinding(
     dependencies=("ray-doris", "PyMySQL"),
     hints=frozenset({_PARALLEL, _BATCH, _CONCURRENCY}),
 )
-_HIVE = _BuiltinBinding(
-    BindingKey("tributo.ray_data", ScanKind.SQL, "hive", "tributo.ray.hive"),
-    "ray_hive",
-    "RayHiveBinding",
-    _PROJECTION,
-    _RAY_HIVE_INSTALL_HINT,
-    distribution="ray-hive",
-    dependencies=("ray-hive", "thrift"),
-)
 _POSTGRESQL = _BuiltinBinding(
     BindingKey(
         "tributo.ray_data", ScanKind.SQL, "postgresql", "tributo.ray.postgresql"
@@ -249,10 +239,6 @@ def _ray_doris_descriptor() -> BindingDescriptor:
     return _descriptor(_DORIS)
 
 
-def _ray_hive_descriptor() -> BindingDescriptor:
-    return _descriptor(_HIVE)
-
-
 def _ray_postgresql_descriptor() -> BindingDescriptor:
     return _descriptor(_POSTGRESQL)
 
@@ -343,7 +329,6 @@ def default_engine_bindings() -> EngineBindings:
             (_ICEBERG, _ray_iceberg_descriptor),
             (_CLICKHOUSE, _ray_clickhouse_descriptor),
             (_DORIS, _ray_doris_descriptor),
-            (_HIVE, _ray_hive_descriptor),
             (_POSTGRESQL, _ray_postgresql_descriptor),
         ):
             _register_optional(
