@@ -19,7 +19,6 @@
         "dev",
         "test-integration",
         "training",
-        "registry",
         "model-export-hf",
         "graph",
         "hive-ray",
@@ -95,7 +94,6 @@
         "identity",
         "streaming",
         "grpc",
-        "registry",
         "graph",
         "causal"
       ],

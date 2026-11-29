@@ -81,11 +81,9 @@ class ModelImporterRegistry:
 def build_default_model_importer_registry() -> ModelImporterRegistry:
     """Build the first-party registry without importing optional SDKs."""
     from tributo.integrations.model_importers.artifact import ArtifactModelImporter
-    from tributo.integrations.model_importers.mlflow import MLflowModelImporter
 
     registry = ModelImporterRegistry()
     registry.register(ArtifactModelImporter)
-    registry.register(MLflowModelImporter)
     return registry
 
 

@@ -435,17 +435,6 @@ documentation for every public stability tier.
 ```
 
 
-## `tributo.integrations.model_importers.mlflow`
-
-```{autoclass} tributo.integrations.model_importers.mlflow.MLflowImportOptions
-:no-members:
-```
-
-```{autoclass} tributo.integrations.model_importers.mlflow.MLflowModelImporter
-:no-members:
-```
-
-
 ## `tributo.integrations.model_importers.registry`
 
 ```{autoclass} tributo.integrations.model_importers.registry.ModelImporter

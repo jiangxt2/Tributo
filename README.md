@@ -276,7 +276,6 @@ src/tributo/
 ├── inference/           # Bundle-backed distributed batch inference
 ├── serving/             # Ray Serve HTTP, gRPC, and streaming transports
 ├── explainability/      # Batch explanation planning and adapters
-├── registry/            # MLflow tracking and registry integration
 ├── integrations/        # Optional framework, format, sink, and hook adapters
 └── util/                # @PublicAPI decorator, stability annotations
 ```

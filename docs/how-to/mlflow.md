@@ -1,4 +1,16 @@
-# Track published bundles with MLflow
+# Migrating from the former MLflow integration
+
+Tributo no longer provides built-in MLflow tracking, Registry commands, model
+import, or publication hooks. Use Ray or MLflow APIs directly, or supply a
+third-party importer or hook. The former guide below is retained as historical
+reference; its commands and APIs do not apply to this version.
+
+The `registry` extra and CLI group, `MLflowTrackingCallback`, `ModelRegistry`,
+`mlflow.v2` importer, and `mlflow-log-artifacts-v1` hook have been removed.
+Existing configurations referring to these identifiers must be updated. The
+Bundle export and third-party importer and hook contracts remain available.
+
+## Historical guide
 
 Tributo's MLflow publication Hook records a committed bundle as provenance in
 an MLflow tracking run. It is opt-in: exporting without `hooks` neither imports

@@ -89,7 +89,6 @@ RUNTIME_EXTRAS = (
     "identity",
     "streaming",
     "grpc",
-    "registry",
     "graph",
     "causal",
 )

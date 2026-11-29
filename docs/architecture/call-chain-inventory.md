@@ -186,13 +186,13 @@ RegistryModelReference / ArtifactModelReference
   → BundleRef + internal ResolvedModelSelection
 ```
 
-The first-party importers support MLflow numeric versions and Aliases, explicit
-ONNX artifacts, and canonical native XGBoost `ubj`/`xgboost-json` artifacts.
+The first-party importer supports explicit ONNX artifacts and canonical native
+XGBoost `ubj`/`xgboost-json` artifacts.
 Both XGBoost formats route through the shared `xgboost-native-v1` flavor;
 legacy first-party format-plus-variant references normalize at the contract
-boundary. Alias resolution is frozen to a numeric version before Ray Job
-submission. No registry SDK object or framework model object crosses into
-`ResolvedInference`.
+boundary. Third-party registry importers resolve external references to a
+verified Bundle before Ray Job submission. No registry SDK object or framework
+model object crosses into `ResolvedInference`.
 
 **Compatibility entry**: `inference/pipeline.py` retains `InferenceConfig`, raw
 ONNX, and strict JSON parsing. Its read path now uses
@@ -328,7 +328,7 @@ TrainingLifecycle
         └── InlineHookDispatcher
               ├── OperationStore claim/complete
               ├── BundleArtifactAccessor (committed Bundle only)
-              └── MLflowPostPublishHook when explicitly configured
+              └── Third-party Hook when explicitly configured
   ↓
 TrainingResult projection
   (model_uri, bundle_uri, metrics, legacy_artifact_uri,
@@ -429,7 +429,7 @@ Plugin groups also discovered:
 | Issue | Location | Impact |
 |-------|----------|--------|
 | Existing downstream consumers still expect Ray Dataset values | Training / local runner / inference | Their compatibility functions explicitly select Ray and delegate the same Gateway |
-| External model importers use explicit IDs and normalize to BundleRef | `inference/importers.py`, `integrations/model_importers/` | MLflow and typed ONNX/XGBoost artifacts pass Conformance and real-service IT |
+| External model importers use explicit IDs and normalize to BundleRef | `inference/importers.py`, `integrations/model_importers/` | Typed ONNX/XGBoost artifacts pass importer conformance |
 | Raw-artifact compatibility still exists | `BaseTrainer.run(..., legacy_export=True)` | Removal waits for the documented compatibility window and a separate E4 change |
 | ExportSourceProvider ≠ DataSourceProvider | `exporting/protocols.py` vs `data/provider.py` | The distinct names and ownership prevent model-checkpoint conversion from leaking into data ingestion |
 | ONNX Runtime and native XGBoost have first-party runtime flavors | `exporting/runtime.py` | Safetensors and PT2 are readable Bundle artifacts without executable loaders; raw UBJ/JSON load only through the explicit `xgboost-native-v1` flavor |

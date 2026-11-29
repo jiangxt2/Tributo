@@ -26,7 +26,6 @@ def main() -> None:
 
     packages = {
         "ray": _expected("TRIBUTO_EXPECTED_RAY_VERSION"),
-        "mlflow": _expected("TRIBUTO_EXPECTED_MLFLOW_VERSION"),
         "onnx": _expected("TRIBUTO_EXPECTED_ONNX_VERSION"),
         "onnxruntime": _expected("TRIBUTO_EXPECTED_ONNXRUNTIME_VERSION"),
         "pyarrow": _expected("TRIBUTO_EXPECTED_PYARROW_VERSION"),
@@ -42,10 +41,7 @@ def main() -> None:
     if mismatches:
         raise RuntimeError(f"locked package version mismatch: {mismatches}")
 
-    for url in (
-        "http://mlflow:5000/health",
-        "http://minio:9000/minio/health/live",
-    ):
+    for url in ("http://minio:9000/minio/health/live",):
         with urllib.request.urlopen(url, timeout=5) as response:
             if response.status != 200:
                 raise RuntimeError(

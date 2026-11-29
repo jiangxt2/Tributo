@@ -177,17 +177,14 @@ env UV_CACHE_DIR="${PREFLIGHT_UV_CACHE}" uv run --locked --no-sync python -m pyt
 
 env \
   UV_CACHE_DIR="${PREFLIGHT_UV_CACHE}" \
-  PYTHONPATH="${PREFLIGHT_SOURCE}/tests/fixtures/preflight_stubs${PYTHONPATH:+:${PYTHONPATH}}" \
   uv run --locked --no-sync python -m pytest \
   -p no:cacheprovider \
   "${PREFLIGHT_SOURCE}/tests/training/exporters/test_first_party_conformance.py" \
-  "${PREFLIGHT_SOURCE}/tests/integrations/test_e2e_mlflow.py" \
   -o addopts= -m integration --collect-only -q \
   2>&1 | tee "${PREFLIGHT_COLLECTION_LOG}"
 
 for required_module in \
-  "tests/training/exporters/test_first_party_conformance.py::" \
-  "tests/integrations/test_e2e_mlflow.py::"; do
+  "tests/training/exporters/test_first_party_conformance.py::"; do
   if ! grep -Fq "${required_module}" "${PREFLIGHT_COLLECTION_LOG}"; then
     echo "Model-export preflight did not collect ${required_module%::}" >&2
     exit 1
@@ -253,7 +250,6 @@ compose --profile model-export exec -T \
   ray-head \
   python -m pytest \
   tests/training/exporters/test_first_party_conformance.py \
-  tests/integrations/test_e2e_mlflow.py \
   -o addopts= \
   -o cache_dir=/workspace/tributo-work/cache/pytest-model-export \
   -m integration -vv --tb=short --timeout=900 2>&1 | tee -a "${TEST_LOG}"

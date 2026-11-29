@@ -321,7 +321,7 @@ def test_pr_workflow_never_pulls_or_executes_external_runtime() -> None:
     assert "prepare-runtime" not in workflow
 
 
-def test_model_export_external_suite_owns_mlflow_contract_and_minio_lifecycle() -> None:
+def test_model_export_external_suite_owns_minio_lifecycle() -> None:
     workflow = _WORKFLOW.read_text(encoding="utf-8")
     suite = _suite("model-export-cluster")
     compose = _COMPOSE.read_text(encoding="utf-8")
@@ -335,9 +335,7 @@ def test_model_export_external_suite_owns_mlflow_contract_and_minio_lifecycle() 
 
     assert suite["tier"] == "manual_external"
     assert suite["entrypoint"] == ["./scripts/run_model_export_it.sh"]
-    assert "tests/integrations/test_e2e_mlflow.py" in suite["test_paths"]
     assert "run_model_export_it.sh" not in workflow
-    assert "tests/integrations/test_e2e_mlflow.py" in runner
     for full_only_path in (
         "tests/integration/test_export_s3.py",
         "tests/integration/test_minio_compat.py",
@@ -389,7 +387,5 @@ def test_model_export_runner_is_isolated_and_cleans_its_own_project() -> None:
     assert runner.index("create-source-snapshot") < runner.index("command -v docker")
     assert "-u HTTP_PROXY" in runner
     assert "-u http_proxy" in runner
-    assert "test_e2e_mlflow.py::" in runner
-    assert "tests/fixtures/preflight_stubs" in runner
     assert "docker system prune" not in runner
     assert "docker container prune" not in runner

@@ -135,9 +135,6 @@ streaming = [
 grpc = [
     "grpcio>=1.60.0",
 ]
-registry = [
-    "mlflow>=3.17.2,<4.0.0",
-]
 graph = [
     "tributo[model-export-torch]",
     "torch-geometric>=2.5.0",
@@ -147,7 +144,7 @@ causal = [
     "econml>=0.15.0",
 ]
 test-integration = [
-    "tributo[registry,training]",
+    "tributo[training]",
     "catboost>=1.2,<2",
     "causal-learn==0.1.4.8",
     "dowhy==0.14",
@@ -197,7 +194,6 @@ local-alias-v1 = "tributo.integrations.storage.bundle_repository:LocalBundleAlia
 s3-alias-v1 = "tributo.integrations.storage.bundle_repository:S3BundleAliasStore"
 
 [project.entry-points."tributo.hooks"]
-mlflow-log-artifacts-v1 = "tributo.integrations.hooks.mlflow_hook:MLflowPostPublishHook"
 
 [project.entry-points."tributo.explainers"]
 shap-v1 = "tributo.explainability.shap:ShapAdapter"
@@ -255,7 +251,7 @@ markers = [
     "slow: marks tests as slow (deselect with '-m \"not slow\"')",
     "s3_contract: marks S3-compatible contract tests (default backend: Moto)",
     "minio_compat: marks tests that require real MinIO compatibility",
-    "integration: marks tests that require real services (Ray Serve, MLflow, Docker cluster) (deselect with '-m \"not integration\"')",
+    "integration: marks tests that require real services (Ray Serve, Docker cluster) (deselect with '-m \"not integration\"')",
     "tributo_walking_skeleton: marks the required core training-to-serving walking skeleton",
     "ray_runtime_env: marks tests for Ray uv runtime-env propagation",
     "ingestion_conformance: validates Ray Data ingestion semantics",
@@ -302,7 +298,7 @@ disallow_untyped_defs = false
 
 [[tool.mypy.overrides]]
 # Modules whose remaining type errors come from incomplete stubs in
-# upstream libraries (Ray, numpy, MLflow, Click, grpcio).  Ignore those
+# upstream libraries (Ray, numpy, Click, grpcio).  Ignore those
 # errors so that mypy stays useful for the rest of the codebase.
 module = [
     "tributo._common.serve_utils",
@@ -317,7 +313,6 @@ ignore_errors = true
 # Modules with only no-any-return / no-untyped-def from external deps.
 module = [
     "tributo.inference.pipeline",
-    "tributo.registry.mlflow_util",
     "tributo.training.local_runner",
     "tributo.training.tune_runner",
 ]

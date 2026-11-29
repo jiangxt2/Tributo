@@ -38,10 +38,8 @@ x-ray-common: &ray-common
     HADOOP_CONF_DIR: /workspace/tributo-src/tests/integrations/hdfs
     LD_LIBRARY_PATH: /opt/hadoop/lib/native:/opt/java/openjdk/lib/server
     CLASSPATH: /opt/hadoop/etc/hadoop:/opt/hadoop/share/hadoop/common/*:/opt/hadoop/share/hadoop/common/lib/*:/opt/hadoop/share/hadoop/hdfs/*:/opt/hadoop/share/hadoop/hdfs/lib/*:/opt/hadoop/share/hadoop/yarn/*:/opt/hadoop/share/hadoop/yarn/lib/*:/opt/hadoop/share/hadoop/mapreduce/*:/opt/hadoop/share/hadoop/mapreduce/lib/*
-    MLFLOW_TRACKING_URI: http://mlflow:5000
     PYTHON_VERSION: ${PYTHON_VERSION}
     RAY_VERSION: ${RAY_VERSION}
-    MLFLOW_VERSION: ${MLFLOW_VERSION}
     BOTO3_VERSION: ${BOTO3_VERSION}
     BOTOCORE_VERSION: ${BOTOCORE_VERSION}
     XGBOOST_VERSION: ${XGBOOST_VERSION}
@@ -338,55 +336,10 @@ services:
         condition: service_completed_successfully
     restart: "no"
 
-  mlflow:
-    <<: *ray-common
-    profiles: ["model-export"]
-    command:
-      - mlflow
-      - server
-      - --backend-store-uri
-      - sqlite:////mlflow/mlflow.db
-      - --artifacts-destination
-      - /mlflow/artifacts
-      - --host
-      - 0.0.0.0
-      - --port
-      - "5000"
-      - --allowed-hosts
-      - mlflow:5000,127.0.0.1:5000,localhost:5000
-    volumes:
-      - mlflow-data:/mlflow
-    healthcheck:
-      test:
-        - CMD-SHELL
-        - >-
-          python -c "import urllib.request;
-          urllib.request.urlopen('http://127.0.0.1:5000/health', timeout=2).read()"
-      interval: 5s
-      timeout: 5s
-      retries: 24
-      start_period: 10s
-    depends_on:
-      mlflow-init:
-        condition: service_completed_successfully
-
-  mlflow-init:
-    <<: *ray-common
-    profiles: ["model-export"]
-    user: root
-    command:
-      - chown
-      - ray:users
-      - /mlflow
-    restart: "no"
-    volumes:
-      - mlflow-data:/mlflow
-
 volumes:
   hive-warehouse:
   ingestion-source:
   ingestion-workspace:
-  mlflow-data:
   postgres-data:
   hdfs-name-data:
   hdfs-data-data:

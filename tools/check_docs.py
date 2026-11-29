@@ -99,7 +99,6 @@ _REQUIRED_TOP_LEVEL_COMMANDS = frozenset(
         "export-gc",
         "inspect",
         "logs",
-        "registry",
         "serve",
         "status",
         "stop",
@@ -110,7 +109,6 @@ _REQUIRED_TOP_LEVEL_COMMANDS = frozenset(
 _REQUIRED_NESTED_COMMANDS = frozenset(
     {
         "tributo algo config-schema",
-        "tributo registry transition",
         "tributo serve grpc start",
         "tributo serve streaming start",
         "tributo tune run",

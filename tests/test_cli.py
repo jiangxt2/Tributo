@@ -24,6 +24,12 @@ def test_removed_vector_command_is_not_available(runner):
     assert "No such command" in result.output
 
 
+def test_removed_model_registry_command_is_not_available(runner):
+    result = runner.invoke(main, ["registry", "--help"])
+    assert result.exit_code != 0
+    assert "No such command" in result.output
+
+
 # --- submit ---
 
 
@@ -372,14 +378,14 @@ class TestExportCommand:
                     "--output",
                     str(tmp_path / "bundle"),
                     "--hook",
-                    '{"hook_id":"mlflow-log-artifacts-v1",'
+                    '{"hook_id":"example-hook-v1",'
                     '"required":true,"options":{"experiment_name":"demo"}}',
                 ],
             )
 
         assert result.exit_code == 0
         config = service_cls.return_value.export_bundle.call_args.kwargs["config"]
-        assert config.hooks[0].hook_id == "mlflow-log-artifacts-v1"
+        assert config.hooks[0].hook_id == "example-hook-v1"
         assert config.hooks[0].required is True
         assert config.hooks[0].options == {"experiment_name": "demo"}
 
@@ -408,7 +414,7 @@ class TestExportCommand:
             tmp_path / "committed-bundle" / "manifest.json"
         )
         receipt = MagicMock()
-        receipt.hook_id = "mlflow-log-artifacts-v1"
+        receipt.hook_id = "example-hook-v1"
         receipt.status.value = "retryable_failed"
 
         source = MagicMock()

@@ -83,7 +83,6 @@ Pydantic, ONNX Runtime, PyArrow, pandas, and S3 filesystem support.
 | Explainability | `uv sync --locked --no-dev --extra explainability` |
 | Torch model export | `uv sync --locked --no-dev --extra model-export-torch` |
 | Hugging Face sources/exporters | `uv sync --locked --no-dev --extra model-export-hf` |
-| MLflow registry | `uv sync --locked --no-dev --extra registry` |
 | gRPC serving | `uv sync --locked --no-dev --extra grpc` |
 | Opt-in lifecycle log reporting (Alpha) | `uv sync --locked --no-dev --extra log-reporting` |
 

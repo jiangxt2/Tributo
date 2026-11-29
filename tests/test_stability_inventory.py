@@ -145,7 +145,6 @@ STABILITY_MAP: dict[str, str] = {
     "tributo.integrations.flavors": "beta",
     "tributo.integrations.flavors.onnx_runtime": "stable",
     "tributo.integrations.model_importers.artifact": "alpha",
-    "tributo.integrations.model_importers.mlflow": "alpha",
     "tributo.integrations.model_importers.registry": "alpha",
     "tributo.integrations.model_runtimes.bundle": "alpha",
     "tributo.integrations.model_runtimes.explainability": "alpha",
@@ -187,11 +186,6 @@ STABILITY_MAP: dict[str, str] = {
     "tributo.serving.streaming_deployment": "alpha",
     # Serving — developer (generated)
     "tributo.serving.proto": "developer",
-    # Registry — beta
-    "tributo.registry.model_registry": "beta",
-    "tributo.registry.schema": "beta",
-    "tributo.registry.callback": "beta",
-    "tributo.registry.mlflow_util": "developer",
     # Plugin — beta
     "tributo.plugin": "beta",
     # Common — developer

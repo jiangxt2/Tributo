@@ -314,15 +314,8 @@ environment; SQL connection credentials are not reused as S3 credentials.
 ## External model systems
 
 `RegistryModelReference`, `ArtifactModelReference`, and the explicit
-`ModelImporter` protocol are alpha contracts. Two first-party importers are
-available:
+`ModelImporter` protocol are alpha contracts. The first-party importer is:
 
-- `mlflow.v2` resolves a numeric Model Version or Alias, immediately freezes
-  the result to its numeric version, and accepts a bounded `runs:/` source
-  containing either an existing Tributo Bundle or an MLflow model with an
-  ONNX flavor and named tensor signature. The importer lists and bounds the
-  artifact tree before download, then rejects path escapes, symlinks, tree
-  changes, excessive depth, excessive entries, and excessive total size.
 - `tributo.artifact` acquires an explicit local, `file://`, or `s3://` artifact.
   It supports ONNX and native XGBoost JSON/UBJ when the caller provides the
   exact format, flavor, and typed input/output signature. An optional expected
@@ -337,10 +330,10 @@ available:
   deprecated input and is normalized before import; third-party providers are
   not rewritten.
 
-Both paths publish and verify a Tributo Bundle before Ray execution. They never
-put an MLflow PyFunc, XGBoost Booster, SDK client, or mutable alias in the
-resolved plan. Safetensors remains fail-closed without a trusted architecture
-and ModelFactory; it is not inferred from the file extension.
+The first-party importer publishes and verifies a Tributo Bundle before Ray
+execution. It does not put a live model or SDK client in the resolved plan.
+Safetensors remains fail-closed without a trusted architecture and
+ModelFactory; it is not inferred from the file extension.
 
 `import_bundle_uri` is required because Tributo does not yet configure a
 default Artifact Repository. It must identify a durable location accessible to
@@ -357,8 +350,8 @@ Inference integration tests must run through the repository-owned entry point:
 ./scripts/run_inference_it.sh
 ```
 
-The runner builds an isolated Docker Ray cluster and test-owned MLflow and
-MinIO services. It verifies the Python, Ray, uv, MLflow, model-runtime, and
+The runner builds an isolated Docker Ray cluster and a test-owned MinIO
+service. It verifies the Python, Ray, uv, model-runtime, and
 data-library versions before pytest starts. Those versions and immutable
 infrastructure image digests are recorded in
 `tests/integrations/inference-it-versions.conf`.
@@ -383,16 +376,7 @@ type and does not retroactively mark the committed result failed or make it
 retryable.
 
 ```python
-from tributo.inference import ArtifactModelReference, RegistryModelReference
-
-mlflow_model = RegistryModelReference(
-    provider_id="mlflow.v2",
-    model_name="fraud-classifier",
-    alias="champion",
-    import_bundle_uri="s3://models/tributo-imports",
-    import_storage_profile="model-store",
-    options={"tracking_uri": "https://mlflow.example.com"},
-)
+from tributo.inference import ArtifactModelReference
 
 xgboost_model = ArtifactModelReference(
     provider_id="tributo.artifact",
@@ -420,11 +404,9 @@ xgboost_model = ArtifactModelReference(
 )
 ```
 
-Pass either reference as `InferenceRequest.model`. `resolve_inference()` performs
-external acquisition and immutable version resolution once. Use
-`submit_resolved_inference()` when the plan must be frozen before a later Ray
-Job submission, for example before changing an MLflow Alias. MLflow access uses
-the MLflow/AWS environment chain; Bundle publication uses only
+Pass the reference as `InferenceRequest.model`. `resolve_inference()` performs
+external acquisition once. Use `submit_resolved_inference()` when the plan
+must be frozen before a later Ray Job submission. Bundle publication uses
 `import_storage_profile`.
 
 ## See Also

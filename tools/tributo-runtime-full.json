@@ -24,7 +24,6 @@
     "identity",
     "streaming",
     "grpc",
-    "registry",
     "graph",
     "causal"
   ],
