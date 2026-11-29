@@ -190,6 +190,7 @@ STABILITY_MAP: dict[str, str] = {
     "tributo.serving.streaming_runner": "beta",
     "tributo.serving.composition": "beta",
     # Serving — alpha
+    "tributo.serving.llm_runner": "alpha",
     "tributo.serving.streaming_deployment": "alpha",
     # Serving — developer (generated)
     "tributo.serving.proto": "developer",

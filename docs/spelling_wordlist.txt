@@ -149,6 +149,7 @@ LanceVectorColumnSpec
 labelled
 Lifecycle
 lifecycle
+llm
 logit
 logits
 lockfile
@@ -184,6 +185,7 @@ normalizer
 num
 nullable
 Observability
+observability
 ONNX
 onnx
 ONNXRuntime
