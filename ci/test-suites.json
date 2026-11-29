@@ -504,7 +504,7 @@
       "owns_tests": true,
       "entrypoint": ["python", "-m", "pytest"],
       "args": ["tests/serving/test_llm_integration.py", "-o", "addopts=", "-m", "manual_it and integration", "-q", "--tb=short"],
-      "extras": ["dev", "llm"],
+      "extras": ["dev"],
       "test_paths": ["tests/serving/test_llm_integration.py"],
       "trigger_domains": [],
       "trigger_paths": ["src/tributo/serving/llm_runner.py", "tests/serving/test_llm_integration.py", "pyproject.toml", "uv.lock"],
@@ -513,7 +513,7 @@
       "ci_allowed": false,
       "forbid_skips": true,
       "log_contract": "pytest output from the configured Ray Serve LLM environment",
-      "rationale": "Requires a prepared Linux Ray Serve LLM environment and compatible model."
+      "rationale": "Requires Linux, a separate ray[llm] installation, and a compatible model."
     },
     {
       "id": "log-reporting-cluster",

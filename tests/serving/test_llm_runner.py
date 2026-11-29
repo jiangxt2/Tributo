@@ -81,7 +81,7 @@ def test_rejects_external_model_config_paths(models):
 
 def test_missing_llm_dependencies_have_install_hint(monkeypatch, linux_platform):
     monkeypatch.setitem(sys.modules, "ray.serve.llm", None)
-    with pytest.raises(ImportError, match=r"tributo\[llm\]"):
+    with pytest.raises(ImportError, match=r"ray\[llm\]"):
         llm_runner.start_llm_serving({"llm_configs": [{}]})
 
 

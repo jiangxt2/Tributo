@@ -30,6 +30,9 @@ def start_llm_serving(
 ) -> str:
     """Start a Ray Serve LLM OpenAI-compatible application.
 
+    Install ``ray[llm]`` separately in the same Linux environment, matching
+    the installed Ray version.
+
     Args:
         config: Ray LLMServingArgs as a dictionary. Model configurations must
             be inline objects rather than paths to configuration files.
@@ -46,13 +49,13 @@ def start_llm_serving(
     ):
         raise ValueError("llm_configs must be a list of inline configuration objects")
     if _platform != "linux":
-        raise RuntimeError("The Ray Serve LLM extra requires a Linux environment")
+        raise RuntimeError("Ray Serve LLM requires a Linux environment")
 
     try:
         from ray.serve.llm import build_openai_app
     except ModuleNotFoundError as exc:
         raise ImportError(
-            "Ray Serve LLM requires the llm extra: pip install 'tributo[llm]'"
+            "Ray Serve LLM requires 'ray[llm]' matching the installed Ray version"
         ) from exc
 
     try:

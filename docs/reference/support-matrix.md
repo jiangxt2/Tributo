@@ -165,7 +165,7 @@ tensors; it does not apply DNN/PU preprocessing implicitly.
 | --- | --- | --- |
 | ONNX HTTP serving | Beta | Ray Serve |
 | gRPC serving | Beta | Install the `grpc` extra |
-| Ray Serve LLM | Alpha | Linux-only `llm` extra; hardware and runtime integration not yet verified |
+| Ray Serve LLM | Alpha | Linux; install `ray[llm]` separately; hardware and runtime integration not yet verified |
 
 ## Configuration and compatibility
 

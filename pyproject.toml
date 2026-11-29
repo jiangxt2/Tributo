@@ -132,9 +132,6 @@ streaming = [
     "torch>=2.5.0",
     "accelerate>=0.20.0",
 ]
-llm = [
-    "ray[llm]>=2.59.0; sys_platform == 'linux'",
-]
 grpc = [
     "grpcio>=1.60.0",
 ]

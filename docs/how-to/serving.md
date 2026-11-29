@@ -84,10 +84,18 @@ stop_serving("my-model")
 
 ## Serve an LLM with Ray
 
-Install `tributo[llm]` in a Linux environment compatible with Ray Serve LLM.
-The extra installs Ray LLM dependencies only on Linux, and the LLM start
-command must also run on Linux. Put the Ray LLM configuration in a JSON file
-such as `llm.json`:
+Install `ray[llm]` separately in the same Linux environment as Tributo, using
+the installed Ray version. For example, in a pip-enabled environment using
+Ray 2.59.0:
+
+```bash
+python -m pip install 'ray[llm]==2.59.0'
+```
+
+For a uv-managed project, declare `ray[llm]` in the project's dependencies and
+update its lock; `uv sync` can remove dependencies installed only by hand. The
+LLM start command must run on Linux. Put the Ray LLM configuration in a JSON
+file such as `llm.json`:
 
 ```json
 {

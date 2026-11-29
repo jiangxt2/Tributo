@@ -227,7 +227,7 @@ run_batch_inference(config)
 
 ### Streaming LLM inference
 
-Ray Serve LLM uses the optional `llm` extra on Linux. See the
+Ray Serve LLM requires a separate `ray[llm]` installation on Linux. See the
 [serving guide](docs/how-to/serving.md#serve-an-llm-with-ray) for its JSON
 configuration and OpenAI-compatible streaming endpoint.
 
