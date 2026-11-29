@@ -841,14 +841,21 @@ def test_removed_builtin_hive_binding_is_unavailable(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(builtin_bindings, "_DEFAULT_BINDINGS", None)
+    original_version = builtin_bindings._distribution_version
+    monkeypatch.setattr(
+        builtin_bindings,
+        "_distribution_version",
+        lambda name: None if name == "ray-hive" else original_version(name),
+    )
     monkeypatch.setattr(
         "tributo.data.binding_plugins.register_discovered_bindings", lambda _: None
     )
     bindings = builtin_bindings.default_engine_bindings()
-    with pytest.raises(EngineNotAvailableError, match="No installed binding"):
+    with pytest.raises(EngineNotAvailableError, match="No installed binding") as error:
         bindings.resolve(
             BindingKey("tributo.ray_data", ScanKind.SQL, "hive", "tributo.ray.hive")
         )
+    assert "hive-ray" not in str(error.value)
 
 
 def test_missing_external_sql_packages_report_install_hints(
