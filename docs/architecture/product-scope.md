@@ -70,10 +70,7 @@ connectors: Tributo describes *what* to read; an installed engine or Binding
 owns file discovery, decoding, SQL, split planning, transport, and batch loops.
 
 The bounded-ingestion implementation has Ray Data Conformance evidence for
-Local/S3 Parquet and CSV, Local/S3 Iceberg, PostgreSQL, and structured
-Ray HiveServer2 table reads. The Hive vertical slice delegates all SQL,
-transport, ORC-backed fixture decoding, and worker execution to locked
-`ray-hive==1.2`; it does not provide native ORC/HDFS access.
+Local/S3 Parquet and CSV, Local/S3 Iceberg, and PostgreSQL. Built-in Hive table reads are unsupported.
 HDFS has a Ray Data adapter but still requires its cluster gate. ClickHouse and
 Doris have optional thin adapters for independent engine packages but remain
 unsupported until those packages pass real-infrastructure tests. A

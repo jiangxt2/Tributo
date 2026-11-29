@@ -41,9 +41,6 @@ def test_distributed_ingestion_is_external_and_absent_from_ci() -> None:
     assert (
         "tests/integrations/test_data_ingestion_dual_engine.py" in suite["test_paths"]
     )
-    assert "tests/integrations/setup_hive_fixture.py" in suite["trigger_paths"]
-    assert "tests/integrations/hive-setup.sql" in suite["trigger_paths"]
-    assert "hive" in suite["requires"]
     assert "data-ingestion-distributed:" not in workflow
     assert "run_data_ingestion_it.sh" not in workflow
     assert "docker compose" not in workflow
@@ -101,7 +98,6 @@ def test_distributed_ingestion_image_uses_locked_project_dependencies() -> None:
     assert profile["dependency_mode"] == "host-uv-export"
     assert profile["uv_version"] == versions["UV_VERSION"]
     assert profile["minio_image"] == versions["MINIO_IMAGE"]
-    assert profile["hive_image"] == versions["HIVE_IMAGE"]
     assert "uv_image" not in profile
     assert "tool_image" not in profile
     assert "ARG BASE_IMAGE" in dockerfile

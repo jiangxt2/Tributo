@@ -5,7 +5,7 @@ exporter, registry, and sink contracts.
 
 | Area | Supported integrations |
 | --- | --- |
-| Data | Verified Parquet, CSV, Iceberg, PostgreSQL, and Ray HiveServer2 paths; gated external ClickHouse/Doris adapters |
+| Data | Verified Parquet, CSV, Iceberg, and PostgreSQL paths; gated external ClickHouse/Doris adapters |
 | Training | Ray Train, XGBoost, and PyTorch |
 | Model runtime | ONNX Runtime and Ray Serve |
 | Object storage | Local files and S3 |

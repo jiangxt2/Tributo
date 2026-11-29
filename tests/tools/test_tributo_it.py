@@ -152,8 +152,6 @@ def _prepare_runtime_worker(
 def _compose_contract_config(
     runtime_image: str,
     minio_image: str,
-    *,
-    hive_image: str | None = None,
 ) -> dict[str, object]:
     ray_service = {
         "image": runtime_image,
@@ -182,13 +180,6 @@ def _compose_contract_config(
         },
         "minio": {"image": minio_image, "pull_policy": "never"},
     }
-    if hive_image is not None:
-        services.update(
-            {
-                "hiveserver2": {"image": hive_image, "pull_policy": "never"},
-                "hive-init": {"image": runtime_image, "pull_policy": "never"},
-            }
-        )
     return {"services": services}
 
 
@@ -858,7 +849,7 @@ def test_compose_contract_rejects_service_level_build(tmp_path: Path) -> None:
         tributo_it.validate_compose_contract(config, runtime, profile)
 
 
-def test_compose_contract_accepts_runtime_with_or_without_hive_profile(
+def test_compose_contract_accepts_runtime(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -871,18 +862,6 @@ def test_compose_contract_accepts_runtime_with_or_without_hive_profile(
         _compose_contract_config(identity.local_tag, profile.minio_image),
         runtime,
         profile,
-    )
-
-    hive_image = "apache/hive:4.2.0@sha256:" + "e" * 64
-    tributo_it.validate_compose_contract(
-        _compose_contract_config(
-            identity.local_tag,
-            profile.minio_image,
-            hive_image=hive_image,
-        ),
-        runtime,
-        profile,
-        hive_image=hive_image,
     )
 
 

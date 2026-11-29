@@ -174,7 +174,6 @@
         "tests/integration/test_it_component_versions.py",
         "tests/integrations/conformance/test_model_importer_contract.py",
         "tests/integrations/test_artifact_model_importer.py",
-        "tests/integrations/test_setup_hive_fixture.py",
         "tests/training/test_catalog_pipeline_integration.py"
       ],
       "extras": ["dev"],
@@ -184,7 +183,6 @@
         "tests/integration/test_it_component_versions.py",
         "tests/integrations/conformance/test_model_importer_contract.py",
         "tests/integrations/test_artifact_model_importer.py",
-        "tests/integrations/test_setup_hive_fixture.py",
         "tests/training/test_catalog_pipeline_integration.py"
       ],
       "trigger_domains": ["code"],
@@ -551,8 +549,6 @@
         "tests/integration/test_data_ingestion_conformance.py",
         "tests/integration/test_postgresql_ingestion.py",
         "tests/integration/test_table_format_ingestion.py",
-        "tests/integrations/hive-setup.sql",
-        "tests/integrations/setup_hive_fixture.py",
         "tests/integrations/test_data_ingestion_dual_engine.py",
         "tests/integrations/Dockerfile.data-ingestion*",
         "tests/integrations/docker-compose.data-ingestion.yml",
@@ -565,7 +561,7 @@
         "pyproject.toml",
         "uv.lock"
       ],
-      "requires": ["docker", "multi_node_ray", "minio", "hive", "postgres", "clickhouse"],
+      "requires": ["docker", "multi_node_ray", "minio", "postgres", "clickhouse"],
       "budget_seconds": 4800,
       "ci_allowed": false,
       "forbid_skips": true,

@@ -50,6 +50,20 @@ def mock_provider():
     unregister_provider("tributo.mock")
 
 
+@pytest.mark.parametrize("provider_id", ["tributo.hive", "hive"])
+def test_removed_builtin_hive_provider_is_unknown(
+    monkeypatch: pytest.MonkeyPatch, provider_id: str
+) -> None:
+    monkeypatch.setattr(
+        "tributo.data.provider_registry._ensure_provider_plugins_registered",
+        lambda: None,
+    )
+    with pytest.raises(JobConfigurationError, match="Unknown provider"):
+        resolve_provider(
+            ProviderSourceConfig(provider=provider_id, uri="hive://host/db/t")
+        )
+
+
 class TestRegisterValidation:
     """Type/format validation — TypeError, distinct from conflicts."""
 

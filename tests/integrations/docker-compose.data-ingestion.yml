@@ -21,8 +21,6 @@ x-ray-common: &ray-common
     XDG_CACHE_HOME: /workspace/tributo-work/cache
     TRIBUTO_RAY_DASHBOARD_URL: http://127.0.0.1:8265
     TRIBUTO_RAY_MINIO_ENDPOINT: http://minio:9000
-    TRIBUTO_HIVE_HOST: hiveserver2
-    TRIBUTO_HIVE_PORT: "10000"
     TRIBUTO_POSTGRESQL_HOST: postgres
     TRIBUTO_POSTGRESQL_PORT: "5432"
     TRIBUTO_POSTGRESQL_DB: tributo
@@ -295,49 +293,7 @@ services:
         condition: service_completed_successfully
     restart: "no"
 
-  hiveserver2:
-    image: ${TRIBUTO_IT_HIVE_IMAGE:-tributo-hive-disabled:local}
-    pull_policy: never
-    profiles: ["hive-ingestion"]
-    environment:
-      SERVICE_NAME: hiveserver2
-      SERVICE_OPTS: >-
-        -Dhive.server2.authentication=NOSASL
-        -Dhive.server2.thrift.resultset.serialize.in.tasks=false
-        -Dhive.exec.mode.local.auto=true
-        -Dhive.execution.engine=mr
-    volumes:
-      - hive-warehouse:/opt/hive/data/warehouse
-    healthcheck:
-      test:
-        - CMD-SHELL
-        - bash -c '</dev/tcp/127.0.0.1/10000'
-      interval: 5s
-      timeout: 3s
-      retries: 60
-      start_period: 30s
-
-  hive-init:
-    <<: *ray-common
-    profiles: ["hive-ingestion"]
-    entrypoint:
-      - python
-    command:
-      - /workspace/tributo-src/tests/integrations/setup_hive_fixture.py
-      - /workspace/tributo-src/tests/integrations/hive-setup.sql
-      - --host
-      - hiveserver2
-      - --port
-      - "10000"
-    depends_on:
-      hiveserver2:
-        condition: service_healthy
-      source-init:
-        condition: service_completed_successfully
-    restart: "no"
-
 volumes:
-  hive-warehouse:
   ingestion-source:
   ingestion-workspace:
   postgres-data:

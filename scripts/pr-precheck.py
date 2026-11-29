@@ -57,8 +57,6 @@ PUBLIC_ENV_CONTRACTS: dict[str, frozenset[str]] = {
             "RAY_VERSION",
             "RAY_IMAGE",
             "UV_VERSION",
-            "HIVE_VERSION",
-            "HIVE_IMAGE",
             "MINIO_RELEASE",
             "MINIO_IMAGE",
             "POSTGRES_VERSION",

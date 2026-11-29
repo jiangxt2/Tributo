@@ -109,9 +109,6 @@ uv sync --locked --no-dev --extra tune
 # With Iceberg data
 uv sync --locked --no-dev --extra data
 
-# With structured HiveServer2 table reads through Ray Data
-uv sync --locked --no-dev --extra hive-ray
-
 # With Hugging Face sources/exporters
 uv sync --locked --no-dev --extra model-export-hf
 
@@ -129,10 +126,10 @@ uv sync --locked --no-dev --extra data --extra postgresql
 Data sources are opt-in extras where applicable. Install the extra for the
 dialect or backend you use:
 
-The runtime baseline in the [support matrix](docs/reference/support-matrix.md)
-has passed focused local/S3,
-Hive, exact-row coverage and SDK batch prediction gates, plus the full CPU
-runtime image gate on Linux arm64. Other algorithm and platform combinations
+The preceding runtime baseline in the [support matrix](docs/reference/support-matrix.md)
+passed focused local/S3, exact-row coverage and SDK batch prediction gates,
+plus the full CPU runtime image gate on Linux arm64. The updated runtime image
+after Hive removal has not passed that gate. Other algorithm and platform combinations
 retain their separate validation requirements. Connector extras declare the
 minimum supported stable versions; the versions below describe the exact locked
 test/image environment. Bindings record installed versions and retain
@@ -146,7 +143,6 @@ driver/worker consistency checks.
 | HDFS Parquet/CSV | Ray Data + PyArrow Hadoop filesystem | Ray runtime with HDFS libraries | Adapter present; cluster gate pending |
 | ClickHouse | `ray-clickhouse` | `tributo[clickhouse]` | Adapter only; real-database Tributo Conformance remains the support gate |
 | Doris | `ray-doris` | `tributo[mysql]` or `tributo[doris-flight]` | Adapter only; real-database Conformance remains the support gate |
-| HiveServer2 structured tables | `ray-hive` through the built-in Ray Binding | `tributo[hive-ray]` or `uv sync --locked --no-dev --extra hive-ray` | Alpha; real Hive 4.2.0 structured-projection Conformance |
 | Native ORC files | no built-in reader | — | Unsupported; use an engine or table service that owns ORC decoding |
 
 Provider/binding presence is not a support claim. The canonical full image definition
@@ -156,9 +152,7 @@ the lock and image checks select the exact validated versions.
 See the [installation requirements](docs/getting-started/installation.md).
 These paths remain adapter-only until their real-database Conformance gates
 pass.
-HDFS still requires its own infrastructure gate. Hive is Ray-only, uses binary
-HiveServer2 transport, and does not imply native ORC/HDFS access. Tributo never
-installs optional providers or bindings at runtime.
+HDFS still requires its own infrastructure gate. Built-in Hive reads are not supported; future adoption of Ray Data Hive reads requires a separate compatibility assessment. Tributo never installs optional providers or bindings at runtime.
 
 ---
 

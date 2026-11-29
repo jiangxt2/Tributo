@@ -1,8 +1,8 @@
 # Data
 
-The development runtime baseline in the
-[support matrix](../reference/support-matrix.md) has passed focused local/S3
-read/write and Hive worker-projection gates on Linux arm64. The statuses below
+The preceding runtime baseline in the
+[support matrix](../reference/support-matrix.md) passed focused local/S3
+read/write gates on Linux arm64. The statuses below
 retain the implemented routes' validation boundaries; these focused checks do
 not certify every data source or platform on the new runtime combination.
 
@@ -68,7 +68,7 @@ selects `binding_id` explicitly.
 | HDFS Parquet/CSV | Native reader with PyArrow HDFS | Adapted; cluster gate pending |
 | ClickHouse | `ray-clickhouse` | Adapter only; database conformance pending |
 | Doris | `ray-doris` | Adapter only |
-| HiveServer2 structured table | `ray-hive` through `tributo.ray.hive` | Alpha, verified with Hive 4.2.0 |
+| HiveServer2 structured table | No built-in route | Unsupported |
 | Native ORC file | No built-in route | Unsupported |
 
 See the [support matrix](../reference/support-matrix.md) for exact validation boundaries.
