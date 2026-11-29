@@ -119,7 +119,7 @@
       "workflow": "unit",
       "owns_tests": true,
       "entrypoint": ["python", "-m", "pytest"],
-      "args": ["tests/test_ray_compatibility.py", "tests/vector_index/test_lance_ray_adapter.py", "-o", "addopts=", "-m", "not manual_it and not quarantine", "-q", "--tb=short"],
+      "args": ["tests/test_ray_compatibility.py", "tests/vector_index/test_lance_ray_adapter.py", "tests/algorithms/test_ray_data_config.py", "tests/algorithms/test_ray_train_v2_baseline.py", "-o", "addopts=", "-m", "not manual_it and not quarantine", "-q", "--tb=short"],
       "extras": ["dev", "vector-index"],
       "test_paths": ["tests/test_ray_compatibility.py"],
       "trigger_domains": [],
@@ -129,7 +129,7 @@
       "ci_allowed": true,
       "forbid_skips": true,
       "log_contract": "pytest terminal output",
-      "rationale": "Checks installed Ray APIs and data and vector-index binding compatibility without starting a Ray runtime."
+      "rationale": "Checks Ray APIs, bindings, Train dataset assignment, and Train V2 contracts without starting a Ray runtime."
     },
     {
       "id": "unit",

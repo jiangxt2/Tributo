@@ -34,6 +34,7 @@ def test_sdk_defaults_match_dependency_declarations_and_lock() -> None:
     assert str(ray.specifier) == runtime_versions.RAY_VERSION_SPEC
     assert str(ray.specifier) == f">={runtime_versions.SUPPORTED_RAY_VERSION}"
     assert runtime_versions.SUPPORTED_RAY_VERSION == RAY_VERSION
+    assert importlib.metadata.version("ray") == RAY_VERSION
     for model in (ImageProfile, AlgorithmBundleManifest, KubeRayDeploymentConfig):
         assert model.model_fields["ray_version"].default == RAY_VERSION
     assert native_bindings.RAY_VERSION_SPEC == str(ray.specifier)

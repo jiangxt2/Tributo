@@ -64,7 +64,9 @@ def test_repository_policy_audit_is_clean(
     assert ci_test_plan.audit_repository(manifest) == []
 
 
-def test_ray_compatibility_matrix_is_required_by_core_gate() -> None:
+def test_ray_compatibility_matrix_is_required_by_core_gate(
+    manifest: ci_test_plan.Manifest,
+) -> None:
     workflow = yaml.load(
         (ROOT / ".github/workflows/pr-test-suite.yml").read_text(encoding="utf-8"),
         Loader=yaml.BaseLoader,
@@ -84,6 +86,9 @@ def test_ray_compatibility_matrix_is_required_by_core_gate() -> None:
         in step.get("run", "")
         for step in matrix["steps"]
     )
+    suite = manifest.suite("ray-version-compatibility")
+    assert "tests/algorithms/test_ray_data_config.py" in suite.args
+    assert "tests/algorithms/test_ray_train_v2_baseline.py" in suite.args
     gate = jobs["core-gate"]
     assert "ray-compatibility" in gate["needs"]
     command = gate["steps"][0]["run"]

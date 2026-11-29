@@ -29,11 +29,14 @@ development, CI, and image environment. Use the locked `uv sync` commands
 below to reproduce that environment.
 
 The locked runtime image and integration baseline use Ray 2.59.0. Ray 2.60.0
-is also checked against Core public APIs and binding contracts in CI; this is
-not a distributed execution certification. `ray-clickhouse` 1.2 itself
-requires Ray earlier than 2.60, so an environment selecting that release must
-respect its constraint. Bindings record installed versions and retain
-driver/worker consistency checks.
+is also checked against Core public APIs, binding contracts, and Train dataset
+assignment in CI; this is not a distributed execution certification. The
+currently locked `ray-clickhouse` 1.2, `ray-doris` 2.0, and `ray-hive` 1.2
+releases each require Ray earlier than 2.60. Environments using these releases
+cannot combine Ray 2.60.0 with the `clickhouse`, `mysql`, `hive-ray`, or
+`training` extras. The algorithm artifact ImageProfile preflight remains
+limited to the locked Ray baseline. Bindings record installed versions and
+retain driver/worker consistency checks.
 Each connector maintains its own Ray compatibility requirements. The
 minimums describe supported starting versions, not an automatic promise that
 every newer connector release has been validated. New releases do not
