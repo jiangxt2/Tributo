@@ -25,9 +25,9 @@ Batch inference uses Ray Data `map_batches` and an actor pool so each actor can
 reuse a model. Formal requests require a verified Bundle. A compatibility API
 can accept raw ONNX or a caller-provided predictor.
 
-Online inference uses Ray Serve. HTTP and gRPC are Beta transports. The LLM
-Server-Sent Events path is Alpha. A raw model path is a compatibility entry;
-prefer a Bundle URI and explicit artifact role.
+Online inference uses Ray Serve. HTTP and gRPC are Beta transports. A raw
+model path is a compatibility entry; prefer a Bundle URI and explicit artifact
+role.
 
 ## Run explainability separately
 

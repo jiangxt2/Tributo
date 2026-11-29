@@ -292,7 +292,6 @@ custom Flavor execution follows its own declared contract.
 | `tributo.serving.model_deployment` | `beta` | Model deployment config |
 | `tributo.serving.grpc_deployment` | `beta` | gRPC serving deployment |
 | `tributo.serving.grpc_runner` | `beta` | gRPC runner |
-| `tributo.serving.llm_runner` | `alpha` | Ray Serve LLM application lifecycle |
 | `tributo.serving.streaming_deployment` | `alpha` | Custom SSE streaming service base |
 | `tributo.serving.composition` | `beta` | Composite model inference |
 | `tributo.serving.schema` | `beta` | Serving schema types |
@@ -348,8 +347,8 @@ custom Flavor execution follows its own declared contract.
 
 The legacy `tributo.serving.streaming_runner` API and `serve streaming` CLI
 are removed without the usual Beta deprecation window as an approved exception.
-Use `tributo.serving.llm_runner` and `serve llm`; request and runtime behavior
-follow Ray Serve LLM. See the [migration guide](how-to/serving.md#migrate-the-legacy-llm-service).
+For LLM serving, use Ray Serve LLM directly. See the
+[migration guide](how-to/serving.md#migrate-the-legacy-llm-service).
 
 ## Unannotated Code
 

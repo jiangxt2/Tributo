@@ -18,58 +18,11 @@ def runner():
     return CliRunner()
 
 
-def test_llm_cli_reads_json_and_forwards_route(runner, tmp_path):
-    config = tmp_path / "model.json"
-    config.write_text('{"llm_configs": [{"model_loading_config": {"model_id": "m"}}]}')
-    with patch("tributo.serving.llm_runner.start_llm_serving") as start:
-        result = runner.invoke(
-            main,
-            [
-                "serve",
-                "llm",
-                "start",
-                "--config",
-                str(config),
-                "--route-prefix",
-                "/llm",
-            ],
-        )
-    assert result.exit_code == 0, result.output
-    start.assert_called_once_with(
-        {"llm_configs": [{"model_loading_config": {"model_id": "m"}}]},
-        app_name="tributo-llm",
-        route_prefix="/llm",
-        ray_address=None,
-    )
-
-
-def test_llm_cli_rejects_yaml(runner, tmp_path):
-    config = tmp_path / "model.yaml"
-    config.write_text('{"llm_configs": []}')
-    result = runner.invoke(main, ["serve", "llm", "start", "--config", str(config)])
+@pytest.mark.parametrize("command", ["llm", "streaming"])
+def test_removed_llm_commands_are_not_available(runner, command):
+    result = runner.invoke(main, ["serve", command, "--help"])
     assert result.exit_code != 0
-    assert "YAML config is not supported" in result.output
-
-
-def test_llm_cli_status_and_stop(runner):
-    status = {
-        "app_name": "tributo-llm",
-        "running": True,
-        "route": "/llm",
-        "status": "RUNNING",
-        "deployments": ["model"],
-    }
-    with patch(
-        "tributo.serving.llm_runner.get_llm_serving_status", return_value=status
-    ):
-        result = runner.invoke(main, ["serve", "llm", "status"])
-    assert result.exit_code == 0
-    assert "Status: RUNNING" in result.output
-    assert "Route:" not in result.output
-    with patch("tributo.serving.llm_runner.stop_llm_serving", return_value=False):
-        result = runner.invoke(main, ["serve", "llm", "stop"])
-    assert result.exit_code != 0
-    assert "Failed to stop" in result.output
+    assert "No such command" in result.output
 
 
 def test_removed_vector_command_is_not_available(runner):

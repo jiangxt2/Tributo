@@ -225,12 +225,6 @@ config = InferenceConfig(
 run_batch_inference(config)
 ```
 
-### Streaming LLM inference
-
-Ray Serve LLM requires a separate `ray[llm]` installation on Linux. See the
-[serving guide](docs/how-to/serving.md#serve-an-llm-with-ray) for its JSON
-configuration and OpenAI-compatible streaming endpoint.
-
 ### Hyperparameter tuning with Ray Tune
 
 Random search / BayesOpt with FIFO / ASHA / HyperBand schedulers.

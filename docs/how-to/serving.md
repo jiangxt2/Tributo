@@ -82,72 +82,12 @@ print(f"Running: {status['running']}")
 stop_serving("my-model")
 ```
 
-## Serve an LLM with Ray
-
-Install `ray[llm]` separately in the same Linux environment as Tributo, using
-the installed Ray version. For example, in a pip-enabled environment using
-Ray 2.59.0:
-
-```bash
-python -m pip install 'ray[llm]==2.59.0'
-```
-
-For a uv-managed project, declare `ray[llm]` in the project's dependencies and
-update its lock; `uv sync` can remove dependencies installed only by hand. The
-LLM start command must run on Linux. Put the Ray LLM configuration in a JSON
-file such as `llm.json`:
-
-```json
-{
-  "llm_configs": [
-    {
-      "model_loading_config": {
-        "model_id": "example-model",
-        "model_source": "/path/to/model"
-      }
-    }
-  ]
-}
-```
-
-`llm_configs` entries must be inline objects. Ray validates the remaining
-configuration. Only use trusted configuration: Ray extensions can load code.
-The model, inference engine and hardware must be compatible with Ray Serve LLM.
-
-```bash
-tributo serve llm start --config llm.json
-tributo serve llm status
-```
-
-The default endpoint is `/v1/chat/completions`. A custom `--route-prefix /llm`
-changes the endpoint to `/llm/v1/chat/completions`; the default `/` prefix may
-conflict with an existing application. Send a streaming request with an OpenAI
-client or HTTP:
-
-```bash
-curl -N http://127.0.0.1:8000/v1/chat/completions \
-  -H 'Content-Type: application/json' \
-  -d '{"model":"example-model","messages":[{"role":"user","content":"Hello"}],"stream":true}'
-```
-
-Stop the application with `tributo serve llm stop` when it is no longer needed.
-If deployment fails, Ray may retain the failed application. Check its status
-and stop it before retrying only after confirming that the application is yours.
-
-This Alpha path uses Ray's API, SSE responses and observability. It does not
-emit the legacy Tributo SSE terminal event. See the [Ray Serve LLM
-documentation](https://docs.ray.io/en/latest/serve/llm/index.html) for engine
-configuration and hardware requirements.
-
 ## Migrate the legacy LLM service
 
-The Beta `serve streaming` command and `start_streaming_serving` API are
-removed. Use `serve llm` with a JSON configuration or `start_llm_serving`.
-Requests use Ray's OpenAI-compatible API, including a model ID and `messages`;
-the legacy `prompt` form, response format, and CPU execution path are not
-preserved. Model, tokenizer, replica, and generation settings must be configured
-using the corresponding Ray Serve LLM and inference-engine options. Custom SSE
-services can continue to use `StreamingInferenceService`.
+The Beta `serve streaming` command and `start_streaming_serving` API have
+been removed. For LLM serving, use [Ray Serve LLM](https://docs.ray.io/en/latest/serve/llm/index.html)
+directly; its configuration and request format differ from the legacy service.
+Custom SSE services can continue to use `StreamingInferenceService`.
 
 ## Use gRPC inference
 

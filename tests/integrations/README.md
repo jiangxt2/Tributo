@@ -31,7 +31,6 @@ the stable package baseline does not imply validation of every platform.
 | Table conformance | `../integration/test_table_format_ingestion.py` | `manual_external` | Local/MinIO Iceberg through Ray Data | Local Ray runtime + MinIO |
 | PostgreSQL conformance | `../integration/test_postgresql_ingestion.py` | `manual_external` | Structured table read through Ray Data | Data Ingestion Docker gate + PostgreSQL 16.14 |
 | Inference Ray Jobs | `../integration/test_parquet_result_sink_ray.py` | `manual_external` | Custom Predictor execution and Parquet result readback | Isolated version-locked Docker Ray + MLflow + MinIO |
-| Ray Serve LLM | `../serving/test_llm_integration.py` | `manual_external` | OpenAI-compatible streaming lifecycle | Linux Ray Serve LLM environment and compatible model |
 | Tune trial correctness | `../integration/test_tune_ray_cluster.py` | `manual_external` | Ray Jobs → two concurrent XGBoost Tune trials, strict target metric, isolated checkpoints, ResultGrid, and zero Bundle publication | Isolated version-locked Docker Ray cluster via `run_tune_it.sh` |
 | Explainability Ray Jobs | `../integration/test_explainability_ray_jobs.py` | `manual_external` | Explanation submission, distributed execution, and output evidence | Lifecycle-owned Ray Jobs runner |
 | Core algorithm runtimes | `../algorithms/test_distributed_ray_runtime.py`, `../algorithms/test_decomposition_runtimes.py` | `manual_external` | Core-owned local Ray worker, decomposition, and execution receipt contracts | Isolated Linux container with the locked Core environment |

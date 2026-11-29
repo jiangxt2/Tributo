@@ -496,26 +496,6 @@
       "rationale": "Owned single-node real database proof of filter forwarding, native source results, and ClickHouse and Doris writes; no external credentials or multi-node cluster."
     },
     {
-      "id": "llm-serving",
-      "owner": "serving",
-      "domain": "serving",
-      "tier": "manual_external",
-      "workflow": "external",
-      "owns_tests": true,
-      "entrypoint": ["python", "-m", "pytest"],
-      "args": ["tests/serving/test_llm_integration.py", "-o", "addopts=", "-m", "manual_it and integration", "-q", "--tb=short"],
-      "extras": ["dev"],
-      "test_paths": ["tests/serving/test_llm_integration.py"],
-      "trigger_domains": [],
-      "trigger_paths": ["src/tributo/serving/llm_runner.py", "tests/serving/test_llm_integration.py", "pyproject.toml", "uv.lock"],
-      "requires": ["linux", "ray_serve_llm", "compatible_model"],
-      "budget_seconds": 1800,
-      "ci_allowed": false,
-      "forbid_skips": true,
-      "log_contract": "pytest output from the configured Ray Serve LLM environment",
-      "rationale": "Requires Linux, a separate ray[llm] installation, and a compatible model."
-    },
-    {
       "id": "log-reporting-cluster",
       "owner": "core",
       "domain": "core",
