@@ -172,11 +172,6 @@ class RuntimeProfile:
         return str(self.definition["minio_image"])
 
     @property
-    def hive_image(self) -> str | None:
-        value = self.definition.get("hive_image")
-        return str(value) if value is not None else None
-
-    @property
     def postgres_image(self) -> str | None:
         value = self.definition.get("postgres_image")
         return str(value) if value is not None else None
@@ -382,7 +377,6 @@ def load_profile(
         str(definition["minio_image"]),
     ]
     for optional_image in (
-        "hive_image",
         "postgres_image",
         "clickhouse_image",
         "hdfs_image",
@@ -644,10 +638,8 @@ def _version_check_code(identity: RuntimeIdentity) -> str:
     for key, distribution in (
         ("pyarrow", "pyarrow"),
         ("pyiceberg", "pyiceberg"),
-        ("ray_hive", "ray-hive"),
         ("ray_clickhouse", "ray-clickhouse"),
         ("ray_doris", "ray-doris"),
-        ("thrift", "thrift"),
     ):
         if key in contract:
             checks.append(
@@ -1490,7 +1482,6 @@ def _compose_environment(
     runtime: PreparedRuntime,
     *,
     minio_image: str,
-    hive_image: str | None,
     postgres_image: str | None,
     clickhouse_image: str | None,
     hdfs_image: str | None,
@@ -1519,9 +1510,6 @@ def _compose_environment(
         }
     )
     profiles: list[str] = []
-    if hive_image is not None:
-        env["TRIBUTO_IT_HIVE_IMAGE"] = hive_image
-        profiles.append("hive-ingestion")
     if postgres_image is not None:
         env["TRIBUTO_IT_POSTGRES_IMAGE"] = postgres_image
         profiles.append("postgres-ingestion")
@@ -1561,7 +1549,6 @@ def validate_compose_contract(
     profile: RuntimeProfile,
     *,
     minio_image: str | None = None,
-    hive_image: str | None = None,
     postgres_image: str | None = None,
     clickhouse_image: str | None = None,
     hdfs_image: str | None = None,
@@ -1618,16 +1605,6 @@ def validate_compose_contract(
         raise TributoITError("source-init checkout input must be read-only")
     if services["minio"].get("image") != expected_minio_image:
         raise TributoITError("MinIO must use its pinned readable tag@digest")
-    hive_services = {"hiveserver2", "hive-init"}.intersection(services)
-    if hive_services and hive_services != {"hiveserver2", "hive-init"}:
-        raise TributoITError("resolved Compose config has an incomplete Hive profile")
-    if hive_services:
-        if hive_image is None:
-            raise TributoITError("active Hive profile requires a prepared Hive image")
-        if services["hiveserver2"].get("image") != hive_image:
-            raise TributoITError("hiveserver2 must use the pinned Hive image")
-        if services["hive-init"].get("image") != runtime.identity.local_tag:
-            raise TributoITError("hive-init must reuse the prepared runtime")
     postgres_services = {"postgres", "postgres-test"}.intersection(services)
     if postgres_services:
         if postgres_services != {"postgres", "postgres-test"}:
@@ -1682,8 +1659,6 @@ def validate_compose_contract(
         "source-init",
         "workspace-init",
     }
-    if hive_services:
-        expected_runtime_users.add("hive-init")
     if postgres_services:
         expected_runtime_users.add("postgres-test")
     if hdfs_services:
@@ -1924,8 +1899,6 @@ def _service_ids(env: dict[str, str]) -> dict[str, str]:
     identities: dict[str, str] = {}
     services = ["ray-head", "ray-worker", "minio"]
     profiles = env.get("COMPOSE_PROFILES", "").split(",")
-    if "hive-ingestion" in profiles:
-        services.append("hiveserver2")
     if "postgres-ingestion" in profiles:
         services.append("postgres")
     if "clickhouse-write" in profiles:
@@ -2153,7 +2126,6 @@ def _run_docker_ray_suite(
     project_prefix: str,
     test_module: str,
     display_name: str,
-    enable_hive: bool = False,
     enable_postgresql: bool = False,
     enable_clickhouse: bool = False,
     enable_hdfs: bool = False,
@@ -2209,14 +2181,6 @@ def _run_docker_ray_suite(
         )
         ensure_digest_image(profile.minio_image)
         minio_image = _local_digest_reference(profile.minio_image)
-        hive_image: str | None = None
-        if enable_hive and profile.hive_image is None:
-            raise TributoITError(
-                f"runtime profile {profile.name!r} does not define hive_image"
-            )
-        if enable_hive and profile.hive_image is not None:
-            ensure_digest_image(profile.hive_image)
-            hive_image = _local_digest_reference(profile.hive_image)
         postgres_image: str | None = None
         if enable_postgresql:
             if profile.postgres_image is None:
@@ -2245,7 +2209,6 @@ def _run_docker_ray_suite(
             project,
             prepared,
             minio_image=minio_image,
-            hive_image=hive_image,
             postgres_image=postgres_image,
             clickhouse_image=clickhouse_image,
             hdfs_image=hdfs_image,
@@ -2256,7 +2219,6 @@ def _run_docker_ray_suite(
             prepared,
             profile,
             minio_image=minio_image,
-            hive_image=hive_image,
             postgres_image=postgres_image,
             clickhouse_image=clickhouse_image,
             hdfs_image=hdfs_image,
@@ -2272,8 +2234,6 @@ def _run_docker_ray_suite(
             env=env,
             capture_output=False,
         )
-        if enable_hive:
-            _wait_for_completed_service(env, "hive-init")
         if enable_hdfs:
             _wait_for_completed_service(env, "hdfs-init")
         _wait_for_services(env)
@@ -2382,7 +2342,6 @@ def run_data_ingestion(profile: RuntimeProfile) -> None:
         project_prefix="tributo-ingestion",
         test_module="tests.integrations.test_data_ingestion_dual_engine",
         display_name="Data Ingestion",
-        enable_hive=True,
         enable_postgresql=True,
         enable_clickhouse=True,
     )
@@ -2602,7 +2561,6 @@ def _parser() -> argparse.ArgumentParser:
 
     infrastructure_parser = subparsers.add_parser("prepare-infrastructure")
     infrastructure_parser.add_argument("--profile", default="data-ingestion")
-    infrastructure_parser.add_argument("--include-hive", action="store_true")
 
     run_parser = subparsers.add_parser("run-data-ingestion")
     run_parser.add_argument("--profile", default="data-ingestion")
@@ -2663,15 +2621,6 @@ def main(argv: Sequence[str] | None = None) -> int:
             infrastructure_refs = {
                 "minio": _local_digest_reference(profile.minio_image)
             }
-            if args.include_hive:
-                if profile.hive_image is None:
-                    raise TributoITError(
-                        f"runtime profile {profile.name!r} does not define hive_image"
-                    )
-                ensure_digest_image(profile.hive_image)
-                infrastructure_refs["hive"] = _local_digest_reference(
-                    profile.hive_image
-                )
             print(json.dumps(infrastructure_refs, sort_keys=True))
             return 0
 

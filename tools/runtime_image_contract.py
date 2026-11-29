@@ -67,7 +67,6 @@ REQUIRED_IMPORTS = (
     "tributo.serving",
     "tributo.explainability",
     "tributo.registry",
-    "ray_hive",
     "ray_clickhouse",
     "pyiceberg",
     "torch",
@@ -83,7 +82,6 @@ REQUIRED_IMPORTS = (
 
 REQUIRED_DISTRIBUTIONS = (
     "ray",
-    "ray-hive",
     "ray-clickhouse",
     "tributo",
     "pyiceberg",
@@ -101,11 +99,8 @@ REQUIRED_DISTRIBUTIONS = (
     "ray-doris",
     "clickhouse-connect",
     "PyMySQL",
-    "thrift",
     "adbc-driver-manager",
     "adbc-driver-flightsql",
 )
 
-REQUIRED_DISTRIBUTION_VERSIONS = locked_versions(
-    ("ray-hive", "ray-clickhouse", "ray-doris", "thrift")
-)
+REQUIRED_DISTRIBUTION_VERSIONS = locked_versions(("ray-clickhouse", "ray-doris"))

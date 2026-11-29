@@ -1,7 +1,7 @@
 # Support matrix
 
 The preceding Ray 2.59.0 source revision passed installation, targeted
-contracts, focused local/S3 and Hive checks, exact-row coverage, SDK batch
+contracts, focused local/S3 checks, exact-row coverage, SDK batch
 prediction and the full CPU runtime image gate on Linux arm64. Connector
 requirements declare minimum stable versions; the lock selects exact PyPI
 versions and hashes.
@@ -58,8 +58,8 @@ platform, not a Tributo profile or control plane.
 | ClickHouse reads | Ray filter path verified on one node | Locked `ray-clickhouse==1.2` owns single, physical-partition, integer-range reads and bounded Arrow blocks. ClickHouse 26.8.1.2041 single-node tests verify actual filtered SQL and native output; broader read and multi-node Conformance remain separate |
 | Doris reads | Ray filter path verified on one node | Locked `ray-doris==2.0` MySQL/Flight reads passed Doris 4.0.6 single-node filter tests. Tablet planning remains connector-owned |
 | Ray ClickHouse/Doris filter transforms | Restricted exact pushdown verified | Only the supported leading filter prefix is forwarded; original ordinals remain in receipts and unsupported steps retain ordered Ray execution. Integer, boolean, finite Float64 scalar and text equality/IN support is detailed in the [read guide](../data/user-guides/read-data.md); Decimal, Float32, temporal and string ordering comparisons remain residual. Ray 2.59.0 can fail on Unicode residual filters; see the read guide for the known limitation |
-| HiveServer2 structured table reads | Alpha, verified | `ProviderSourceConfig(provider="tributo.hive", uri="hive://host:port/database/table")` routes only to the Ray `tributo.ray.hive` Binding and locked `ray-hive==1.2`; Hive 4.2.0 Conformance verifies projection, schema, worker execution, and binary NOSASL transport. Raw SQL, HTTP, TLS, Kerberos, and Hive writes are outside this contract |
-| Native ORC file reads | Unsupported | Tributo does not implement an ORC reader. The verified Hive fixture is ORC-backed, but HiveServer2 and `ray-hive` own its SQL execution and decoding; this is not HDFS or file-level ORC support |
+| HiveServer2 structured table reads | Unsupported | The built-in Hive Provider and Binding have been removed. Future Ray Data Hive integration requires a separate compatibility assessment. |
+| Native ORC file reads | Unsupported | Tributo does not implement an ORC reader. |
 | Third-party ingestion Provider/Binding SPI | Implemented | Installed packages use `tributo.ingestion_providers` plus `tributo.ingestion_bindings`; bad plugins are isolated, duplicate routes never replace built-ins, and Binding selection can constrain filesystem, catalog, and storage format |
 | Native bounded writes | Basic local/S3 native round-trips are implemented through `WriteGateway` for Ray Parquet, CSV, and Iceberg. The optional Ray ClickHouse binding delegates append-only writes and native row/byte receipts to `ray-clickhouse==1.2`; real-database Tributo Conformance remains required. The Ray Doris binding delegates existing-table `load`, `upsert` and `partial_update` to `ray-doris==2.0`; supported operations depend on the target table model. Mode support comes from the selected native Binding capability. Existing-target `CREATE`, missing-target `APPEND`, schema evolution, and empty writes remain provider-owned, are not general Tributo guarantees | Tributo owns control-plane validation only; Ray Data or a native integration owns data-plane writes |
 | Custom Hugging Face Predictor | User-provided Ray Data/Jobs extension point | Tokenization, task semantics, output interpretation, pooling, normalization, and metadata remain user-owned |
@@ -187,7 +187,6 @@ tensors; it does not apply DNN/PU preprocessing implicitly.
 | Runtime image attestation | Alpha | `manifest.json`, `image-profile.json`, normalized distribution inventory, and sealed `org.tributo.manifest-sha256` label |
 | Runtime image Ray Jobs gate | Alpha, validation gate | Requires a unique two-node Docker Ray cluster on a native host architecture; verifies driver/worker imports, Ray Data, Jobs API submission, and the source connector package presence. `linux/amd64` requires a matching native host |
 | GPU runtime image | Not implemented | The Linux dependency closure may contain transitive CUDA/NVIDIA distributions from PyTorch, but no GPU driver, scheduling, NCCL, or GPU compatibility contract has been validated |
-| HiveServer2 Runtime | Alpha, validation gate | `ray-hive==1.2` is locked into the full image and selected by the built-in Ray Hive Binding; the Data Ingestion Gate verifies Hive 4.2.0 on a worker. HDFS and native ORC readers remain outside this runtime contract |
 
 For symbol-level compatibility promises, consult the
 [API stability inventory](../STABILITY.md).

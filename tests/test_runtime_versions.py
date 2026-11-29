@@ -87,7 +87,6 @@ def test_shared_profile_resolves_pinned_inputs_and_selected_lock_versions(
     profile = tributo_it.load_profile("data-ingestion", root=shared_profile_root)
     assert profile.base_image == runtime_image_contract.BASE_IMAGE
     assert profile.version_contract["ray"] == RAY_VERSION
-    assert profile.version_contract["ray_hive"] == locked_version("ray-hive")
     assert "locked_version_contract" not in profile.definition
     assert profile.definition["python_version"] == "3.12"
 

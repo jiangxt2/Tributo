@@ -33,11 +33,18 @@ def _locked_versions() -> dict[str, str]:
     return {package["name"]: package["version"] for package in lock["package"]}
 
 
+def test_hive_connector_is_absent_from_runtime_dependencies() -> None:
+    for root in (ROOT, ROOT / "docker/tributo-runtime/cpu"):
+        project = tomllib.loads((root / "pyproject.toml").read_text())["project"]
+        lock = tomllib.loads((root / "uv.lock").read_text())
+        assert "hive-ray" not in project["optional-dependencies"]
+        assert "ray-hive" not in {item["name"] for item in lock["package"]}
+
+
 def test_connector_extras_declare_minimum_supported_versions() -> None:
     project = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]
     connectors = {
         "ray-doris": ">=2.0",
-        "ray-hive": ">=1.2",
         "ray-clickhouse": ">=1.2",
     }
     seen = set()
@@ -75,12 +82,10 @@ def test_component_versions_match_lock_and_are_digest_pinned() -> None:
     python_tag = versions["PYTHON_VERSION"].replace(".", "")
     assert f":{versions['RAY_VERSION']}-py{python_tag}@sha256:" in versions["RAY_IMAGE"]
     assert re.fullmatch(r"\d+\.\d+\.\d+", versions["UV_VERSION"])
-    assert f":{versions['HIVE_VERSION']}@sha256:" in versions["HIVE_IMAGE"]
     assert f":{versions['MINIO_RELEASE']}@sha256:" in versions["MINIO_IMAGE"]
     assert f":{versions['POSTGRES_VERSION']}@sha256:" in versions["POSTGRES_IMAGE"]
     for key in (
         "RAY_IMAGE",
-        "HIVE_IMAGE",
         "MINIO_IMAGE",
         "POSTGRES_IMAGE",
     ):
@@ -98,7 +103,6 @@ def test_dockerfiles_and_compose_consume_the_version_contract() -> None:
     assert profile["base_image"] == versions["RAY_IMAGE"]
     assert profile["dependency_mode"] == "host-uv-export"
     assert profile["uv_version"] == versions["UV_VERSION"]
-    assert profile["hive_image"] == versions["HIVE_IMAGE"]
     assert profile["minio_image"] == versions["MINIO_IMAGE"]
     assert profile["postgres_image"] == versions["POSTGRES_IMAGE"]
     assert "postgresql" in profile["extras"]
@@ -116,9 +120,6 @@ def test_dockerfiles_and_compose_consume_the_version_contract() -> None:
     assert compose.count("image: ${TRIBUTO_IT_RUNTIME_IMAGE:") >= 3
     assert "TRIBUTO_IT_TOOL_IMAGE" not in compose
     assert "python:3.12.13-alpine3.22" not in compose
-    assert "hiveserver2:" in compose
-    assert "hive-init:" in compose
-    assert "setup_hive_fixture.py" in compose
     assert "/opt/hive/bin/beeline" not in compose
     assert "JAVA_TOOL_OPTIONS" not in compose
     assert "build:" not in compose
@@ -133,7 +134,6 @@ def test_full_runtime_profile_matches_the_image_builder_contract() -> None:
     profile = load_profile("runtime-full", root=ROOT).definition
     dockerfile = (ROOT / profile["dockerfile"]).read_text()
     config = json.loads((ROOT / "tools/tributo-runtime-full.json").read_text())
-    project = tomllib.loads((ROOT / "pyproject.toml").read_text())
     locked = _locked_versions()
 
     assert profile["base_image"] == config["base_image"]
@@ -151,11 +151,8 @@ def test_full_runtime_profile_matches_the_image_builder_contract() -> None:
     assert profile["extras"] == config["runtime_extras"]
     assert profile["python_version"] == "3.12"
     assert profile["version_contract"]["ray"] == RAY_VERSION
-    assert project["project"]["optional-dependencies"]["hive-ray"] == ["ray-hive>=1.2"]
     for package, contract_key in {
         "ray-doris": "ray_doris",
-        "ray-hive": "ray_hive",
-        "thrift": "thrift",
     }.items():
         assert profile["version_contract"][contract_key] == locked[package]
     assert "TRIBUTO_BASE_IMAGE" in dockerfile

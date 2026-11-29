@@ -26,7 +26,7 @@ the stable package baseline does not imply validation of every platform.
 | Runtime image gate | `../../scripts/run_runtime_image_it.sh`, `jobs/runtime_image_gate_job.py` | `manual_external` | Pinned full image, first-party and Alpha imports on driver/worker, Ray Data, Ray Jobs, and image attestations | Docker Buildx + two-node Ray cluster on a matching native host architecture |
 | MLflow Hook | `test_e2e_mlflow.py` | `manual_external` | Committed Bundle upload, replay deduplication, explicit run reuse, and failure semantics | Isolated model-export runner |
 | Database filter and writes | `test_database_filter_pushdown.py`, `test_ray_clickhouse_write.py`, `test_ray_doris_write.py` | `ci_database` | ClickHouse and Doris source-side filtering and native writes; ClickHouse SQL query reads | Single-node Docker Ray and owned ClickHouse or Doris |
-| Data Ingestion Docker | `test_data_ingestion_dual_engine.py` | `manual_external` | Local/S3 Parquet, Iceberg-on-MinIO Ray reads, native writes, Ray HiveServer2 structured projection, and ClickHouse append/receipt/readback | Docker Ray cluster + MinIO + Hive 4.2.0 + ClickHouse 26.8.1.2041 |
+| Data Ingestion Docker | `test_data_ingestion_dual_engine.py` | `manual_external` | Local/S3 Parquet, Iceberg-on-MinIO Ray reads, native writes and ClickHouse append/receipt/readback | Docker Ray cluster + MinIO + ClickHouse 26.8.1.2041 |
 | File conformance | `../integration/test_data_ingestion_conformance.py` | `manual_external` | Local/MinIO Parquet and CSV through Ray Data | Local Ray runtime + MinIO |
 | Table conformance | `../integration/test_table_format_ingestion.py` | `manual_external` | Local/MinIO Iceberg through Ray Data | Local Ray runtime + MinIO |
 | PostgreSQL conformance | `../integration/test_postgresql_ingestion.py` | `manual_external` | Structured table read through Ray Data | Data Ingestion Docker gate + PostgreSQL 16.14 |
@@ -171,7 +171,7 @@ each managed runtime. These profiles resolve package versions from `uv.lock`
 and share pinned image inputs from
 [`tools/tributo-runtime-full.json`](../../tools/tributo-runtime-full.json).
 
-Ray, Hive, MinIO, and PostgreSQL image references include immutable SHA-256
+Ray, HDFS, MinIO, and PostgreSQL image references include immutable SHA-256
 digests. All Docker IT runtime profiles use host uv with `0.11.23` as the CI
 baseline to validate the lock and export hashed requirements. A different
 local uv version warns and proceeds only when locked validation and export
@@ -212,7 +212,7 @@ when missing, exactly one process builds it through a profile/key/platform/
 daemon-scoped file lock and a single `docker buildx build --load` output.
 
 Compose never builds or implicitly pulls an image. The runner explicitly
-prepares digest-pinned Ray, MinIO, Hive, PostgreSQL, and ClickHouse images. `source-init` and
+prepares digest-pinned Ray, MinIO, PostgreSQL, and ClickHouse images. `source-init` and
 `workspace-init` reuse the already prepared Tributo Runtime; there is no
 standalone Python tool image. The checkout is copied once into a run-scoped
 source volume and mounted read-only on the Ray head and worker. The snapshot
@@ -241,10 +241,9 @@ repository to prefer a published runtime before the local Buildx fallback.
 The CI impact planner reports the ingestion suite when its source, contracts,
 runtime definition, or runner changes. The external runner obtains one
 content-addressed runtime, starts one zero-CPU Ray head, one Ray worker, MinIO,
-PostgreSQL 16.14, and HiveServer2 4.2.0 with
+PostgreSQL 16.14, and ClickHouse with
 `docker-compose.data-ingestion.yml`, freezes the checkout in a run-scoped
-read-only volume, and requires Driver/Worker version, snapshot, Hive
-projection, PostgreSQL Ray conformance, and Iceberg-on-MinIO evidence.
+read-only volume, and requires Driver/Worker version, snapshot, PostgreSQL Ray conformance, and Iceberg-on-MinIO evidence.
 Infrastructure absence cannot be represented as passing evidence.
 
 ## Redis Stream Message Format (Protocol v2.0)

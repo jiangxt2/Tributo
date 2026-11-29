@@ -69,6 +69,11 @@ def test_intermediate_reports_allow_asha_to_stop_a_trial() -> None:
     assert payload["nodes"] >= 4
 
 
+def test_native_tune_runs_real_fit_only_trials() -> None:
+    payload = _run_tune_job("portable_tune_native_job.py", train_v2=True)
+    assert payload == {"trials": 2, "bundles": 0}
+
+
 def test_tune_trials_are_fit_only_and_isolated_through_ray_jobs_api() -> None:
     payload = _run_tune_job()
     print(f"TUNE_GATE_RESULT: {json.dumps(payload, sort_keys=True)}")

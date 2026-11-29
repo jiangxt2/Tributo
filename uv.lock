@@ -3795,21 +3795,6 @@ wheels = [
 ]
 
 [[package]]
-name = "ray-hive"
-version = "1.2"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "pyarrow" },
-    { name = "ray", extra = ["data"] },
-    { name = "thrift" },
-    { name = "typing-extensions" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/e0/67/77476c6b0e039e83e3255b4b84916b5ab2246de1696b7430293ffae38ebe/ray_hive-1.2.tar.gz", hash = "sha256:4dbc06ce2d286cd8c5ea5c85d7a7d5f00c92011e192ea09cd563b7aed0620d1c", size = 210020, upload-time = "2026-10-14T14:39:33.829Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/6a/8c/29e4fc2f7848ab2ae8aff9bc8b9dff812cfa8d2a763ac2e1a3c729443c37/ray_hive-1.2-py3-none-any.whl", hash = "sha256:462dbb7b0bc0ea4af824c800c2f121dc71119b568b3c76288081ddd6ca29b4ae", size = 91536, upload-time = "2026-10-14T14:39:32.254Z" },
-]
-
-[[package]]
 name = "redis"
 version = "8.1.0"
 source = { registry = "https://pypi.org/simple" }
@@ -4550,12 +4535,6 @@ wheels = [
 ]
 
 [[package]]
-name = "thrift"
-version = "0.22.0"
-source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/b2/c2/db648cc10dd7d15560f2eafd92a27cd280811924696e0b4a87175fb28c94/thrift-0.22.0.tar.gz", hash = "sha256:42e8276afbd5f54fe1d364858b6877bc5e5a4a5ed69f6a005b94ca4918fe1466", size = 62303, upload-time = "2025-05-23T20:49:33.309Z" }
-
-[[package]]
 name = "tokenizers"
 version = "0.23.3"
 source = { registry = "https://pypi.org/simple" }
@@ -4739,9 +4718,6 @@ hf = [
     { name = "tokenizers" },
     { name = "transformers" },
 ]
-hive-ray = [
-    { name = "ray-hive" },
-]
 identity = [
     { name = "boto3" },
     { name = "ml-dtypes" },
@@ -4911,7 +4887,6 @@ requires-dist = [
     { name = "ray-clickhouse", marker = "extra == 'clickhouse'", specifier = ">=1.2" },
     { name = "ray-doris", marker = "extra == 'mysql'", specifier = ">=2.0" },
     { name = "ray-doris", extras = ["flight"], marker = "extra == 'doris-flight'", specifier = ">=2.0" },
-    { name = "ray-hive", marker = "extra == 'hive-ray'", specifier = ">=1.2" },
     { name = "requests", specifier = ">=2.33.0" },
     { name = "requests", marker = "extra == 'test-integration'", specifier = ">=2.25.0" },
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.6.0,<1.0" },
@@ -4939,7 +4914,7 @@ requires-dist = [
     { name = "types-pyyaml", marker = "extra == 'dev'", specifier = ">=6.0.12.20250516" },
     { name = "xgboost", marker = "extra == 'test-integration'", specifier = ">=2.1,<4" },
 ]
-provides-extras = ["log-reporting", "dev", "data", "hive-ray", "kuberay", "postgresql", "clickhouse", "mysql", "doris-flight", "s3", "model-export", "model-export-torch", "hf", "model-export-hf", "training", "tune", "explainability", "identity", "grpc", "registry", "graph", "causal", "test-integration"]
+provides-extras = ["log-reporting", "dev", "data", "kuberay", "postgresql", "clickhouse", "mysql", "doris-flight", "s3", "model-export", "model-export-torch", "hf", "model-export-hf", "training", "tune", "explainability", "identity", "grpc", "registry", "graph", "causal", "test-integration"]
 
 [package.metadata.requires-dev]
 dev = [

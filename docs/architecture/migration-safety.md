@@ -24,7 +24,7 @@ New: DataSourceProvider / IngestionGateway (one execution path)
 
 Current exit-gate status:
 - [x] All built-in logical sources (Parquet, CSV, Iceberg, ClickHouse,
-  Doris, PostgreSQL, and Hive) have Provider implementations with contract tests.
+  Doris, and PostgreSQL) have Provider implementations with contract tests.
   Adapter presence is not a runtime-support claim; each physical combination
   still needs its own infrastructure gate.
 - [x] Representative compatibility comparisons show that canonical and legacy
@@ -109,8 +109,8 @@ installed package publishes a versioned logical Provider through
 `tributo.ingestion_providers` and physical Ray Bindings through
 `tributo.ingestion_bindings`. Provider-declared projection and relative-path
 metadata replace consumer-side provider maps. Catalog and storage-format
-Binding constraints allow Hive tables backed by Parquet, ORC, or Iceberg
-without changing the Gateway or any algorithm consumer. Duplicate or ambiguous
+Binding constraints allow an external Provider to describe catalog tables
+backed by Parquet, ORC, or Iceberg without changing the Gateway or any algorithm consumer. Duplicate or ambiguous
 registrations fail closed; discovery never overrides an existing route.
 
 ### Data Write Gateway

@@ -40,9 +40,7 @@ def worker_probe() -> dict[str, object]:
         "machine": platform.machine(),
         "ray": importlib.metadata.version("ray"),
         "tributo": importlib.metadata.version("tributo"),
-        "ray-hive": importlib.metadata.version("ray-hive"),
         "ray-doris": importlib.metadata.version("ray-doris"),
-        "thrift": importlib.metadata.version("thrift"),
     }
 
 
@@ -74,9 +72,7 @@ def main() -> None:
             "machine": expected_machine,
             "ray": RAY_VERSION,
             "tributo": expected_tributo_version,
-            "ray-hive": REQUIRED_DISTRIBUTION_VERSIONS["ray-hive"],
             "ray-doris": REQUIRED_DISTRIBUTION_VERSIONS["ray-doris"],
-            "thrift": REQUIRED_DISTRIBUTION_VERSIONS["thrift"],
         }
         dataset = ray.data.from_items([{"value": 1}, {"value": 2}])
         assert dataset.count() == 2

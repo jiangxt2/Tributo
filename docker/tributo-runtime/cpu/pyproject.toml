@@ -62,9 +62,6 @@ dev = [
 data = [
     "pyiceberg>=0.11.1,<0.12.0",
 ]
-hive-ray = [
-    "ray-hive>=1.2",
-]
 kuberay = [
     "kubernetes>=35.0.0,<37.0.0",
 ]

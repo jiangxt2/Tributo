@@ -28,28 +28,10 @@ Use `ProviderSourceConfig` for a versioned third-party provider. Check the
 [support matrix](../../reference/support-matrix.md) because adapter discovery
 alone is not verification evidence.
 
-## Read a HiveServer2 table with Ray Data
-
-Install `tributo[hive-ray]`, then configure a structured database/table URI and
-select Ray explicitly:
-
-```python
-from tributo.data import IngestionRequest, ProviderSourceConfig, open_ingestion
-
-source = ProviderSourceConfig(
-    provider="tributo.hive",
-    uri="hive://hiveserver2.example:10000/analytics/events",
-    options={"columns": ["id", "category"]},
-)
-
-with open_ingestion(IngestionRequest(source=source, engine="ray")) as result:
-    dataset = result.handle.dataset
-```
-
-The built-in route accepts only structured table reads over binary
-HiveServer2. Passwords use an environment-variable reference through
-`password_env`; raw SQL, native ORC/HDFS files, HTTP transport, TLS,
-Kerberos, and writes are not part of this contract.
+Built-in Hive reads have been removed. Configurations using the `tributo.hive`
+provider or `hive` alias and the `hive-ray` installation extra must be replaced
+by a separately installed integration. A future Ray Data `read_hive` integration
+requires a separate review of the released API and compatibility.
 
 ## Read a Doris table with Ray Data
 
