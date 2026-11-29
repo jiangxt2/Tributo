@@ -341,6 +341,12 @@ are removed without the usual Beta deprecation window as an approved exception.
 For LLM serving, use Ray Serve LLM directly. See the
 [migration guide](how-to/serving.md#migrate-the-legacy-llm-service).
 
+The MLflow-backed `tributo.registry` Beta APIs, including the training callback
+and Registry schema, and the built-in MLflow publication Hook are removed
+without the usual Beta deprecation window as an approved exception. See the
+[MLflow migration guide](how-to/mlflow.md) for affected configuration and
+alternatives.
+
 ## Unannotated Code
 
 Code not listed above defaults to `developer` (internal). If a symbol is missing
