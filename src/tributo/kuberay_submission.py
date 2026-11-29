@@ -979,8 +979,6 @@ class KubeRayJobSubmitter:
             namespace=submission.namespace,
             label_selector=f"job-name={submission.name}",
         )
-        if not pod_items:
-            return ""
         logs: list[str] = []
         for pod in pod_items:
             metadata = getattr(pod, "metadata", None)
@@ -1002,6 +1000,8 @@ class KubeRayJobSubmitter:
                 raise JobExecutionError(
                     f"failed to read KubeRay submitter logs for {pod_name!r}"
                 ) from exc
+        if submission.uid is not None:
+            self.get_status(submission)
         return "\n".join(logs)
 
     def wait(
