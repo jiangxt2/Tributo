@@ -33,11 +33,11 @@ trigger condition is met.
 These decisions do not authorize a custom Reader, automatic engine routing, or
 support claims based only on configuration enums or adapter presence. They
 record the architectural scope and evidence boundary for the data portion of
-Gate A; alpha does not imply a stable-contract freeze.
+Gate A; the original alpha decision did not imply a stable-contract freeze.
 
 ### Transform Pushdown Optimization (D4)
 
-The alpha ingestion path may translate versioned Transform IR into engine-native
+The ingestion path may translate versioned Transform IR into engine-native
 residual operations for correctness. This track governs performance pushdown
 claims only; it does not block the conservative residual compiler.
 

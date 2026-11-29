@@ -13,24 +13,19 @@ from tributo.data.bindings._shared import (
     iceberg_catalog_properties,
     parse_iceberg_row_filter,
     residual_decisions,
+    wrap_ray_handle,
 )
 from tributo.data.engine_binding import (
     BindingCompilation,
     BindingCompileRequest,
     binding_stage,
 )
-from tributo.data.ingestion import (
-    PhysicalSplitSummary,
-    RayDataHandle,
-    TransformDecision,
-)
-from tributo.data.refs import schema_fingerprint
+from tributo.data.ingestion import TransformDecision
 from tributo.data.scan_plan import CatalogTableRef, SnapshotVersionRef, TableScan
 from tributo.data.transform_compiler import (
     CompiledPipeline,
     ConcreteTransformCompiler,
     TransformBackend,
-    apply_pipeline_to_ray_ds,
 )
 from tributo.exceptions import JobConfigurationError
 
@@ -138,29 +133,16 @@ class RayIcebergBinding:
         native_plan: _RayIcebergNativePlan,
         decisions: tuple[TransformDecision, ...],
     ) -> BindingCompilation:
-        transformed = apply_pipeline_to_ray_ds(
-            native_plan.transforms, native_plan.dataset
-        )
-        output_schema = (
-            native_plan.transforms.steps[-1].output_schema
-            if native_plan.transforms.steps
-            else native_plan.input_schema
-        )
-        return BindingCompilation(
-            handle=RayDataHandle(transformed),
-            engine_version=importlib.metadata.version("ray"),
+        return wrap_ray_handle(
+            native_plan,
+            decisions,
             reader_api="ray.data.read_iceberg",
             transport_id="iceberg_catalog",
-            transform_decisions=decisions,
-            input_schema_fingerprint=schema_fingerprint(native_plan.input_schema),
-            schema_fingerprint=schema_fingerprint(output_schema),
-            metadata_fetched=True,
-            physical_splits=PhysicalSplitSummary(
-                detail=(
-                    "empty-table schema was recovered from Iceberg catalog metadata"
-                    if native_plan.empty_schema_from_catalog
-                    else "snapshots, manifests, and data files are delegated to Ray Data"
-                )
+            distribution_version=importlib.metadata.version,
+            split_detail=(
+                "empty-table schema was recovered from Iceberg catalog metadata"
+                if native_plan.empty_schema_from_catalog
+                else "snapshots, manifests, and data files are delegated to Ray Data"
             ),
             diagnostics=(
                 "catalog metadata I/O was used for schema inference",

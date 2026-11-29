@@ -11,6 +11,7 @@ from unittest.mock import MagicMock
 
 import pyarrow as pa
 import pytest
+from packaging.specifiers import SpecifierSet
 
 from tributo.data import RayDataHandle
 from tributo.data.base import S3Config
@@ -71,6 +72,15 @@ def test_clickhouse_binding_declares_append_only_native_contract() -> None:
     assert descriptor.capabilities.supports_empty_input is True
 
 
+@pytest.mark.parametrize(
+    ("version", "accepted"),
+    [("2.58.2", False), ("2.59.0", True), ("2.60.0", True)],
+)
+def test_native_write_binding_ray_version_range(version: str, accepted: bool) -> None:
+    spec = SpecifierSet(RayClickHouseWriteBinding._descriptor.engine_version_spec)
+    assert (version in spec) is accepted
+
+
 @pytest.mark.parametrize("version", ["1.0", "1.4", "1.4.dev0"])
 def test_clickhouse_binding_accepts_installed_connector_versions(
     monkeypatch: pytest.MonkeyPatch,
@@ -112,15 +122,25 @@ def test_builtin_binding_calls_only_native_writer(
         target_kind=target_kind,
         target=str(tmp_path / target_kind),
         mode=WriteMode.OVERWRITE,
-        options={"compression": "zstd"} if target_kind == "parquet" else {},
+        options=(
+            {"compression": "snappy", "min_rows_per_file": 16}
+            if target_kind == "parquet"
+            else {}
+        ),
     )
 
     receipt = default_write_gateway().execute(request, handle)
 
     assert receipt.committed is True
+    assert receipt.diagnostics == (f"ray.data.Dataset.write_{method}",)
+    assert len(native.calls) == 1
     assert native.calls[0][0] == method
+    assert native.calls[0][1] == (str(tmp_path / target_kind),)
     observed_mode = native.calls[0][2][mode_key]
     assert observed_mode.value == "overwrite"
+    if target_kind == "parquet":
+        assert native.calls[0][2]["compression"] == "snappy"
+        assert native.calls[0][2]["min_rows_per_file"] == 16
 
 
 @pytest.mark.parametrize(

@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import ast
 import os
+import re
 from typing import Optional
 
 import pytest
@@ -86,13 +87,13 @@ STABILITY_MAP: dict[str, str] = {
     "tributo.data.source_config": "beta",
     "tributo.data.provider_registry": "beta",
     "tributo.data.refs": "stable",
-    # Data — alpha candidate ingestion contract
-    "tributo.data.scan_plan": "developer",
-    "tributo.data.ingestion": "alpha",
-    "tributo.data.contracts.handles": "alpha",
-    "tributo.data.contracts.modes": "beta",
+    # Data — stable consumer contract
+    "tributo.data.scan_plan": "stable",
+    "tributo.data.ingestion": "stable",
+    "tributo.data.contracts.handles": "stable",
+    "tributo.data.contracts.modes": "stable",
     "tributo.data.contracts.storage": "stable",
-    "tributo.data.transform_ir": "alpha",
+    "tributo.data.transform_ir": "stable",
     # Data — beta
     "tributo.data.provider": "beta",
     "tributo.data.graph": "beta",
@@ -100,11 +101,11 @@ STABILITY_MAP: dict[str, str] = {
     "tributo.data.engine_binding": "developer",
     "tributo.data.provider_plugins": "developer",
     "tributo.data.transform_compiler": "developer",
-    # Data — alpha candidate write contract
-    "tributo.data.writing.capabilities": "alpha",
-    "tributo.data.writing.contracts": "alpha",
-    "tributo.data.writing.gateway": "alpha",
-    "tributo.data.writing": "alpha",
+    # Data — stable write contract
+    "tributo.data.writing.capabilities": "stable",
+    "tributo.data.writing.contracts": "stable",
+    "tributo.data.writing.gateway": "stable",
+    "tributo.data.writing": "stable",
     # Exporting — beta
     "tributo.exporting.service": "beta",
     "tributo.exporting.models": "beta",
@@ -248,7 +249,7 @@ _SYMBOL_OVERRIDES: dict[str, str] = {
     "tributo.exceptions.PostPublishCallbackError": "beta",
     "tributo.exceptions.PluginLoadIssue": "beta",
     "tributo.exceptions.ResourceBudgetExceededError": "beta",
-    "tributo.exceptions.EngineNotAvailableError": "alpha",
+    "tributo.data.ingestion.ray_worker_distribution_probe": "alpha",
     "tributo.inference.job_runner.InferenceJobAttempt": "alpha",
     "tributo.inference.job_runner.InferenceJobResult": "alpha",
     "tributo.inference.job_runner.map_ray_job_status": "alpha",
@@ -377,8 +378,6 @@ def _documented_stability_modules() -> set[str]:
     docs_path = os.path.join(os.path.dirname(__file__), "..", "docs", "STABILITY.md")
     with open(docs_path, encoding="utf-8") as stream:
         text = stream.read()
-
-    import re
 
     return set(re.findall(r"`(tributo\.[A-Za-z0-9_.*]+)`", text))
 

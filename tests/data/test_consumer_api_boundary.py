@@ -7,7 +7,7 @@ from pathlib import Path
 
 import tributo.data as data_api
 from tributo.data.engine_binding import BindingDescriptor, BindingKey, EngineBinding
-from tributo.data.scan_plan import FileScan, ScanKind
+from tributo.data.scan_plan import FileScan, ScanKind, SourceCapability
 from tributo.util.annotations import get_stability
 
 _SOURCE_ROOT = Path(__file__).resolve().parents[2] / "src" / "tributo"
@@ -109,5 +109,10 @@ def test_binding_contracts_are_not_exported_from_consumer_root() -> None:
 
 
 def test_binding_and_scan_contracts_are_developer_api() -> None:
-    for contract in (BindingDescriptor, BindingKey, EngineBinding, FileScan, ScanKind):
+    for contract in (BindingDescriptor, BindingKey, EngineBinding, FileScan):
         assert get_stability(contract) == "developer"
+
+
+def test_consumer_receipt_enums_are_stable() -> None:
+    assert get_stability(ScanKind) == "stable"
+    assert get_stability(SourceCapability) == "stable"

@@ -41,7 +41,7 @@ direct-dispatch execution backend while retaining the legacy *input*
 normalizer. `TRIBUTO_DATA_BACKEND=legacy` therefore remains accepted with its
 existing `FutureWarning`, but it selects the same conversion and Gateway path
 as the default. Rollback uses normal release rollback or disables adoption of
-the alpha Gateway; the compatibility selector does not reactivate Connector
+the Gateway; the compatibility selector does not reactivate Connector
 code.
 
 ### D3 Delivery Record

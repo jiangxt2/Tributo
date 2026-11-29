@@ -1,4 +1,4 @@
-"""Fixed-version facts for Tributo's default Ray Train execution path."""
+"""Compatibility contracts for Tributo's default Ray Train execution path."""
 
 from __future__ import annotations
 
@@ -6,16 +6,12 @@ import inspect
 
 import pytest
 
-from tests.support.runtime_versions import RAY_VERSION
 
-
-def test_ray_2590_defaults_to_train_v2(monkeypatch: pytest.MonkeyPatch) -> None:
-    import ray
+def test_ray_defaults_to_train_v2(monkeypatch: pytest.MonkeyPatch) -> None:
     from ray.train.v2._internal.constants import is_v2_enabled
 
     monkeypatch.delenv("RAY_TRAIN_V2_ENABLED", raising=False)
 
-    assert ray.__version__ == RAY_VERSION
     assert is_v2_enabled() is True
     assert "env_bool(V2_ENABLED_ENV_VAR, True)" in inspect.getsource(is_v2_enabled)
 

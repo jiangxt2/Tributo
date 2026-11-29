@@ -16,4 +16,4 @@ def _version(name: str) -> str:
 
 
 SUPPORTED_RAY_VERSION = _version("ray")
-RAY_VERSION_SPEC = f"=={SUPPORTED_RAY_VERSION}"
+RAY_VERSION_SPEC = f">={SUPPORTED_RAY_VERSION}"

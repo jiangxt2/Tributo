@@ -56,46 +56,50 @@ _FILE_IDENTITY_KEYS: frozenset[str] = frozenset({"columns"})
 _ICEBERG_IDENTITY_KEYS: frozenset[str] = frozenset(
     {"selected_fields", "snapshot_id", "row_filter"}
 )
-# SQL text and parameters are represented by digests; projection is safe to
-# retain directly because it is a bounded list of result column names.
-_SQL_IDENTITY_KEYS: frozenset[str] = frozenset({"columns"})
 
 # Option-key whitelists for the provider/uri shape: an unrecognized key is a
 # configuration error (never silently ignored — that would read the wrong
 # data instead of failing loudly).
-_FILE_OPTION_KEYS: frozenset[str] = frozenset({"columns", "s3"})
-_SQL_OPTION_KEYS: frozenset[str] = frozenset(
-    {
-        "sql",
-        "table",
-        "params",
-        "host",
-        "port",
-        "http_port",
-        "flight_port",
-        "database",
-        "schema",
-        "user",
-        "password",
-        "columns",
-        "partitioning",
-        "protocol",
-        "tablet_size",
-        "on_query_plan_error",
-        "ray_remote_args",
-    }
-)
-_ICEBERG_OPTION_KEYS: frozenset[str] = frozenset(
-    {
-        "selected_fields",
-        "snapshot_id",
-        "row_filter",
-        "catalog_name",
-        "table_identifier",
-        "catalog_properties",
-        "s3",
-    }
-)
+_FILE_OPTION_TYPES: dict[str, type] = {
+    "columns": list,
+    "s3": dict,
+}
+
+_SQL_OPTION_TYPES: dict[str, type] = {
+    "sql": str,
+    "table": str,
+    "params": dict,
+    "columns": list,
+    "host": str,
+    "port": int,
+    "http_port": int,
+    "flight_port": int,
+    "database": str,
+    "schema": str,
+    "user": str,
+    "password": str,
+    "partitioning": dict,
+    "protocol": str,
+    "tablet_size": int,
+    "on_query_plan_error": str,
+    "ray_remote_args": dict,
+}
+
+_ICEBERG_OPTION_TYPES: dict[str, type] = {
+    "selected_fields": list,
+    "snapshot_id": int,
+    "row_filter": str,
+    "catalog_name": str,
+    "table_identifier": str,
+    "catalog_properties": dict,
+    "s3": dict,
+}
+
+_FILE_OPTION_KEYS = frozenset(_FILE_OPTION_TYPES)
+_SQL_OPTION_KEYS = frozenset(_SQL_OPTION_TYPES)
+_ICEBERG_OPTION_KEYS = frozenset(_ICEBERG_OPTION_TYPES)
+
+
 _HIVE_OPTION_KEYS: frozenset[str] = frozenset(
     {
         "columns",
@@ -383,40 +387,6 @@ def _require_option_types(
                     )
 
 
-_FILE_OPTION_TYPES: dict[str, type] = {
-    "columns": list,
-    "s3": dict,
-}
-_SQL_OPTION_TYPES: dict[str, type] = {
-    "sql": str,
-    "table": str,
-    "params": dict,
-    "columns": list,
-    "host": str,
-    "port": int,
-    "http_port": int,
-    "flight_port": int,
-    "database": str,
-    "schema": str,
-    "user": str,
-    "password": str,
-    "partitioning": dict,
-    "protocol": str,
-    "tablet_size": int,
-    "on_query_plan_error": str,
-    "ray_remote_args": dict,
-}
-_ICEBERG_OPTION_TYPES: dict[str, type] = {
-    "selected_fields": list,
-    "snapshot_id": int,
-    "row_filter": str,
-    "catalog_name": str,
-    "table_identifier": str,
-    "catalog_properties": dict,
-    "s3": dict,
-}
-
-
 def _check_option_keys(
     provider_id: str, options: Mapping[str, Any], allowed: frozenset[str]
 ) -> None:
@@ -549,6 +519,7 @@ class _FileProvider(DataSourceProvider):
     projection_option_name = "columns"
     relative_uri_is_path = True
     _config_cls: ClassVar[type[ParquetSourceConfig] | type[CsvSourceConfig]]
+    _connector_id: ClassVar[str]
     _allowed_option_keys: ClassVar[frozenset[str]] = _FILE_OPTION_KEYS
 
     def normalize(self, source: CanonicalSourceInput) -> ResolvedSource:
@@ -600,6 +571,18 @@ class _FileProvider(DataSourceProvider):
             f"{self.provider_id}: unsupported source {type(source).__name__!r}"
         )
 
+    def plan(self, resolved: ResolvedSource) -> "LogicalScanPlan":
+        """Describe the file read for the selected native Binding."""
+        from tributo.data.scan_plan import FileScan
+
+        return FileScan(
+            provider_id=self.provider_id,
+            connector_id=self._connector_id,
+            uri=resolved.canonical_uri,
+            filesystem_id=urlsplit(resolved.canonical_uri).scheme.lower() or "local",
+            options=resolved.identity_options,
+        )
+
 
 class ParquetProvider(_FileProvider):
     """Logical parquet data source (local or S3)."""
@@ -607,20 +590,7 @@ class ParquetProvider(_FileProvider):
     provider_id = "tributo.parquet"
     aliases = frozenset({"parquet"})
     _config_cls = ParquetSourceConfig
-
-    def plan(self, resolved: ResolvedSource) -> "LogicalScanPlan":
-        """Describe a Parquet read for the selected native Binding."""
-        from tributo.data.scan_plan import FileScan
-
-        scheme = urlsplit(resolved.canonical_uri).scheme.lower()
-        filesystem_id = scheme if scheme else "local"
-        return FileScan(
-            provider_id=self.provider_id,
-            connector_id="parquet",
-            uri=resolved.canonical_uri,
-            filesystem_id=filesystem_id,
-            options=resolved.identity_options,
-        )
+    _connector_id = "parquet"
 
 
 class CsvProvider(_FileProvider):
@@ -629,20 +599,7 @@ class CsvProvider(_FileProvider):
     provider_id = "tributo.csv"
     aliases = frozenset({"csv"})
     _config_cls = CsvSourceConfig
-
-    def plan(self, resolved: ResolvedSource) -> "LogicalScanPlan":
-        """Describe a CSV read for the selected native Binding."""
-        from tributo.data.scan_plan import FileScan
-
-        scheme = urlsplit(resolved.canonical_uri).scheme.lower()
-        filesystem_id = scheme if scheme else "local"
-        return FileScan(
-            provider_id=self.provider_id,
-            connector_id="csv",
-            uri=resolved.canonical_uri,
-            filesystem_id=filesystem_id,
-            options=resolved.identity_options,
-        )
+    _connector_id = "csv"
 
 
 # ---------------------------------------------------------------------------
@@ -980,22 +937,39 @@ class _SqlProvider(DataSourceProvider):
                 raise JobConfigurationError(
                     f"{self.provider_id}: uri contains an invalid port"
                 ) from exc
-            identity: dict[str, Any] = (
-                {"sql_digest": digest(str(sql))} if has_sql else {"table": str(table)}
-            )
-            if params is not None:
-                identity["params_digest"] = _params_digest(
-                    self.provider_id,
-                    params,
-                    clickhouse_query=self._dialect() == "clickhouse" and has_sql,
-                )
-            if columns:
-                identity["columns"] = list(columns)
             schema = options.get("schema")
-            if schema:
-                identity["schema"] = schema
-            if partitioning is not None:
-                identity["partitioning"] = partitioning.model_dump(mode="json")
+        elif isinstance(source, SqlSourceConfig):
+            if source.dialect != self._dialect():
+                raise JobConfigurationError(
+                    f"{self.provider_id}: dialect {source.dialect!r} does not match"
+                )
+            sql, table, params = source.sql, source.table, source.params
+            columns, schema, partitioning = (
+                source.columns,
+                source.database_schema,
+                source.partitioning,
+            )
+            has_sql = bool(source.sql.strip())
+        else:
+            raise JobConfigurationError(
+                f"{self.provider_id}: unsupported source {type(source).__name__!r}"
+            )
+        identity: dict[str, Any] = (
+            {"sql_digest": digest(str(sql))} if has_sql else {"table": str(table)}
+        )
+        if params is not None:
+            identity["params_digest"] = _params_digest(
+                self.provider_id,
+                params,
+                clickhouse_query=self._dialect() == "clickhouse" and has_sql,
+            )
+        if columns:
+            identity["columns"] = list(columns)
+        if schema:
+            identity["schema"] = schema
+        if partitioning is not None:
+            identity["partitioning"] = partitioning.model_dump(mode="json")
+        if isinstance(source, ProviderSourceConfig):
             runtime = {
                 k: v
                 for k, v in options.items()
@@ -1047,60 +1021,32 @@ class _SqlProvider(DataSourceProvider):
                 identity_options=identity,
                 runtime_options=runtime,
             )
-        if isinstance(source, SqlSourceConfig):
-            if source.dialect != self._dialect():
-                raise JobConfigurationError(
-                    f"{self.provider_id}: dialect {source.dialect!r} does not match"
-                )
-            builtin_identity: dict[str, Any] = (
-                {"sql_digest": digest(source.sql)}
-                if source.sql.strip()
-                else {"table": str(source.table)}
-            )
-            if source.params is not None:
-                builtin_identity["params_digest"] = _params_digest(
-                    self.provider_id,
-                    source.params,
-                    clickhouse_query=self._dialect() == "clickhouse"
-                    and bool(source.sql.strip()),
-                )
-            if source.columns:
-                builtin_identity["columns"] = list(source.columns)
-            if source.database_schema:
-                builtin_identity["schema"] = source.database_schema
-            if source.partitioning is not None:
-                builtin_identity["partitioning"] = source.partitioning.model_dump(
-                    mode="json"
-                )
-            runtime = {
-                "host": source.host,
-                "port": source.port,
-                "http_port": source.http_port,
-                "flight_port": source.flight_port,
-                "database": source.database,
-                "schema": source.database_schema,
-                "user": source.user,
-                "password": source.password,
-                "sql": source.sql,
-                "table": source.table,
-                "protocol": source.protocol,
-                "params": source.params,
-                "tablet_size": source.tablet_size,
-                "on_query_plan_error": source.on_query_plan_error,
-                "ray_remote_args": (
-                    source.ray_remote_args.model_dump(mode="json", exclude_none=True)
-                    if source.ray_remote_args is not None
-                    else None
-                ),
-            }
-            return ResolvedSource(
-                provider_id=self.provider_id,
-                canonical_uri=self._canonical_uri(source),
-                identity_options=builtin_identity,
-                runtime_options=runtime,
-            )
-        raise JobConfigurationError(
-            f"{self.provider_id}: unsupported source {type(source).__name__!r}"
+        runtime = {
+            "host": source.host,
+            "port": source.port,
+            "http_port": source.http_port,
+            "flight_port": source.flight_port,
+            "database": source.database,
+            "schema": source.database_schema,
+            "user": source.user,
+            "password": source.password,
+            "sql": source.sql,
+            "table": source.table,
+            "protocol": source.protocol,
+            "params": source.params,
+            "tablet_size": source.tablet_size,
+            "on_query_plan_error": source.on_query_plan_error,
+            "ray_remote_args": (
+                source.ray_remote_args.model_dump(mode="json", exclude_none=True)
+                if source.ray_remote_args is not None
+                else None
+            ),
+        }
+        return ResolvedSource(
+            provider_id=self.provider_id,
+            canonical_uri=self._canonical_uri(source),
+            identity_options=identity,
+            runtime_options=runtime,
         )
 
     def plan(self, resolved: ResolvedSource) -> "LogicalScanPlan":

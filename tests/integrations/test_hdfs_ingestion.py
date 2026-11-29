@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import random
 
 import pyarrow as pa
 import pytest
@@ -30,7 +31,7 @@ def _request() -> IngestionRequest:
                 f"{os.environ.get('TRIBUTO_HDFS_PORT', '8020')}"
                 "/tributo-hdfs/parquet"
             ),
-            columns=["id", "part"],
+            columns=["id", "part", "payload"],
         ),
         engine="ray",
         read_options=ReadOptions(target_parallelism=8),
@@ -53,6 +54,11 @@ def test_hdfs_parquet_runs_on_worker_and_preserves_multiple_blocks() -> None:
         rows = dataset.take_all()
         assert len(rows) == 1_600
         assert {row["part"] for row in rows} == set(range(8))
+        assert {row["id"] for row in rows} == set(range(1_600))
+        assert all(len(row["payload"]) == 8192 for row in rows)
+        for row in rows:
+            if row["id"] % 200 == 0:
+                assert row["payload"] == random.Random(row["part"]).randbytes(8192)
         assert result.receipt.binding_id == "tributo.ray.parquet.hdfs"
         assert result.receipt.reader_api == "ray.data.read_parquet"
         assert result.receipt.transport_id == "hdfs"

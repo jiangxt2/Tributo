@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import importlib
 import importlib.metadata
 import threading
 from collections.abc import Callable
+from dataclasses import dataclass, replace
 
 from packaging.specifiers import SpecifierSet
 from packaging.version import InvalidVersion, Version
@@ -36,6 +38,136 @@ _RAY_HIVE_INSTALL_HINT = "Install ray-hive: uv sync --locked --extra hive-ray"
 _POSTGRESQL_INSTALL_HINT = "pip install 'tributo[postgresql]'"
 
 
+@dataclass(frozen=True)
+class _BuiltinBinding:
+    key: BindingKey
+    module: str
+    class_name: str
+    capabilities: frozenset[SourceCapability]
+    install_hint: str
+    distribution: str = "tributo"
+    dependencies: tuple[str | tuple[str, str], ...] = ()
+    constraints: BindingPlanConstraints = BindingPlanConstraints()
+    hints: frozenset[ReadHint] = frozenset()
+
+
+_PROJECTION = frozenset({SourceCapability.PROJECTION})
+_FILTER = frozenset({SourceCapability.PROJECTION, SourceCapability.PREDICATE_PUSHDOWN})
+_FILE_CONSTRAINTS = BindingPlanConstraints(
+    filesystem_ids=frozenset({"local", "file", "s3"})
+)
+_HDFS_CONSTRAINTS = BindingPlanConstraints(filesystem_ids=frozenset({"hdfs"}))
+_PARALLEL = ReadHint.TARGET_PARALLELISM
+_CONCURRENCY = ReadHint.CONCURRENCY
+_BATCH = ReadHint.BATCH_SIZE
+
+_PARQUET = _BuiltinBinding(
+    BindingKey("tributo.ray_data", ScanKind.FILE, "parquet", "tributo.ray.parquet"),
+    "ray_parquet",
+    "RayParquetBinding",
+    _PROJECTION,
+    _RAY_INSTALL_HINT,
+    constraints=_FILE_CONSTRAINTS,
+    hints=frozenset({_PARALLEL, _BATCH, _CONCURRENCY}),
+)
+_CSV = _BuiltinBinding(
+    BindingKey("tributo.ray_data", ScanKind.FILE, "csv", "tributo.ray.csv"),
+    "ray_csv",
+    "RayCsvBinding",
+    _PROJECTION,
+    _RAY_INSTALL_HINT,
+    constraints=_FILE_CONSTRAINTS,
+    hints=frozenset({_PARALLEL, _CONCURRENCY}),
+)
+_HDFS_PARQUET = _BuiltinBinding(
+    BindingKey(
+        "tributo.ray_data", ScanKind.FILE, "parquet", "tributo.ray.parquet.hdfs"
+    ),
+    "ray_hdfs",
+    "RayHdfsParquetBinding",
+    _PROJECTION,
+    _RAY_INSTALL_HINT,
+    dependencies=("pyarrow",),
+    constraints=_HDFS_CONSTRAINTS,
+    hints=frozenset({_PARALLEL, _BATCH, _CONCURRENCY}),
+)
+_HDFS_CSV = _BuiltinBinding(
+    BindingKey("tributo.ray_data", ScanKind.FILE, "csv", "tributo.ray.csv.hdfs"),
+    "ray_hdfs",
+    "RayHdfsCsvBinding",
+    _PROJECTION,
+    _RAY_INSTALL_HINT,
+    dependencies=("pyarrow",),
+    constraints=_HDFS_CONSTRAINTS,
+    hints=frozenset({_PARALLEL, _CONCURRENCY}),
+)
+_ICEBERG = _BuiltinBinding(
+    BindingKey("tributo.ray_data", ScanKind.TABLE, "iceberg", "tributo.ray.iceberg"),
+    "ray_iceberg",
+    "RayIcebergBinding",
+    frozenset(
+        {
+            SourceCapability.PROJECTION,
+            SourceCapability.PREDICATE_PUSHDOWN,
+            SourceCapability.SNAPSHOT,
+            SourceCapability.SCHEMA_EVOLUTION,
+            SourceCapability.PARTITION_PRUNING,
+        }
+    ),
+    _DATA_INSTALL_HINT,
+    dependencies=("pyiceberg",),
+    hints=frozenset({_PARALLEL}),
+)
+_CLICKHOUSE = _BuiltinBinding(
+    BindingKey(
+        "tributo.ray_data", ScanKind.SQL, "clickhouse", "ray_clickhouse.ray.clickhouse"
+    ),
+    "ray_clickhouse",
+    "RayClickHouseBinding",
+    _FILTER,
+    _RAY_CLICKHOUSE_INSTALL_HINT,
+    distribution="ray-clickhouse",
+    dependencies=(
+        "ray-clickhouse",
+        ("clickhouse-connect", ">=1.5,<1.6"),
+        ("pyarrow", ">=19,<20"),
+    ),
+    hints=frozenset(
+        {_PARALLEL, ReadHint.TARGET_SPLIT_SIZE_BYTES, _BATCH, _CONCURRENCY}
+    ),
+)
+_DORIS = _BuiltinBinding(
+    BindingKey("tributo.ray_data", ScanKind.SQL, "doris", "ray_doris.ray.doris"),
+    "ray_doris",
+    "RayDorisBinding",
+    _FILTER | {SourceCapability.SQL_QUERY},
+    _RAY_DORIS_INSTALL_HINT,
+    distribution="ray-doris",
+    dependencies=("ray-doris", "PyMySQL"),
+    hints=frozenset({_PARALLEL, _BATCH, _CONCURRENCY}),
+)
+_HIVE = _BuiltinBinding(
+    BindingKey("tributo.ray_data", ScanKind.SQL, "hive", "tributo.ray.hive"),
+    "ray_hive",
+    "RayHiveBinding",
+    _PROJECTION,
+    _RAY_HIVE_INSTALL_HINT,
+    distribution="ray-hive",
+    dependencies=("ray-hive", "thrift"),
+)
+_POSTGRESQL = _BuiltinBinding(
+    BindingKey(
+        "tributo.ray_data", ScanKind.SQL, "postgresql", "tributo.ray.postgresql"
+    ),
+    "ray_postgresql",
+    "RayPostgreSqlBinding",
+    _PROJECTION,
+    _POSTGRESQL_INSTALL_HINT,
+    dependencies=("psycopg", "psycopg-binary"),
+    hints=frozenset({_CONCURRENCY}),
+)
+
+
 def _distribution_version(name: str) -> str | None:
     if name == "tributo":
         from tributo import __version__
@@ -56,215 +188,73 @@ def _require_distribution_version(name: str) -> str:
     return version
 
 
-def _ray_parquet_descriptor() -> BindingDescriptor:
-    from tributo.data.bindings.ray_parquet import RayParquetBinding
-
-    return BindingDescriptor(
-        key=BindingKey(
-            "tributo.ray_data",
-            ScanKind.FILE,
-            "parquet",
-            "tributo.ray.parquet",
-        ),
-        factory=RayParquetBinding,
-        capabilities=frozenset({SourceCapability.PROJECTION}),
-        distribution_name="tributo",
-        distribution_version=_distribution_version("tributo") or "1.4.0.dev0",
-        engine_version_spec=_RAY_VERSION_SPEC,
-        constraints=BindingPlanConstraints(
-            filesystem_ids=frozenset({"local", "file", "s3"})
-        ),
-        supported_read_hints=frozenset(
-            {
-                ReadHint.TARGET_PARALLELISM,
-                ReadHint.BATCH_SIZE,
-                ReadHint.CONCURRENCY,
-            }
-        ),
-        install_hint=_RAY_INSTALL_HINT,
+def _descriptor(spec: _BuiltinBinding) -> BindingDescriptor:
+    module = importlib.import_module(f"tributo.data.bindings.{spec.module}")
+    factory = getattr(module, spec.class_name)
+    if spec.distribution == "tributo":
+        version = _distribution_version("tributo") or "1.4.0.dev0"
+    else:
+        version = _require_distribution_version(spec.distribution)
+    required_names = (
+        dependency if isinstance(dependency, str) else dependency[0]
+        for dependency in spec.dependencies
     )
+    dependencies = tuple(name for name in required_names if name != spec.distribution)
+    return BindingDescriptor(
+        key=spec.key,
+        factory=factory,
+        capabilities=spec.capabilities,
+        distribution_name=spec.distribution,
+        distribution_version=version,
+        engine_version_spec=_RAY_VERSION_SPEC,
+        dependency_distributions=dependencies,
+        constraints=spec.constraints,
+        supported_read_hints=spec.hints,
+        install_hint=spec.install_hint,
+    )
+
+
+def _ray_parquet_descriptor() -> BindingDescriptor:
+    return _descriptor(_PARQUET)
 
 
 def _ray_csv_descriptor() -> BindingDescriptor:
-    from tributo.data.bindings.ray_csv import RayCsvBinding
-
-    return BindingDescriptor(
-        key=BindingKey("tributo.ray_data", ScanKind.FILE, "csv", "tributo.ray.csv"),
-        factory=RayCsvBinding,
-        capabilities=frozenset({SourceCapability.PROJECTION}),
-        distribution_name="tributo",
-        distribution_version=_distribution_version("tributo") or "1.4.0.dev0",
-        engine_version_spec=_RAY_VERSION_SPEC,
-        constraints=BindingPlanConstraints(
-            filesystem_ids=frozenset({"local", "file", "s3"})
-        ),
-        supported_read_hints=frozenset(
-            {ReadHint.TARGET_PARALLELISM, ReadHint.CONCURRENCY}
-        ),
-        install_hint=_RAY_INSTALL_HINT,
-    )
+    return _descriptor(_CSV)
 
 
 def _ray_hdfs_descriptor(connector_id: str) -> BindingDescriptor:
-    from tributo.data.bindings.ray_hdfs import (
-        RayHdfsCsvBinding,
-        RayHdfsParquetBinding,
-    )
-
-    factory = RayHdfsParquetBinding if connector_id == "parquet" else RayHdfsCsvBinding
-    supported_hints = {ReadHint.TARGET_PARALLELISM, ReadHint.CONCURRENCY}
-    if connector_id == "parquet":
-        supported_hints.add(ReadHint.BATCH_SIZE)
-    return BindingDescriptor(
-        key=BindingKey(
-            "tributo.ray_data",
-            ScanKind.FILE,
-            connector_id,
-            f"tributo.ray.{connector_id}.hdfs",
-        ),
-        factory=factory,
-        capabilities=frozenset({SourceCapability.PROJECTION}),
-        distribution_name="tributo",
-        distribution_version=_distribution_version("tributo") or "1.4.0.dev0",
-        engine_version_spec=_RAY_VERSION_SPEC,
-        dependency_distributions=("pyarrow",),
-        constraints=BindingPlanConstraints(filesystem_ids=frozenset({"hdfs"})),
-        supported_read_hints=frozenset(supported_hints),
-        install_hint=_RAY_INSTALL_HINT,
-    )
+    spec = _HDFS_PARQUET if connector_id == "parquet" else _HDFS_CSV
+    if connector_id not in ("parquet", "csv"):
+        spec = replace(
+            spec,
+            key=BindingKey(
+                "tributo.ray_data",
+                ScanKind.FILE,
+                connector_id,
+                f"tributo.ray.{connector_id}.hdfs",
+            ),
+        )
+    return _descriptor(spec)
 
 
 def _ray_iceberg_descriptor() -> BindingDescriptor:
-    from tributo.data.bindings.ray_iceberg import RayIcebergBinding
-
-    return BindingDescriptor(
-        key=BindingKey(
-            "tributo.ray_data",
-            ScanKind.TABLE,
-            "iceberg",
-            "tributo.ray.iceberg",
-        ),
-        factory=RayIcebergBinding,
-        capabilities=frozenset(
-            {
-                SourceCapability.PROJECTION,
-                SourceCapability.PREDICATE_PUSHDOWN,
-                SourceCapability.SNAPSHOT,
-                SourceCapability.SCHEMA_EVOLUTION,
-                SourceCapability.PARTITION_PRUNING,
-            }
-        ),
-        distribution_name="tributo",
-        distribution_version=_distribution_version("tributo") or "1.4.0.dev0",
-        engine_version_spec=_RAY_VERSION_SPEC,
-        dependency_distributions=("pyiceberg",),
-        supported_read_hints=frozenset({ReadHint.TARGET_PARALLELISM}),
-        install_hint=_DATA_INSTALL_HINT,
-    )
+    return _descriptor(_ICEBERG)
 
 
 def _ray_clickhouse_descriptor() -> BindingDescriptor:
-    from tributo.data.bindings.ray_clickhouse import RayClickHouseBinding
-
-    return BindingDescriptor(
-        key=BindingKey(
-            "tributo.ray_data",
-            ScanKind.SQL,
-            "clickhouse",
-            "ray_clickhouse.ray.clickhouse",
-        ),
-        factory=RayClickHouseBinding,
-        capabilities=frozenset(
-            {SourceCapability.PROJECTION, SourceCapability.PREDICATE_PUSHDOWN}
-        ),
-        distribution_name="ray-clickhouse",
-        distribution_version=_require_distribution_version("ray-clickhouse"),
-        engine_version_spec=_RAY_VERSION_SPEC,
-        dependency_distributions=("clickhouse-connect", "pyarrow"),
-        supported_read_hints=frozenset(
-            {
-                ReadHint.TARGET_PARALLELISM,
-                ReadHint.TARGET_SPLIT_SIZE_BYTES,
-                ReadHint.BATCH_SIZE,
-                ReadHint.CONCURRENCY,
-            }
-        ),
-        install_hint=_RAY_CLICKHOUSE_INSTALL_HINT,
-    )
+    return _descriptor(_CLICKHOUSE)
 
 
 def _ray_doris_descriptor() -> BindingDescriptor:
-    from tributo.data.bindings.ray_doris import RayDorisBinding
-
-    return BindingDescriptor(
-        key=BindingKey(
-            "tributo.ray_data",
-            ScanKind.SQL,
-            "doris",
-            "ray_doris.ray.doris",
-        ),
-        factory=RayDorisBinding,
-        capabilities=frozenset(
-            {
-                SourceCapability.PROJECTION,
-                SourceCapability.PREDICATE_PUSHDOWN,
-                SourceCapability.SQL_QUERY,
-            }
-        ),
-        distribution_name="ray-doris",
-        distribution_version=_require_distribution_version("ray-doris"),
-        engine_version_spec=_RAY_VERSION_SPEC,
-        dependency_distributions=("PyMySQL",),
-        supported_read_hints=frozenset(
-            {
-                ReadHint.TARGET_PARALLELISM,
-                ReadHint.BATCH_SIZE,
-                ReadHint.CONCURRENCY,
-            }
-        ),
-        install_hint=_RAY_DORIS_INSTALL_HINT,
-    )
+    return _descriptor(_DORIS)
 
 
 def _ray_hive_descriptor() -> BindingDescriptor:
-    from tributo.data.bindings.ray_hive import RayHiveBinding
-
-    return BindingDescriptor(
-        key=BindingKey(
-            "tributo.ray_data",
-            ScanKind.SQL,
-            "hive",
-            "tributo.ray.hive",
-        ),
-        factory=RayHiveBinding,
-        capabilities=frozenset({SourceCapability.PROJECTION}),
-        distribution_name="ray-hive",
-        distribution_version=_require_distribution_version("ray-hive"),
-        engine_version_spec=_RAY_VERSION_SPEC,
-        dependency_distributions=("thrift",),
-        install_hint=_RAY_HIVE_INSTALL_HINT,
-    )
+    return _descriptor(_HIVE)
 
 
 def _ray_postgresql_descriptor() -> BindingDescriptor:
-    from tributo.data.bindings.ray_postgresql import RayPostgreSqlBinding
-
-    return BindingDescriptor(
-        key=BindingKey(
-            "tributo.ray_data",
-            ScanKind.SQL,
-            "postgresql",
-            "tributo.ray.postgresql",
-        ),
-        factory=RayPostgreSqlBinding,
-        capabilities=frozenset({SourceCapability.PROJECTION}),
-        distribution_name="tributo",
-        distribution_version=_distribution_version("tributo") or "1.4.0.dev0",
-        engine_version_spec=_RAY_VERSION_SPEC,
-        dependency_distributions=("psycopg", "psycopg-binary"),
-        supported_read_hints=frozenset({ReadHint.CONCURRENCY}),
-        install_hint=_POSTGRESQL_INSTALL_HINT,
-    )
+    return _descriptor(_POSTGRESQL)
 
 
 def _is_compatible_distribution(name: str, version_spec: str) -> bool:
@@ -345,162 +335,26 @@ def default_engine_bindings() -> EngineBindings:
         if _DEFAULT_BINDINGS is not None:
             return _DEFAULT_BINDINGS
         bindings = EngineBindings()
-        file_constraints = BindingPlanConstraints(
-            filesystem_ids=frozenset({"local", "file", "s3"})
-        )
-        hdfs_constraints = BindingPlanConstraints(filesystem_ids=frozenset({"hdfs"}))
-        specs: tuple[
-            tuple[
-                Callable[[], BindingDescriptor],
-                BindingKey,
-                str,
-                str,
-                str,
-                BindingPlanConstraints | None,
-                tuple[str | tuple[str, str], ...],
-            ],
-            ...,
-        ] = (
-            (
-                _ray_parquet_descriptor,
-                BindingKey(
-                    "tributo.ray_data",
-                    ScanKind.FILE,
-                    "parquet",
-                    "tributo.ray.parquet",
-                ),
-                "ray",
-                _RAY_VERSION_SPEC,
-                _RAY_INSTALL_HINT,
-                file_constraints,
-                (),
-            ),
-            (
-                _ray_csv_descriptor,
-                BindingKey(
-                    "tributo.ray_data",
-                    ScanKind.FILE,
-                    "csv",
-                    "tributo.ray.csv",
-                ),
-                "ray",
-                _RAY_VERSION_SPEC,
-                _RAY_INSTALL_HINT,
-                file_constraints,
-                (),
-            ),
-            *(
-                (
-                    lambda connector_id=connector_id: _ray_hdfs_descriptor(
-                        connector_id
-                    ),
-                    BindingKey(
-                        "tributo.ray_data",
-                        ScanKind.FILE,
-                        connector_id,
-                        f"tributo.ray.{connector_id}.hdfs",
-                    ),
-                    "ray",
-                    _RAY_VERSION_SPEC,
-                    _RAY_INSTALL_HINT,
-                    hdfs_constraints,
-                    ("pyarrow",),
-                )
-                for connector_id in ("parquet", "csv")
-            ),
-            (
-                _ray_iceberg_descriptor,
-                BindingKey(
-                    "tributo.ray_data",
-                    ScanKind.TABLE,
-                    "iceberg",
-                    "tributo.ray.iceberg",
-                ),
-                "ray",
-                _RAY_VERSION_SPEC,
-                _DATA_INSTALL_HINT,
-                None,
-                ("pyiceberg",),
-            ),
-            (
-                _ray_clickhouse_descriptor,
-                BindingKey(
-                    "tributo.ray_data",
-                    ScanKind.SQL,
-                    "clickhouse",
-                    "ray_clickhouse.ray.clickhouse",
-                ),
-                "ray",
-                _RAY_VERSION_SPEC,
-                _RAY_CLICKHOUSE_INSTALL_HINT,
-                None,
-                (
-                    "ray-clickhouse",
-                    ("clickhouse-connect", ">=1.5,<1.6"),
-                    ("pyarrow", ">=19,<20"),
-                ),
-            ),
-            (
-                _ray_doris_descriptor,
-                BindingKey(
-                    "tributo.ray_data",
-                    ScanKind.SQL,
-                    "doris",
-                    "ray_doris.ray.doris",
-                ),
-                "ray",
-                _RAY_VERSION_SPEC,
-                _RAY_DORIS_INSTALL_HINT,
-                None,
-                ("ray-doris", "PyMySQL"),
-            ),
-            (
-                _ray_hive_descriptor,
-                BindingKey(
-                    "tributo.ray_data",
-                    ScanKind.SQL,
-                    "hive",
-                    "tributo.ray.hive",
-                ),
-                "ray",
-                _RAY_VERSION_SPEC,
-                _RAY_HIVE_INSTALL_HINT,
-                None,
-                ("ray-hive", "thrift"),
-            ),
-            (
-                _ray_postgresql_descriptor,
-                BindingKey(
-                    "tributo.ray_data",
-                    ScanKind.SQL,
-                    "postgresql",
-                    "tributo.ray.postgresql",
-                ),
-                "ray",
-                _RAY_VERSION_SPEC,
-                _POSTGRESQL_INSTALL_HINT,
-                None,
-                ("psycopg", "psycopg-binary"),
-            ),
-        )
-        for (
-            descriptor_factory,
-            key,
-            engine_distribution,
-            engine_version_spec,
-            install_hint,
-            constraints,
-            dependencies,
-        ) in specs:
+        for spec, factory in (
+            (_PARQUET, _ray_parquet_descriptor),
+            (_CSV, _ray_csv_descriptor),
+            (_HDFS_PARQUET, lambda: _ray_hdfs_descriptor("parquet")),
+            (_HDFS_CSV, lambda: _ray_hdfs_descriptor("csv")),
+            (_ICEBERG, _ray_iceberg_descriptor),
+            (_CLICKHOUSE, _ray_clickhouse_descriptor),
+            (_DORIS, _ray_doris_descriptor),
+            (_HIVE, _ray_hive_descriptor),
+            (_POSTGRESQL, _ray_postgresql_descriptor),
+        ):
             _register_optional(
                 bindings,
-                descriptor_factory=descriptor_factory,
-                key=key,
-                engine_distribution=engine_distribution,
-                engine_version_spec=engine_version_spec,
-                install_hint=install_hint,
-                constraints=constraints,
-                dependencies=dependencies,
+                descriptor_factory=factory,
+                key=spec.key,
+                engine_distribution="ray",
+                engine_version_spec=_RAY_VERSION_SPEC,
+                install_hint=spec.install_hint,
+                constraints=spec.constraints,
+                dependencies=spec.dependencies,
             )
         from tributo.data.binding_plugins import register_discovered_bindings
 

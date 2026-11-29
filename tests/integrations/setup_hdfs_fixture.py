@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import random
 import subprocess
 from pathlib import Path
 
@@ -22,10 +23,13 @@ def main() -> None:
 
     for index in range(8):
         path = local_root / f"part-{index}.parquet"
+        generator = random.Random(index)
         table = pa.table(
             {
                 "id": list(range(index * 200, (index + 1) * 200)),
                 "part": [index] * 200,
+                # Keep each file above Ray's minimum block size after compression.
+                "payload": [generator.randbytes(8192) for _ in range(200)],
             }
         )
         pq.write_table(table, path)

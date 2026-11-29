@@ -34,7 +34,7 @@ This page provides module-level guidance and deprecation notes.
 | `tributo.exceptions` — core exceptions | `stable` | ``TributoError`` and 16 common subtypes |
 | `tributo.exceptions` — `ResultMaterializationError` | `alpha` | Credential-safe lazy inference action failure |
 | `tributo.exceptions` — Bundle/Plugin exceptions | `beta` | ``BundleExportError``, ``BundleCommitBusyError``, ``AliasConflict``, ``UnsupportedArtifactFormat``, ``PostPublishCallbackError``, ``PluginLoadIssue`` |
-| `tributo.exceptions` — `EngineNotAvailableError` | `alpha` | Candidate bounded-ingestion error |
+| `tributo.exceptions` — `EngineNotAvailableError` | `stable` | Missing or incompatible bounded-ingestion engine binding |
 | `tributo.cli` | `beta` | Command-line interface |
 
 ### Runtime image tooling
@@ -119,17 +119,19 @@ from the legacy setup-only propagation rule.
 | `tributo.data.source_config` — canonical models and projection helpers | `stable` | Stable fields, defaults, JSON shapes, and projection semantics; `BuiltinSourceConfig`, `SourceConfig`, and `CanonicalSourceInput` use the same stable members |
 | `tributo.data.source_config` — legacy conversion and `RawSourceConfig` | `beta` | Compatibility input conversion and unknown-source passthrough |
 | `tributo.data.provider` — `DataSourceProvider` | `beta` | Logical normalization/planning contract; `normalize()` and `plan()` drive canonical ingestion, while `open()`/`DatasetHandle` remain an independent Provider SPI |
-| `tributo.data.transform_ir` | `alpha` | Versioned engine-neutral ETL contract |
+| `tributo.data.transform_ir` | `stable` | Versioned bounded ETL contract; execution remains subject to the documented Ray and connector limitations |
 | `tributo.data.transform_compiler` | `developer` | Internal Ray expression translation |
-| `tributo.data.scan_plan` | `developer` | Internal engine-neutral scan SPI; downstream consumers use `IngestionGateway` |
-| `tributo.data.ingestion` | `alpha` | Two-stage Gateway, explicit request, typed handles, and receipt |
-| `tributo.data.contracts.handles` | `alpha` | Typed Ray handle contracts shared by ingestion and writing |
-| `tributo.data.contracts.modes` | `beta` | Canonical shared `WriteMode` contract; `tributo.data.base` remains a narrow re-export |
+| `tributo.data.scan_plan` — `ScanKind` and `SourceCapability` | `stable` | Values returned in ingestion descriptors and receipts |
+| `tributo.data.scan_plan` — remaining scan SPI | `developer` | Internal engine-neutral scan SPI; downstream consumers use `IngestionGateway` |
+| `tributo.data.ingestion` — consumer contracts | `stable` | Two-stage Gateway, explicit request, typed handles, and receipt |
+| `tributo.data.ingestion` — `ray_worker_distribution_probe` | `alpha` | Worker distribution probe helper |
+| `tributo.data.contracts.handles` | `stable` | Typed Ray handle contracts shared by ingestion and writing |
+| `tributo.data.contracts.modes` | `stable` | Canonical shared `WriteMode` contract; `tributo.data.base` remains a narrow re-export |
 | `tributo.data.contracts.storage` | `stable` | Canonical shared `S3Config` contract; credentials are hidden from repr and identity material |
-| `tributo.data.writing` | `alpha` | Unified bounded-write Gateway package |
-| `tributo.data.writing.capabilities` | `alpha` | Native writer capability declarations |
-| `tributo.data.writing.contracts` | `alpha` | Credential-safe write requests, descriptors, receipts, and errors |
-| `tributo.data.writing.gateway` | `alpha` | Target planning, capability negotiation, and native write delegation |
+| `tributo.data.writing` | `stable` | Consumer Gateway and annotated contracts; Developer API extensions retain their own level |
+| `tributo.data.writing.capabilities` | `stable` | Native writer capability declarations |
+| `tributo.data.writing.contracts` | `stable` | Credential-safe write requests, descriptors, receipts, and errors |
+| `tributo.data.writing.gateway` | `stable` | Target planning, capability negotiation, and native write delegation |
 | `tributo.data.engine_binding` | `developer` | Third-party extension SPI; not exported from the consumer-facing `tributo.data` root |
 | `tributo.data.binding_plugins` | `developer` | Descriptor-only `tributo.ingestion_bindings` discovery SPI |
 | `tributo.data.provider_plugins` | `developer` | Versioned descriptor-only `tributo.ingestion_providers` discovery SPI |
@@ -139,8 +141,8 @@ from the legacy setup-only propagation rule.
 | `tributo.data.provider_registry` | `beta` | Data source provider registry |
 | `tributo.data.refs` | `stable` | DatasetRef fields, canonical JSON digest, version-1 source identity, and Arrow schema fingerprint |
 
-Canonical configuration stability does not imply that a Provider, Gateway,
-Binding, database, or engine combination is stable or supported. Provider
+Stable consumer contracts do not imply that every Provider, Binding, database,
+engine combination, mode, or execution option is supported. Provider
 options retain their provider-owned meaning. Credentials belong to trusted
 configuration only: repr hides designated credential fields, while model dumps
 and validation details must be sanitized before public logging. DatasetRef and

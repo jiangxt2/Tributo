@@ -93,7 +93,7 @@ is satisfied.
 
 Run `uv sync --locked --no-dev --extra clickhouse` in the source checkout,
 then select Ray explicitly. The lock selects the stable version
-`ray-clickhouse==1.1`; see the installation requirements in the
+`ray-clickhouse==1.2`; see the installation requirements in the
 [installation guide](../../getting-started/installation.md).
 
 ```python

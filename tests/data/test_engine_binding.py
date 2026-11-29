@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib
 import importlib.metadata
 import logging
 from typing import Any
@@ -406,7 +407,24 @@ def test_worker_distribution_versions_are_proved() -> None:
     assert all(item.worker_validation_complete for item in versions)
 
 
-def test_worker_distribution_mismatch_fails_closed() -> None:
+@pytest.mark.parametrize(
+    ("worker_version", "diagnostic"),
+    [
+        pytest.param(
+            "2.54.0",
+            r"\[worker_version_mismatch\].*Driver and worker versions differ",
+            id="mismatched-version",
+        ),
+        pytest.param(
+            "not-a-version",
+            r"\[worker_version_invalid\].*invalid version",
+            id="invalid-version",
+        ),
+    ],
+)
+def test_bad_worker_distribution_version_fails_closed(
+    worker_version: str, diagnostic: str
+) -> None:
     calls: list[str] = []
 
     class _ClosingBinding(_Binding):
@@ -424,48 +442,11 @@ def test_worker_distribution_mismatch_fails_closed() -> None:
     bindings.register(_descriptor(factory=_ClosingBinding))
     context = IngestionRuntimeContext(
         distribution_probe=lambda names: {
-            name: (("2.54.0",) if name == "ray" else ("1.2.3",)) for name in names
+            name: ((worker_version,) if name == "ray" else ("1.2.3",)) for name in names
         }
     )
 
-    with pytest.raises(
-        EngineNotAvailableError,
-        match=r"\[worker_version_mismatch\].*Driver and worker versions differ",
-    ) as exc_info:
-        _compile(bindings, context=context)
-
-    assert calls == ["close"]
-    assert exc_info.value.__cause__ is None
-    assert exc_info.value.__context__ is None
-
-
-def test_invalid_worker_distribution_version_is_engine_unavailable() -> None:
-    calls: list[str] = []
-
-    class _ClosingBinding(_Binding):
-        def compile(self, request: Any) -> BindingCompilation:
-            compilation = super().compile(request)
-            return BindingCompilation(
-                handle=compilation.handle,
-                engine_version=compilation.engine_version,
-                reader_api=compilation.reader_api,
-                transport_id=compilation.transport_id,
-                close_callback=lambda: calls.append("close"),
-            )
-
-    bindings = EngineBindings()
-    bindings.register(_descriptor(factory=_ClosingBinding))
-    context = IngestionRuntimeContext(
-        distribution_probe=lambda names: {
-            name: (("not-a-version",) if name == "ray" else ("1.2.3",))
-            for name in names
-        }
-    )
-
-    with pytest.raises(
-        EngineNotAvailableError,
-        match=r"\[worker_version_invalid\].*invalid version",
-    ) as exc_info:
+    with pytest.raises(EngineNotAvailableError, match=diagnostic) as exc_info:
         _compile(bindings, context=context)
 
     assert calls == ["close"]
@@ -806,6 +787,59 @@ def test_external_sql_descriptors_use_package_identity(
     )
 
 
+def test_builtin_routes_preserve_source_capabilities_and_filesystems(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    versions = {
+        "ray-clickhouse": "1.1",
+        "ray-doris": "2.0",
+        "ray-hive": "1.2",
+        "clickhouse-connect": "1.5.0",
+        "pyarrow": "19.0.1",
+        "PyMySQL": "1.2.0",
+        "thrift": "0.22.0",
+        "psycopg": "3.2.0",
+        "psycopg-binary": "3.2.0",
+    }
+    original_version = importlib.metadata.version
+    monkeypatch.setattr(
+        importlib.metadata,
+        "version",
+        lambda name: versions[name] if name in versions else original_version(name),
+    )
+    monkeypatch.setattr(builtin_bindings, "_DEFAULT_BINDINGS", None)
+    monkeypatch.setattr(
+        "tributo.data.binding_plugins.register_discovered_bindings", lambda _: None
+    )
+    projection = {"projection"}
+    filtered = projection | {"predicate_pushdown"}
+    snapshots = filtered | {"snapshot"}
+    file_systems = {"local", "file", "s3"}
+    routes = {
+        "tributo.ray.parquet": (ScanKind.FILE, "parquet", projection, file_systems),
+        "tributo.ray.csv": (ScanKind.FILE, "csv", projection, file_systems),
+        "tributo.ray.parquet.hdfs": (ScanKind.FILE, "parquet", projection, {"hdfs"}),
+        "tributo.ray.csv.hdfs": (ScanKind.FILE, "csv", projection, {"hdfs"}),
+        "tributo.ray.iceberg": (
+            ScanKind.TABLE,
+            "iceberg",
+            snapshots | {"schema_evolution", "partition_pruning"},
+            set(),
+        ),
+        "ray_clickhouse.ray.clickhouse": (ScanKind.SQL, "clickhouse", filtered, set()),
+        "ray_doris.ray.doris": (ScanKind.SQL, "doris", filtered | {"sql_query"}, set()),
+        "tributo.ray.hive": (ScanKind.SQL, "hive", projection, set()),
+        "tributo.ray.postgresql": (ScanKind.SQL, "postgresql", projection, set()),
+    }
+    bindings = builtin_bindings.default_engine_bindings()
+    for binding_id, (kind, connector, capabilities, filesystems) in routes.items():
+        descriptor = bindings.resolve(
+            BindingKey("tributo.ray_data", kind, connector, binding_id)
+        )
+        assert {item.value for item in descriptor.capabilities} == capabilities
+        assert descriptor.constraints.filesystem_ids == filesystems
+
+
 def test_missing_external_sql_packages_report_install_hints(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -836,6 +870,40 @@ def test_missing_external_sql_packages_report_install_hints(
                 "ray_clickhouse.ray.clickhouse",
             )
         )
+
+
+def test_incompatible_connector_dependencies_do_not_import_binding(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    versions = {
+        "ray": RAY_VERSION,
+        "tributo": "1.0.0",
+        "ray-clickhouse": "1.1",
+        "clickhouse-connect": "1.4.9",
+        "pyarrow": "20.0.0",
+    }
+    monkeypatch.setattr(builtin_bindings, "_DEFAULT_BINDINGS", None)
+    monkeypatch.setattr(builtin_bindings, "_distribution_version", versions.get)
+    monkeypatch.setattr(importlib.metadata, "version", versions.__getitem__)
+    monkeypatch.setattr(
+        "tributo.data.binding_plugins.register_discovered_bindings", lambda _: None
+    )
+    original_import = importlib.import_module
+
+    def guarded_import(name: str, package: str | None = None) -> Any:
+        assert name != "tributo.data.bindings.ray_clickhouse"
+        return original_import(name, package)
+
+    monkeypatch.setattr(importlib, "import_module", guarded_import)
+    bindings = builtin_bindings.default_engine_bindings()
+    key = BindingKey(
+        "tributo.ray_data", ScanKind.SQL, "clickhouse", "ray_clickhouse.ray.clickhouse"
+    )
+
+    with pytest.raises(EngineNotAvailableError) as error:
+        bindings.resolve(key)
+    assert "installed clickhouse-connect 1.4.9; required >=1.5,<1.6" in str(error.value)
+    assert "installed pyarrow 20.0.0; required >=19,<20" in str(error.value)
 
 
 @pytest.mark.parametrize(
@@ -925,7 +993,7 @@ def test_incompatible_ray_version_fails_closed(
 
     with pytest.raises(
         EngineNotAvailableError,
-        match=r"installed ray 2\.54\.0; required ==2\.59\.0",
+        match=r"installed ray 2\.54\.0; required >=2\.59\.0",
     ):
         bindings.resolve(
             BindingKey(

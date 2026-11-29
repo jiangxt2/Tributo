@@ -8,26 +8,20 @@ from typing import Any
 
 import pyarrow as pa
 
-from tributo.data.bindings._shared import canonical_engine_schema, residual_decisions
+from tributo.data.bindings._shared import (
+    prepare_ray_transforms,
+    residual_decisions,
+    wrap_ray_handle,
+)
 from tributo.data.bindings._sql_shared import require_sql_table
 from tributo.data.engine_binding import (
     BindingCompilation,
     BindingCompileRequest,
     binding_stage,
 )
-from tributo.data.ingestion import (
-    PhysicalSplitSummary,
-    RayDataHandle,
-    TransformDecision,
-)
-from tributo.data.refs import schema_fingerprint
+from tributo.data.ingestion import TransformDecision
 from tributo.data.scan_plan import SqlScan, SqlTableRead
-from tributo.data.transform_compiler import (
-    CompiledPipeline,
-    ConcreteTransformCompiler,
-    TransformBackend,
-    apply_pipeline_to_ray_ds,
-)
+from tributo.data.transform_compiler import CompiledPipeline
 from tributo.exceptions import JobConfigurationError
 
 
@@ -98,10 +92,7 @@ class RayHiveBinding:
             query_timeout=float(runtime.get("query_timeout") or 600.0),
         )
         dataset = read_hive(connection=connection, read=read)
-        schema = canonical_engine_schema(dataset.schema())
-        transforms = ConcreteTransformCompiler().compile(
-            request.transforms, TransformBackend.RAY, schema
-        )
+        schema, transforms = prepare_ray_transforms(dataset, request.transforms)
         return _RayHiveNativePlan(
             dataset=dataset,
             input_schema=schema,
@@ -114,25 +105,12 @@ class RayHiveBinding:
         native_plan: _RayHiveNativePlan,
         decisions: tuple[TransformDecision, ...],
     ) -> BindingCompilation:
-        transformed = apply_pipeline_to_ray_ds(
-            native_plan.transforms, native_plan.dataset
-        )
-        output_schema = (
-            native_plan.transforms.steps[-1].output_schema
-            if native_plan.transforms.steps
-            else native_plan.input_schema
-        )
-        return BindingCompilation(
-            handle=RayDataHandle(transformed),
-            engine_version=importlib.metadata.version("ray"),
+        return wrap_ray_handle(
+            native_plan,
+            decisions,
             reader_api="ray_hive.read_hive",
             transport_id=native_plan.transport_id,
-            transform_decisions=decisions,
-            input_schema_fingerprint=schema_fingerprint(native_plan.input_schema),
-            schema_fingerprint=schema_fingerprint(output_schema),
-            metadata_fetched=True,
-            physical_splits=PhysicalSplitSummary(
-                detail="Strict HiveServer2 query planning is delegated to ray-hive"
-            ),
+            distribution_version=importlib.metadata.version,
+            split_detail="Strict HiveServer2 query planning is delegated to ray-hive",
             diagnostics=("Hive schema metadata was fetched through HiveServer2",),
         )

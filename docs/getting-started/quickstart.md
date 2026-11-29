@@ -1,8 +1,8 @@
 # Run the local bounded-data quickstart
 
 This Core-only workflow creates a local Parquet dataset, reads it through the
-Alpha bounded-ingestion Gateway on Ray Data, and writes a native Parquet copy
-through the Alpha bounded-write Gateway. It does not require an external
+bounded-ingestion Gateway on Ray Data, and writes a native Parquet copy
+through the bounded-write Gateway. It does not require an external
 algorithm Wheel, S3, Docker, or a remote cluster.
 
 ## Prepare the Core environment

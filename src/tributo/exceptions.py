@@ -63,7 +63,7 @@ class DataSourceError(TributoError):
     """
 
 
-@PublicAPI(stability="alpha")
+@PublicAPI(stability="stable")
 class EngineNotAvailableError(DataSourceError):
     """Requested ingestion engine binding is missing or incompatible."""
 

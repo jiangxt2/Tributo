@@ -11,7 +11,7 @@ if TYPE_CHECKING:
     import ray.data
 
 
-@PublicAPI(stability="alpha")
+@PublicAPI(stability="stable")
 @dataclass(frozen=True)
 class RayDataHandle:
     """A caller-owned Ray Dataset handle."""

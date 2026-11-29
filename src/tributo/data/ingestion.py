@@ -57,7 +57,7 @@ _BASE_DEFERRED_VALIDATIONS = (
 )
 
 
-@PublicAPI(stability="alpha")
+@PublicAPI(stability="stable")
 class ReadOptions(BaseModel):
     """Engine-neutral, result-independent bounded-read hints."""
 
@@ -97,7 +97,7 @@ class ReadOptions(BaseModel):
         return frozenset(hints)
 
 
-@PublicAPI(stability="alpha")
+@PublicAPI(stability="stable")
 class ReadHint(str, Enum):
     """Standard execution hints independently supported by each Binding."""
 
@@ -117,14 +117,14 @@ _READ_OPTION_HINTS: dict[str, ReadHint] = {
 }
 
 
-@PublicAPI(stability="alpha")
+@PublicAPI(stability="stable")
 class SchemaContract(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     fingerprint: str = Field(pattern=r"^[0-9a-f]{64}$")
 
 
-@PublicAPI(stability="alpha")
+@PublicAPI(stability="stable")
 class IngestionRequest(BaseModel):
     """Validated request shared by all bounded ingestion engines."""
 
@@ -190,7 +190,7 @@ class IngestionRequest(BaseModel):
         return self.source.model_dump_json(exclude_none=True)
 
 
-@PublicAPI(stability="alpha")
+@PublicAPI(stability="stable")
 class TransformDecision(BaseModel):
     """Plan-time decision for one ordered Transform step."""
 
@@ -219,7 +219,7 @@ class TransformDecision(BaseModel):
         return self
 
 
-@PublicAPI(stability="alpha")
+@PublicAPI(stability="stable")
 class DistributionVersionEvidence(BaseModel):
     """Actual driver and worker versions used by one opened ingestion plan."""
 
@@ -242,7 +242,7 @@ DistributionProbe: TypeAlias = Callable[
 ]
 
 
-@PublicAPI(stability="alpha")
+@PublicAPI(stability="stable")
 @dataclass(frozen=True)
 class IngestionRuntimeContext:
     """Ephemeral runtime services and storage selection for ``open()``."""
@@ -261,7 +261,7 @@ class IngestionRuntimeContext:
             raise ValueError("require_worker_validation requires a distribution_probe")
 
 
-@PublicAPI(stability="alpha")
+@PublicAPI(stability="stable")
 class HandleOwnership(str, Enum):
     """Who owns native-handle cleanup callbacks.
 
@@ -274,7 +274,7 @@ class HandleOwnership(str, Enum):
     SESSION_SCOPED = "session-scoped"
 
 
-@PublicAPI(stability="alpha")
+@PublicAPI(stability="stable")
 class PhysicalSplitSummary(BaseModel):
     """Credential-free summary supplied by the selected native Binding."""
 
@@ -292,7 +292,7 @@ class PhysicalSplitSummary(BaseModel):
         return self
 
 
-@PublicAPI(stability="alpha")
+@PublicAPI(stability="stable")
 class IngestionDescriptor(BaseModel):
     """Credential-free static description produced without metadata I/O."""
 
@@ -326,7 +326,7 @@ class IngestionDescriptor(BaseModel):
         return self
 
 
-@PublicAPI(stability="alpha")
+@PublicAPI(stability="stable")
 class IngestionPlanReceipt(BaseModel):
     """Credential-free record of how an ingestion request was compiled."""
 
@@ -371,7 +371,7 @@ class IngestionPlanReceipt(BaseModel):
 IngestionHandle: TypeAlias = RayDataHandle
 
 
-@PublicAPI(stability="alpha")
+@PublicAPI(stability="stable")
 class IngestionOpenResult:
     """Typed native handle, receipt, and idempotent lifecycle boundary."""
 
@@ -450,7 +450,7 @@ class _PreparedIngestion:
     request_digest: str
 
 
-@PublicAPI(stability="alpha")
+@PublicAPI(stability="stable")
 class IngestionGateway:
     """Only downstream facade for describing and opening bounded ingestion."""
 
@@ -749,7 +749,7 @@ def _raise_after_failed_compilation(
     raise error
 
 
-@PublicAPI(stability="alpha")
+@PublicAPI(stability="stable")
 def describe_ingestion(
     request: IngestionRequest,
     *,
@@ -758,7 +758,7 @@ def describe_ingestion(
     return IngestionGateway(project_root_path=project_root_path).describe(request)
 
 
-@PublicAPI(stability="alpha")
+@PublicAPI(stability="stable")
 def open_ingestion(
     request: IngestionRequest,
     runtime_context: IngestionRuntimeContext | None = None,

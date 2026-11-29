@@ -81,7 +81,7 @@ def _validate_runtime_options(value: Mapping[str, Any]) -> None:
     visit(value)
 
 
-@PublicAPI(stability="alpha")
+@PublicAPI(stability="stable")
 class WriteRequest(BaseModel):
     """Immutable, credential-free request for one native engine write."""
 
@@ -163,7 +163,7 @@ class WriteRequest(BaseModel):
         )
 
 
-@PublicAPI(stability="alpha")
+@PublicAPI(stability="stable")
 class DataWriteTargetRequest(BaseModel):
     """Credential-safe target request reusable by result and data writers.
 
@@ -225,7 +225,7 @@ class DataWriteTargetRequest(BaseModel):
         )
 
 
-@PublicAPI(stability="alpha")
+@PublicAPI(stability="stable")
 class WriteDescriptor(BaseModel):
     """Credential-free capability description for one write binding."""
 
@@ -264,7 +264,7 @@ class WriteDescriptor(BaseModel):
         return value
 
 
-@PublicAPI(stability="alpha")
+@PublicAPI(stability="stable")
 class WriteReceipt(BaseModel):
     """Credential-free result of a completed native write operation."""
 
@@ -320,17 +320,17 @@ class WriteReceipt(BaseModel):
         return dict(value)
 
 
-@PublicAPI(stability="alpha")
+@PublicAPI(stability="stable")
 class WriteError(DataSourceError):
     """Base error for writing control-plane failures."""
 
 
-@PublicAPI(stability="alpha")
+@PublicAPI(stability="stable")
 class WriteCapabilityError(WriteError):
     """Raised when a binding cannot satisfy a write request."""
 
 
-@PublicAPI(stability="alpha")
+@PublicAPI(stability="stable")
 class WriteBindingError(WriteError):
     """Raised when a native binding fails during execution."""
 
@@ -339,7 +339,7 @@ class WriteBindingError(WriteError):
         super().__init__(message)
 
 
-@PublicAPI(stability="alpha")
+@PublicAPI(stability="stable")
 class WriteAmbiguousError(WriteBindingError):
     """Raised when a write may have taken effect without confirmation."""
 

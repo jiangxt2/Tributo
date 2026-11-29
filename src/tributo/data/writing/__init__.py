@@ -1,4 +1,4 @@
-"""Public alpha contracts for native-engine data writing."""
+"""Public contracts for native-engine data writing."""
 
 from tributo.data.contracts.modes import WriteMode
 from tributo.data.writing.bindings import WriteBinding

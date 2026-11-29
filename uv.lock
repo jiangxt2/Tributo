@@ -3772,7 +3772,7 @@ tune = [
 
 [[package]]
 name = "ray-clickhouse"
-version = "1.1"
+version = "1.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "clickhouse-connect", extra = ["arrow"] },
@@ -3780,9 +3780,9 @@ dependencies = [
     { name = "ray", extra = ["data"] },
     { name = "typing-extensions" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/a8/7b/0df9ebf1af3b1e6a6e8db8f038cbe44e94f1d522411752fa9d0434c51575/ray_clickhouse-1.1.tar.gz", hash = "sha256:79b31235704cac9705eaad45c023ea585d02e8bb63b9ec7431600430e4979c61", size = 244075, upload-time = "2026-10-14T14:46:46.295Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/d5/7f/001f545a569fc037cce71e9d180a72be8188265ff5ca96640412d3c754a8/ray_clickhouse-1.2.tar.gz", hash = "sha256:91600aeaf9af9bb4635ad1ae4195d1edeff883a1c2365a27e558760c3e3e6da0", size = 338763, upload-time = "2026-11-27T14:58:13.862Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/2c/a3/9796c1a0c227808e2dea2338baa977639aeb4b834fdb887c32b54db53140/ray_clickhouse-1.1-py3-none-any.whl", hash = "sha256:5ec7aa09a92de8a6a551e0cbeafccf84a74b6e3a2c032e7cf371d89b24dff82a", size = 45238, upload-time = "2026-10-14T14:46:44.975Z" },
+    { url = "https://files.pythonhosted.org/packages/aa/97/30090e49949649260221628ba14f7a8ccb24f651ec5cd2bebb254852a4ac/ray_clickhouse-1.2-py3-none-any.whl", hash = "sha256:6f583b9e1bdb700b5350d6eedd770f493fa0f0627c4cbd1041ee099540251b41", size = 67713, upload-time = "2026-11-27T14:58:12.62Z" },
 ]
 
 [[package]]
@@ -4933,8 +4933,8 @@ requires-dist = [
     { name = "pytest", marker = "extra == 'test-integration'", specifier = ">=7.0.0" },
     { name = "pytest-asyncio", marker = "extra == 'dev'", specifier = ">=0.21.0" },
     { name = "pytest-timeout", marker = "extra == 'dev'", specifier = ">=2.1.0" },
-    { name = "ray", extras = ["default", "serve", "tune"], specifier = "==2.59.0" },
-    { name = "ray-clickhouse", marker = "extra == 'clickhouse'", specifier = ">=1.1" },
+    { name = "ray", extras = ["default", "serve", "tune"], specifier = ">=2.59.0" },
+    { name = "ray-clickhouse", marker = "extra == 'clickhouse'", specifier = ">=1.2" },
     { name = "ray-doris", marker = "extra == 'mysql'", specifier = ">=2.0" },
     { name = "ray-doris", extras = ["flight"], marker = "extra == 'doris-flight'", specifier = ">=2.0" },
     { name = "ray-hive", marker = "extra == 'hive-ray'", specifier = ">=1.2" },

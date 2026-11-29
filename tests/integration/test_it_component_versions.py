@@ -38,7 +38,7 @@ def test_connector_extras_declare_minimum_supported_versions() -> None:
     connectors = {
         "ray-doris": ">=2.0",
         "ray-hive": ">=1.2",
-        "ray-clickhouse": ">=1.1",
+        "ray-clickhouse": ">=1.2",
     }
     seen = set()
     for requirements in project["optional-dependencies"].values():
