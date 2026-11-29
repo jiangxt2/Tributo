@@ -11,7 +11,7 @@ this page as evidence that a performance comparison ran.
 | Variable | Value | Why |
 |----------|-------|-----|
 | Python | Exact major, minor, and patch | The package supports Python 3.12 and 3.13 |
-| Ray | 2.59.0 | Pinned in `pyproject.toml` |
+| Ray | 2.59.0 | Locked in `uv.lock` |
 | OS | Exact OS, release, and architecture | Required for comparison |
 
 | Hardware | Record CPU model, core count, RAM | Required for cross-run comparison |

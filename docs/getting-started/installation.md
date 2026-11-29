@@ -33,10 +33,10 @@ is also checked against Core public APIs, binding contracts, and Train dataset
 assignment in CI; this is not a distributed execution certification. The
 currently locked `ray-clickhouse` 1.2, `ray-doris` 2.0, and `ray-hive` 1.2
 releases each require Ray earlier than 2.60. Environments using these releases
-cannot combine Ray 2.60.0 with the `clickhouse`, `mysql`, `hive-ray`, or
-`training` extras. The algorithm artifact ImageProfile preflight remains
-limited to the locked Ray baseline. Bindings record installed versions and
-retain driver/worker consistency checks.
+cannot combine Ray 2.60.0 with the `clickhouse`, `mysql`, `doris-flight`,
+`hive-ray`, or `training` extras. The algorithm artifact ImageProfile
+preflight remains limited to the locked Ray baseline. Bindings record installed
+versions and retain driver/worker consistency checks.
 Each connector maintains its own Ray compatibility requirements. The
 minimums describe supported starting versions, not an automatic promise that
 every newer connector release has been validated. New releases do not

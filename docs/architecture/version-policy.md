@@ -221,9 +221,10 @@ to those references; historical recipes retain the versions actually tested.
 ### Data dependency upgrade gates
 
 - Ray 2.59.0 still accepts Iceberg `row_filter` and `selected_fields`, but both
-  reader arguments are deprecated. Before adopting a Ray release that removes these arguments, move filtering and
-  projection to the replacement public Dataset APIs and rerun local/S3,
-  empty-table, and Ray Iceberg Conformance before widening the pin.
+  reader arguments are deprecated. Before adopting a Ray release that removes
+  these arguments for Iceberg, move filtering and projection to the replacement
+  public Dataset APIs and rerun local/S3, empty-table, and Ray Iceberg
+  Conformance before updating the locked runtime baseline.
 - A PyIceberg range change must rerun named-profile, session-token, path-style,
   FileIO rejection, empty-table, and MinIO Iceberg tests. Tributo must not
   support a second FileIO by inheriting backend-specific string semantics;

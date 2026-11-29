@@ -8,15 +8,17 @@ order, checkpoint dependencies, state layout and final export Stage.
 
 ## Ray reuse audit
 
-The implementation is bound to Ray 2.59.0 and its default Train V2 path. In
+The source audit is based on Ray 2.59.0 and its default Train V2 path. In
 this release `RAY_TRAIN_V2_ENABLED` defaults to true; Tributo does not override
 it to force V1. Source conclusions are based on the `ray-2.59.0`
-implementation and its public annotations, not unversioned latest docs.
+implementation and its public annotations, not unversioned latest docs. CI
+also checks dataset assignment and Train V2 contracts on Ray 2.60.0; those
+checks do not certify distributed training on that version.
 
 | Concern | Ray capability reused | Tributo responsibility |
 |---|---|---|
 | Worker group and process group | Stable `TorchTrainer` and `TorchConfig` | Validate descriptor topology and select the declared backend |
-| Dataset assignment | Stable, subclassable `DataConfig`; public `Dataset.streaming_split()` | A version-locked `ExactCoverageDataConfig` selects `equal=False` because Ray 2.59.0 hard-codes `equal=True` in `DataConfig.configure()` |
+| Dataset assignment | Stable, subclassable `DataConfig`; public `Dataset.streaming_split()` | The audited `ExactCoverageDataConfig` selects `equal=False` because Ray 2.59.0 hard-codes `equal=True` in `DataConfig.configure()` |
 | Torch batches | Public `DataIterator.iter_torch_batches()` | Validate feature/label roles and pass bounded batch options |
 | Device and DDP | Stable `ray.train.torch.prepare_model()` | Reject unvalidated BatchNorm and GPU claims |
 | Metrics | PyTorch tensors and `torch.distributed` collectives | Apply the descriptor's existing `MetricReduction`; do not infer reducers from names |
@@ -28,11 +30,11 @@ implementation and its public annotations, not unversioned latest docs.
 
 Ray's public API has no `DataConfig(equal=False)` option in 2.59.0. The custom
 `configure()` override is therefore isolated under
-`tributo.integrations.algorithm_runtimes`, covered by fixed-version tests, and
-changes only the `equal` argument while preserving Ray execution options,
-per-dataset option copying and locality hints. Ray 2.59 owns training resource
-reservation; the removed `set_train_total_resources` API is not emulated. A future Ray public option
-should replace this adapter.
+`tributo.integrations.algorithm_runtimes`, covered by contract tests for Ray
+2.59.0 and 2.60.0, and changes only the `equal` argument while preserving Ray
+execution options, per-dataset option copying and locality hints. Ray 2.59 owns
+training resource reservation; the removed `set_train_total_resources` API is
+not emulated. A future Ray public option should replace this adapter.
 
 Ray Train V2 rejects a non-null `resume_from_checkpoint` argument as deprecated,
 so the Core Runtime never supplies it. Ray owns Worker failure retry and
