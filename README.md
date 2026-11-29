@@ -219,15 +219,6 @@ config = InferenceConfig(
 run_batch_inference(config)
 ```
 
-### Streaming LLM inference
-
-SSE-based streaming inference for LLMs on Ray Serve.
-
-```bash
-uv run tributo serve streaming start --model-path /path/to/model --tokenizer-path /path/to/tokenizer
-uv run tributo serve streaming status
-```
-
 ### Hyperparameter tuning with Ray Tune
 
 Random search / BayesOpt with FIFO / ASHA / HyperBand schedulers.

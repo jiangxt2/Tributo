@@ -86,7 +86,6 @@ RUNTIME_EXTRAS = (
     "tune",
     "explainability",
     "identity",
-    "streaming",
     "grpc",
     "registry",
     "graph",

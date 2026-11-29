@@ -21,7 +21,6 @@
     "tune",
     "explainability",
     "identity",
-    "streaming",
     "grpc",
     "registry",
     "graph",

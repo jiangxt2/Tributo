@@ -165,7 +165,6 @@ tensors; it does not apply DNN/PU preprocessing implicitly.
 | --- | --- | --- |
 | ONNX HTTP serving | Beta | Ray Serve |
 | gRPC serving | Beta | Install the `grpc` extra |
-| LLM SSE serving | Alpha | Streaming service contract |
 
 ## Configuration and compatibility
 

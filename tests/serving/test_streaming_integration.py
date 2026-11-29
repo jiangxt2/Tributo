@@ -219,8 +219,8 @@ def test_sse_done_marker(deploy_dummy):
 
 
 @pytest.mark.slow
-def test_cli_streaming_commands(ray_serve_instance):
-    """I-06: CLI tributo serve streaming status/stop 命令。"""
+def test_cli_serve_commands(ray_serve_instance):
+    """I-06: CLI tributo serve status/stop 命令。"""
     import subprocess
 
     # 先部署一个 app 供 CLI 测试
@@ -237,7 +237,6 @@ def test_cli_streaming_commands(ray_serve_instance):
             [
                 "tributo",
                 "serve",
-                "streaming",
                 "status",
                 "--app-name",
                 "cli-test-streaming",
@@ -256,7 +255,6 @@ def test_cli_streaming_commands(ray_serve_instance):
             [
                 "tributo",
                 "serve",
-                "streaming",
                 "stop",
                 "--app-name",
                 "cli-test-streaming",

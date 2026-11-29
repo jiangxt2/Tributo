@@ -82,30 +82,14 @@ print(f"Running: {status['running']}")
 stop_serving("my-model")
 ```
 
-## Stream LLM output
+## Migrate the legacy LLM service
 
-For LLM models with token streaming:
-
-```bash
-uv run tributo serve streaming start \
-  --model-path /path/to/model \
-  --tokenizer-path /path/to/tokenizer
-```
-
-The endpoint supports Server-Sent Events (SSE):
-
-```python
-import requests
-
-response = requests.get(
-    "http://127.0.0.1:8000/stream",
-    params={"prompt": "Explain machine learning in one sentence."},
-    stream=True,
-)
-for line in response.iter_lines():
-    if line:
-        print(line.decode())
-```
+The Beta `serve streaming` command and `start_streaming_serving` API have
+been removed. For LLM serving, use [Ray Serve LLM](https://docs.ray.io/en/latest/serve/llm/index.html)
+directly; its configuration and request format differ from the legacy service.
+Custom SSE services can continue to use `StreamingInferenceService`.
+The `streaming` extra has also been removed; install any dependencies required
+by a custom service separately.
 
 ## Use gRPC inference
 
