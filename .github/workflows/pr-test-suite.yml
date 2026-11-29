@@ -187,7 +187,7 @@ jobs:
           RAY_VERSION: ${{ matrix.ray-version }}
         run: |
           uv venv --python 3.12
-          uv pip install --python .venv/bin/python -e '.[dev,vector-index]' "ray[default,serve,tune]==$RAY_VERSION"
+          uv pip install --python .venv/bin/python -e '.[dev]' "ray[default,serve,tune]==$RAY_VERSION"
           uv pip check --python .venv/bin/python
       - name: Verify Ray APIs and binding contracts
         env:
