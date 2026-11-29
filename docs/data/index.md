@@ -84,9 +84,21 @@ Tributo no longer provides built-in Lance providers, write bindings, inference
 sinks, or vector-index jobs. Existing Lance configurations and the
 `vector-index` extra require migration. This includes the `tributo.lance`
 provider, the `tributo.ray.lance` write binding, `lance-v1` result sink,
-`tributo vector` commands, and their public Python types. The legacy inference
-output mode, data-storage version, and vector-column settings are removed.
-User-owned Ray jobs may use Ray Data
-`read_lance` and `Dataset.write_lance`; check the installed Ray and PyLance
-versions for compatibility. Vector indexing and search require a separate
-Lance-compatible library or service.
+`tributo vector` commands, and their public Python types.
+
+For Parquet inference, the Python fields `output_mode`,
+`output_data_storage_version`, and `output_vector_columns`, and the JSON
+`output.mode`, `output.data_storage_version`, and `output.vector_columns`
+fields remain accepted but are deprecated and ignored. Remove them from
+saved configurations; they will be retained for at least two minor releases.
+Lance output remains unsupported.
+
+User-owned Ray jobs may use Ray Data `read_lance` and `Dataset.write_lance`;
+check the installed Ray and PyLance versions for compatibility. The legacy
+inference configuration defaulted to overwrite, whereas `Dataset.write_lance`
+defaults to `SaveMode.CREATE`; specify `SaveMode.OVERWRITE` when overwrite is
+intended. In Ray 2.59.0 through 2.60.1, filtered Lance reads can report an
+incorrect row count and split; use `dataset = dataset.materialize()` before
+counting or splitting ([Ray #67227](https://github.com/ray-project/ray/issues/67227)).
+Vector indexing and search require a separate Lance-compatible library or
+service.

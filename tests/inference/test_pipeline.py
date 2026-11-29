@@ -48,23 +48,14 @@ class TestInferenceConfig:
         assert cfg.return_probs is True
         assert cfg.prediction_column == "prediction"
 
-    @pytest.mark.parametrize(
-        "output",
-        [
-            pytest.param({"format": "lance"}, id="format"),
-            pytest.param({"mode": "overwrite"}, id="mode"),
-            pytest.param({"data_storage_version": "2.1"}, id="storage-version"),
-            pytest.param({"vector_columns": []}, id="vector-columns"),
-        ],
-    )
-    def test_removed_lance_json_output_fails_closed(self, tmp_path, output):
+    def test_removed_lance_json_output_fails_closed(self, tmp_path):
         path = tmp_path / "request.json"
         path.write_text(
             json.dumps(
                 {
                     "data": {"uri": "input.parquet"},
                     "model": {"uri": "model.onnx"},
-                    "output": {"uri": "results", **output},
+                    "output": {"uri": "results", "format": "lance"},
                 }
             )
         )
@@ -76,7 +67,39 @@ class TestInferenceConfig:
         details = json.loads(
             str(error.value).removeprefix("Invalid inference config: ")
         )
-        assert any(item["loc"] == ["output", next(iter(output))] for item in details)
+        assert any(item["loc"] == ["output", "format"] for item in details)
+
+    def test_legacy_parquet_json_output_fields_warn(self, tmp_path):
+        path = tmp_path / "request.json"
+        path.write_text(
+            json.dumps(
+                {
+                    "data": {"uri": "input.parquet"},
+                    "model": {"uri": "model.onnx"},
+                    "output": {
+                        "uri": "results",
+                        "mode": "append",
+                        "data_storage_version": "2.1",
+                        "vector_columns": [
+                            {"name": "embedding", "dimension": 3, "dtype": "float32"}
+                        ],
+                    },
+                }
+            )
+        )
+        with (
+            patch("tributo.inference.pipeline.run_batch_inference") as run,
+            pytest.warns(DeprecationWarning, match="deprecated and ignored"),
+        ):
+            run_inference_from_json(str(path))
+
+        config = run.call_args.args[0]
+        assert config.output_format == "parquet"
+        assert config.output_mode == "append"
+        assert config.output_data_storage_version == "2.1"
+        assert config.model_dump()["output_vector_columns"] == [
+            {"name": "embedding", "dimension": 3, "dtype": "float32"}
+        ]
 
     def test_frozen(self):
         """InferenceConfig 应不可变。"""

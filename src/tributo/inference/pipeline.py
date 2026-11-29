@@ -42,6 +42,16 @@ from tributo.util.annotations import PublicAPI
 logger = logging.getLogger(__name__)
 
 
+class _LegacyOutputVectorColumn(BaseModel):
+    """Validate a deprecated, unused Parquet output setting."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid", hide_input_in_errors=True)
+
+    name: str = Field(min_length=1)
+    dimension: int = Field(ge=1)
+    dtype: Literal["float16", "float32", "float64"] = "float32"
+
+
 @PublicAPI(stability="beta")
 class InferenceConfig(BaseModel):
     """Batch inference task configuration.
@@ -141,6 +151,9 @@ class InferenceConfig(BaseModel):
     output_compression: str = "zstd"
     min_rows_per_file: int | None = None
     output_format: Literal["parquet"] = "parquet"
+    output_mode: Literal["create", "append", "overwrite"] = "overwrite"
+    output_data_storage_version: str | None = None
+    output_vector_columns: list[_LegacyOutputVectorColumn] = Field(default_factory=list)
     s3_config: dict[str, str] = Field(default_factory=dict)
 
     # ClickHouse-specific fields
@@ -150,6 +163,23 @@ class InferenceConfig(BaseModel):
     ch_user: str = ""
     ch_password: str = ""
     ch_sql: str = ""
+
+    @model_validator(mode="after")
+    def _warn_legacy_output_options(self) -> "InferenceConfig":
+        legacy_fields = {
+            "output_mode",
+            "output_data_storage_version",
+            "output_vector_columns",
+        } & self.model_fields_set
+        if legacy_fields:
+            warnings.warn(
+                "Parquet output settings "
+                + ", ".join(sorted(legacy_fields))
+                + " are deprecated and ignored; remove them from the configuration",
+                DeprecationWarning,
+                stacklevel=2,
+            )
+        return self
 
     @property
     def return_probs(self) -> bool:
@@ -203,6 +233,9 @@ class _JsonOutputSection(_StrictJsonSection):
     min_rows_per_file: int | None = None
     storage_profile: str | None = None
     format: Literal["parquet"] = "parquet"
+    mode: Literal["create", "append", "overwrite"] = "overwrite"
+    data_storage_version: str | None = None
+    vector_columns: list[_LegacyOutputVectorColumn] = Field(default_factory=list)
 
 
 class _JsonRaySection(_StrictJsonSection):
@@ -622,6 +655,11 @@ def run_inference_from_json(config_path: str) -> dict[str, Any]:
             )
             raise JobConfigurationError(f"Invalid inference config: {detail}") from None
 
+    legacy_output_options = {
+        f"output_{name}": getattr(envelope.output, name)
+        for name in ("mode", "data_storage_version", "vector_columns")
+        if name in envelope.output.model_fields_set
+    }
     try:
         config = InferenceConfig(
             source=source,
@@ -647,6 +685,7 @@ def run_inference_from_json(config_path: str) -> dict[str, Any]:
             output_compression=output_cfg.get("compression", "zstd"),
             min_rows_per_file=output_cfg.get("min_rows_per_file"),
             output_format=output_cfg.get("format", "parquet"),
+            **legacy_output_options,
         )
     except (ValidationError, ValueError) as e:
         detail = _validation_message(e) if isinstance(e, ValidationError) else str(e)
