@@ -87,7 +87,6 @@ RUNTIME_EXTRAS = (
     "explainability",
     "identity",
     "grpc",
-    "registry",
     "graph",
     "causal",
 )

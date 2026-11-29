@@ -317,7 +317,7 @@ def test_scheduled_plan_contains_only_budgeted_scheduled_shards(
     ("path", "expected"),
     [
         (
-            "tests/registry/test_integration.py",
+            "tests/serving/test_grpc_integration.py",
             ("manual_it", "quarantine"),
         ),
         ("tests/test_config.py", ()),

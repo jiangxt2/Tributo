@@ -34,7 +34,6 @@ PUBLIC_ENV_CONTRACTS: dict[str, frozenset[str]] = {
             "MINIO_IMAGE",
             "POSTGRES_VERSION",
             "POSTGRES_IMAGE",
-            "MLFLOW_VERSION",
             "BOTO3_VERSION",
             "BOTOCORE_VERSION",
             "XGBOOST_VERSION",

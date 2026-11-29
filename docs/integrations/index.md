@@ -7,7 +7,6 @@ exporter, registry, and sink contracts.
 | --- | --- |
 | Data | Verified Parquet, CSV, Iceberg, and PostgreSQL paths; gated external ClickHouse/Doris adapters |
 | Training | Ray Train, XGBoost, and PyTorch |
-| Tracking and registry | MLflow |
 | Model runtime | ONNX Runtime and Ray Serve |
 | Object storage | Local files and S3 |
 
@@ -17,4 +16,4 @@ current maturity and limitations of each integration.
 
 ## Guides
 
-- [Track published bundles with MLflow](../how-to/mlflow.md)
+- [Migrate from the former MLflow integration](../how-to/mlflow.md)

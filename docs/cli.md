@@ -34,8 +34,7 @@ managed targets require an explicit provider and wait for completion. Generating
 ## Component guides
 
 - Use [Algorithms and training](algorithms/index.md) for `algo` and `tune`.
-- Use [Model lifecycle](model-lifecycle/index.md) for `export`, `export-gc`, and
-  `registry`.
+- Use [Model lifecycle](model-lifecycle/index.md) for `export` and `export-gc`.
 - Use [Inference and serving](inference/index.md) for `explain` and `serve`.
 - Use [Ray clusters](ray-jobs/index.md) for `submit`, `status`, `logs`, `stop`,
   and `inspect`.

@@ -12,7 +12,6 @@ from typing import Any, ClassVar
 import pytest
 from pydantic import BaseModel, ConfigDict
 
-import tests.conftest as pytest_config
 import tributo.plugin as plugin
 from tributo.exceptions import JobConfigurationError
 from tributo.exporting.dispatch import InlineHookDispatcher
@@ -201,24 +200,6 @@ def test_dispatcher_reports_constructor_failure_as_configuration_error(
             (HookBinding(hook_id="hook-v1", options={"value": 1}),)
         )
     assert "secret-constructor-value" not in str(exc_info.value)
-
-
-def test_mlflow_integration_selection_requires_explicit_opt_in() -> None:
-    integrations_dir = pytest_config._TESTS_DIR / "integrations"
-    mlflow_test = integrations_dir / "test_e2e_mlflow.py"
-
-    assert not pytest_config._mlflow_integration_requested([str(integrations_dir)])
-    assert pytest_config._mlflow_integration_requested([str(mlflow_test)])
-    assert pytest_config._mlflow_integration_requested(["-m=integration"])
-    assert pytest_config._mlflow_integration_requested(
-        ["-m", "integration and not slow"]
-    )
-    assert not pytest_config._mlflow_integration_requested(
-        [str(mlflow_test), "-m", "not integration"]
-    )
-    assert not pytest_config._mlflow_integration_requested(
-        ["-m", "not (integration or slow)"]
-    )
 
 
 def test_trainer_descriptor_discovery_keeps_old_plugins_compatibility_only(

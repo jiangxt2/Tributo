@@ -22,7 +22,6 @@
     "explainability",
     "identity",
     "grpc",
-    "registry",
     "graph",
     "causal"
   ],

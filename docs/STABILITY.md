@@ -253,11 +253,11 @@ custom Flavor execution follows its own declared contract.
 | `tributo.integrations.storage` | `beta` | Built-in storage adapter package |
 | `tributo.integrations.storage.*` | `beta` | Built-in storage backends |
 | `tributo.integrations.hooks` | `beta` | Built-in Hook package |
-| `tributo.integrations.hooks.*` | `beta` | Built-in hooks (MLflow etc.) |
+| `tributo.integrations.hooks.*` | `beta` | Hook extension namespace |
 | `tributo.integrations.flavors.xgboost_native` | `alpha` | Safe native JSON/UBJ XGBoost runtime flavor |
 | `tributo.integrations.flavors.x_learner` | `alpha` | Safe batch-only fixed-composition X-Learner runtime flavor |
 | `tributo.integrations.sources.ray_x_learner` | `alpha` | Five-checkpoint X-Learner ExportSource provider |
-| `tributo.integrations.model_importers.*` | `alpha` | Canonical ModelImporter protocol/registry plus explicit MLflow and typed artifact-to-Bundle implementations |
+| `tributo.integrations.model_importers.*` | `alpha` | Canonical ModelImporter protocol/registry and typed artifact-to-Bundle implementation |
 | `tributo.integrations.model_runtimes.*` | `alpha` | Bundle-backed model reference, prediction-kernel, and explainability capability adapters |
 | `tributo.integrations.sinks.parquet` | `alpha` | Parquet inference ResultSink adapter |
 | `tributo.integrations.sinks.data_write` | `alpha` | Generic data-module-backed inference ResultSink adapter |
@@ -297,15 +297,6 @@ custom Flavor execution follows its own declared contract.
 | `tributo.serving.schema` | `beta` | Serving schema types |
 | `tributo.serving.proto.*` | `developer` | Generated protobuf code |
 | `tributo.serving.proto` | `developer` | Generated protobuf package |
-
-### Registry (tributo.registry.*)
-
-| Module | Level | Notes |
-|--------|-------|-------|
-| `tributo.registry.model_registry` | `beta` | Model registry client |
-| `tributo.registry.callback` | `beta` | Training callback |
-| `tributo.registry.schema` | `beta` | Registry schema types |
-| `tributo.registry.mlflow_util` | `developer` | Internal MLflow utilities |
 
 ### Plugin (tributo.plugin)
 
@@ -349,6 +340,12 @@ The legacy `tributo.serving.streaming_runner` API and `serve streaming` CLI
 are removed without the usual Beta deprecation window as an approved exception.
 For LLM serving, use Ray Serve LLM directly. See the
 [migration guide](how-to/serving.md#migrate-the-legacy-llm-service).
+
+The MLflow-backed `tributo.registry` Beta APIs, including the training callback
+and Registry schema, and the built-in MLflow publication Hook are removed
+without the usual Beta deprecation window as an approved exception. See the
+[MLflow migration guide](how-to/mlflow.md) for affected configuration and
+alternatives.
 
 ## Unannotated Code
 

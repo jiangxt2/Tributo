@@ -19,7 +19,6 @@
         "dev",
         "test-integration",
         "training",
-        "registry",
         "model-export-hf",
         "graph",
         "postgresql",
@@ -89,7 +88,6 @@
         "explainability",
         "identity",
         "grpc",
-        "registry",
         "graph",
         "causal"
       ],

@@ -1,5 +1,9 @@
 # Walking skeleton
 
+This document describes a historical validation. The former MLflow Hook and
+its external-service tests have been removed; consult the current test manifest
+for executable suites.
+
 The walking skeleton is a real distributed external validation for the
 model-export architecture:
 

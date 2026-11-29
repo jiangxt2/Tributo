@@ -12,7 +12,7 @@ It provides a minimal Beta surface::
     result = export(source, spec)
     bundle = load_bundle(result)
 
-All concrete technology (XGBoost, PyTorch, ONNX Runtime, boto3, MLflow)
+All concrete technology (XGBoost, PyTorch, ONNX Runtime, boto3)
 lives in ``tributo.integrations`` and is never imported by this package.
 """
 

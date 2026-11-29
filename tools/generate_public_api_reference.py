@@ -197,7 +197,7 @@ def component_for(symbol: PublicSymbol) -> str:
         return "data"
     if package in {"algorithms", "training"}:
         return "algorithms-training"
-    if package in {"exporting", "registry"}:
+    if package == "exporting":
         return "model-lifecycle"
     if package in {"inference", "serving", "explainability"}:
         return "inference-serving"

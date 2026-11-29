@@ -174,7 +174,6 @@
         "tests/integration/test_it_component_versions.py",
         "tests/integrations/conformance/test_model_importer_contract.py",
         "tests/integrations/test_artifact_model_importer.py",
-        "tests/integrations/test_mlflow_model_importer.py",
         "tests/training/test_catalog_pipeline_integration.py"
       ],
       "extras": ["dev"],
@@ -184,7 +183,6 @@
         "tests/integration/test_it_component_versions.py",
         "tests/integrations/conformance/test_model_importer_contract.py",
         "tests/integrations/test_artifact_model_importer.py",
-        "tests/integrations/test_mlflow_model_importer.py",
         "tests/training/test_catalog_pipeline_integration.py"
       ],
       "trigger_domains": ["code"],
@@ -412,7 +410,6 @@
       "args": [
         "tests/exporting",
         "tests/inference",
-        "tests/registry",
         "tests/serving",
         "-o",
         "addopts=",
@@ -636,13 +633,12 @@
         "tests/integrations/Dockerfile.inference*",
         "tests/integrations/docker-compose.inference.yml",
         "tests/integrations/inference-it-versions.conf",
-        "tests/support/mlflow_service.py",
         "tests/support/parquet_predictor.py",
         "scripts/run_inference_it.sh",
         "pyproject.toml",
         "uv.lock"
       ],
-      "requires": ["docker", "multi_node_ray", "ray_jobs", "mlflow", "minio"],
+      "requires": ["docker", "multi_node_ray", "ray_jobs", "minio"],
       "budget_seconds": 2700,
       "ci_allowed": false,
       "forbid_skips": true,
@@ -662,7 +658,6 @@
       "test_paths": [
         "scripts/run_model_export_it.sh",
         "tests/integration/test_minio_compat.py",
-        "tests/integrations/test_e2e_mlflow.py",
         "tests/training/exporters/test_first_party_conformance.py"
       ],
       "trigger_domains": [],
@@ -675,7 +670,6 @@
         "src/tributo/training/**",
         "tests/training/exporters/**",
         "tests/integration/test_export*",
-        "tests/integrations/test_e2e_mlflow.py",
         "tests/integrations/Dockerfile.data-ingestion*",
         "tests/integrations/docker-compose.data-ingestion.yml",
         "tests/integrations/component-versions.env",
@@ -686,12 +680,12 @@
         "pyproject.toml",
         "uv.lock"
       ],
-      "requires": ["docker", "multi_node_ray", "ray_jobs", "ray_serve", "mlflow", "minio"],
+      "requires": ["docker", "multi_node_ray", "ray_jobs", "ray_serve", "minio"],
       "budget_seconds": 3900,
       "ci_allowed": false,
       "forbid_skips": true,
       "log_contract": "/tmp/<compose-project>/tests.log, services.log, and image-prepare.log",
-      "rationale": "Exporter, MLflow Hook, and S3/MinIO publication contracts require owned external services."
+      "rationale": "Exporter and S3/MinIO publication contracts require owned external services."
     },
     {
       "id": "tune-cluster",
@@ -931,29 +925,6 @@
       "forbid_skips": true,
       "log_contract": "pytest and owned Ray Jobs output with physical worker setup, rank failures, and runtime shutdown",
       "rationale": "Runtime and logging propagation require owned Ray Jobs and physical workers; no Dataset action or model download is used."
-    },
-    {
-      "id": "quarantine-mlflow-registry",
-      "owner": "registry",
-      "domain": "registry",
-      "tier": "quarantine",
-      "workflow": "none",
-      "owns_tests": true,
-      "entrypoint": [],
-      "args": [],
-      "extras": ["registry"],
-      "test_paths": ["tests/registry/test_integration.py"],
-      "trigger_domains": [],
-      "trigger_paths": [
-        "src/tributo/registry/**",
-        "tests/registry/test_integration.py"
-      ],
-      "requires": ["shared_mlflow_at_fixed_port"],
-      "budget_seconds": 0,
-      "ci_allowed": false,
-      "forbid_skips": true,
-      "log_contract": "none until the suite owns its MLflow lifecycle",
-      "rationale": "The module hard-codes a shared MLflow endpoint and is not hermetic."
     },
     {
       "id": "quarantine-serving",

@@ -30,7 +30,7 @@ automation eligibility.
 | Full runtime image for CPU validation | Pinned Ray base, host uv export, locked first-party extras, Alpha import closure, and `ImageProfile` attestation | `unit` contracts | `runtime-image` |
 
 External suite names describe required evidence, not GitHub Actions jobs.
-Quarantined MLflow, serving, streaming, and legacy standalone tests do not
+Quarantined serving, streaming, and legacy standalone tests do not
 count as capability evidence until their lifecycle and reliability conditions
 are repaired.
 

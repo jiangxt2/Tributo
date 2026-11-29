@@ -72,7 +72,7 @@ For a separate image builder, export the same CPU dependencies with:
 
 ```bash
 python tools/host_uv_export.py --cpu --platform linux/arm64 \
-  --extra graph --extra registry --extra grpc --group dev \
+  --extra graph --extra grpc --group dev \
   --output-file requirements-cpu.txt
 ```
 
@@ -162,7 +162,7 @@ directory, then removes only that Compose project and its volumes.
 ## Runtime boundary
 
 The full image includes the first-party data, model export, training,
-Tune, serving, streaming, registry, explainability, graph, and
+Tune, serving, streaming, explainability, graph, and
 causal dependency closure. It does not include development/test dependencies, GPU
 compatibility or a GPU execution gate, HDFS/ORC file readers or a KubeRay control plane. Linux PyTorch dependencies may still contain
 CUDA/NVIDIA distributions; GPU drivers, GPU scheduling, and NCCL validation

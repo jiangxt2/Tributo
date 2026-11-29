@@ -65,7 +65,6 @@ def test_component_versions_match_lock_and_are_digest_pinned() -> None:
         "boto3": "BOTO3_VERSION",
         "botocore": "BOTOCORE_VERSION",
         "ray": "RAY_VERSION",
-        "mlflow": "MLFLOW_VERSION",
         "xgboost": "XGBOOST_VERSION",
         "onnx": "ONNX_VERSION",
         "onnxruntime": "ONNXRUNTIME_VERSION",
@@ -123,11 +122,6 @@ def test_dockerfiles_and_compose_consume_the_version_contract() -> None:
     assert "/opt/hive/bin/beeline" not in compose
     assert "JAVA_TOOL_OPTIONS" not in compose
     assert "build:" not in compose
-    assert "MLFLOW_VERSION" in compose
-    assert "mlflow-init:" in compose
-    assert "mlflow-data:/mlflow" in compose
-    assert "--artifacts-destination" in compose
-    assert "--default-artifact-root" not in compose
 
 
 def test_full_runtime_profile_matches_the_image_builder_contract() -> None:

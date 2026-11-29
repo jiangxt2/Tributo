@@ -4,7 +4,7 @@
 implement ``setup`` and ``training_loop``. Formal first-party training publishes
 through ``BundleExportService``; ``export_artifacts`` and ``export_model`` remain
 compatibility hooks. An optional callback mechanism supports integrations such
-as MLflow.
+as external experiment trackers.
 
 .. deprecated:: 0.5.0
     Formal first-party training paths publish a Bundle through
@@ -70,9 +70,9 @@ class BaseTrainer(ABC):
     The base class provides ``run()`` as a Template Method that orchestrates
     the three steps in order.
 
-    An optional callback mechanism supports integration with experiment
-    trackers such as MLflow.  Callback methods are guarded with exception
-    handling by default so that callback failures do not block the training
+    An optional callback mechanism supports external experiment trackers.
+    Callback methods are guarded with exception handling by default so that
+    callback failures do not block the training
     pipeline.  Callbacks that expose ``failure_policy == "required"`` may
     abort normal lifecycle phases, including ``on_setup_start``; callbacks
     without an explicit policy are best-effort.

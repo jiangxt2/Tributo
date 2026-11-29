@@ -2,8 +2,7 @@
 
 External integration tests run through lifecycle-owned entry points and, when
 required, submit work through the Ray Jobs API in an isolated Docker Compose
-project. They never reuse a host Ray runtime, an existing MLflow server, or a
-pre-existing container. `ci/test-suites.json` owns their impact rules and
+project. They never reuse a host Ray runtime or a pre-existing container. `ci/test-suites.json` owns their impact rules and
 reports required evidence, but no GitHub Actions event executes these suites.
 
 The data-ingestion dependencies are declared through Tributo extras. The
@@ -20,17 +19,15 @@ the stable package baseline does not imply validation of every platform.
 
 | Test | File | Tier | Coverage | Prerequisites |
 |------|------|------|----------|---------------|
-| Model-export golden path | `../integration/test_walking_skeleton.py` | `manual_external` | Ray Data Parquet → XGBoost → ONNX + UBJ S3 Bundle → BundleReader → batch inference → Ray Serve HTTP, plus MLflow provenance | Docker only; the runner creates all infrastructure |
 | First-party export conformance | `../training/exporters/test_first_party_conformance.py` | `manual_external` | XGBoost, Torch, Hugging Face, quantizer, validator, and checkpoint-source contracts in the pinned Linux image | Docker only; executed by the model-export runner |
 | S3/MinIO contract | `../integration/test_export_s3.py`, `../integration/test_minio_compat.py` | `ci_fast` Moto / `manual_external` MinIO | Manifest-last publication, Lease/CAS, alias, GC, path-style access, and conditional writes | Ephemeral Moto in CI; run-owned MinIO externally |
 | Runtime image gate | `../../scripts/run_runtime_image_it.sh`, `jobs/runtime_image_gate_job.py` | `manual_external` | Pinned full image, first-party and Alpha imports on driver/worker, Ray Data, Ray Jobs, and image attestations | Docker Buildx + two-node Ray cluster on a matching native host architecture |
-| MLflow Hook | `test_e2e_mlflow.py` | `manual_external` | Committed Bundle upload, replay deduplication, explicit run reuse, and failure semantics | Isolated model-export runner |
 | Database filter and writes | `test_database_filter_pushdown.py`, `test_ray_clickhouse_write.py`, `test_ray_doris_write.py` | `ci_database` | ClickHouse and Doris source-side filtering and native writes; ClickHouse SQL query reads | Single-node Docker Ray and owned ClickHouse or Doris |
 | Data Ingestion Docker | `test_data_ingestion_dual_engine.py` | `manual_external` | Local/S3 Parquet, Iceberg-on-MinIO Ray reads, native writes and ClickHouse append/receipt/readback | Docker Ray cluster + MinIO + ClickHouse 26.8.1.2041 |
 | File conformance | `../integration/test_data_ingestion_conformance.py` | `manual_external` | Local/MinIO Parquet and CSV through Ray Data | Local Ray runtime + MinIO |
 | Table conformance | `../integration/test_table_format_ingestion.py` | `manual_external` | Local/MinIO Iceberg through Ray Data | Local Ray runtime + MinIO |
 | PostgreSQL conformance | `../integration/test_postgresql_ingestion.py` | `manual_external` | Structured table read through Ray Data | Data Ingestion Docker gate + PostgreSQL 16.14 |
-| Inference Ray Jobs | `../integration/test_parquet_result_sink_ray.py` | `manual_external` | Custom Predictor execution and Parquet result readback | Isolated version-locked Docker Ray + MLflow + MinIO |
+| Inference Ray Jobs | `../integration/test_parquet_result_sink_ray.py` | `manual_external` | Custom Predictor execution and Parquet result readback | Isolated version-locked Docker Ray + MinIO |
 | Tune trial correctness | `../integration/test_tune_ray_cluster.py` | `manual_external` | Ray Jobs → two concurrent XGBoost Tune trials, strict target metric, isolated checkpoints, ResultGrid, and zero Bundle publication | Isolated version-locked Docker Ray cluster via `run_tune_it.sh` |
 | Explainability Ray Jobs | `../integration/test_explainability_ray_jobs.py` | `manual_external` | Explanation submission, distributed execution, and output evidence | Lifecycle-owned Ray Jobs runner |
 | Core algorithm runtimes | `../algorithms/test_distributed_ray_runtime.py`, `../algorithms/test_decomposition_runtimes.py` | `manual_external` | Core-owned local Ray worker, decomposition, and execution receipt contracts | Isolated Linux container with the locked Core environment |
@@ -116,8 +113,7 @@ Run the bounded named subset from the repository root:
 ./scripts/run_model_export_it.sh --suite ci
 ```
 
-It covers the pinned component contract, first-party conformance, real MLflow
-Hook contract, and distributed walking skeleton. Run the release-oriented
+It covers the pinned component contract and first-party conformance. Run the release-oriented
 superset explicitly when the trainer Bundle and full S3/MinIO contracts are
 also required:
 
@@ -133,14 +129,12 @@ The script creates a unique project named
 `tributo-model-export-it-<timestamp>-<pid>` (or accepts a unique
 `tributo-model-export-*` project from an external operator), prepares the same content-addressed
 dependency runtime used by the ingestion gate, starts one Ray head, one
-independent Ray worker, MinIO, and MLflow, and stores traceable logs under
+independent Ray worker and MinIO, and stores traceable logs under
 `/tmp/<project-name>/`. The checkout is copied into a run-scoped source volume
 and mounted read-only; Compose neither builds nor implicitly pulls images.
 
 Compose readiness is transitive: the Ray head becomes healthy only after both
-the Ray control plane and MinIO health endpoint respond, while `up --wait`
-also waits for MLflow's own health check. Tests therefore never race a merely
-started object-storage container.
+the Ray control plane and MinIO health endpoint respond.
 
 An `EXIT` trap is installed before startup. On success, test failure, or
 interruption it runs project-scoped Compose cleanup with volumes and orphans,
@@ -179,19 +173,6 @@ succeed. The inference and full-runtime images install the host-built Tributo
 wheel and do not pull uv or standalone Python tool images.
 `test_it_component_versions.py` ties all Python versions to `uv.lock` and
 fails if the Dockerfile or Compose file bypasses the version contract.
-
-## MLflow Hook Suite
-
-The Hook suite validates committed-Bundle provenance against the MLflow server
-created by the isolated model-export profile. It verifies Bundle URI, digest,
-tags, artifact upload, replay behavior, and required/optional failure semantics.
-It also asserts that no Model Version is created.
-
-The supported entry point is the complete runner above so cleanup remains
-automatic. Do not invoke the suite against a shared or pre-existing MLflow
-service.
-
----
 
 ## Data Ingestion External Validation Gate
 

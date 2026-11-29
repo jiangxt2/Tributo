@@ -54,7 +54,7 @@ when that trigger fires.
 | Non-Goal | Why Deferred | Re-evaluation Trigger |
 |----------|-------------|----------------------|
 | Multi-tenant control plane | No production multi-tenant demand | Multiple teams request isolated namespaces/quotas |
-| Model Registry governance (approval, canary, rollback) | Out of scope for Framework SDK | MLflow registry used in production with > 10 models |
+| Model Registry governance (approval, canary, rollback) | Out of scope for Framework SDK | External registry integration is requested |
 | Control plane HA / cross-region DR | Platform concern, not SDK concern | Tributo deployed as a service (not library) across regions |
 | Unify unrelated DAG implementations (`_common.dag`, `exporting.planner`) | Each serves a different domain; premature unification creates coupling | The implementations converge on identical semantics |
 | Full PluginManager with lifecycle | A descriptor-only ingestion SPI does not require a platform manager | Third-party extensions require shared lifecycle, isolation, or dependency management |

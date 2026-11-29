@@ -186,7 +186,7 @@ def test_importer_releases_temporary_acquisition_state() -> None:
 def test_first_party_importers_reuse_registry_metadata() -> None:
     registry = build_default_model_importer_registry()
 
-    for provider_id in ("tributo.artifact", "mlflow.v2"):
+    for provider_id in ("tributo.artifact",):
         importer = registry.get(provider_id)
         assert importer.api_version == 1
         assert importer.provider_id == provider_id

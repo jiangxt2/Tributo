@@ -28,7 +28,7 @@ The main flow runs from top to bottom:
 
 ## External systems
 
-Data systems, Bundle stores, and MLflow remain outside the
+Data systems, Bundle stores, and external tracking systems remain outside the
 framework boundary:
 
 - Data systems supply bounded inputs. Support varies by source and engine;
@@ -36,8 +36,8 @@ framework boundary:
 - Bundle stores persist immutable artifacts and manifests. Current publication
   supports local paths, `file://`, and S3; HDFS Bundle storage is not
   implemented.
-- MLflow is an optional model-import, tracking, provenance, and registry
-  integration. It is not the source of truth for Bundle readability.
+- Tracking and model registries are managed externally. Third-party plugins
+  may integrate with the framework through its public extension contracts.
 
 The [support matrix](../reference/support-matrix.md) is the authoritative view
 of verified, Alpha, Beta, adapter-only, and unsupported paths. The diagram

@@ -13,7 +13,6 @@ DOC_MOCK_IMPORTS: tuple[str, ...] = (
     "dowhy",
     "econml",
     "grpc",
-    "mlflow",
     "numpy",
     "onnx",
     "onnxmltools",
