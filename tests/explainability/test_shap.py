@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Literal
+
 import numpy as np
 import pytest
 
@@ -297,3 +299,86 @@ def test_native_attribution_is_delegated_to_the_loaded_wheel_model() -> None:
     resolved = adapter.prepare(context, request)
     assert resolved.explain is prepared.explain
     assert resolved.preprocessor_digest == "a" * 64
+
+
+def _native_context(
+    decision_exactness: Literal["exact", "approximate"],
+    prepared_exactness: Literal["exact", "approximate"],
+) -> ExplainableModelContext:
+    class NativeModel:
+        native_attribution_id = "external-tree-attribution-v1"
+        native_model_object = object()
+        native_feature_names = ("feature_a", "feature_b")
+        native_objective = "external-objective"
+
+        def native_attribution_support(self, request):
+            assert request.approximate is True
+            return SupportDecision(
+                supported=True, backend="tree", exactness=decision_exactness
+            )
+
+        def prepare_native_attribution(self, request, *, feature_names, reference_data):
+            del request, reference_data
+            return PreparedExplainer(
+                backend="tree",
+                exactness=prepared_exactness,
+                explain=lambda batch, **_: _Explanation(),
+                feature_names=feature_names,
+            )
+
+    model = NativeModel()
+    return ExplainableModelContext(
+        bundle_uri="/bundle",
+        model_role="explainability_model",
+        artifact_name="native",
+        artifact_format="external",
+        flavor_id="external-tree-v1",
+        artifact_path=None,
+        model_object=model,
+        feature_names=model.native_feature_names,
+        native_attribution_id=model.native_attribution_id,
+    )
+
+
+def test_native_approximation_rejects_a_model_that_ignores_selection() -> None:
+    context = _native_context("exact", "exact")
+    request = _request(backend="tree", approximate=True, allow_approximate=True)
+    adapter = ShapAdapter()
+    assert not adapter.supports(context, request).supported
+    with pytest.raises(ValueError, match="does not support approximate"):
+        adapter.prepare(context, request)
+
+
+def test_native_approximation_rejects_a_prepared_mode_mismatch() -> None:
+    context = _native_context("approximate", "exact")
+    request = _request(backend="tree", approximate=True, allow_approximate=True)
+    with pytest.raises(ValueError, match="did not prepare approximate"):
+        ShapAdapter().prepare(context, request)
+
+
+def test_native_approximation_reports_actual_mode() -> None:
+    context = _native_context("approximate", "approximate")
+    request = _request(backend="tree", approximate=True, allow_approximate=True)
+    adapter = ShapAdapter()
+    prepared = adapter.prepare(context, request)
+    rows = adapter.explain_batch(
+        prepared,
+        np.asarray([[10.0, 20.0], [30.0, 40.0]], dtype=np.float32),
+        input_ids=("a", "b"),
+        model_digest="a" * 64,
+        request=request,
+    )
+    assert {row.exactness for row in rows} == {"approximate"}
+
+
+def test_approximate_request_does_not_fall_back_to_model_agnostic() -> None:
+    context = ExplainableModelContext(
+        bundle_uri="/bundle",
+        model_role="inference",
+        artifact_name="model",
+        artifact_format="onnx",
+        flavor_id="onnx-runtime-v1",
+        artifact_path=None,
+    )
+    request = _request(approximate=True, allow_approximate=True)
+    assert not ShapAdapter.supports(context, request).supported

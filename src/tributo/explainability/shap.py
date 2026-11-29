@@ -45,7 +45,27 @@ class ShapAdapter:
                     backend="tree",
                     exactness="conditional",
                 )
-            return native_model.native_attribution_support(request)
+            decision = native_model.native_attribution_support(request)
+            if (
+                request.approximate
+                and decision.supported
+                and decision.exactness != "approximate"
+            ):
+                return SupportDecision(
+                    supported=False,
+                    reason="native tree model does not support approximate attribution",
+                    backend="tree",
+                    exactness=decision.exactness,
+                )
+            return decision
+
+        if request.approximate:
+            return SupportDecision(
+                supported=False,
+                reason="approximate attribution requires a native tree model",
+                backend="tree",
+                exactness="approximate",
+            )
 
         if request.backend in ("auto", "model_agnostic"):
             missing = _missing("shap")
@@ -134,6 +154,10 @@ class ShapAdapter:
                     np.asarray(reference_data) if reference_data is not None else None
                 ),
             )
+            if request.approximate and prepared.exactness != "approximate":
+                raise ValueError(
+                    "native tree model did not prepare approximate attribution"
+                )
             return replace(
                 prepared,
                 preprocessor_digest=context.preprocessor_digest,

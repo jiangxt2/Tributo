@@ -88,6 +88,21 @@ def test_model_agnostic_requires_explicit_approximation() -> None:
         _request(backend="model_agnostic")
 
 
+def test_native_tree_approximation_requires_explicit_selection_and_permission() -> None:
+    allowed = _request(backend="tree", allow_approximate=True)
+    assert allowed.approximate is False
+
+    selected = _request(backend="tree", approximate=True, allow_approximate=True)
+    assert ExplainabilityRequest.model_validate_json(
+        selected.model_dump_json()
+    ).approximate
+
+    with pytest.raises(ValidationError, match="requires allow_approximate=true"):
+        _request(backend="tree", approximate=True)
+    with pytest.raises(ValidationError, match="requires native tree SHAP"):
+        _request(backend="model_agnostic", approximate=True, allow_approximate=True)
+
+
 def test_reference_binding_rejects_credentials_and_query() -> None:
     with pytest.raises(ValidationError, match="credentials"):
         ReferenceBinding(uri="s3://user:secret@bucket/reference.npy")

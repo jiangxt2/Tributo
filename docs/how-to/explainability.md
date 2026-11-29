@@ -89,10 +89,14 @@ active.
 ## Select XGBoost outputs
 
 For an XGBoost native `gbtree` or `dart` model, `model_output`, `raw`, and
-`raw_margin` use the Booster contribution API with exact TreeSHAP and the
-strict output shapes supported by XGBoost 2.1 or newer. The final contribution
-column is recorded as the base value, and Tributo verifies that the base value
-plus feature contributions reconstructs each raw model output. Linear boosters
+`raw_margin` use the Booster contribution API with exact TreeSHAP by default
+and the strict output shapes supported by XGBoost 2.1 or newer. Set both
+`approximate=true` and `allow_approximate=true` in the request to select
+approximate contributions when the native flavor supports them. The result
+rows and receipt report the selected mode in `exactness`; unsupported requests
+fail. The final contribution column is recorded as the base value, and Tributo
+verifies that the base value plus feature contributions reconstructs each raw
+model output. Linear boosters
 are rejected because their native contributions are not TreeSHAP. Probability,
 log-loss, and requests with reference data continue to use SHAP TreeExplainer.
 

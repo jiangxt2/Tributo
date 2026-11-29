@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import hashlib
+import json
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -42,6 +43,9 @@ from tributo.integrations.model_runtimes.explainability import (
 )
 from tributo.integrations.model_runtimes.explainability import (
     select_onnx_output as _select_onnx_output,
+)
+from tributo.integrations.model_runtimes.explainability import (
+    selected_backend as _selected_backend,
 )
 from tributo.integrations.model_runtimes.explainability import (
     selected_model_role as _selected_model_role,
@@ -320,13 +324,22 @@ def test_lease_renewal_failure_message_includes_tuning_hint() -> None:
         heartbeat.raise_if_failed()
 
 
-def test_executor_writes_every_attempt_to_its_isolated_result_uri(monkeypatch) -> None:
+@pytest.mark.parametrize(
+    ("approximate", "expected_exactness"),
+    [(False, "exact"), (True, "approximate")],
+    ids=["exact", "approximate"],
+)
+def test_executor_writes_every_attempt_to_its_isolated_result_uri(
+    monkeypatch, approximate, expected_exactness
+) -> None:
     request = ExplainabilityRequest(
         bundle_uri="/models/bundle",
         input=IngestionRequest(
             source=ParquetSourceConfig(path="/data/input.parquet"), engine="ray"
         ),
         result_uri="/data/explanations",
+        allow_approximate=True,
+        approximate=approximate,
         operation_id="operation-attempt-isolation",
         request_id="request-attempt-isolation",
     )
@@ -411,6 +424,7 @@ def test_executor_writes_every_attempt_to_its_isolated_result_uri(monkeypatch) -
 
     def fake_make_receipt(**kwargs):
         captured["receipt_payload_result_uri"] = kwargs["result_uri"]
+        captured["receipt_exactness"] = kwargs["exactness"]
         return SimpleNamespace(input_rows=1, explanation_rows=1)
 
     monkeypatch.setattr(executor_module, "_make_receipt", fake_make_receipt)
@@ -428,6 +442,7 @@ def test_executor_writes_every_attempt_to_its_isolated_result_uri(monkeypatch) -
     assert captured["sink_uri"] == record.result_uri
     assert captured["receipt_payload_result_uri"] == record.result_uri
     assert captured["receipt_write_uri"] == record.result_uri
+    assert captured["receipt_exactness"] == expected_exactness
     assert record.receipt_uri == record.result_uri + "/receipt.json"
     assert record.result_uri.startswith("/data/explanations/attempts/")
     assert record.result_uri != request.result_uri
@@ -494,6 +509,54 @@ def test_receipt_and_idempotency_record_output_selection() -> None:
         reference_provider=SimpleNamespace(),
     )
     assert all_key != predicted_key
+
+
+def test_tree_approximation_selects_receipt_mode_and_preserves_old_identity() -> None:
+    request = ExplainabilityRequest(
+        bundle_uri="/models/bundle",
+        input=IngestionRequest(
+            source=ParquetSourceConfig(path="/data/input.parquet"), engine="ray"
+        ),
+        backend="tree",
+        allow_approximate=True,
+        result_uri="/data/explanations",
+        request_id="request-attribution-mode",
+    )
+    manifest = SimpleNamespace(
+        explainability=SimpleNamespace(backend="tree", exactness="exact")
+    )
+    selected = request.model_copy(update={"approximate": True})
+    assert _selected_backend(manifest, request) == ("tree", "exact")
+    assert _selected_backend(manifest, selected) == ("tree", "approximate")
+
+    bundle_digest = "a" * 64
+    references = SimpleNamespace()
+    exact_key = _operation_idempotency_key(
+        request, bundle_digest=bundle_digest, reference_provider=references
+    )
+    approximate_key = _operation_idempotency_key(
+        selected, bundle_digest=bundle_digest, reference_provider=references
+    )
+    legacy_payload = {
+        "bundle_digest": bundle_digest,
+        "request": request.model_dump(
+            mode="json",
+            exclude={
+                "approximate",
+                "operation_id",
+                "operation_store_uri",
+                "operation_lease_seconds",
+                "force_resume",
+            },
+        ),
+        "reference_digest": None,
+        "adapter_version": "shap-v1",
+    }
+    legacy_key = hashlib.sha256(
+        json.dumps(legacy_payload, sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
+    assert exact_key == legacy_key
+    assert approximate_key != exact_key
 
 
 def test_schema_signature_is_derived_from_attribution_contract() -> None:

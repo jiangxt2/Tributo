@@ -259,7 +259,7 @@ def run_batch_explainability(
             )
         heartbeat.raise_if_failed()
         selected_backend = model_binding.backend
-        exactness = model_binding.exactness
+        exactness = "approximate" if request.approximate else model_binding.exactness
         receipt = _make_receipt(
             model_binding=model_binding,
             request=request,
@@ -626,16 +626,19 @@ def _operation_idempotency_key(
     bundle_digest: str,
     reference_provider: ReferenceProvider,
 ) -> str:
+    excluded_fields = {
+        "operation_id",
+        "operation_store_uri",
+        "operation_lease_seconds",
+        "force_resume",
+    }
+    if not request.approximate:
+        excluded_fields.add("approximate")
     payload = {
         "bundle_digest": bundle_digest,
         "request": request.model_dump(
             mode="json",
-            exclude={
-                "operation_id",
-                "operation_store_uri",
-                "operation_lease_seconds",
-                "force_resume",
-            },
+            exclude=excluded_fields,
         ),
         "reference_digest": _safe_reference_digest(request, reference_provider),
         "adapter_version": f"{request.explainer}-v1",
