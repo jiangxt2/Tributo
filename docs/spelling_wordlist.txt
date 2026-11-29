@@ -363,3 +363,6 @@ OTel
 loopback
 readback
 stdout
+boolean
+installable
+serializable
