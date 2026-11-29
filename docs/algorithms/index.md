@@ -2,8 +2,7 @@
 
 Tributo provides a formal, framework-neutral algorithm execution contract.
 First-party formal implementations cover
-distributed XGBoost, X-Learner causal uplift, DNN, positive-unlabeled learning,
-and Multinomial Naive Bayes.
+distributed XGBoost, X-Learner causal uplift, DNN, and positive-unlabeled learning.
 
 ## Start with a task
 

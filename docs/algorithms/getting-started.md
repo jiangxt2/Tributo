@@ -14,20 +14,21 @@ an algorithm package.
 
 ## Install the aggregate distribution
 
-The aggregate Wheel contains all 37 official algorithm entry points and their
-lightweight descriptors. The catalog groups implementations of the same
+The `0.2.0` aggregate Wheel contains 37 official algorithm entry points. The
+`0.3.0.dev0` development source contains 10. Each Wheel includes lightweight
+descriptors for its own entries. The catalog groups implementations of the same
 algorithm under one logical name. Extras
 install the runtime dependencies needed for selected domains, for example
 `tributo-algorithms[boosting]` or `tributo-algorithms[causal-xlearner]`.
 Installing one extra does not remove the other descriptors from the catalog;
-executing an algorithm requires its matching extra. Current algorithms require
-Core 1.1 or newer; choose Core within the selected Wheel's declared range.
+executing an algorithm requires its matching extra. Both versions above require
+Core 1.2 or newer; choose Core within the selected Wheel's declared range.
 
-Use Python 3.12 or 3.13. Once the selected aggregate version is published,
-install it from PyPI with the domain extra:
+Use Python 3.12 or 3.13. Install a published aggregate version from PyPI with
+the domain extra; for example:
 
 ```bash
-python -m pip install "tributo-algorithms[boosting]==0.1.0"
+python -m pip install "tributo-algorithms[boosting]==0.2.0"
 python -m pip check
 ```
 
@@ -42,22 +43,22 @@ uv build --no-sources --wheel --python 3.12 --out-dir artifacts \
 shasum -a 256 artifacts/*.whl
 uv venv --python 3.12 .venv
 uv pip install --python .venv/bin/python \
-  "artifacts/tributo_algorithms-0.1.0-py3-none-any.whl[boosting]"
+  "artifacts/tributo_algorithms-0.3.0.dev0-py3-none-any.whl[boosting]"
 uv pip check --python .venv/bin/python
 ```
 
-This example uses aggregate version `0.1.0`; match the Wheel filename and
+This example uses development version `0.3.0.dev0`; match the Wheel filename and
 version to the selected checkout. Build from the repository root:
 `packages/boosting` contains a source domain, not an independent distribution.
 Keep the source revision, Wheel digest, and resolved environment with the
 deployment. Follow the algorithm repository's platform-specific dependency
 instructions when selecting other extras, including its SciPy Wheel guidance
-for macOS arm64/Python 3.12 with `causal-dowhy` or `all`.
+for macOS arm64/Python 3.12 with `classical` or `all`.
 
-Use `tributo-algorithms[graph-pyg]` or the appropriate `causal-*` extra for
-official graph and causal algorithms. Core's `graph` and `causal` extras are
-separate Core integration profiles; they do not install the aggregate
-`tributo-algorithms` distribution.
+The development source offers `boosting`, `classical`, `tabular-torch`, and
+`causal-xlearner` extras. Older versions may offer other extras. Core's `graph`
+and `causal` extras are separate Core integration profiles; they do not install
+the aggregate `tributo-algorithms` distribution.
 
 These commands install packages without starting Ray. Installation and
 descriptor discovery do not award a validated cluster profile; use the
@@ -169,8 +170,9 @@ Use the isolated environment directly:
 ```
 
 Before installing an algorithm Wheel, an empty catalog is expected. The
-aggregate distribution exposes 37 entry points, including implementations of `xgboost` and
-`lightgbm`; the historical boosting snapshot exposes only its own entries.
+aggregate distribution exposes entries for its selected version, including
+implementations of `xgboost` and `lightgbm`; the historical boosting snapshot
+exposes only its own entries.
 An available entry means discovery succeeded. The `tested`, `supported`, and validated
 profile fields depend on the separate execution evidence model; installing
 or inspecting a package does not update them.

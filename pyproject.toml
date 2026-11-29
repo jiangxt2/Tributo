@@ -137,8 +137,6 @@ causal = [
 ]
 test-integration = [
     "tributo[training]",
-    "catboost>=1.2,<2",
-    "causal-learn==0.1.4.8",
     "dowhy==0.14",
     "lightgbm>=4.5,<5",
     "onnxmltools>=1.13.0",

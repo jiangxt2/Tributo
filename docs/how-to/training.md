@@ -92,14 +92,11 @@ fixed formula, configuration, output semantics, and limitations.
 DNN and PU use the same Core-owned Ray Train Torch Runtime. Their algorithm
 packages declare model configuration, input roles, and Bundle artifacts.
 
-`multinomial_nb` is the first sklearn-backed distributed example. It maps
-disjoint shards to bounded `class_count` and `feature_count` statistics, merges
-them in a balanced Ray reduction tree, finalizes with sklearn's public
-`partial_fit` API, and publishes a validated ONNX Bundle. The runtime also
-cross-checks the Driver's bounded input count against the total rows consumed
-by all map workers before declaring complete coverage. Sparse feature batches
-remain sparse until the bounded class-by-feature statistics are emitted. This
-does not imply support for the complete sklearn library.
+The Core MapReduce contract supports external algorithms that map disjoint
+shards to bounded state and merge it in a balanced Ray reduction tree. The
+runtime cross-checks the Driver's bounded input count against the total rows
+consumed by map workers before declaring complete coverage. See
+[Custom distributed algorithms](custom-distributed-algorithms.md) for the SPI.
 
 Use `tributo algo run --config execution.json` for the formal path. The JSON
 envelope selects `profile: "local"` or `profile: "cluster"`; both profiles
@@ -108,10 +105,12 @@ owned Ray runtime in the calling process. A cluster invocation attaches to the
 Ray runtime created by KubeRay, Cluster Launcher, or an external manager; it
 does not submit a second job.
 
-Start from `examples/distributed_algorithm_execution.json`. For a KubeRay job,
-set only the envelope profile to `"cluster"`, keep the algorithm payload
-unchanged, bake the JSON and installed Python packages into the image (or
-mount them), and use `examples/kuberay/distributed-algorithm-rayjob.yaml` as
+Start from `examples/distributed_algorithm_execution.json`, which requires a
+compatible X-Learner installation. Replace its example paths with accessible
+data and storage locations. For a KubeRay job, set the envelope profile to
+`"cluster"`, use storage accessible to the relevant cluster nodes, bake the
+JSON and installed Python packages into the image (or mount them), and use
+`examples/kuberay/distributed-algorithm-rayjob.yaml` as
 the deployment skeleton. The RayJob manifest is Kubernetes YAML; Tributo's
 persisted algorithm configuration remains JSON. KubeRay owns deployment and
 cluster lifecycle; Tributo owns the algorithm contract already exercised by
