@@ -2,8 +2,8 @@
 
 This module owns one workload submission boundary.  It does not provision a
 Kubernetes cluster, install KubeRay, or implement an operator.  The adapter
-creates and observes a namespaced KubeRay ``RayJob`` whose embedded
-``RayClusterSpec`` is derived from an explicit resource profile.
+creates and observes namespaced KubeRay ``RayJob`` objects, either from an
+explicit resource profile or a caller-supplied native manifest.
 """
 
 from __future__ import annotations
@@ -34,7 +34,7 @@ _DNS_LABEL_RE = re.compile(r"^[a-z0-9]([-a-z0-9]*[a-z0-9])?$")
 _RESOURCE_NAME_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9_.-]*[A-Za-z0-9])?$")
 _RESERVED_RESOURCES = frozenset({"CPU", "GPU", "memory", "object_store_memory"})
 _TERMINAL_JOB_STATUSES = frozenset({"SUCCEEDED", "FAILED", "STOPPED"})
-_TERMINAL_DEPLOYMENT_STATUSES = frozenset({"Complete", "Failed"})
+_TERMINAL_DEPLOYMENT_STATUSES = frozenset({"Complete", "Failed", "ValidationFailed"})
 _RESERVED_METADATA_KEYS = frozenset(
     {"tributo.request_digest", "tributo.resource_profile_digest"}
 )
@@ -53,6 +53,8 @@ _SENSITIVE_METADATA_PARTS = frozenset(
     }
 )
 _ENV_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+_NATIVE_REQUEST_ANNOTATION = "tributo.io/native-request-sha256"
+_REQUEST_CONTENT_ANNOTATION = "tributo.io/request-content-sha256"
 _BYTES_PER_KIB = 1024
 _BYTES_PER_MIB = 1024**2
 _BYTES_PER_GIB = 1024**3
@@ -350,8 +352,11 @@ class KubeRayJobSubmission(StrictConfigModel):
     uid: str | None = None
     run_id: str
     attempt_id: str
-    submission_id: str
-    resource_profile_digest: str = Field(pattern=_DIGEST_RE.pattern)
+    submission_id: str | None = None
+    resource_profile_digest: str | None = Field(
+        default=None, pattern=_DIGEST_RE.pattern
+    )
+    request_digest: str | None = Field(default=None, pattern=_DIGEST_RE.pattern)
     ray_job_id: str | None = None
     ray_cluster_name: str | None = None
 
@@ -371,10 +376,10 @@ class KubeRayJobStatus(StrictConfigModel):
 
     @property
     def terminal(self) -> bool:
-        """Return whether either KubeRay lifecycle reaches a terminal state."""
-        return self.job_status in _TERMINAL_JOB_STATUSES or (
-            self.job_deployment_status in _TERMINAL_DEPLOYMENT_STATUSES
-        )
+        """Prefer the KubeRay lifecycle, which can retry a failed Ray job."""
+        if self.job_deployment_status:
+            return self.job_deployment_status in _TERMINAL_DEPLOYMENT_STATUSES
+        return self.job_status in _TERMINAL_JOB_STATUSES
 
 
 def _submission_id(request: KubeRayJobRequest) -> str:
@@ -399,6 +404,14 @@ def _request_digest(request: KubeRayJobRequest) -> str:
         "resource_profile": request.resource_profile.model_dump(mode="json"),
         "run_id": request.run_id,
     }
+    return hashlib.sha256(
+        json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+
+
+def _request_content_digest(request: KubeRayJobRequest) -> str:
+    """Fingerprint actual request contents independently of caller identity."""
+    payload = request.model_dump(mode="json", exclude={"request_digest"})
     return hashlib.sha256(
         json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
     ).hexdigest()
@@ -583,6 +596,9 @@ def build_kuberay_rayjob_manifest(request: KubeRayJobRequest) -> dict[str, Any]:
             "name": submission_id,
             "namespace": deployment.namespace,
             "labels": labels,
+            "annotations": {
+                _REQUEST_CONTENT_ANNOTATION: _request_content_digest(request)
+            },
         },
         "spec": spec,
     }
@@ -716,8 +732,116 @@ class KubeRayJobSubmitter:
                 raise JobSubmissionError(
                     f"KubeRay RayJob {name!r} exists with a different resource profile"
                 ) from exc
+            annotations = (existing.get("metadata") or {}).get("annotations") or {}
+            content_digest = annotations.get(_REQUEST_CONTENT_ANNOTATION)
+            if content_digest is None:
+                # Older RayJobs recorded the request identity in the RayJob spec.
+                metadata = (existing.get("spec") or {}).get("metadata") or {}
+                matches = metadata.get("tributo.request_digest") == _request_digest(
+                    request
+                )
+            else:
+                matches = content_digest == _request_content_digest(request)
+            if not matches:
+                raise JobSubmissionError(
+                    f"KubeRay RayJob {name!r} exists with a different request"
+                ) from exc
             obj = existing
         return self._submission_from_object(request, _as_dict(obj))
+
+    def submit_manifest(
+        self,
+        manifest: Mapping[str, Any],
+        *,
+        run_id: str,
+        attempt_id: str = "attempt-1",
+    ) -> KubeRayJobSubmission:
+        """Submit a native RayJob without rewriting its KubeRay specification.
+
+        The caller supplies ``metadata.name`` and ``metadata.namespace``.  The
+        Kubernetes API and KubeRay validate the native object; Tributo reserves
+        one annotation for conflict detection. Reusing a name with an identical
+        request reconciles to the existing object while it exists.
+        """
+        if not run_id.strip() or not attempt_id.strip():
+            raise ValueError("run_id and attempt_id must not be empty")
+        try:
+            # Copy through JSON so caller-owned nested dictionaries never change.
+            payload = json.loads(json.dumps(manifest, allow_nan=False))
+        except (TypeError, ValueError) as exc:
+            raise JobConfigurationError(
+                "RayJob manifest must be JSON-compatible"
+            ) from exc
+        if (
+            not isinstance(payload, dict)
+            or payload.get("apiVersion") != "ray.io/v1"
+            or payload.get("kind") != "RayJob"
+        ):
+            raise JobConfigurationError("manifest must be a ray.io/v1 RayJob")
+        metadata = payload.get("metadata")
+        spec = payload.get("spec")
+        if not isinstance(metadata, dict) or not isinstance(spec, dict):
+            raise JobConfigurationError("RayJob metadata and spec must be objects")
+        name, namespace = metadata.get("name"), metadata.get("namespace")
+        if (
+            not isinstance(name, str)
+            or not name.strip()
+            or not isinstance(namespace, str)
+            or not namespace.strip()
+        ):
+            raise JobConfigurationError(
+                "RayJob metadata.name and namespace are required"
+            )
+        annotations = metadata.setdefault("annotations", {})
+        if (
+            not isinstance(annotations, dict)
+            or _NATIVE_REQUEST_ANNOTATION in annotations
+        ):
+            raise JobConfigurationError("RayJob annotations contain a reserved key")
+        identity = {"manifest": payload, "run_id": run_id, "attempt_id": attempt_id}
+        digest = hashlib.sha256(
+            json.dumps(
+                identity, sort_keys=True, separators=(",", ":"), allow_nan=False
+            ).encode("utf-8")
+        ).hexdigest()
+        annotations[_NATIVE_REQUEST_ANNOTATION] = digest
+        try:
+            obj = self._custom_objects_api.create_namespaced_custom_object(
+                self.group, self.version, namespace, self.plural, payload
+            )
+        except Exception as exc:
+            if _status_code(exc) != 409:
+                raise JobSubmissionError(
+                    f"failed to submit KubeRay RayJob {name!r}"
+                ) from exc
+            existing = self._get(namespace, name)
+            existing_annotations = (existing.get("metadata") or {}).get(
+                "annotations"
+            ) or {}
+            if existing_annotations.get(_NATIVE_REQUEST_ANNOTATION) != digest:
+                raise JobSubmissionError(
+                    f"KubeRay RayJob {name!r} exists with a different request"
+                ) from exc
+            obj = existing
+        result = _as_dict(obj)
+        observed_metadata = result.get("metadata") or {}
+        status = result.get("status") or {}
+        job_id = spec.get("jobId")
+        return KubeRayJobSubmission(
+            namespace=namespace,
+            name=name,
+            uid=str(observed_metadata["uid"]) if observed_metadata.get("uid") else None,
+            run_id=run_id,
+            attempt_id=attempt_id,
+            submission_id=str(job_id or status["jobId"])
+            if job_id or status.get("jobId")
+            else None,
+            request_digest=digest,
+            ray_job_id=str(status["jobId"]) if status.get("jobId") else None,
+            ray_cluster_name=str(status["rayClusterName"])
+            if status.get("rayClusterName")
+            else None,
+        )
 
     def get_status(self, submission: KubeRayJobSubmission) -> KubeRayJobStatus:
         """Read one KubeRay RayJob status."""
@@ -872,6 +996,9 @@ class KubeRayJobSubmitter:
 
     def cleanup(self, submission: KubeRayJobSubmission) -> bool:
         """Delete only the RayJob owned by this submission."""
+        body: dict[str, Any] = {"propagationPolicy": "Foreground"}
+        if submission.uid is not None:
+            body["preconditions"] = {"uid": submission.uid}
         try:
             self._custom_objects_api.delete_namespaced_custom_object(
                 self.group,
@@ -879,7 +1006,7 @@ class KubeRayJobSubmitter:
                 submission.namespace,
                 self.plural,
                 submission.name,
-                body={"propagationPolicy": "Foreground"},
+                body=body,
             )
         except Exception as exc:
             if _status_code(exc) == 404:
@@ -896,7 +1023,10 @@ class KubeRayJobSubmitter:
         timeout: float = 300,
         poll_interval: float = 2,
     ) -> None:
-        """Wait until the RayJob and owned RayCluster deletion is observable."""
+        """Wait until the RayJob is no longer observable.
+
+        This does not establish that its RayCluster or Pods have disappeared.
+        """
         if timeout <= 0 or poll_interval <= 0:
             raise ValueError("timeout and poll_interval must be positive")
         deadline = time.monotonic() + timeout

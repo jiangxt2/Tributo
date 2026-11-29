@@ -16,3 +16,9 @@ not a replacement for long-running Ray Train or Ray Tune submissions.
 
 Use the [Python API](../api.md) for `TributoClient` and `JobConfig`, or the
 [CLI reference](../cli.md) for job-management commands.
+
+```{toctree}
+:maxdepth: 1
+
+../how-to/kuberay-submission
+```
