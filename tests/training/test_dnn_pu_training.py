@@ -182,6 +182,8 @@ def test_out_of_tree_torch_recipe_completes_on_ray_cluster(
         assert receipt["result_policy"] == "bundle_required"
         assert receipt["artifact_ids"]
         assert sum(worker["input_rows"]["train"] for worker in receipt["workers"]) == 65
+        assert len(receipt["workers"]) == 2
+        assert all(worker["input_rows"]["train"] > 0 for worker in receipt["workers"])
         assert all(
             worker["batch_count"] <= worker["collective_steps"]
             for worker in receipt["workers"]

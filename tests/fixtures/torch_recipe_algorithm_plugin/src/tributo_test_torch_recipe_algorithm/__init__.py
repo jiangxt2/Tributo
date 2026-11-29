@@ -83,7 +83,7 @@ class ThirdPartyBinaryLinearRecipe(TorchRecipe):
         )
         correct = (torch.sigmoid(predictions) >= 0.5).eq(batch.targets.float())
         return TorchStepResult(
-            outputs={"prediction": predictions},
+            outputs={"output": predictions},
             loss=TorchLossContribution(numerator, batch.local_rows),
             metrics={
                 "accuracy": TorchMetricContribution(
@@ -123,7 +123,7 @@ class ThirdPartyBinaryLinearRecipe(TorchRecipe):
                 },
             ),
             output_signature=(
-                {"name": "prediction", "dtype": "float32", "shape": ("batch", 1)},
+                {"name": "output", "dtype": "float32", "shape": ("batch", 1)},
             ),
             targets=({"name": "onnx-model", "format": "onnx"},),
             roles={"inference": "onnx-model"},

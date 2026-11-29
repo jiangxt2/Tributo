@@ -10,6 +10,7 @@ from importlib.metadata import entry_points
 from pathlib import Path
 
 import ray
+from ray.data import DataContext
 
 from tests.training.jobs.distributed_algorithm_gate_job import (
     _BorrowedDockerRayRuntimeManager,
@@ -22,6 +23,8 @@ def main() -> int:
     if os.environ.get("TRIBUTO_DISTRIBUTED_GATE_PROFILE") != "torch-recipe":
         raise AssertionError("Torch recipe Gate profile is missing")
     ray.init()
+    # Keep the two small fixture files in separate Ray Data read blocks.
+    DataContext.get_current().target_min_block_size = 1
     from tributo.plugin import discover_algorithm_descriptors
 
     diagnostics = []
@@ -65,16 +68,22 @@ def main() -> int:
         "f1": [rng.gauss(0.0, 1.0) for _ in range(65)],
         "label": [float(index % 3 == 0) for index in range(65)],
     }
-    data_path = str(root / "data.parquet")
-    _stage_parquet(data_path, records)
+    data_path = root / "data"
+    _stage_parquet(
+        str(data_path / "part-0.parquet"), {k: v[:32] for k, v in records.items()}
+    )
+    _stage_parquet(
+        str(data_path / "part-1.parquet"), {k: v[32:] for k, v in records.items()}
+    )
     result = _execute(
         "third_party_binary_linear",
-        data_path,
+        str(data_path),
         str(root / "bundle"),
         profile="cluster",
         worker_count=2,
         runtime_manager=_BorrowedDockerRayRuntimeManager(),
         expected_rows=65,
+        target_parallelism=2,
     )
     print(f"RESULT: {json.dumps([result], sort_keys=True)}")
     ray.shutdown()
