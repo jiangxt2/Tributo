@@ -6,8 +6,13 @@ from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
-from ray import cloudpickle
+from ray import cloudpickle, tune
 from ray.tune.integration import ray_train
+from ray.tune.schedulers import (
+    ASHAScheduler,
+    HyperBandScheduler,
+    PopulationBasedTraining,
+)
 
 from tests.algorithms.conftest import map_reduce_registration, request_for
 from tributo.algorithms.api import (
@@ -61,7 +66,8 @@ def _runner_for_trainable() -> PortableTuneRunner:
     )
     runner._input_context = InputExecutionContext({})
     runner._resolution_context = InputResolutionContext({})
-    runner._tune_config = TuneSearchConfig(metric="loss", progress_attr="round")
+    runner._metric_name = "loss"
+    runner._progress_attr = "round"
     return runner
 
 
@@ -216,7 +222,7 @@ def test_trainable_only_attaches_reporter_for_supported_framework(
     assert _trial_reporter.get() is None
 
 
-def test_portable_tune_requires_tunable_descriptor_and_cluster_profile() -> None:
+def _descriptor_and_request():
     registration = map_reduce_registration()
     descriptor = registration.spec
     from tributo.algorithms.api import DistributedAlgorithmDescriptor
@@ -238,6 +244,11 @@ def test_portable_tune_requires_tunable_descriptor_and_cluster_profile() -> None
         profile=ExecutionProfile.CLUSTER,
         worker_count=2,
     )
+    return distributed, request
+
+
+def test_portable_tune_requires_tunable_descriptor_and_cluster_profile() -> None:
+    distributed, request = _descriptor_and_request()
     search_space = SearchSpaceSpec(
         parameters=(
             SearchParamSpec(
@@ -293,3 +304,108 @@ def test_portable_tune_requires_tunable_descriptor_and_cluster_profile() -> None
     )
     assert legacy_hyperband._scheduler._time_attr == "training_iteration"
     assert legacy_hyperband._scheduler.set_search_properties("loss", "min")
+
+
+def test_native_tune_passes_ray_configuration_through(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    import tributo.training.portable_tune as portable_tune
+
+    descriptor, request = _descriptor_and_request()
+    space = {"learning_rate": tune.grid_search([0.1, 0.2])}
+    config = tune.TuneConfig(metric="loss", mode="min", num_samples=2)
+    run_config = tune.RunConfig(name="native", storage_path=str(tmp_path))
+    runner = PortableTuneRunner(
+        descriptor,
+        request,
+        config,
+        space,
+        InputExecutionContext({}),
+        InputResolutionContext({}),
+    )
+    captured = {}
+    result = object()
+
+    class Tuner:
+        def __init__(self, **kwargs):
+            captured.update(kwargs)
+
+        def fit(self):
+            return result
+
+    monkeypatch.setattr(portable_tune.ray, "is_initialized", lambda: True)
+    monkeypatch.setattr(portable_tune, "Tuner", Tuner)
+    assert runner.run(run_config=run_config) is result
+    assert captured["param_space"] is space
+    assert captured["tune_config"] is config
+    assert captured["run_config"] is run_config
+    assert callable(cloudpickle.loads(cloudpickle.dumps(captured["trainable"])))
+
+
+def test_native_tune_rejects_invalid_parameters_and_scheduler() -> None:
+    descriptor, request = _descriptor_and_request()
+
+    def make_runner(config, space=None, progress_attr=None):
+        return PortableTuneRunner(
+            descriptor,
+            request,
+            config,
+            space or {"learning_rate": tune.choice([0.1])},
+            InputExecutionContext({}),
+            InputResolutionContext({}),
+            progress_attr=progress_attr,
+        )
+
+    with pytest.raises(JobConfigurationError, match="target metric"):
+        make_runner(tune.TuneConfig())
+    for path in ("data.source", "output", "ray", "ray.num_workers"):
+        with pytest.raises(JobConfigurationError):
+            make_runner(tune.TuneConfig(metric="loss"), {path: tune.choice([1])})
+    with pytest.raises(JobConfigurationError, match="flat dot-path"):
+        make_runner(tune.TuneConfig(metric="loss"), {"model": {"depth": 1}})
+    with pytest.raises(JobConfigurationError, match="do not support HyperBand"):
+        make_runner(
+            tune.TuneConfig(metric="loss", scheduler=HyperBandScheduler()),
+            progress_attr="round",
+        )
+    with pytest.raises(JobConfigurationError, match="time_attr must match"):
+        make_runner(
+            tune.TuneConfig(metric="loss", scheduler=ASHAScheduler()),
+            progress_attr="round",
+        )
+    with pytest.raises(JobConfigurationError, match="PopulationBasedTraining"):
+        make_runner(
+            tune.TuneConfig(
+                metric="loss",
+                scheduler=PopulationBasedTraining(hyperparam_mutations={"x": [1]}),
+            )
+        )
+    make_runner(
+        tune.TuneConfig(metric="loss", scheduler=ASHAScheduler(time_attr="round")),
+        progress_attr="round",
+    )
+
+
+def test_native_tune_accepts_missing_optional_config_section() -> None:
+    descriptor, request = _descriptor_and_request()
+
+    def make_runner(config: dict, path: str) -> PortableTuneRunner:
+        return PortableTuneRunner(
+            descriptor,
+            replace(
+                request,
+                algorithm_request=replace(
+                    request.algorithm_request, algorithm_config=config
+                ),
+            ),
+            tune.TuneConfig(metric="loss"),
+            {path: tune.grid_search([2, 3])},
+            InputExecutionContext({}),
+            InputResolutionContext({}),
+        )
+
+    make_runner({}, "model.max_depth")
+    with pytest.raises(JobConfigurationError):
+        make_runner({"model": 1}, "model.max_depth")
+    with pytest.raises(JobConfigurationError, match="target is a mapping"):
+        make_runner({"model": {"nested": {}}}, "model.nested")

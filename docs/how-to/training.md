@@ -30,6 +30,41 @@ estimators are not automatically converted to distributed models.
 
 ## Portable Tune Intermediate Metrics
 
+`PortableTuneRunner` also accepts Ray's `TuneConfig` and a Ray parameter-space
+dictionary with flat, dot-separated algorithm configuration keys. Call
+`run(run_config=...)` with a Ray `RunConfig`; the return value is Ray's
+`ResultGrid`. For example, given a Portable algorithm `descriptor`, cluster
+`request`, and its `input_context` and `resolution_context`:
+
+```python
+from ray import tune
+from ray.tune.schedulers import ASHAScheduler
+from tributo.training.portable_tune import PortableTuneRunner
+
+runner = PortableTuneRunner(
+    descriptor,
+    request,
+    tune.TuneConfig(
+        metric="train-logloss",
+        mode="min",
+        scheduler=ASHAScheduler(time_attr="training_rounds", max_t=100),
+    ),
+    {"model.learning_rate": tune.grid_search([0.01, 0.1])},
+    input_context,
+    resolution_context,
+    progress_attr="training_rounds",
+)
+results = runner.run(run_config=tune.RunConfig(storage_path="/shared/tune"))
+best = results.get_best_result()
+```
+
+The cluster must be initialized and the storage path must be accessible to all
+trial nodes. For native ASHA, `time_attr` must match `progress_attr`; the
+current check reads Ray's internal scheduler field, so compatibility is tested
+against the locked Ray version. The existing `TuneSearchConfig` interface and
+its `output_path` argument remain available. Arbitrary pause/resume schedulers
+and Tune trial recovery are not supported by this adapter.
+
 For XGBoost running with Ray Train V2, enable
 `training.checkpoint_interval_rounds` and set `TuneSearchConfig.progress_attr`
 to the reported progress field. ASHA requires `scheduler_max_t` in the same
