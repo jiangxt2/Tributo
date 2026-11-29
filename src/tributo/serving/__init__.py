@@ -21,18 +21,9 @@ from tributo.serving.serve_runner import (
     start_serving,
     stop_serving,
 )
-from tributo.serving.streaming_deployment import (
-    LLMStreamingService,
-    StreamingInferenceService,
-)
-from tributo.serving.streaming_runner import (
-    get_streaming_serving_status,
-    start_streaming_serving,
-    stop_streaming_serving,
-)
+from tributo.serving.streaming_deployment import StreamingInferenceService
 
 __all__ = [
-    "LLMStreamingService",
     "ONNXModel",
     "PredictRequest",
     "PredictResponse",
@@ -41,15 +32,12 @@ __all__ = [
     "get_grpc_serving_status",
     "get_llm_serving_status",
     "get_serving_status",
-    "get_streaming_serving_status",
     "start_grpc_serving",
     "start_llm_serving",
     "start_serving",
-    "start_streaming_serving",
     "stop_grpc_serving",
     "stop_llm_serving",
     "stop_serving",
-    "stop_streaming_serving",
 ]
 
 _GRPC_ATTRS: set[str] = {

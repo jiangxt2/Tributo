@@ -236,13 +236,6 @@ Ray Serve LLM uses the optional `llm` extra on Linux. See the
 [serving guide](docs/how-to/serving.md#serve-an-llm-with-ray) for its JSON
 configuration and OpenAI-compatible streaming endpoint.
 
-SSE-based streaming inference for LLMs on Ray Serve.
-
-```bash
-uv run tributo serve streaming start --model-path /path/to/model --tokenizer-path /path/to/tokenizer
-uv run tributo serve streaming status
-```
-
 ### Hyperparameter tuning with Ray Tune
 
 Random search / BayesOpt with FIFO / ASHA / HyperBand schedulers.

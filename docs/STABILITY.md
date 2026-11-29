@@ -303,8 +303,7 @@ custom Flavor execution follows its own declared contract.
 | `tributo.serving.grpc_deployment` | `beta` | gRPC serving deployment |
 | `tributo.serving.grpc_runner` | `beta` | gRPC runner |
 | `tributo.serving.llm_runner` | `alpha` | Ray Serve LLM application lifecycle |
-| `tributo.serving.streaming_deployment` | `alpha` | Streaming serving |
-| `tributo.serving.streaming_runner` | `beta` | Streaming runner |
+| `tributo.serving.streaming_deployment` | `alpha` | Custom SSE streaming service base |
 | `tributo.serving.composition` | `beta` | Composite model inference |
 | `tributo.serving.schema` | `beta` | Serving schema types |
 | `tributo.serving.proto.*` | `developer` | Generated protobuf code |
@@ -354,6 +353,13 @@ custom Flavor execution follows its own declared contract.
 | Third-party Provider `normalize()+open()` SPI | `plan()` + `EngineBinding` | v1.0.0 | Provider `open()` remains a standalone SPI; canonical Gateway never falls back and the removed Ray adapter warning is no longer emitted |
 | `InferenceConfig.s3_config` | Independent source/model/sink storage profiles | Inference architecture P0 | One compatibility window with `DeprecationWarning` |
 | `tributo.job.RayJob` | `tributo.job.TributoClient` | Runtime warning exists in v1.0.0 | Removal version is not declared; the `stable` annotation remains authoritative until a separate API decision changes it |
+
+## Beta compatibility exception
+
+The legacy `tributo.serving.streaming_runner` API and `serve streaming` CLI
+are removed without the usual Beta deprecation window as an approved exception.
+Use `tributo.serving.llm_runner` and `serve llm`; request and runtime behavior
+follow Ray Serve LLM. See the [migration guide](how-to/serving.md#migrate-the-legacy-llm-service).
 
 ## Unannotated Code
 

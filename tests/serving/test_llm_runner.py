@@ -11,6 +11,7 @@ import pytest
 from click.testing import CliRunner
 from ray.serve.schema import ApplicationStatus
 
+from tributo import serving
 from tributo.cli import main
 from tributo.serving import llm_runner
 
@@ -20,50 +21,56 @@ def linux_platform(monkeypatch):
     monkeypatch.setattr(llm_runner, "_platform", "linux")
 
 
-def test_start_passes_config_and_route_to_ray(monkeypatch, linux_platform):
-    config = {"llm_configs": [{"model_loading_config": {"model_id": "model"}}]}
-    application = object()
-    build = Mock(return_value=application)
+def test_legacy_llm_entry_points_are_removed():
+    for name in (
+        "LLMStreamingService",
+        "start_streaming_serving",
+        "stop_streaming_serving",
+        "get_streaming_serving_status",
+    ):
+        assert not hasattr(serving, name)
+    result = CliRunner().invoke(main, ["serve", "streaming", "--help"])
+    assert result.exit_code != 0
+    assert "No such command 'streaming'" in result.output
+
+
+@pytest.fixture
+def llm_deployment(monkeypatch, linux_platform):
     module = ModuleType("ray.serve.llm")
-    module.build_openai_app = build
+    module.build_openai_app = Mock(return_value=object())
     monkeypatch.setitem(sys.modules, "ray.serve.llm", module)
-    run = Mock()
     monkeypatch.setattr(llm_runner, "ray", SimpleNamespace(is_initialized=lambda: True))
-    monkeypatch.setattr(
-        llm_runner,
-        "serve",
-        SimpleNamespace(
-            start=Mock(), run=run, status=lambda: SimpleNamespace(applications={})
-        ),
+    serve = SimpleNamespace(
+        start=Mock(),
+        run=Mock(),
+        status=Mock(return_value=SimpleNamespace(applications={})),
+        delete=Mock(),
     )
+    monkeypatch.setattr(llm_runner, "serve", serve)
+    return module.build_openai_app, serve
+
+
+def test_start_passes_config_and_route_to_ray(llm_deployment):
+    build, serve = llm_deployment
+    config = {"llm_configs": [{"model_loading_config": {"model_id": "model"}}]}
 
     assert (
         llm_runner.start_llm_serving(config, app_name="test", route_prefix="/llm")
         == "test"
     )
     build.assert_called_once_with(config)
-    run.assert_called_once_with(application, name="test", route_prefix="/llm")
-
-
-def test_existing_application_is_not_replaced(monkeypatch, linux_platform):
-    module = ModuleType("ray.serve.llm")
-    module.build_openai_app = Mock(return_value=object())
-    monkeypatch.setitem(sys.modules, "ray.serve.llm", module)
-    monkeypatch.setattr(llm_runner, "ray", SimpleNamespace(is_initialized=lambda: True))
-    run = Mock()
-    monkeypatch.setattr(
-        llm_runner,
-        "serve",
-        SimpleNamespace(
-            start=Mock(),
-            run=run,
-            status=lambda: SimpleNamespace(applications={"test": object()}),
-        ),
+    serve.run.assert_called_once_with(
+        build.return_value, name="test", route_prefix="/llm"
     )
+
+
+def test_existing_application_is_not_replaced(llm_deployment):
+    _, serve = llm_deployment
+    serve.status.return_value.applications["test"] = object()
 
     with pytest.raises(ValueError, match="already exists"):
         llm_runner.start_llm_serving({"llm_configs": [{}]}, app_name="test")
-    run.assert_not_called()
+    serve.run.assert_not_called()
 
 
 @pytest.mark.parametrize("models", [None, ["model.yaml"], ["model.json"]])
@@ -108,13 +115,10 @@ def test_status_running_reflects_ray_state(monkeypatch, ray_status, expected):
     assert llm_runner.get_llm_serving_status("test")["running"] is expected
 
 
-def test_invalid_ray_config_does_not_expose_values(
-    monkeypatch, linux_platform, tmp_path
-):
+def test_invalid_ray_config_does_not_expose_values(llm_deployment, tmp_path):
+    build, _ = llm_deployment
     secret = "example-secret-value"
-    module = ModuleType("ray.serve.llm")
-    module.build_openai_app = Mock(side_effect=ValueError(secret))
-    monkeypatch.setitem(sys.modules, "ray.serve.llm", module)
+    build.side_effect = ValueError(secret)
     config = {"llm_configs": [{"model_loading_config": {"model_id": secret}}]}
 
     with pytest.raises(ValueError, match="check the configuration") as error:
@@ -129,28 +133,13 @@ def test_invalid_ray_config_does_not_expose_values(
     assert secret not in result.output
 
 
-def test_deploy_failure_guides_manual_cleanup_without_exposing_error(
-    monkeypatch, linux_platform
-):
-    module = ModuleType("ray.serve.llm")
-    module.build_openai_app = Mock(return_value=object())
-    monkeypatch.setitem(sys.modules, "ray.serve.llm", module)
-    monkeypatch.setattr(llm_runner, "ray", SimpleNamespace(is_initialized=lambda: True))
-    delete = Mock()
-    monkeypatch.setattr(
-        llm_runner,
-        "serve",
-        SimpleNamespace(
-            start=Mock(),
-            run=Mock(side_effect=RuntimeError("example-secret-value")),
-            status=lambda: SimpleNamespace(applications={}),
-            delete=delete,
-        ),
-    )
+def test_deploy_failure_guides_manual_cleanup_without_exposing_error(llm_deployment):
+    _, serve = llm_deployment
+    serve.run.side_effect = RuntimeError("example-secret-value")
 
     with pytest.raises(RuntimeError, match="if it is yours before retrying") as error:
         llm_runner.start_llm_serving({"llm_configs": [{}]})
     assert "example-secret-value" not in "".join(
         traceback.format_exception(error.value)
     )
-    delete.assert_not_called()
+    serve.delete.assert_not_called()

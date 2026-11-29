@@ -1033,14 +1033,12 @@
       "args": [],
       "extras": ["grpc", "streaming"],
       "test_paths": [
-        "tests/integrations/test_e2e_streaming.py",
         "tests/serving/test_grpc_integration.py",
         "tests/serving/test_streaming_integration.py"
       ],
       "trigger_domains": [],
       "trigger_paths": [
         "src/tributo/serving/**",
-        "tests/integrations/test_e2e_streaming.py",
         "tests/serving/test_grpc_integration.py",
         "tests/serving/test_streaming_integration.py"
       ],

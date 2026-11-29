@@ -131,30 +131,15 @@ emit the legacy Tributo SSE terminal event. See the [Ray Serve LLM
 documentation](https://docs.ray.io/en/latest/serve/llm/index.html) for engine
 configuration and hardware requirements.
 
-## Stream LLM output with the existing service
+## Migrate the legacy LLM service
 
-For LLM models with token streaming:
-
-```bash
-uv run tributo serve streaming start \
-  --model-path /path/to/model \
-  --tokenizer-path /path/to/tokenizer
-```
-
-The endpoint supports Server-Sent Events (SSE):
-
-```python
-import requests
-
-response = requests.get(
-    "http://127.0.0.1:8000/stream",
-    params={"prompt": "Explain machine learning in one sentence."},
-    stream=True,
-)
-for line in response.iter_lines():
-    if line:
-        print(line.decode())
-```
+The Beta `serve streaming` command and `start_streaming_serving` API are
+removed. Use `serve llm` with a JSON configuration or `start_llm_serving`.
+Requests use Ray's OpenAI-compatible API, including a model ID and `messages`;
+the legacy `prompt` form, response format, and CPU execution path are not
+preserved. Model, tokenizer, replica, and generation settings must be configured
+using the corresponding Ray Serve LLM and inference-engine options. Custom SSE
+services can continue to use `StreamingInferenceService`.
 
 ## Use gRPC inference
 
