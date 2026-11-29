@@ -27,19 +27,22 @@ _default_gateway: WriteGateway | None = None
 logger = logging.getLogger(__name__)
 
 
-@PublicAPI(stability="alpha")
+@PublicAPI(stability="stable")
 def default_write_gateway() -> WriteGateway:
     """Return the process-local Gateway with available native bindings."""
     global _default_gateway
     with _lock:
         if _default_gateway is None:
             registry = WriteBindingRegistry()
-            _register_if_available(registry, RayParquetWriteBinding)
-            _register_if_available(registry, RayCsvWriteBinding)
-            _register_if_available(registry, RayIcebergWriteBinding)
-            _register_if_available(registry, RayLanceWriteBinding)
-            _register_if_available(registry, RayClickHouseWriteBinding)
-            _register_if_available(registry, RayDorisWriteBinding)
+            for binding_type in (
+                RayParquetWriteBinding,
+                RayCsvWriteBinding,
+                RayIcebergWriteBinding,
+                RayLanceWriteBinding,
+                RayClickHouseWriteBinding,
+                RayDorisWriteBinding,
+            ):
+                _register_if_available(registry, binding_type)
             register_discovered_write_bindings(registry)
             _default_gateway = WriteGateway(
                 registry, target_registry=WriteTargetRegistry()

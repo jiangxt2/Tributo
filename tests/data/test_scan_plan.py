@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import FrozenInstanceError
 from datetime import UTC, datetime
+from decimal import Decimal
 from typing import Any, MutableMapping, cast
 
 import pytest
@@ -80,6 +81,35 @@ def test_file_scan_round_trip_preserves_discovery_partitioning_and_capabilities(
     assert restored.required_capabilities == frozenset(
         {SourceCapability.PROJECTION, SourceCapability.PARTITION_PRUNING}
     )
+
+
+def test_scan_codec_preserves_typed_options_and_v1_field_order() -> None:
+    timestamp = datetime(2026, 1, 1, tzinfo=UTC)
+    plan = FileScan(
+        provider_id="tributo.parquet",
+        connector_id="parquet",
+        uri="/tmp/input.parquet",
+        filesystem_id="local",
+        options={"timestamp": timestamp, "amount": Decimal("1.20")},
+    )
+
+    encoded = logical_scan_plan_to_dict(plan)
+
+    assert list(encoded) == [
+        "scan_kind",
+        "version",
+        "provider_id",
+        "connector_id",
+        "required_capabilities",
+        "options",
+        "input_schema_fingerprint",
+        "uri",
+        "filesystem_id",
+        "discovery",
+        "partitioning",
+    ]
+    assert encoded["options"] == {"timestamp": timestamp, "amount": Decimal("1.20")}
+    assert logical_scan_plan_to_dict(logical_scan_plan_from_dict(encoded)) == encoded
 
 
 def test_structured_sql_scan_round_trip_and_capabilities() -> None:
@@ -276,6 +306,23 @@ def test_scan_plan_nested_contracts_are_strict() -> None:
     )
     encoded["discovery"]["recursive"] = "false"
     with pytest.raises(ValueError, match="recursive must be a bool"):
+        logical_scan_plan_from_dict(encoded)
+
+
+def test_scan_plan_rejects_bad_predicate_values_before_operator() -> None:
+    encoded = {
+        "scan_kind": "sql",
+        "version": 1,
+        "provider_id": "tributo.postgresql",
+        "connector_id": "postgresql",
+        "target": {
+            "type": "table",
+            "table": "events",
+            "predicates": [{"column": "id", "operator": "invalid", "values": "bad"}],
+        },
+    }
+
+    with pytest.raises(ValueError, match="SqlScan predicate values must be a sequence"):
         logical_scan_plan_from_dict(encoded)
 
 

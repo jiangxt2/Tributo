@@ -10,7 +10,7 @@ from typing import Any
 import pyarrow as pa
 from pydantic import ValidationError
 
-from tributo.data.bindings._shared import canonical_engine_schema
+from tributo.data.bindings._shared import canonical_engine_schema, wrap_ray_handle
 from tributo.data.bindings._sql_filters import (
     _SqlFilters,
     compile_sql_filters,
@@ -29,12 +29,8 @@ from tributo.data.engine_binding import (
     binding_stage,
     classify_transform_decisions,
 )
-from tributo.data.ingestion import (
-    PhysicalSplitSummary,
-    RayDataHandle,
-    TransformDecision,
-)
-from tributo.data.refs import digest, schema_fingerprint
+from tributo.data.ingestion import TransformDecision
+from tributo.data.refs import digest
 from tributo.data.scan_plan import ParameterizedQuery, SqlScan, SqlShardMode
 from tributo.data.source_config import RayReadTaskOptions
 from tributo.data.transform_compiler import (
@@ -213,31 +209,18 @@ class RayDorisBinding:
         native_plan: _RayDorisNativePlan,
         decisions: tuple[TransformDecision, ...],
     ) -> BindingCompilation:
-        transformed = apply_pipeline_to_ray_ds(
-            native_plan.transforms,
-            native_plan.dataset,
-            ordinals=native_plan.filters.residual_ordinals,
-        )
-        output_schema = (
-            native_plan.transforms.steps[-1].output_schema
-            if native_plan.transforms.steps
-            else native_plan.input_schema
-        )
-        return BindingCompilation(
-            handle=RayDataHandle(transformed),
-            engine_version=importlib.metadata.version("ray"),
+        return wrap_ray_handle(
+            native_plan,
+            decisions,
             reader_api="ray_doris.read_doris",
             transport_id=native_plan.transport_id,
-            transform_decisions=decisions,
-            input_schema_fingerprint=schema_fingerprint(native_plan.input_schema),
-            schema_fingerprint=schema_fingerprint(output_schema),
-            metadata_fetched=True,
-            physical_splits=PhysicalSplitSummary(
-                detail=(
-                    "Doris query uses one ray-doris read task"
-                    if native_plan.is_query
-                    else "Doris tablets and batches are delegated to ray-doris"
-                )
+            distribution_version=importlib.metadata.version,
+            split_detail=(
+                "Doris query uses one ray-doris read task"
+                if native_plan.is_query
+                else "Doris tablets and batches are delegated to ray-doris"
             ),
             diagnostics=("database metadata I/O was used for schema inference",),
+            residual_ordinals=native_plan.filters.residual_ordinals,
+            apply_residuals=apply_pipeline_to_ray_ds,
         )

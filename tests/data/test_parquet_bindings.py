@@ -13,6 +13,7 @@ from tributo.data.bindings import (
     _ray_parquet_descriptor,
 )
 from tributo.data.bindings._shared import canonical_engine_schema
+from tributo.data.bindings.ray_csv import RayCsvBinding
 from tributo.data.bindings.ray_parquet import RayParquetBinding
 from tributo.data.engine_binding import BindingCompileRequest, EngineBindings
 from tributo.data.ingestion import (
@@ -20,8 +21,9 @@ from tributo.data.ingestion import (
     RayDataHandle,
     ReadOptions,
 )
+from tributo.data.refs import schema_fingerprint
 from tributo.data.scan_plan import FileScan
-from tributo.data.transform_ir import TransformPipeline
+from tributo.data.transform_ir import SelectColumns, TransformPipeline
 from tributo.exceptions import JobConfigurationError
 
 SCHEMA = pa.schema([("id", pa.int64()), ("score", pa.float64())])
@@ -79,6 +81,54 @@ def _request(
 class _RayDataset:
     def schema(self) -> pa.Schema:
         return SCHEMA
+
+
+@pytest.mark.parametrize(
+    ("binding", "format_name"),
+    [
+        pytest.param(RayParquetBinding(), "parquet", id="parquet"),
+        pytest.param(RayCsvBinding(), "csv", id="csv"),
+    ],
+)
+def test_file_reader_preserves_transformed_schema_and_receipt(
+    monkeypatch: pytest.MonkeyPatch, binding: Any, format_name: str
+) -> None:
+    class Dataset(_RayDataset):
+        def select_columns(self, columns: list[str]) -> object:
+            assert columns == ["score"]
+            return transformed
+
+    transformed = object()
+    monkeypatch.setattr(f"ray.data.read_{format_name}", lambda *a, **k: Dataset())
+    monkeypatch.setattr("importlib.metadata.version", lambda _name: RAY_VERSION)
+    request = BindingCompileRequest(
+        plan=FileScan(
+            provider_id=f"tributo.{format_name}",
+            connector_id=format_name,
+            uri=f"/tmp/input.{format_name}",
+            filesystem_id="local",
+            options={},
+        ),
+        runtime_options={},
+        transforms=TransformPipeline(steps=(SelectColumns(columns=("score",)),)),
+        read_options=ReadOptions(),
+        source_ref="0" * 64,
+        runtime_context=IngestionRuntimeContext(),
+    )
+
+    result = binding.compile(request)
+
+    assert result.handle.dataset is transformed
+    assert result.reader_api == f"ray.data.read_{format_name}"
+    assert result.input_schema_fingerprint == schema_fingerprint(SCHEMA)
+    assert result.schema_fingerprint == schema_fingerprint(
+        pa.schema([SCHEMA.field("score")])
+    )
+    assert result.transform_decisions[0].compiled_result == "residual"
+    assert result.metadata_fetched is True
+    assert result.physical_splits.model_dump(exclude_unset=True) == {
+        "detail": "physical blocks are delegated to Ray Data"
+    }
 
 
 def test_ray_binding_calls_public_reader_with_native_projection(

@@ -94,7 +94,7 @@ class _TransformModel(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
 
-@PublicAPI(stability="alpha")
+@PublicAPI(stability="stable")
 class FilterEq(_TransformModel):
     """Arrow equality. ``value=None`` is illegal; use ``FilterNull``."""
 
@@ -115,7 +115,7 @@ class FilterEq(_TransformModel):
         return _validate_scalar(value)
 
 
-@PublicAPI(stability="alpha")
+@PublicAPI(stability="stable")
 class FilterNotEq(_TransformModel):
     """Arrow inequality with NULL values excluded by three-valued logic."""
 
@@ -129,7 +129,7 @@ class FilterNotEq(_TransformModel):
         return _validate_scalar(value)
 
 
-@PublicAPI(stability="alpha")
+@PublicAPI(stability="stable")
 class FilterComparison(_TransformModel):
     """Ordered scalar comparison against a column."""
 
@@ -144,7 +144,7 @@ class FilterComparison(_TransformModel):
         return _validate_scalar(value)
 
 
-@PublicAPI(stability="alpha")
+@PublicAPI(stability="stable")
 class FilterRange(_TransformModel):
     """Inclusive range ``low <= column <= high``."""
 
@@ -172,7 +172,7 @@ class FilterRange(_TransformModel):
         return self
 
 
-@PublicAPI(stability="alpha")
+@PublicAPI(stability="stable")
 class FilterIsIn(_TransformModel):
     """Set membership; an empty tuple is always false."""
 
@@ -195,7 +195,7 @@ class FilterIsIn(_TransformModel):
         return tuple(_validate_scalar(value) for value in values)
 
 
-@PublicAPI(stability="alpha")
+@PublicAPI(stability="stable")
 class FilterNull(_TransformModel):
     """Match Arrow null values, not IEEE NaN values."""
 
@@ -203,7 +203,7 @@ class FilterNull(_TransformModel):
     column: str = Field(min_length=1)
 
 
-@PublicAPI(stability="alpha")
+@PublicAPI(stability="stable")
 class FilterNotNull(_TransformModel):
     """Match non-null Arrow values; NaN remains a non-null value."""
 
@@ -219,7 +219,7 @@ def _validate_columns(columns: tuple[str, ...], transform_name: str) -> tuple[st
     return columns
 
 
-@PublicAPI(stability="alpha")
+@PublicAPI(stability="stable")
 class SelectColumns(_TransformModel):
     """Select and reorder one or more columns."""
 
@@ -232,7 +232,7 @@ class SelectColumns(_TransformModel):
         return _validate_columns(columns, "SelectColumns")
 
 
-@PublicAPI(stability="alpha")
+@PublicAPI(stability="stable")
 class DropColumns(_TransformModel):
     """Drop one or more existing columns."""
 
@@ -245,7 +245,7 @@ class DropColumns(_TransformModel):
         return _validate_columns(columns, "DropColumns")
 
 
-@PublicAPI(stability="alpha")
+@PublicAPI(stability="stable")
 class ColumnRename(_TransformModel):
     """One source-to-target column rename."""
 
@@ -259,7 +259,7 @@ class ColumnRename(_TransformModel):
         return self
 
 
-@PublicAPI(stability="alpha")
+@PublicAPI(stability="stable")
 class RenameColumns(_TransformModel):
     """Rename columns atomically while preserving declared order."""
 
@@ -277,7 +277,7 @@ class RenameColumns(_TransformModel):
         return self
 
 
-@PublicAPI(stability="alpha")
+@PublicAPI(stability="stable")
 class CastColumn(_TransformModel):
     """Cast one column to a canonical Arrow data type string."""
 
@@ -287,7 +287,7 @@ class CastColumn(_TransformModel):
     safe: Literal[True] = True
 
 
-@PublicAPI(stability="alpha")
+@PublicAPI(stability="stable")
 class FillNull(_TransformModel):
     """Replace Arrow null values in one column with a typed scalar."""
 
@@ -301,7 +301,7 @@ class FillNull(_TransformModel):
         return _validate_scalar(value)
 
 
-@PublicAPI(stability="alpha")
+@PublicAPI(stability="stable")
 class Limit(_TransformModel):
     """Return at most ``count`` rows without promising row identity or order."""
 
@@ -329,7 +329,7 @@ TransformSpec: TypeAlias = Annotated[
 ]
 
 
-@PublicAPI(stability="alpha")
+@PublicAPI(stability="stable")
 class TransformPipeline(_TransformModel):
     """Ordered, immutable Transform IR; unknown versions fail closed."""
 
@@ -355,7 +355,7 @@ def _typed_digest_value(value: Any) -> Any:
     raise TypeError(f"Unsupported Transform IR digest value: {type(value).__name__}")
 
 
-@PublicAPI(stability="alpha")
+@PublicAPI(stability="stable")
 def transform_ir_digest(pipeline: TransformPipeline) -> str:
     """Return the versioned, type-preserving digest of a Transform pipeline."""
     return digest(

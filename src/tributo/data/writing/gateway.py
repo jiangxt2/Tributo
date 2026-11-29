@@ -24,7 +24,7 @@ from tributo.data.writing.targets import LogicalWritePlan, WriteTargetProvider
 from tributo.util.annotations import PublicAPI
 
 
-@PublicAPI(stability="alpha")
+@PublicAPI(stability="stable")
 class WriteGateway:
     """Resolve a typed-handle binding and delegate the terminal write."""
 

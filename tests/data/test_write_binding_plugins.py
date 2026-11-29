@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from typing import Any
 
 import pytest
 
+from tests.support.entry_points import FakeEntryPoint as _EntryPoint
 from tests.support.runtime_versions import RAY_VERSION
 from tributo.data.contracts.modes import WriteMode
 from tributo.data.writing import WriteCapability, WriteDescriptor
@@ -27,17 +27,6 @@ def _descriptor(binding_id: str) -> WriteDescriptor:
         binding_distribution_version="1.0.0",
         capabilities=WriteCapability(supported_modes=frozenset({WriteMode.OVERWRITE})),
     )
-
-
-@dataclass
-class _EntryPoint:
-    name: str
-    value: Any
-
-    def load(self) -> Any:
-        if isinstance(self.value, Exception):
-            raise self.value
-        return self.value
 
 
 def test_discovery_uses_independent_group_and_is_deterministic(

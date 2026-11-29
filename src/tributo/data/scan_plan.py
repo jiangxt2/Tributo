@@ -4,14 +4,14 @@ from __future__ import annotations
 
 import math
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from datetime import datetime
 from enum import Enum
 from types import MappingProxyType
 from typing import Any, Mapping, TypeAlias, cast
 
 from tributo.data.refs import _credential_paths, _ensure_credential_free_uri, digest
-from tributo.util.annotations import DeveloperAPI
+from tributo.util.annotations import DeveloperAPI, PublicAPI
 
 _FILE_PROJECTION_OPTION = "columns"
 
@@ -99,15 +99,19 @@ def _require_string_sequence(value: Any, field_name: str) -> tuple[str, ...]:
     return cast(tuple[str, ...], items)
 
 
-@DeveloperAPI
+@PublicAPI(stability="stable")
 class ScanKind(str, Enum):
+    """Logical scan category exposed in ingestion results."""
+
     FILE = "file"
     SQL = "sql"
     TABLE = "table"
 
 
-@DeveloperAPI
+@PublicAPI(stability="stable")
 class SourceCapability(str, Enum):
+    """Source capabilities exposed in ingestion descriptions."""
+
     PROJECTION = "projection"
     PREDICATE_PUSHDOWN = "predicate_pushdown"
     SQL_QUERY = "sql_query"
@@ -555,6 +559,11 @@ def _capabilities_to_list(plan: LogicalScanPlan) -> list[str]:
     return sorted(item.value for item in plan.required_capabilities)
 
 
+def _scan_record(value: Any, cls: type, *, tag: str | None = None) -> dict[str, Any]:
+    record = {item.name: _thaw_value(getattr(value, item.name)) for item in fields(cls)}
+    return {"type": tag, **record} if tag is not None else record
+
+
 @DeveloperAPI
 def logical_scan_plan_to_dict(plan: LogicalScanPlan) -> dict[str, Any]:
     """Serialize a logical plan without credentials or engine-native objects."""
@@ -572,72 +581,43 @@ def logical_scan_plan_to_dict(plan: LogicalScanPlan) -> dict[str, Any]:
             **common,
             "uri": plan.uri,
             "filesystem_id": plan.filesystem_id,
-            "discovery": {
-                "mode": plan.discovery.mode.value,
-                "recursive": plan.discovery.recursive,
-                "extensions": list(plan.discovery.extensions),
-            },
-            "partitioning": {
-                "kind": plan.partitioning.kind.value,
-                "field_names": list(plan.partitioning.field_names),
-            },
+            "discovery": _scan_record(plan.discovery, FileDiscoveryStrategy),
+            "partitioning": _scan_record(plan.partitioning, PartitioningRule),
         }
     if isinstance(plan, SqlScan):
         target: dict[str, Any]
         if isinstance(plan.target, SqlTableRead):
-            target = {
-                "type": "table",
-                "table": plan.target.table,
-                "schema": plan.target.schema,
-                "catalog": plan.target.catalog,
-                "projection": list(plan.target.projection),
-                "predicates": [
-                    {
-                        "column": predicate.column,
-                        "operator": predicate.operator.value,
-                        "values": list(predicate.values),
-                    }
-                    for predicate in plan.target.predicates
-                ],
-            }
+            target = _scan_record(plan.target, SqlTableRead, tag="table")
+            target["predicates"] = [
+                _scan_record(predicate, SqlPredicate)
+                for predicate in plan.target.predicates
+            ]
         else:
-            target = {
-                "type": "parameterized_query",
-                "query_digest": plan.target.query_digest,
-            }
+            target = _scan_record(
+                plan.target, ParameterizedQuery, tag="parameterized_query"
+            )
         return {
             "scan_kind": ScanKind.SQL.value,
             **common,
             "target": target,
-            "sharding": {
-                "mode": plan.sharding.mode.value,
-                "columns": list(plan.sharding.columns),
-                "target_partitions": plan.sharding.target_partitions,
-            },
+            "sharding": _scan_record(plan.sharding, SqlShardRequirement),
             "consistency": plan.consistency.value,
         }
     table: dict[str, Any]
     if isinstance(plan.table, CatalogTableRef):
-        table = {
-            "type": "catalog",
-            "catalog_id": plan.table.catalog_id,
-            "namespace": list(plan.table.namespace),
-            "table": plan.table.table,
-        }
+        table = _scan_record(plan.table, CatalogTableRef, tag="catalog")
     else:
-        table = {"type": "uri", "uri": plan.table.uri}
+        table = _scan_record(plan.table, UriTableRef, tag="uri")
     version_ref: dict[str, Any] | None = None
     if isinstance(plan.version_ref, SnapshotVersionRef):
-        version_ref = {"type": "snapshot", "snapshot_id": plan.version_ref.snapshot_id}
+        version_ref = _scan_record(plan.version_ref, SnapshotVersionRef, tag="snapshot")
     elif isinstance(plan.version_ref, NumericVersionRef):
-        version_ref = {"type": "version", "version": plan.version_ref.version}
+        version_ref = _scan_record(plan.version_ref, NumericVersionRef, tag="version")
     elif isinstance(plan.version_ref, TagVersionRef):
-        version_ref = {"type": "tag", "tag": plan.version_ref.tag}
+        version_ref = _scan_record(plan.version_ref, TagVersionRef, tag="tag")
     elif isinstance(plan.version_ref, AsOfVersionRef):
-        version_ref = {
-            "type": "as_of",
-            "timestamp": plan.version_ref.timestamp.isoformat(),
-        }
+        version_ref = _scan_record(plan.version_ref, AsOfVersionRef, tag="as_of")
+        version_ref["timestamp"] = plan.version_ref.timestamp.isoformat()
     encoded = {
         "scan_kind": ScanKind.TABLE.value,
         **common,
@@ -649,63 +629,62 @@ def logical_scan_plan_to_dict(plan: LogicalScanPlan) -> dict[str, Any]:
     return encoded
 
 
+def _scan_mapping(
+    value: Any, cls: type, label: str, *, tagged: bool = False, root: bool = False
+) -> Mapping[str, Any]:
+    """Validate the fields of one existing version-1 dataclass contract."""
+    data = _require_mapping(value, label)
+    allowed = {item.name for item in fields(cls)}
+    if tagged:
+        allowed.add("type")
+    if root:
+        allowed.add("scan_kind")
+    _reject_unknown_fields(data, frozenset(allowed), label)
+    return data
+
+
+def _decode_sql_predicate(value: Any) -> SqlPredicate:
+    data = _scan_mapping(value, SqlPredicate, "SqlScan.target.predicate")
+    values = _require_sequence(data.get("values", ()), "SqlScan predicate values")
+    return SqlPredicate(
+        column=cast(str, data.get("column")),
+        operator=SqlPredicateOperator(data.get("operator")),
+        values=values,
+    )
+
+
 @DeveloperAPI
 def logical_scan_plan_from_dict(value: Mapping[str, Any]) -> LogicalScanPlan:
     """Deserialize a version-1 logical plan and reject unknown scan kinds."""
     data = dict(_require_mapping(value, "LogicalScanPlan"))
     kind = data.get("scan_kind")
-    common_fields = frozenset(
-        {
-            "scan_kind",
-            "version",
-            "provider_id",
-            "connector_id",
-            "required_capabilities",
-            "options",
-            "input_schema_fingerprint",
-        }
-    )
     if "version" not in data:
         raise ValueError("LogicalScanPlan.version is required")
     raw_capabilities = data.get("required_capabilities", ())
     if not isinstance(raw_capabilities, (list, tuple, set, frozenset)):
         raise ValueError("required_capabilities must be a sequence")
-    provider_id = cast(str, data.get("provider_id"))
-    connector_id = cast(str, data.get("connector_id"))
-    required_capabilities = frozenset(
-        SourceCapability(item) for item in raw_capabilities
-    )
-    options = _require_mapping(data.get("options", {}), "LogicalScanPlan.options")
-    input_schema_fingerprint = cast(str | None, data.get("input_schema_fingerprint"))
-    version = cast(int, data.get("version"))
+    common: dict[str, Any] = {
+        "provider_id": cast(str, data.get("provider_id")),
+        "connector_id": cast(str, data.get("connector_id")),
+        "required_capabilities": frozenset(
+            SourceCapability(item) for item in raw_capabilities
+        ),
+        "options": _require_mapping(data.get("options", {}), "LogicalScanPlan.options"),
+        "input_schema_fingerprint": cast(
+            str | None, data.get("input_schema_fingerprint")
+        ),
+        "version": cast(int, data.get("version")),
+    }
     if kind == ScanKind.FILE.value:
-        _reject_unknown_fields(
-            data,
-            common_fields
-            | frozenset({"uri", "filesystem_id", "discovery", "partitioning"}),
-            "FileScan",
+        _scan_mapping(data, FileScan, "FileScan", root=True)
+        discovery = _scan_mapping(
+            data.get("discovery", {}), FileDiscoveryStrategy, "FileScan.discovery"
         )
-        discovery = _require_mapping(data.get("discovery", {}), "FileScan.discovery")
-        _reject_unknown_fields(
-            discovery,
-            frozenset({"mode", "recursive", "extensions"}),
-            "FileScan.discovery",
-        )
-        partitioning = _require_mapping(
-            data.get("partitioning", {}), "FileScan.partitioning"
-        )
-        _reject_unknown_fields(
-            partitioning,
-            frozenset({"kind", "field_names"}),
-            "FileScan.partitioning",
+        partitioning = _scan_mapping(
+            data.get("partitioning", {}), PartitioningRule, "FileScan.partitioning"
         )
         return FileScan(
-            provider_id=provider_id,
-            connector_id=connector_id,
-            required_capabilities=required_capabilities,
-            options=options,
-            input_schema_fingerprint=input_schema_fingerprint,
-            version=version,
+            **common,
             uri=cast(str, data.get("uri")),
             filesystem_id=cast(str, data.get("filesystem_id")),
             discovery=FileDiscoveryStrategy(
@@ -724,48 +703,14 @@ def logical_scan_plan_from_dict(value: Mapping[str, Any]) -> LogicalScanPlan:
             ),
         )
     if kind == ScanKind.SQL.value:
-        _reject_unknown_fields(
-            data,
-            common_fields | frozenset({"target", "sharding", "consistency"}),
-            "SqlScan",
-        )
+        _scan_mapping(data, SqlScan, "SqlScan", root=True)
         target_data = _require_mapping(data.get("target", {}), "SqlScan.target")
         if target_data.get("type") == "table":
-            _reject_unknown_fields(
-                target_data,
-                frozenset(
-                    {
-                        "type",
-                        "table",
-                        "schema",
-                        "catalog",
-                        "projection",
-                        "predicates",
-                    }
-                ),
-                "SqlScan.target",
+            _scan_mapping(target_data, SqlTableRead, "SqlScan.target", tagged=True)
+            raw_predicates = _require_sequence(
+                target_data.get("predicates", ()), "SqlScan.target.predicates"
             )
-            predicate_values = target_data.get("predicates", ())
-            if not isinstance(predicate_values, (list, tuple)):
-                raise ValueError("SqlScan.target.predicates must be a sequence")
-            predicates: list[SqlPredicate] = []
-            for raw_predicate in predicate_values:
-                predicate = _require_mapping(raw_predicate, "SqlScan.target.predicate")
-                _reject_unknown_fields(
-                    predicate,
-                    frozenset({"column", "operator", "values"}),
-                    "SqlScan.target.predicate",
-                )
-                raw_values = predicate.get("values", ())
-                if not isinstance(raw_values, (list, tuple)):
-                    raise ValueError("SqlScan predicate values must be a sequence")
-                predicates.append(
-                    SqlPredicate(
-                        column=cast(str, predicate.get("column")),
-                        operator=SqlPredicateOperator(predicate.get("operator")),
-                        values=tuple(raw_values),
-                    )
-                )
+            predicates = tuple(_decode_sql_predicate(item) for item in raw_predicates)
             target: SqlReadTarget = SqlTableRead(
                 table=cast(str, target_data.get("table")),
                 schema=cast(str | None, target_data.get("schema")),
@@ -773,30 +718,20 @@ def logical_scan_plan_from_dict(value: Mapping[str, Any]) -> LogicalScanPlan:
                 projection=_require_string_sequence(
                     target_data.get("projection", ()), "SqlScan.target.projection"
                 ),
-                predicates=tuple(predicates),
+                predicates=predicates,
             )
         elif target_data.get("type") == "parameterized_query":
-            _reject_unknown_fields(
-                target_data,
-                frozenset({"type", "query_digest"}),
-                "SqlScan.target",
+            _scan_mapping(
+                target_data, ParameterizedQuery, "SqlScan.target", tagged=True
             )
             target = ParameterizedQuery(cast(str, target_data.get("query_digest")))
         else:
             raise ValueError("Unknown SqlScan target type")
-        sharding = _require_mapping(data.get("sharding", {}), "SqlScan.sharding")
-        _reject_unknown_fields(
-            sharding,
-            frozenset({"mode", "columns", "target_partitions"}),
-            "SqlScan.sharding",
+        sharding = _scan_mapping(
+            data.get("sharding", {}), SqlShardRequirement, "SqlScan.sharding"
         )
         return SqlScan(
-            provider_id=provider_id,
-            connector_id=connector_id,
-            required_capabilities=required_capabilities,
-            options=options,
-            input_schema_fingerprint=input_schema_fingerprint,
-            version=version,
+            **common,
             target=target,
             sharding=SqlShardRequirement(
                 mode=SqlShardMode(sharding.get("mode", "single")),
@@ -808,18 +743,10 @@ def logical_scan_plan_from_dict(value: Mapping[str, Any]) -> LogicalScanPlan:
             consistency=ConsistencyRequirement(data.get("consistency", "best_effort")),
         )
     if kind == ScanKind.TABLE.value:
-        _reject_unknown_fields(
-            data,
-            common_fields | frozenset({"table", "storage_format_id", "version_ref"}),
-            "TableScan",
-        )
+        _scan_mapping(data, TableScan, "TableScan", root=True)
         table_data = _require_mapping(data.get("table", {}), "TableScan.table")
         if table_data.get("type") == "catalog":
-            _reject_unknown_fields(
-                table_data,
-                frozenset({"type", "catalog_id", "namespace", "table"}),
-                "TableScan.table",
-            )
+            _scan_mapping(table_data, CatalogTableRef, "TableScan.table", tagged=True)
             table: TableReference = CatalogTableRef(
                 catalog_id=cast(str, table_data.get("catalog_id")),
                 namespace=_require_string_sequence(
@@ -828,9 +755,7 @@ def logical_scan_plan_from_dict(value: Mapping[str, Any]) -> LogicalScanPlan:
                 table=cast(str, table_data.get("table")),
             )
         elif table_data.get("type") == "uri":
-            _reject_unknown_fields(
-                table_data, frozenset({"type", "uri"}), "TableScan.table"
-            )
+            _scan_mapping(table_data, UriTableRef, "TableScan.table", tagged=True)
             table = UriTableRef(cast(str, table_data.get("uri")))
         else:
             raise ValueError("Unknown TableScan reference type")
@@ -840,31 +765,23 @@ def logical_scan_plan_from_dict(value: Mapping[str, Any]) -> LogicalScanPlan:
             ref_data = _require_mapping(ref_data, "TableScan.version_ref")
             ref_type = ref_data.get("type")
             if ref_type == "snapshot":
-                _reject_unknown_fields(
-                    ref_data,
-                    frozenset({"type", "snapshot_id"}),
-                    "TableScan.version_ref",
+                _scan_mapping(
+                    ref_data, SnapshotVersionRef, "TableScan.version_ref", tagged=True
                 )
                 version_ref = SnapshotVersionRef(cast(int, ref_data.get("snapshot_id")))
             elif ref_type == "version":
-                _reject_unknown_fields(
-                    ref_data,
-                    frozenset({"type", "version"}),
-                    "TableScan.version_ref",
+                _scan_mapping(
+                    ref_data, NumericVersionRef, "TableScan.version_ref", tagged=True
                 )
                 version_ref = NumericVersionRef(cast(int, ref_data.get("version")))
             elif ref_type == "tag":
-                _reject_unknown_fields(
-                    ref_data,
-                    frozenset({"type", "tag"}),
-                    "TableScan.version_ref",
+                _scan_mapping(
+                    ref_data, TagVersionRef, "TableScan.version_ref", tagged=True
                 )
                 version_ref = TagVersionRef(cast(str, ref_data.get("tag")))
             elif ref_type == "as_of":
-                _reject_unknown_fields(
-                    ref_data,
-                    frozenset({"type", "timestamp"}),
-                    "TableScan.version_ref",
+                _scan_mapping(
+                    ref_data, AsOfVersionRef, "TableScan.version_ref", tagged=True
                 )
                 try:
                     timestamp = datetime.fromisoformat(
@@ -878,12 +795,7 @@ def logical_scan_plan_from_dict(value: Mapping[str, Any]) -> LogicalScanPlan:
             else:
                 raise ValueError("Unknown TableScan version reference type")
         return TableScan(
-            provider_id=provider_id,
-            connector_id=connector_id,
-            required_capabilities=required_capabilities,
-            options=options,
-            input_schema_fingerprint=input_schema_fingerprint,
-            version=version,
+            **common,
             table=table,
             storage_format_id=cast(str | None, data.get("storage_format_id")),
             version_ref=version_ref,

@@ -6,9 +6,10 @@ discover files, decode formats, execute SQL, or move row batches.
 
 from __future__ import annotations
 
-from typing import Any, Mapping
+from typing import Any, Callable, Mapping, Protocol
 
 import pyarrow as pa
+import pyarrow.csv as pacsv
 
 from tributo._common.storage_profiles import StorageProfile, StorageProfileResolver
 from tributo.data._s3 import (
@@ -17,9 +18,25 @@ from tributo.data._s3 import (
     merge_iceberg_properties,
 )
 from tributo.data.base import S3Config
-from tributo.data.engine_binding import BindingStageError, classify_transform_decisions
-from tributo.data.ingestion import TransformDecision
+from tributo.data.engine_binding import (
+    BindingCompilation,
+    BindingStageError,
+    classify_transform_decisions,
+)
+from tributo.data.ingestion import (
+    PhysicalSplitSummary,
+    RayDataHandle,
+    ReadOptions,
+    TransformDecision,
+)
+from tributo.data.refs import schema_fingerprint
 from tributo.data.scan_plan import FileScan, LogicalScanPlan
+from tributo.data.transform_compiler import (
+    CompiledPipeline,
+    ConcreteTransformCompiler,
+    TransformBackend,
+    apply_pipeline_to_ray_ds,
+)
 from tributo.data.transform_ir import TransformPipeline
 from tributo.exceptions import JobConfigurationError
 
@@ -206,3 +223,87 @@ def _canonical_arrow_type(data_type: pa.DataType) -> pa.DataType:
 def residual_decisions(pipeline: TransformPipeline) -> tuple[TransformDecision, ...]:
     """Record ordered transforms conservatively as engine-level residuals."""
     return classify_transform_decisions(pipeline)
+
+
+def ray_file_options(plan: FileScan, read_options: ReadOptions) -> dict[str, Any]:
+    """Map the common file projection and execution hints to Ray options."""
+    options: dict[str, Any] = {}
+    columns = plan.options.get("columns")
+    if columns:
+        if plan.connector_id == "parquet":
+            options["columns"] = list(columns)
+        else:
+            options["convert_options"] = pacsv.ConvertOptions(
+                include_columns=list(columns)
+            )
+    if read_options.target_parallelism is not None:
+        options["override_num_blocks"] = read_options.target_parallelism
+    if plan.connector_id == "parquet" and read_options.batch_size is not None:
+        options["batch_size"] = read_options.batch_size
+    if read_options.concurrency is not None:
+        options["concurrency"] = read_options.concurrency
+    return options
+
+
+def prepare_ray_transforms(
+    dataset: Any, pipeline: TransformPipeline
+) -> tuple[pa.Schema, CompiledPipeline]:
+    """Compile transforms against the reader's canonical schema."""
+    schema = canonical_engine_schema(dataset.schema())
+    return schema, ConcreteTransformCompiler().compile(
+        pipeline, TransformBackend.RAY, schema
+    )
+
+
+class _RayReadPlan(Protocol):
+    @property
+    def dataset(self) -> Any: ...
+
+    @property
+    def input_schema(self) -> pa.Schema: ...
+
+    @property
+    def transforms(self) -> CompiledPipeline: ...
+
+
+def wrap_ray_handle(
+    plan: _RayReadPlan,
+    decisions: tuple[TransformDecision, ...],
+    *,
+    reader_api: str,
+    transport_id: str,
+    distribution_version: Callable[[str], str],
+    split_detail: str = "physical blocks are delegated to Ray Data",
+    split_count: int | None = None,
+    diagnostics: tuple[str, ...] = ("metadata I/O was used for schema inference",),
+    residual_ordinals: set[int] | None = None,
+    apply_residuals: Callable[..., Any] = apply_pipeline_to_ray_ds,
+) -> BindingCompilation:
+    """Wrap a Ray dataset while preserving source-specific execution evidence."""
+    if residual_ordinals is None:
+        transformed = apply_residuals(plan.transforms, plan.dataset)
+    else:
+        transformed = apply_residuals(
+            plan.transforms, plan.dataset, ordinals=residual_ordinals
+        )
+    output_schema = (
+        plan.transforms.steps[-1].output_schema
+        if plan.transforms.steps
+        else plan.input_schema
+    )
+    return BindingCompilation(
+        handle=RayDataHandle(transformed),
+        engine_version=distribution_version("ray"),
+        reader_api=reader_api,
+        transport_id=transport_id,
+        transform_decisions=decisions,
+        input_schema_fingerprint=schema_fingerprint(plan.input_schema),
+        schema_fingerprint=schema_fingerprint(output_schema),
+        metadata_fetched=True,
+        physical_splits=(
+            PhysicalSplitSummary(detail=split_detail)
+            if split_count is None
+            else PhysicalSplitSummary(split_count=split_count, detail=split_detail)
+        ),
+        diagnostics=diagnostics,
+    )

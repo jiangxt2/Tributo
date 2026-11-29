@@ -151,6 +151,17 @@ documentation for every public stability tier.
 ```
 
 
+## `tributo.data.scan_plan`
+
+```{autoclass} tributo.data.scan_plan.ScanKind
+:no-members:
+```
+
+```{autoclass} tributo.data.scan_plan.SourceCapability
+:no-members:
+```
+
+
 ## `tributo.data.source_config`
 
 ```{autoclass} tributo.data.source_config.CsvSourceConfig
