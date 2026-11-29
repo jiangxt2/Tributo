@@ -522,6 +522,18 @@ documentation for every public stability tier.
 ```
 
 
+## `tributo.serving.llm_runner`
+
+```{autofunction} tributo.serving.llm_runner.get_llm_serving_status
+```
+
+```{autofunction} tributo.serving.llm_runner.start_llm_serving
+```
+
+```{autofunction} tributo.serving.llm_runner.stop_llm_serving
+```
+
+
 ## `tributo.serving.model_deployment`
 
 ```{autoclass} tributo.serving.model_deployment.ONNXModel

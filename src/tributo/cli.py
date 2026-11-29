@@ -783,6 +783,73 @@ def serve_status(app_name: str, ray_address: str | None):
         sys.exit(1)
 
 
+@serve.group(name="llm")
+def serve_llm_group():
+    """Manage a Ray Serve LLM application."""
+    pass
+
+
+@serve_llm_group.command("start")
+@click.option("--config", required=True, type=click.Path(exists=True, dir_okay=False))
+@click.option("--app-name", default="tributo-llm", show_default=True)
+@click.option("--route-prefix", default="/", show_default=True)
+@click.option("--ray-address", default=None)
+def serve_llm_start(
+    config: str, app_name: str, route_prefix: str, ray_address: str | None
+):
+    """Start an LLM application from a JSON configuration."""
+    from tributo.serving.llm_runner import start_llm_serving
+
+    try:
+        if Path(config).suffix.lower() in {".yaml", ".yml"}:
+            raise ValueError("YAML config is not supported; use JSON")
+        raw_config = json.loads(Path(config).read_text(encoding="utf-8"))
+        if not isinstance(raw_config, dict):
+            raise ValueError("LLM configuration must be a JSON object")
+        start_llm_serving(
+            raw_config,
+            app_name=app_name,
+            route_prefix=route_prefix,
+            ray_address=ray_address,
+        )
+    except Exception as exc:
+        raise click.ClickException(str(exc)) from exc
+    click.echo(f"LLM serve app '{app_name}' started at {route_prefix}")
+
+
+@serve_llm_group.command("stop")
+@click.option("--app-name", default="tributo-llm", show_default=True)
+@click.option("--ray-address", default=None)
+def serve_llm_stop(app_name: str, ray_address: str | None):
+    """Stop an LLM application."""
+    from tributo.serving.llm_runner import stop_llm_serving
+
+    try:
+        stopped = stop_llm_serving(app_name, ray_address=ray_address)
+    except Exception as exc:
+        raise click.ClickException(str(exc)) from exc
+    if not stopped:
+        raise click.ClickException(f"Failed to stop LLM serve app '{app_name}'")
+    click.echo(f"LLM serve app '{app_name}' stopped")
+
+
+@serve_llm_group.command("status")
+@click.option("--app-name", default="tributo-llm", show_default=True)
+@click.option("--ray-address", default=None)
+def serve_llm_status(app_name: str, ray_address: str | None):
+    """Get an LLM application's status."""
+    from tributo.serving.llm_runner import get_llm_serving_status
+
+    try:
+        status = get_llm_serving_status(app_name, ray_address=ray_address)
+    except Exception as exc:
+        raise click.ClickException(str(exc)) from exc
+    click.echo(f"App: {status['app_name']}")
+    click.echo(f"Running: {status['running']}")
+    click.echo(f"Status: {status['status']}")
+    click.echo(f"Deployments: {', '.join(status['deployments'])}")
+
+
 @serve.group(name="streaming")
 def serve_streaming_group():
     """Manage LLM streaming inference service."""

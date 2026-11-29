@@ -302,6 +302,7 @@ custom Flavor execution follows its own declared contract.
 | `tributo.serving.model_deployment` | `beta` | Model deployment config |
 | `tributo.serving.grpc_deployment` | `beta` | gRPC serving deployment |
 | `tributo.serving.grpc_runner` | `beta` | gRPC runner |
+| `tributo.serving.llm_runner` | `alpha` | Ray Serve LLM application lifecycle |
 | `tributo.serving.streaming_deployment` | `alpha` | Streaming serving |
 | `tributo.serving.streaming_runner` | `beta` | Streaming runner |
 | `tributo.serving.composition` | `beta` | Composite model inference |

@@ -82,7 +82,56 @@ print(f"Running: {status['running']}")
 stop_serving("my-model")
 ```
 
-## Stream LLM output
+## Serve an LLM with Ray
+
+Install `tributo[llm]` in a Linux environment compatible with Ray Serve LLM.
+The extra installs Ray LLM dependencies only on Linux, and the LLM start
+command must also run on Linux. Put the Ray LLM configuration in a JSON file
+such as `llm.json`:
+
+```json
+{
+  "llm_configs": [
+    {
+      "model_loading_config": {
+        "model_id": "example-model",
+        "model_source": "/path/to/model"
+      }
+    }
+  ]
+}
+```
+
+`llm_configs` entries must be inline objects. Ray validates the remaining
+configuration. Only use trusted configuration: Ray extensions can load code.
+The model, inference engine and hardware must be compatible with Ray Serve LLM.
+
+```bash
+tributo serve llm start --config llm.json
+tributo serve llm status
+```
+
+The default endpoint is `/v1/chat/completions`. A custom `--route-prefix /llm`
+changes the endpoint to `/llm/v1/chat/completions`; the default `/` prefix may
+conflict with an existing application. Send a streaming request with an OpenAI
+client or HTTP:
+
+```bash
+curl -N http://127.0.0.1:8000/v1/chat/completions \
+  -H 'Content-Type: application/json' \
+  -d '{"model":"example-model","messages":[{"role":"user","content":"Hello"}],"stream":true}'
+```
+
+Stop the application with `tributo serve llm stop` when it is no longer needed.
+If deployment fails, Ray may retain the failed application. Check its status
+and stop it before retrying only after confirming that the application is yours.
+
+This Alpha path uses Ray's API, SSE responses and observability. It does not
+emit the legacy Tributo SSE terminal event. See the [Ray Serve LLM
+documentation](https://docs.ray.io/en/latest/serve/llm/index.html) for engine
+configuration and hardware requirements.
+
+## Stream LLM output with the existing service
 
 For LLM models with token streaming:
 

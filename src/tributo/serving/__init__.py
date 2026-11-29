@@ -9,6 +9,11 @@ from __future__ import annotations
 
 from typing import Any
 
+from tributo.serving.llm_runner import (
+    get_llm_serving_status,
+    start_llm_serving,
+    stop_llm_serving,
+)
 from tributo.serving.model_deployment import ONNXModel
 from tributo.serving.schema import PredictRequest, PredictResponse
 from tributo.serving.serve_runner import (
@@ -34,12 +39,15 @@ __all__ = [
     "StreamingInferenceService",
     "gRPCInferenceService",
     "get_grpc_serving_status",
+    "get_llm_serving_status",
     "get_serving_status",
     "get_streaming_serving_status",
     "start_grpc_serving",
+    "start_llm_serving",
     "start_serving",
     "start_streaming_serving",
     "stop_grpc_serving",
+    "stop_llm_serving",
     "stop_serving",
     "stop_streaming_serving",
 ]
