@@ -5,6 +5,7 @@ from __future__ import annotations
 from tributo.inference.contracts import (
     InputBindingSpec,
     OutputBindingSpec,
+    PreprocessingInput,
     ResolvedModelSelection,
 )
 from tributo.inference.kernel import KernelBatchPredictor, ModelKernelProvider
@@ -22,12 +23,14 @@ class BundleBatchPredictor(KernelBatchPredictor):
         output_binding: OutputBindingSpec,
         *,
         kernel_provider: ModelKernelProvider | None = None,
+        preprocessing: PreprocessingInput | None = None,
     ) -> None:
         provider = kernel_provider or _default_model_kernel_provider()
         super().__init__(
             provider.prediction_factory(model),
             input_binding,
             output_binding,
+            preprocessing=preprocessing,
         )
 
 

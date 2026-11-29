@@ -362,6 +362,7 @@ class BundleModelLoader:
         unsafe: bool = False,
         expected_manifest_sha256: str | None = None,
         use_case: Literal["batch", "serving"] = "serving",
+        _allow_fitted_preprocessing: bool = False,
     ) -> "BundleModelRuntime":
         """Open *bundle_uri* and load the model for *role*.
 
@@ -410,6 +411,16 @@ class BundleModelLoader:
                 f"{sorted(manifest.roles)}"
             )
         artifact = _find_artifact(manifest, target_name)
+
+        from tributo.exporting.executor import FITTED_PREPROCESSING_FILE
+
+        if any(
+            file.role == "aux" and file.relative_path == FITTED_PREPROCESSING_FILE
+            for file in artifact.files
+        ) and not (use_case == "batch" and _allow_fitted_preprocessing):
+            raise UnsupportedArtifactFormat(
+                "fitted preprocessing is not yet connected to Bundle execution"
+            )
 
         try:
             capability_entry = self._capabilities.for_flavor(artifact.flavor_id)

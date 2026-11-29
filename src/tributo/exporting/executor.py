@@ -18,6 +18,7 @@ from tributo.exporting.models import (
     ArtifactDraft,
     ArtifactFile,
     ArtifactRef,
+    DraftFile,
     ExportContext,
     ExportExecutionResult,
     ExportSource,
@@ -36,6 +37,67 @@ from tributo.exporting.registries import (
 from tributo.util.annotations import PublicAPI
 
 logger = logging.getLogger(__name__)
+
+FITTED_PREPROCESSING_FILE = "tributo_fitted_preprocessing_v1.json"
+
+
+def _attach_fitted_preprocessing(
+    draft: ArtifactDraft, source: ExportSource, artifact_dir: Path
+) -> ArtifactDraft:
+    """Attach a verified portable transform to each produced model artifact."""
+    if source.fitted_preprocessing is None or draft.artifact_kind != "model":
+        return draft
+    from tributo.training.features.fitted import CategoricalState, FittedPreprocessing
+
+    state = FittedPreprocessing.model_validate(source.fitted_preprocessing)
+    names = source.feature_schema.get("fitted_feature_names")
+    if names is None:
+        names = source.feature_schema.get("feature_names")
+    if names is None:
+        names = source.feature_schema.get("input_names")
+    if not isinstance(names, (list, tuple)) or tuple(names) != state.output_columns:
+        raise SessionFatalError(
+            "fitted preprocessing output features do not match model feature order"
+        )
+    if source.checkpoint_contract is None:
+        raise SessionFatalError("fitted preprocessing requires a typed model signature")
+    fields = source.checkpoint_contract.input_schema
+    packed = (
+        len(fields) == 1
+        and len(fields[0].shape) == 2
+        and fields[0].shape[1] == len(state.output_columns)
+        and fields[0].dtype in {"float32", "float64"}
+    )
+    output_dtypes = tuple(
+        dtype
+        for feature in state.features
+        for dtype in (
+            ("float32",) * len(feature.categories)
+            if isinstance(feature, CategoricalState) and feature.encoding == "one_hot"
+            else ("int64" if isinstance(feature, CategoricalState) else "float32",)
+        )
+    )
+    named = (
+        tuple(field.name for field in fields) == state.output_columns
+        and all(len(field.shape) == 1 for field in fields)
+        and tuple(field.dtype for field in fields) == output_dtypes
+    )
+    if not packed and not named:
+        raise SessionFatalError(
+            "fitted preprocessing does not match model input signature"
+        )
+    path = artifact_dir / FITTED_PREPROCESSING_FILE
+    if path.exists() or path.is_symlink():
+        raise SessionFatalError("exporter used the reserved preprocessing filename")
+    path.write_bytes(state.canonical_bytes())
+    return draft.model_copy(
+        update={
+            "files": (
+                *draft.files,
+                DraftFile(relative_path=FITTED_PREPROCESSING_FILE, role="aux"),
+            )
+        }
+    )
 
 
 def _sha256_file(path: Path) -> str:
@@ -265,6 +327,8 @@ class ExportManager:
                         f"Exporter {node.exporter_id!r} returned producer "
                         f"{draft.producer.exporter_id!r}"
                     )
+
+                draft = _attach_fitted_preprocessing(draft, source, artifact_dir)
 
                 # -- Stamp lineage: derived_from references the upstream
                 # artifacts actually consumed (resolved by dependency name).

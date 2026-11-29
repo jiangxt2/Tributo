@@ -23,9 +23,10 @@ from tributo.algorithms.api import (
 from tributo.algorithms.core import (
     AlgorithmPlanner,
     AlgorithmRegistrationRegistry,
+    AlgorithmRunCoordinator,
 )
 from tributo.algorithms.input import FakeInputResolver
-from tributo.algorithms.spi import InputResolutionContext
+from tributo.algorithms.spi import InputExecutionContext, InputResolutionContext
 from tributo.training.algorithm_spec import AlgorithmStatus
 
 from .conftest import (
@@ -74,6 +75,47 @@ def test_plan_integrity_detects_tampering() -> None:
     plan.validate_integrity()
     with pytest.raises(AlgorithmConfigurationError, match="digest"):
         replace(plan, plan_id="f" * 64).validate_integrity()
+
+
+def test_preprocessing_is_pinned_in_the_algorithm_plan() -> None:
+    registry = AlgorithmRegistrationRegistry()
+    registry.register(function_registration())
+    resolver = FakeInputResolver()
+    planner = AlgorithmPlanner(registry, {resolver.resolver_id: resolver})
+    request = request_for("external_function", AlgorithmOperation.FIT)
+    original = planner.plan(request)
+    with pytest.raises(
+        AlgorithmConfigurationError, match="explicit fitted model input order"
+    ):
+        replace(
+            request,
+            preprocessing={
+                "features": [{"kind": "numeric", "name": "x", "impute": "mean"}]
+            },
+        )
+    with pytest.raises(AlgorithmConfigurationError, match="invalid preprocessing"):
+        replace(
+            request,
+            preprocessing={
+                "model_input_order": "reversed",
+                "features": [{"kind": "numeric", "name": "x", "impute": "mean"}],
+            },
+        )
+    configured = planner.plan(
+        replace(
+            request,
+            preprocessing={
+                "model_input_order": "fitted",
+                "features": [{"kind": "numeric", "name": "x", "impute": "mean"}],
+            },
+        )
+    )
+    assert original.plan_id != configured.plan_id
+    assert configured.to_dict()["preprocessing"]["features"][0]["name"] == "x"
+    configured.validate_integrity()
+    coordinator = AlgorithmRunCoordinator(resolvers={}, input_adapters={}, runtimes={})
+    with pytest.raises(AlgorithmConfigurationError, match="not yet connected"):
+        coordinator.execute(configured, InputExecutionContext(values={}))
 
 
 def test_plan_records_backend_and_resolver_input_compatibility_facts() -> None:

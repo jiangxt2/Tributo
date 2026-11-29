@@ -321,6 +321,18 @@ class TestRoleSelection:
 class TestFlavorRouting:
     """flavor_id 是唯一路由键；format/猜测不作为加载依据。"""
 
+    @pytest.mark.parametrize("use_case", ["batch", "serving"])
+    def test_fitted_preprocessing_cannot_be_silently_skipped(
+        self, tmp_path: Path, use_case: str
+    ) -> None:
+        from tributo.exporting.executor import FITTED_PREPROCESSING_FILE
+
+        bundle = build_test_bundle(
+            tmp_path, extra_files={FITTED_PREPROCESSING_FILE: ("aux", b"{}")}
+        )
+        with pytest.raises(UnsupportedArtifactFormat, match="not yet connected"):
+            _loader().open(str(bundle), use_case=use_case)
+
     def test_flavor_id_routes_to_loader(self, tmp_path: Path) -> None:
         bundle = build_test_bundle(tmp_path, flavor_id="onnx-runtime-v1")
         runtime = _loader().open(str(bundle), role="inference")

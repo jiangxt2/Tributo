@@ -2,16 +2,24 @@
 
 from __future__ import annotations
 
+import base64
+import hashlib
+import json
+from pathlib import Path
 from unittest.mock import patch
 
+import numpy as np
 import pytest
 
+from tests.serving.bundle_fixtures import build_test_bundle
+from tributo.exporting.executor import FITTED_PREPROCESSING_FILE
 from tributo.exporting.models import BundleRef
 from tributo.inference.contracts import ResolvedModelSelection
 from tributo.integrations.model_runtimes.bundle import (
     BundleModelKernelProvider,
     BundlePredictionKernelFactory,
 )
+from tributo.training.features.fitted import FittedPreprocessing, NumericState
 
 
 def _selection() -> ResolvedModelSelection:
@@ -61,3 +69,44 @@ def test_bundle_model_provider_returns_serializable_factory() -> None:
 def test_bundle_model_provider_rejects_unresolved_models() -> None:
     with pytest.raises(TypeError, match="ResolvedModelSelection"):
         BundleModelKernelProvider().prediction_factory(object())
+
+
+def test_bundle_kernel_loads_verified_fitted_state(tmp_path: Path) -> None:
+    descriptor_path = (
+        Path(__file__).parents[1] / "fixtures" / "bundle-runtime-classifier.json"
+    )
+    descriptor = json.loads(descriptor_path.read_text())
+    model_bytes = base64.b64decode(descriptor["model_base64"], validate=True)
+    assert hashlib.sha256(model_bytes).hexdigest() == descriptor["sha256"]
+    state = FittedPreprocessing(
+        features=(
+            NumericState(name="x", fill_value=0),
+            NumericState(name="y", fill_value=0),
+        )
+    )
+    bundle = build_test_bundle(
+        tmp_path,
+        model_bytes=model_bytes,
+        extra_files={FITTED_PREPROCESSING_FILE: ("aux", state.canonical_bytes())},
+    )
+    selection = _selection().model_copy(
+        update={
+            "bundle_ref": BundleRef(
+                canonical_uri=str(bundle),
+                bundle_id="bundle-e3-test",
+                manifest_sha256=hashlib.sha256(
+                    (bundle / "manifest.json").read_bytes()
+                ).hexdigest(),
+            ),
+            "flavor_id": "onnx-runtime-v1",
+            "storage_profile": None,
+            "preprocessing_sha256": state.digest,
+        }
+    )
+    kernel = BundlePredictionKernelFactory(model=selection).create()
+    try:
+        assert kernel.fitted_preprocessing == state
+        result = kernel.predict({"float_input": np.array([[1, 2]], dtype=np.float32)})
+        assert result["label"].shape == (1,)
+    finally:
+        kernel.close()

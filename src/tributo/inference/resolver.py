@@ -69,6 +69,19 @@ class InferenceResolver:
         # side effect so the aggregate credential and JSON gates run again.
         request = InferenceRequest.model_validate(request.model_dump(mode="python"))
         resolved_model = self._models.resolve(request.model)
+        fitted_sha = resolved_model.selection.preprocessing_sha256
+        if (fitted_sha is None) != (request.preprocessing is None):
+            raise JobConfigurationError(
+                "preprocessing mode is required exactly when the Bundle has fitted state"
+            )
+        if (
+            request.preprocessing is not None
+            and request.preprocessing.state_sha256 is not None
+            and request.preprocessing.state_sha256 != fitted_sha
+        ):
+            raise JobConfigurationError(
+                "preprocessing state digest does not match Bundle"
+            )
         _validate_bindings(
             request,
             input_signature=resolved_model.input_signature,
@@ -98,6 +111,7 @@ class InferenceResolver:
             input_signature=resolved_model.input_signature,
             output_signature=resolved_model.output_signature,
             input_binding=request.input_binding,
+            preprocessing=request.preprocessing,
             output_binding=request.output_binding,
             result_sink=request.result_sink,
             execution=request.execution,
@@ -207,6 +221,9 @@ def _plan_digest(
         ),
         "execution": request.execution.model_dump(mode="json"),
     }
+    if request.preprocessing is not None:
+        payload["preprocessing"] = request.preprocessing.model_dump(mode="json")
+        payload["preprocessing_sha256"] = model.preprocessing_sha256
     encoded = json.dumps(
         payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True
     ).encode("utf-8")
@@ -215,7 +232,17 @@ def _plan_digest(
 
 def _bind_input_projection(request: InferenceRequest) -> IngestionRequest:
     """Append inference's final table projection to the public Transform IR."""
-    columns = request.input_binding.projected_columns()
+    if request.preprocessing is not None and request.preprocessing.mode == "raw":
+        columns = tuple(
+            dict.fromkeys(
+                (
+                    *request.preprocessing.raw_columns,
+                    *request.input_binding.passthrough_columns,
+                )
+            )
+        )
+    else:
+        columns = request.input_binding.projected_columns()
     projection = SelectColumns(columns=columns)
     steps = request.input.transforms.steps
     if steps and steps[-1] == projection:

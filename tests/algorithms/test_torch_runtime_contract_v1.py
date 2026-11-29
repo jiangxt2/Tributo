@@ -510,6 +510,59 @@ def test_torch_adapter_context_contains_bindings_but_not_core_control_config() -
     assert _torch_output_config(plan) == {"bundle_uri": "/core/bundle"}
 
 
+def test_torch_model_binding_and_checkpoint_digest_use_fitted_state() -> None:
+    from tributo.integrations.algorithm_runtimes.ray_train_torch import (
+        _input_binding_digest,
+        _torch_input_bindings,
+    )
+    from tributo.training.features.fitted import (
+        CategoricalState,
+        FittedPreprocessing,
+    )
+
+    binding = InputBinding(
+        name="train",
+        resolver_id="example.resolver",
+        reference="memory://train",
+        feature_names=("city",),
+        label_name="label",
+    )
+    plan = SimpleNamespace(
+        input_bindings=SimpleNamespace(bindings=(binding,)),
+        input_descriptors=SimpleNamespace(
+            to_dict=lambda: {"train": {"source": "pinned"}}
+        ),
+    )
+    first = FittedPreprocessing(
+        features=(
+            CategoricalState(
+                name="city",
+                fill_value="a",
+                categories=("a", "b"),
+                encoding="one_hot",
+                unknown="ignore",
+            ),
+        )
+    )
+    second = FittedPreprocessing(
+        features=(
+            CategoricalState(
+                name="city",
+                fill_value="a",
+                categories=("a", "c"),
+                encoding="one_hot",
+                unknown="ignore",
+            ),
+        )
+    )
+    assert _torch_input_bindings(plan, first)["train"]["feature_names"] == [
+        "city__onehot_0",
+        "city__onehot_1",
+    ]
+    assert _input_binding_digest(plan, first) != _input_binding_digest(plan, second)
+    assert binding.feature_names == ("city",)
+
+
 def test_composite_backward_records_reducer_metrics(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

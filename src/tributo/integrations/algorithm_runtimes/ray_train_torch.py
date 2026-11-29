@@ -25,6 +25,8 @@ from tributo._common.reporting.session import current_policy, reporting_worker
 if TYPE_CHECKING:
     import torch
 
+    from tributo.training.features.fitted import FittedPreprocessing
+
 from tributo.algorithms.api import (
     AlgorithmConfigurationError,
     AlgorithmExecutionError,
@@ -175,8 +177,17 @@ def _torch_algorithm_context_config(plan: Any) -> dict[str, object]:
     }
 
 
-def _torch_input_bindings(plan: Any) -> dict[str, object]:
+def _torch_input_bindings(
+    plan: Any, fitted: FittedPreprocessing | None = None
+) -> dict[str, object]:
     """Expose credential-free InputBinding metadata to Torch implementations."""
+    if fitted is not None:
+        from tributo.training.features.fitted import model_input_binding
+
+        return {
+            binding.name: model_input_binding(binding, fitted).descriptor_payload()
+            for binding in plan.input_bindings.bindings
+        }
     return {
         binding.name: binding.descriptor_payload()
         for binding in plan.input_bindings.bindings
@@ -665,8 +676,17 @@ def _binding_digest_for_role(plan: Any, role: str) -> str:
     )
 
 
-def _input_binding_digest(plan: Any) -> str:
+def _input_binding_digest(plan: Any, fitted: FittedPreprocessing | None = None) -> str:
     """Digest the complete role-keyed input descriptor set."""
+    if fitted is not None:
+        payload = {
+            "input_descriptors": plan.input_descriptors.to_dict(),
+            "model_input_bindings": _torch_input_bindings(plan, fitted),
+            "fitted_preprocessing_sha256": fitted.digest,
+        }
+        return hashlib.sha256(
+            json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
+        ).hexdigest()
     if not hasattr(plan, "input_descriptors"):
         bindings = cast(tuple[Any, ...], getattr(plan.input_bindings, "bindings", ()))
         if len(bindings) == 1:
@@ -1855,6 +1875,8 @@ def _adapter_worker(config: Mapping[str, Any]) -> None:
 class RayTrainTorchRuntime:
     """Unified Core-owned Runtime for Recipe and Adapter implementations."""
 
+    supports_fitted_preprocessing = True
+
     @property
     def runtime_id(self) -> str:
         return RAY_TRAIN_TORCH_RUNTIME_ID
@@ -1863,6 +1885,7 @@ class RayTrainTorchRuntime:
         self,
         plan: Any,
         run_id: str,
+        fitted: FittedPreprocessing | None = None,
     ) -> None:
         policy = _policy(plan)
         _torch_ray_config(plan)
@@ -1881,9 +1904,9 @@ class RayTrainTorchRuntime:
             policy_digest=policy.digest,
             execution_plan_digest=policy.execution_plan.digest,
             run_identity=identity,
-            input_bindings=_torch_input_bindings(plan),
+            input_bindings=_torch_input_bindings(plan, fitted),
             output_config=_torch_output_config(plan),
-            input_binding_digest=_input_binding_digest(plan),
+            input_binding_digest=_input_binding_digest(plan, fitted),
             state_layout=policy.state_layout,
             adapter_identity=(
                 plan.implementation.implementation_id
@@ -1977,7 +2000,32 @@ class RayTrainTorchRuntime:
         configured_storage_path, max_failures = _torch_ray_config(base.plan)
         owned_storage_dirs: list[tempfile.TemporaryDirectory[str]] = []
         graph_lease: RayGraphPartitionLease | None = None
+        fitted: FittedPreprocessing | None = None
         try:
+            if base.plan.preprocessing is not None:
+                from tributo.training.features.fitted import (
+                    PreprocessingSpec,
+                    fit_and_apply_roles,
+                    model_input_binding,
+                )
+
+                if policy.graph_input is not None:
+                    raise AlgorithmConfigurationError(
+                        "fitted preprocessing requires tabular input"
+                    )
+                spec = PreprocessingSpec.model_validate(base.plan.preprocessing)
+                raw_names = tuple(feature.name for feature in spec.features)
+                if any(
+                    binding.feature_names != raw_names
+                    for binding in base.plan.input_bindings.bindings
+                ):
+                    raise AlgorithmConfigurationError(
+                        "preprocessing features must match every raw input binding"
+                    )
+                fitted, prepared.views = fit_and_apply_roles(prepared.views, spec)
+                for binding in base.plan.input_bindings.bindings:
+                    model_input_binding(binding, fitted)
+                self.preflight(base.plan, base.run_id, fitted)
             if policy.graph_input is not None:
                 graph_lease = _open_graph_partition_lease(
                     plan=base.plan,
@@ -2004,9 +2052,9 @@ class RayTrainTorchRuntime:
                     policy_digest=policy.digest,
                     execution_plan_digest=policy.execution_plan.digest,
                     run_identity=identity,
-                    input_bindings=_torch_input_bindings(base.plan),
+                    input_bindings=_torch_input_bindings(base.plan, fitted),
                     output_config=_torch_output_config(base.plan),
-                    input_binding_digest=_input_binding_digest(base.plan),
+                    input_binding_digest=_input_binding_digest(base.plan, fitted),
                     state_layout=policy.state_layout,
                     adapter_identity=(
                         base.plan.implementation.implementation_id
@@ -2102,6 +2150,10 @@ class RayTrainTorchRuntime:
                     raise AlgorithmConfigurationError(
                         f"Torch Stage role {stage.input_roles[0]!r} has no input binding"
                     )
+                if fitted is not None:
+                    from tributo.training.features.fitted import model_input_binding
+
+                    stage_binding = model_input_binding(stage_binding, fitted)
                 train_config.update(
                     {
                         "_core_implementation_ref": str(
@@ -2110,12 +2162,16 @@ class RayTrainTorchRuntime:
                         "_core_implementation_code_digest": base.plan.implementation.code_digest,
                         "_core_state_layout": policy.state_layout,
                         "_core_checkpoint_owner_rank": policy.checkpoint_owner_rank,
-                        "_core_input_binding_digest": _input_binding_digest(base.plan),
+                        "_core_input_binding_digest": _input_binding_digest(
+                            base.plan, fitted
+                        ),
                         "_core_feature_names": list(stage_binding.feature_names),
                         "_core_label_name": stage_binding.label_name,
                         "_core_weight_name": stage_binding.sample_weight_name,
                         "_core_stage_input_roles": list(stage.input_roles),
-                        "_core_input_role_bindings": _torch_input_bindings(base.plan),
+                        "_core_input_role_bindings": _torch_input_bindings(
+                            base.plan, fitted
+                        ),
                         "_core_policy_digest": policy.digest,
                         "_core_execution_plan_digest": policy.execution_plan.digest,
                         "_core_global_loss_reducer_ref": policy.global_loss_reducer_ref,
@@ -2327,9 +2383,11 @@ class RayTrainTorchRuntime:
                                 policy_digest=policy.digest,
                                 execution_plan_digest=policy.execution_plan.digest,
                                 run_identity=descriptor.identity,
-                                input_bindings=_torch_input_bindings(base.plan),
+                                input_bindings=_torch_input_bindings(base.plan, fitted),
                                 output_config=_torch_output_config(base.plan),
-                                input_binding_digest=_input_binding_digest(base.plan),
+                                input_binding_digest=_input_binding_digest(
+                                    base.plan, fitted
+                                ),
                                 state_layout=policy.state_layout,
                                 adapter_identity=(
                                     base.plan.implementation.implementation_id
@@ -2481,9 +2539,11 @@ class RayTrainTorchRuntime:
                                 policy_digest=policy.digest,
                                 execution_plan_digest=policy.execution_plan.digest,
                                 run_identity=final_identity,
-                                input_bindings=_torch_input_bindings(base.plan),
+                                input_bindings=_torch_input_bindings(base.plan, fitted),
                                 output_config=_torch_output_config(base.plan),
-                                input_binding_digest=_input_binding_digest(base.plan),
+                                input_binding_digest=_input_binding_digest(
+                                    base.plan, fitted
+                                ),
                                 state_layout=policy.state_layout,
                                 adapter_identity=(
                                     base.plan.implementation.implementation_id
@@ -2523,6 +2583,7 @@ class RayTrainTorchRuntime:
                     plan=base.plan,
                     run_id=base.run_id,
                     state_details_sink=export_state_details,
+                    fitted_preprocessing=fitted,
                 )
             raw_worker_metadata = metrics.get("execution_workers", [])
             normalized_worker_metadata = (
@@ -2664,6 +2725,7 @@ def export_ray_train_torch_result(
     plan: Any,
     run_id: str,
     state_details_sink: dict[str, object] | None = None,
+    fitted_preprocessing: FittedPreprocessing | None = None,
 ) -> AlgorithmExecutionResult:
     """Export the final Stage through the Core BundleExportService."""
     if (
@@ -2713,16 +2775,37 @@ def export_ray_train_torch_result(
         implementation_id=plan.implementation.implementation_id,
         loop_owner=_policy(plan).loop_owner,
         algorithm_config=_torch_algorithm_context_config(plan),
-        input_bindings=_torch_input_bindings(plan),
+        input_bindings=_torch_input_bindings(plan, fitted_preprocessing),
         output_config=_torch_output_config(plan),
         policy_digest=_policy(plan).digest,
         plan_digest=plan.plan_id,
-        input_binding_digest=_input_binding_digest(plan),
+        input_binding_digest=_input_binding_digest(plan, fitted_preprocessing),
         stage_input_roles=tuple(final_stage.input_roles),
         stage_index=_policy(plan).execution_plan.stages.index(final_stage),
     )
     provider = RayTorchSourceProvider()
     with provider.open_source(result, options) as source:
+        if fitted_preprocessing is not None:
+            if (
+                not isinstance(plan.preprocessing, Mapping)
+                or plan.preprocessing.get("model_input_order") != "fitted"
+            ):
+                raise AlgorithmExecutionError(
+                    "fitted preprocessing requires an explicit model input order"
+                )
+            source = source.model_copy(
+                update={
+                    "feature_schema": {
+                        **source.feature_schema,
+                        "fitted_feature_names": list(
+                            fitted_preprocessing.output_columns
+                        ),
+                    },
+                    "fitted_preprocessing": fitted_preprocessing.model_dump(
+                        mode="json"
+                    ),
+                }
+            )
         if state_details_sink is not None:
             state_details_sink.update(_source_state_details(source.metadata))
         artifact_payload = source.metadata.get("artifact_plan", {})

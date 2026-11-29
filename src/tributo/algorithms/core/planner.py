@@ -168,6 +168,7 @@ class AlgorithmPlanner:
             config_digest=canonical_digest(config),
             distribution_spec=registration.distribution_spec,
             contract_bindings=registration.contract_bindings,
+            preprocessing=algorithm_request.preprocessing,
         )
         plan_id = canonical_digest(provisional.to_dict(include_plan_id=False))
         return ResolvedAlgorithmPlan(
@@ -184,6 +185,7 @@ class AlgorithmPlanner:
             config_digest=provisional.config_digest,
             distribution_spec=provisional.distribution_spec,
             contract_bindings=provisional.contract_bindings,
+            preprocessing=provisional.preprocessing,
         )
 
     @staticmethod

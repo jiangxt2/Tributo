@@ -418,6 +418,7 @@ compose exec -T \
   ray-head \
   python -m pytest \
   tests/training/test_dnn_pu_training.py \
+  tests/integration/test_fitted_preprocessing_ray.py \
   tests/integration/algorithm_jobs/test_portable_execution_jobs.py \
   tests/training/test_graph_core_gate.py \
   tests/training/test_framework_native_input_coverage.py \

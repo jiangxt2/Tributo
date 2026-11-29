@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import tempfile
 import uuid
 from collections.abc import Iterator
 from pathlib import Path
@@ -105,6 +106,7 @@ def _submit_torch_recipe_gate_job(
     *,
     root: Path,
     plugin_bundle: Path,
+    job_module: str = "tests.training.jobs.torch_recipe_gate_job",
 ) -> dict[str, Any]:
     submission_id = f"torch-recipe-{uuid.uuid4().hex}"
     artifact = AlgorithmArtifact(
@@ -131,10 +133,7 @@ def _submit_torch_recipe_gate_job(
         raise AssertionError("Ray runtime_env did not include the Torch recipe Bundle")
     if "pip" not in runtime_env:
         raise AssertionError("Ray runtime_env did not install the Torch recipe Bundle")
-    entrypoint_code = (
-        "from tests.training.jobs.torch_recipe_gate_job import main; "
-        "raise SystemExit(main())"
-    )
+    entrypoint_code = f"from {job_module} import main; raise SystemExit(main())"
     job_id = job_client.submit_job(
         entrypoint=f"python -c {json.dumps(entrypoint_code)}",
         runtime_env=runtime_env,
@@ -190,6 +189,31 @@ def test_out_of_tree_torch_recipe_completes_on_ray_cluster(
         )
     finally:
         shutil.rmtree(gate_root, ignore_errors=True)
+
+
+def test_fitted_preprocessing_training_and_batch_inference(
+    job_client: JobSubmissionClient,
+) -> None:
+    """Run the fitted Bundle round trip through the existing Ray Jobs suite."""
+    if os.environ.get("TRIBUTO_DOCKER_ALGORITHM_CONTRACT_IT") != "1":
+        pytest.fail("fixture plugin IT must run in its owned Docker Ray Jobs cluster")
+    with tempfile.TemporaryDirectory(
+        prefix="tributo-fitted-", dir="/workspace/tributo-work"
+    ) as directory:
+        job_result = _submit_torch_recipe_gate_job(
+            job_client,
+            root=Path(directory),
+            plugin_bundle=_torch_recipe_plugin_bundle(),
+            job_module="tests.training.jobs.fitted_preprocessing_gate_job",
+        )
+        assert job_result["status"] == JobStatus.SUCCEEDED, (
+            f"Fitted preprocessing Gate failed:\n{job_result['message']}\n{job_result['logs']}"
+        )
+        result = _object_from_logs(
+            str(job_result["logs"]), "FITTED_PREPROCESSING_RESULT: "
+        )
+        assert result["result"] == "passed"
+        assert result["rows"] == 32
 
 
 def _offline_bundle() -> Path:

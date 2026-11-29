@@ -81,6 +81,7 @@ STABILITY_MAP: dict[str, str] = {
     "tributo.training.features": "beta",
     "tributo.training.exporters.artifact_protocol": "deprecated",
     # Training — alpha / deprecated
+    "tributo.training.features.fitted": "alpha",
     "tributo.training.graph_trainer": "alpha",
     "tributo.training.exporters": "deprecated",
     # Data — beta

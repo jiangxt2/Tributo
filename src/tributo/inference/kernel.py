@@ -15,7 +15,11 @@ from tributo._common.logging import (
 )
 from tributo._common.logging_policy import LoggingPolicy
 from tributo._common.reporting.session import producer_scope
-from tributo.inference.contracts import InputBindingSpec, OutputBindingSpec
+from tributo.inference.contracts import (
+    InputBindingSpec,
+    OutputBindingSpec,
+    PreprocessingInput,
+)
 from tributo.util.annotations import PublicAPI
 
 
@@ -59,6 +63,7 @@ class KernelBatchPredictor:
         input_binding: InputBindingSpec,
         output_binding: OutputBindingSpec,
         *,
+        preprocessing: PreprocessingInput | None = None,
         _reporting_policy: str | None = None,
         _logging_policy: str | None = None,
     ) -> None:
@@ -72,6 +77,12 @@ class KernelBatchPredictor:
         self._reporting_policy = _reporting_policy
         with producer_scope(self._reporting_policy):
             self._kernel = kernel_factory.create()
+            if (
+                preprocessing is None
+                and getattr(self._kernel, "fitted_preprocessing", None) is not None
+            ):
+                self._kernel.close()
+                raise ValueError("fitted preprocessing requires an explicit input mode")
             emit_event(
                 logging.getLogger(__name__),
                 "tributo.model.ready",
@@ -82,6 +93,7 @@ class KernelBatchPredictor:
             )
         self._input_binding = input_binding
         self._output_binding = output_binding
+        self._preprocessing = preprocessing
         self._closed = False
 
     def __call__(self, batch: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
@@ -90,17 +102,32 @@ class KernelBatchPredictor:
             return self._predict(batch)
 
     def _predict(self, batch: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
+        original_batch = batch
+        if self._preprocessing is not None:
+            batch = self._prepare_features(batch)
         retained_columns = list(self._input_binding.passthrough_columns)
         if self._output_binding.preserve_features:
-            retained_columns.extend(
-                column
-                for binding in self._input_binding.tensors
-                for column in binding.columns
-            )
+            if self._preprocessing is not None and self._preprocessing.mode == "raw":
+                retained_columns.extend(self._preprocessing.raw_columns)
+            else:
+                retained_columns.extend(
+                    column
+                    for binding in self._input_binding.tensors
+                    for column in binding.columns
+                )
         retained_columns = list(dict.fromkeys(retained_columns))
         _validate_columns(
-            batch,
-            columns=tuple(retained_columns),
+            original_batch,
+            columns=tuple(
+                column
+                for column in retained_columns
+                if not (
+                    self._preprocessing is not None
+                    and self._preprocessing.mode == "raw"
+                    and column in self._preprocessing.raw_columns
+                    and column not in self._input_binding.passthrough_columns
+                )
+            ),
             null_policy=self._input_binding.null_policy,
             nan_policy=self._input_binding.nan_policy,
         )
@@ -119,7 +146,9 @@ class KernelBatchPredictor:
         input_rows = _tensor_row_count(inputs, kind="input")
         raw_outputs = self._kernel.predict(inputs)
 
-        result = {column: np.asarray(batch[column]) for column in retained_columns}
+        result = {
+            column: np.asarray(original_batch[column]) for column in retained_columns
+        }
         for binding in self._output_binding.tensors:
             if binding.tensor_name not in raw_outputs:
                 raise KeyError(
@@ -148,6 +177,47 @@ class KernelBatchPredictor:
                 output = output.astype(binding.dtype, copy=False)
             result[binding.column] = output
         return result
+
+    def _prepare_features(self, batch: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
+        """Verify state identity and apply it before tensor construction."""
+        from tributo.training.features.fitted import FittedPreprocessing
+
+        config = self._preprocessing
+        assert config is not None
+        state = getattr(self._kernel, "fitted_preprocessing", None)
+        if not isinstance(state, FittedPreprocessing):
+            raise ValueError("prediction kernel has no verified fitted preprocessing")
+        if config.state_sha256 is not None and config.state_sha256 != state.digest:
+            raise ValueError("preprocessing state digest does not match model")
+        columns = tuple(
+            column
+            for binding in self._input_binding.tensors
+            for column in binding.columns
+        )
+        if columns != state.output_columns:
+            raise ValueError(
+                "model feature binding does not match fitted feature order"
+            )
+        if config.mode == "prepared":
+            return batch
+        if config.raw_columns != tuple(feature.name for feature in state.features):
+            raise ValueError("raw feature binding does not match fitted feature order")
+        for name in config.raw_columns:
+            if name not in batch:
+                raise ValueError(f"missing raw feature {name!r}")
+            if np.asarray(batch[name]).ndim != 1:
+                raise ValueError(f"raw feature {name!r} must be one-dimensional")
+        collisions = set(state.output_columns).intersection(
+            set(self._input_binding.passthrough_columns) - set(config.raw_columns)
+        )
+        if collisions:
+            raise ValueError("model features collide with passthrough columns")
+        import pandas as pd
+
+        transformed = state.transform_batch(
+            pd.DataFrame({name: batch[name] for name in config.raw_columns})
+        )
+        return {**batch, **{name: transformed[name].to_numpy() for name in columns}}
 
     def close(self) -> None:
         """Release kernel resources; safe to call repeatedly."""

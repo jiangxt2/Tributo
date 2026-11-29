@@ -1502,6 +1502,7 @@ class AlgorithmRequest:
     input_binding: InputBinding | InputBindingSet
     algorithm_config: Mapping[str, Any] = field(default_factory=dict)
     implementation_id: str | None = None
+    preprocessing: Mapping[str, Any] | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.algorithm, str) or not self.algorithm:
@@ -1529,6 +1530,21 @@ class AlgorithmRequest:
             ) from exc
         _canonical_json(deep_thaw(frozen))
         object.__setattr__(self, "algorithm_config", frozen)
+        if self.preprocessing is not None:
+            from tributo.training.features.fitted import PreprocessingSpec
+
+            try:
+                spec = PreprocessingSpec.model_validate(self.preprocessing)
+                frozen_spec = deep_freeze(spec.model_dump(mode="json"))
+            except (TypeError, ValueError) as exc:
+                raise AlgorithmConfigurationError(
+                    "invalid preprocessing specification"
+                ) from exc
+            if spec.model_input_order != "fitted":
+                raise AlgorithmConfigurationError(
+                    "preprocessing requires an explicit fitted model input order"
+                )
+            object.__setattr__(self, "preprocessing", frozen_spec)
 
     @property
     def input_bindings(self) -> InputBindingSet:
@@ -1610,6 +1626,7 @@ class ResolvedAlgorithmPlan:
     config_digest: str
     distribution_spec: DistributionSpec | None = None
     contract_bindings: ContractBindingSet | None = None
+    preprocessing: Mapping[str, Any] | None = None
 
     def __post_init__(self) -> None:
         if self.format_version < 1:
@@ -1626,6 +1643,21 @@ class ResolvedAlgorithmPlan:
             ) from exc
         object.__setattr__(self, "operation", operation)
         object.__setattr__(self, "algorithm_config", deep_freeze(self.algorithm_config))
+        if self.preprocessing is not None:
+            from tributo.training.features.fitted import PreprocessingSpec
+
+            try:
+                spec = PreprocessingSpec.model_validate(self.preprocessing)
+                frozen_spec = deep_freeze(spec.model_dump(mode="json"))
+            except (TypeError, ValueError) as exc:
+                raise AlgorithmConfigurationError(
+                    "invalid resolved preprocessing specification"
+                ) from exc
+            if spec.model_input_order != "fitted":
+                raise AlgorithmConfigurationError(
+                    "preprocessing requires an explicit fitted model input order"
+                )
+            object.__setattr__(self, "preprocessing", frozen_spec)
         if (
             not isinstance(self.config_digest, str)
             or _DIGEST.fullmatch(self.config_digest) is None
@@ -1857,6 +1889,8 @@ class ResolvedAlgorithmPlan:
         }
         if self.contract_bindings is not None:
             payload["contract_bindings"] = self.contract_bindings.to_dict()
+        if self.preprocessing is not None:
+            payload["preprocessing"] = deep_thaw(self.preprocessing)
         if self.format_version >= 3:
             payload["input_descriptors"] = self.input_descriptors.to_dict()
             payload["input_bindings"] = self.input_bindings.descriptor_payload()

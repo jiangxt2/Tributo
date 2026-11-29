@@ -910,6 +910,7 @@ class ExportSource(BaseModel):
     model_config_data: dict[str, Any] = Field(default_factory=dict)
     feature_schema: dict[str, Any] = Field(default_factory=dict)
     preprocessing_state: dict[str, Any] = Field(default_factory=dict)
+    fitted_preprocessing: dict[str, Any] | None = None
     sample_inputs: dict[str, Any] = Field(default_factory=dict)
     metadata: dict[str, Any] = Field(default_factory=dict)
     source_fingerprint: str = ""

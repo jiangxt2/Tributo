@@ -70,6 +70,23 @@ HyperBand cannot use intermediate reports because portable Tune does not yet
 restore a paused trial's training checkpoint; HyperBand without `progress_attr`
 retains its final-report behavior.
 
+## Fitted Tabular Preprocessing
+
+Portable Torch requests may set `AlgorithmRequest.preprocessing` to a
+`PreprocessingSpec` serialized as a dictionary. Declare the raw features in
+the same order as each input binding. Core fits the specified operations on
+the `train` role and applies the fitted state to the other input roles before
+training. The published Bundle includes the state and model feature order.
+The current supported operations are numeric mean or constant imputation with
+optional standard scaling, and categorical mode or constant imputation with
+ordinal or one-hot encoding. Choose the unknown-category policy explicitly.
+Framework-native and other runtimes reject this option until they support it;
+Torch cross-run recovery remains unsupported.
+Set `model_input_order` to `"fitted"` only when the selected Torch implementation
+packs its model inputs in the fitted feature order. Core rejects a training
+request without this explicit declaration. The caller must verify the
+implementation's input order; Core cannot inspect arbitrary batch adaptation.
+
 ## Default Bundle Publication
 
 First-party XGBoost, DNN, and PU trainers publish an immutable Bundle by
