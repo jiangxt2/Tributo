@@ -62,6 +62,7 @@ def _execute(
     runtime_manager: object | None = None,
     local_num_cpus: int | None = None,
     expected_rows: int = 64,
+    target_parallelism: int | None = None,
 ) -> dict[str, object]:
     from tributo.algorithms import build_algorithm_dispatcher
     from tributo.algorithms.api import (
@@ -73,7 +74,7 @@ def _execute(
     )
     from tributo.algorithms.core import LocalRuntimeOptions, RayRuntimeManager
     from tributo.algorithms.spi import InputExecutionContext, InputResolutionContext
-    from tributo.data import IngestionRequest, ParquetSourceConfig
+    from tributo.data import IngestionRequest, ParquetSourceConfig, ReadOptions
     from tributo.integrations.algorithm_inputs import (
         INGESTION_RESOLVER_ID,
         IngestionInputInvocation,
@@ -90,6 +91,7 @@ def _execute(
             request=IngestionRequest(
                 source=ParquetSourceConfig(path=data_path),
                 engine="ray",
+                read_options=ReadOptions(target_parallelism=target_parallelism),
             )
         )
     }
@@ -153,8 +155,16 @@ def _execute(
         != expected_rows
     ):
         raise AssertionError("conformance execution did not cover every input row")
-    if algorithm == "third_party_binary_linear" and not Path(bundle_uri).is_dir():
-        raise AssertionError("third-party recipe did not publish its Bundle")
+    if algorithm == "third_party_binary_linear":
+        from tributo.exporting.runtime import BundleModelLoader
+
+        outputs = result.execution.outputs
+        with BundleModelLoader().open(
+            outputs["bundle_uri"],
+            expected_manifest_sha256=outputs["manifest_sha256"],
+            use_case="batch",
+        ):
+            pass
     return {
         "algorithm": algorithm,
         "worker_count": worker_count,

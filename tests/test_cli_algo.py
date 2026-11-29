@@ -11,6 +11,7 @@ import pytest
 from click.testing import CliRunner
 from pydantic import BaseModel, ConfigDict, Field
 
+from tributo._common.registry import Registry
 from tributo.cli import main
 from tributo.training.algorithm_spec import (
     AlgorithmSpec,
@@ -18,7 +19,8 @@ from tributo.training.algorithm_spec import (
     DataLoadingMode,
     ProblemType,
 )
-from tributo.training.registry import _registry
+
+_registry: Registry[str, AlgorithmSpec] = Registry(name="test-cli")
 
 _CLI_ALGORITHM = "_test_cli_algorithm"
 
@@ -51,7 +53,8 @@ def _register_cli_algorithm() -> Iterator[None]:
             config_model=_CliAlgorithmConfig,
         ),
     )
-    yield
+    with patch("tributo.training.registry._registry", _registry):
+        yield
     _registry.unregister(_CLI_ALGORITHM)
 
 
@@ -188,111 +191,57 @@ class TestAlgoConfigSchema:
 
 
 class TestAlgoValidate:
-    def test_valid_config_with_source(self, runner, tmp_path) -> None:
-        """Full config including data.source → exit 0."""
-        config_file = tmp_path / "valid.json"
-        config_file.write_text(
-            json.dumps(
-                {
-                    "data": {
-                        "source": {
-                            "type": "parquet",
-                            "path": "/tmp/data.parquet",
-                        }
-                    },
-                    "training": {"num_rounds": 50},
-                }
-            )
-        )
-        result = runner.invoke(
-            main,
-            [
-                "algo",
-                "validate",
-                "--algo",
-                _CLI_ALGORITHM,
-                "--config",
-                str(config_file),
-            ],
-        )
-        assert result.exit_code == 0
+    def test_validates_portable_config_contract(self, runner, tmp_path) -> None:
+        from dataclasses import replace
 
-    def test_valid_config_missing_source_rejected(self, runner, tmp_path) -> None:
-        """Config without data.source → exit 1 (execution validation fails)."""
-        config_file = tmp_path / "no_source.json"
-        config_file.write_text(
-            json.dumps(
-                {
-                    "training": {"num_rounds": 50},
-                }
-            )
-        )
-        result = runner.invoke(
-            main,
-            [
-                "algo",
-                "validate",
-                "--algo",
-                _CLI_ALGORITHM,
-                "--config",
-                str(config_file),
-            ],
-        )
-        assert result.exit_code == 1
+        from tests.algorithms.conftest import formal_registration
+        from tests.algorithms.test_contract_bindings import _contracts
 
-    def test_unknown_algorithm(self, runner, tmp_path) -> None:
-        config_file = tmp_path / "cfg.json"
-        config_file.write_text("{}")
-        result = runner.invoke(
-            main,
-            [
-                "algo",
-                "validate",
-                "--algo",
-                "nonexistent_xyz",
-                "--config",
-                str(config_file),
-            ],
-        )
-        assert result.exit_code == 1
-        assert "Error" in result.output
-
-    def test_no_config_model_exit_2(self, runner, tmp_path) -> None:
-        """Algorithm without config_model → exit code 2."""
-        from tributo.training.algorithm_spec import AlgorithmSpec
-        from tributo.training.registry import _registry
-
-        name = "_test_no_cfg_validate"
-        _registry.register(
-            name, AlgorithmSpec(name=name, trainer_cls=type("Fake", (), {}))
-        )
-        config_file = tmp_path / "cfg.json"
-        config_file.write_text("{}")
-        try:
+        registration = formal_registration(_CLI_ALGORITHM)
+        registration = replace(registration, contract_bindings=_contracts(registration))
+        config_file = tmp_path / "config.json"
+        config_file.write_text(json.dumps({"threshold": 0.3}))
+        with patch("tributo.training.registry.get_execution_registry") as registry:
+            registry.return_value.resolve.return_value = registration
             result = runner.invoke(
                 main,
-                ["algo", "validate", "--algo", name, "--config", str(config_file)],
+                [
+                    "algo",
+                    "validate",
+                    "--algo",
+                    _CLI_ALGORITHM,
+                    "--config",
+                    str(config_file),
+                ],
             )
-            assert result.exit_code == 2
-        finally:
-            _registry.unregister(name)
+        assert result.exit_code == 0, result.output
+        registry.return_value.resolve.assert_called_once()
 
-    def test_invalid_json_config(self, runner, tmp_path) -> None:
-        config_file = tmp_path / "bad.json"
-        config_file.write_text("not json")
-        # json.load will raise, caught as click error or json.JSONDecodeError
-        result = runner.invoke(
-            main,
-            [
-                "algo",
-                "validate",
-                "--algo",
-                _CLI_ALGORITHM,
-                "--config",
-                str(config_file),
-            ],
-        )
-        assert result.exit_code != 0
+    def test_rejects_invalid_portable_config(self, runner, tmp_path) -> None:
+        from dataclasses import replace
+
+        from tests.algorithms.conftest import formal_registration
+        from tests.algorithms.test_contract_bindings import _contracts
+
+        registration = formal_registration(_CLI_ALGORITHM)
+        registration = replace(registration, contract_bindings=_contracts(registration))
+        config_file = tmp_path / "config.json"
+        config_file.write_text(json.dumps({"threshold": "bad"}))
+        with patch("tributo.training.registry.get_execution_registry") as registry:
+            registry.return_value.resolve.return_value = registration
+            result = runner.invoke(
+                main,
+                [
+                    "algo",
+                    "validate",
+                    "--algo",
+                    _CLI_ALGORITHM,
+                    "--config",
+                    str(config_file),
+                ],
+            )
+        assert result.exit_code == 1
+        assert "contract validation failed" in result.output
 
 
 class TestAlgoRun:

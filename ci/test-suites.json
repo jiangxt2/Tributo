@@ -504,9 +504,8 @@
       "trigger_domains": [],
       "trigger_paths": [
         "src/tributo/_common/reporting/**", "src/tributo/observability.py",
-        "src/tributo/integrations/algorithm_runtimes/ray_task.py",
         "src/tributo/integrations/algorithm_runtimes/ray_train_torch.py",
-        "src/tributo/inference/kernel.py", "src/tributo/training/tune_runner.py",
+        "src/tributo/inference/kernel.py", "src/tributo/training/portable_tune.py",
         "src/tributo/serving/streaming_deployment.py",
         "tools/reporting_it.py", "tools/reporting-collector.json",
         "tools/build_reporting_collector.py", "tests/integrations/reporting*.py",
@@ -544,8 +543,8 @@
       "trigger_paths": [
         "src/tributo/data/**",
         "src/tributo/training/data_loader.py",
-        "src/tributo/training/local_runner.py",
-        "src/tributo/inference/pipeline.py",
+        "src/tributo/inference/resolver.py",
+        "src/tributo/inference/executor.py",
         "tests/integration/test_data_ingestion_conformance.py",
         "tests/integration/test_postgresql_ingestion.py",
         "tests/integration/test_table_format_ingestion.py",
@@ -616,6 +615,7 @@
       "extras": [],
       "test_paths": [
         "scripts/run_inference_it.sh",
+        "tests/integration/test_inference_request_ray_jobs.py",
         "tests/integration/test_parquet_result_sink_ray.py"
       ],
       "trigger_domains": [],
@@ -629,11 +629,13 @@
         "src/tributo/integrations/model_importers/**",
         "src/tributo/integrations/sinks/**",
         "tests/inference/**",
+        "tests/integration/test_inference_request_ray_jobs.py",
         "tests/integration/test_parquet_result_sink_ray.py",
         "tests/integrations/Dockerfile.inference*",
         "tests/integrations/docker-compose.inference.yml",
         "tests/integrations/inference-it-versions.conf",
         "tests/support/parquet_predictor.py",
+        "tests/support/inference_predictors.py",
         "scripts/run_inference_it.sh",
         "pyproject.toml",
         "uv.lock"
@@ -703,10 +705,12 @@
       ],
       "trigger_domains": [],
       "trigger_paths": [
-        "src/tributo/training/tune_runner.py",
+        "src/tributo/training/portable_tune.py",
+        "src/tributo/training/_tune_common.py",
         "src/tributo/training/tune_space.py",
         "tests/integration/test_tune_ray_cluster.py",
-        "tests/integration/jobs/tune_trial_correctness_job.py",
+        "tests/integration/jobs/portable_tune_intermediate_job.py",
+        "tests/integration/jobs/portable_tune_native_job.py",
         "scripts/run_tune_it.sh",
         "pyproject.toml",
         "uv.lock"
@@ -757,7 +761,6 @@
       "owns_tests": true,
       "entrypoint": ["python", "-m", "pytest"],
       "args": [
-        "tests/algorithms/test_distributed_ray_runtime.py",
         "tests/algorithms/test_decomposition_runtimes.py",
         "-o",
         "addopts=",
@@ -768,7 +771,6 @@
       ],
       "extras": ["dev"],
       "test_paths": [
-        "tests/algorithms/test_distributed_ray_runtime.py",
         "tests/algorithms/test_decomposition_runtimes.py"
       ],
       "trigger_domains": [],
@@ -802,7 +804,6 @@
         "src/tributo/algorithms/**",
         "src/tributo/integrations/algorithm_runtimes/**",
         "tests/algorithms/**",
-        "tests/integration/algorithm_jobs/**",
         "tests/integration/test_distributed_algorithm_local.py",
         "tests/training/jobs/distributed_algorithm_gate_job.py",
         "tests/fixtures/distributed_algorithm_plugin/**",
@@ -832,9 +833,8 @@
         "scripts/run_algorithm_contract_ray_jobs_it.sh",
         "tests/training/test_dnn_pu_training.py",
         "tests/training/jobs/torch_recipe_gate_job.py",
+        "tests/training/jobs/portable_tune_gate_job.py",
         "tests/training/jobs/distributed_algorithm_gate_job.py",
-        "tests/integration/algorithm_jobs/test_portable_execution_jobs.py",
-        "tests/integration/algorithm_jobs/portable_execution_job.py",
         "tests/training/test_graph_core_gate.py",
         "tests/training/jobs/graph_core_gate_job.py",
         "tests/training/test_framework_native_input_coverage.py",
@@ -861,8 +861,8 @@
         "src/tributo/integrations/algorithm_inputs/ingestion.py",
         "tests/training/test_dnn_pu_training.py",
         "tests/training/jobs/torch_recipe_gate_job.py",
+        "tests/training/jobs/portable_tune_gate_job.py",
         "tests/training/jobs/distributed_algorithm_gate_job.py",
-        "tests/integration/algorithm_jobs/**",
         "tests/training/test_graph_core_gate.py",
         "tests/training/jobs/graph_core_gate_job.py",
         "tests/training/test_framework_native_input_coverage.py",

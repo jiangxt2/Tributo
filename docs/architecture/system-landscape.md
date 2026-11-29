@@ -16,9 +16,7 @@ The main flow runs from top to bottom:
   uses strict JSON, while `TributoClient` wraps submission, status, logs, and
   stop operations over the Ray Jobs API.
 - Scenario workloads cover training and tuning, custom batch inference, and
-  online serving. Their stability is not uniform: legacy trainers remain Beta
-  compatibility paths, portable algorithm execution is Alpha, and
-  explainability is Alpha.
+  online serving. Portable algorithm execution and explainability are Alpha.
 - The portable contract layer separates bounded ingestion, algorithm dispatch,
   and Bundle-based model delivery. Providers, engine bindings, exporters,
   validators, model importers, flavors, hooks, runtime adapters, and sinks

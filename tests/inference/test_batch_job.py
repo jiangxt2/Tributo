@@ -1,4 +1,4 @@
-"""Tests for cluster-side legacy and frozen-plan entry points."""
+"""Tests for the cluster-side frozen-plan entry point."""
 
 from __future__ import annotations
 
@@ -23,11 +23,10 @@ def _encoded_plan() -> str:
     )
 
 
-def test_cli_requires_exactly_one_input_mode() -> None:
+def test_cli_requires_a_resolved_plan() -> None:
     with pytest.raises(SystemExit):
         _parse_args([])
-    with pytest.raises(SystemExit):
-        _parse_args(["--config", "inference.json", "--resolved-plan-env", "PLAN"])
+    assert _parse_args(["--resolved-plan-env", "PLAN"]).resolved_plan_env == "PLAN"
 
 
 def test_resolved_plan_identity_is_verified(

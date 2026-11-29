@@ -160,7 +160,7 @@
   <rect class="node workload" x="138" y="148" width="566" height="174" rx="8"/>
   <text class="strong" x="156" y="174">Scenario workloads</text>
   <text x="156" y="204">Train / Tune</text>
-  <text class="tiny" x="156" y="225">legacy Beta</text>
+  <text class="tiny" x="156" y="225">Ray Train / Tune</text>
   <text class="tiny" x="156" y="243">portable Alpha</text>
   <line class="divider" x1="326" y1="190" x2="326" y2="244"/>
   <text x="344" y="204">Batch inference</text>
@@ -186,7 +186,7 @@
   <text class="strong node-title" x="348" y="420">Portable Algorithms</text>
   <text class="small" x="348" y="445">Registry to planner</text>
   <text class="small" x="348" y="466">Dispatcher to runtime</text>
-  <text class="small" x="348" y="487">Worker + legacy</text>
+  <text class="small" x="348" y="487">Ray Workers</text>
 
   <rect class="node bundle" x="522" y="394" width="168" height="110" rx="8"/>
   <text class="strong node-title" x="538" y="420">Bundle + Inference</text>
@@ -266,7 +266,7 @@
 
     <rect class="node algorithm" x="38" y="460" width="660" height="54" rx="8"/>
     <text class="strong" x="56" y="497">Algorithms</text>
-    <text x="220" y="497">portable · registry · legacy</text>
+    <text x="220" y="497">portable · registry · Ray</text>
 
     <rect class="node bundle" x="38" y="520" width="660" height="54" rx="8"/>
     <text class="strong" x="56" y="557">Model bundles</text>

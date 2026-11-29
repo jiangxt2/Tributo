@@ -90,21 +90,18 @@ the aggregate distribution.
 
 | Capability | Status | Boundary |
 | --- | --- | --- |
-| Ray Tune | Beta | Capability-gated algorithms only |
-| Low-code PyTorch recipe | Alpha | Trusted dense-tabular packages define model/loss/optimizer/metric factories; Tributo lowers them to Ray Train and the existing ONNX Bundle path |
-| Legacy managed sklearn and Custom Ray Function | Alpha compatibility | Joblib and legacy `data_parallel` remain compatibility mechanisms and do not prove distributed model training |
+| Ray Tune | Alpha | Portable, capability-gated algorithms only |
 | Portable distributed execution | Alpha | Explicit collective, framework-native, and bounded tree-MapReduce strategies; owned local and attached cluster profiles share one contract |
 | Constrained algorithm descriptor SPI | Alpha | Trusted packages from the selected image or a validated Job artifact; no arbitrary dependency resolution, isolation, hot reload, or PluginManager lifecycle |
 | Algorithm Wheel distribution | Alpha | Image Profiles plus code-only `py_modules` Wheels by default; opt-in offline Wheelhouse installs use `--no-index`, an attested manifest, and the existing entry-point registry. No online dependency resolution or untrusted-code sandbox is provided |
 | Graph training | Alpha Core data path | Core provides partitioned Ray graph reads and seed mini-batches for static homogeneous node tasks; no built-in PyG/DGL trainer |
 | X-Learner causal estimation | Alpha, conformance-tested | Binary treatment/outcome, numeric tabular features, deterministic 5-fold cross-fitting over five native Ray Train XGBoost stages, causal report, and batch CATE inference; the previously recorded priority multi-node result is version-specific, and Core does not maintain the aggregate Wheel Gate |
 
-The tabular DNN, PU, and XGBoost legacy Trainer implementations remain
-available to Beta compatibility APIs while their native distributed
-registrations are the default formal implementations. The separate algorithm
-distribution's available entries depend on its version. Graph neural networks,
-Transformers, and `RLlib` policies do not yet have built-in trainers. The CLI
-algorithm catalog and this matrix are generated from the same Registry projection.
+The tabular DNN, PU, and XGBoost implementations use formal distributed
+registrations from the separate algorithm distribution, whose available entries
+depend on its version. Graph neural networks, Transformers, and `RLlib` policies
+do not yet have built-in trainers. The CLI algorithm catalog and this matrix are
+generated from the same Registry projection.
 
 ## Bundle and inference
 

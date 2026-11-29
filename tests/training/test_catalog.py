@@ -460,20 +460,6 @@ class TestGetAlgorithmCatalog:
             for implementation in cat.get_record(name).implementation_ids
         )
 
-    def test_programmatic_beta_registration_is_compatibility_only(self) -> None:
-        from tributo.training.registry import _registry
-
-        name = "tests.compatibility-only"
-        _registry.register(name, _spec(name))
-        try:
-            record = get_algorithm_catalog().get_record(name)
-            assert record.available is False
-            assert record.compatibility_only is True
-            assert record.implementation_ids == ()
-            assert record.supported is False
-        finally:
-            _registry.unregister(name)
-
 
 # ---------------------------------------------------------------------------
 # ProblemFamily mapping is consistent with ProblemType

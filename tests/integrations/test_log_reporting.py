@@ -590,23 +590,9 @@ def test_tributo_job_remote_owner_after_submitter_exit() -> None:
 
 
 def _run_review_regressions(config: ReportingConfig) -> None:
-    from dataclasses import replace
-
     import ray
 
-    from tests.algorithms.conftest import (
-        dispatcher_for,
-        function_registration,
-        request_for,
-    )
     from tests.integrations.reporting_workload import PolicyScopeActor, original_hook
-    from tributo.algorithms.api import (
-        AlgorithmOperation,
-        QualifiedReference,
-    )
-    from tributo.algorithms.input import FakeInputInvocation, FakeTabularPayload
-    from tributo.algorithms.spi import InputExecutionContext
-    from tributo.integrations.algorithm_runtimes.ray_task import RayTaskRuntime
 
     # A genuine caller connection and hook exist before reporting is enabled.
     ray.init(
@@ -622,52 +608,6 @@ def _run_review_regressions(config: ReportingConfig) -> None:
             session = active_session()
             assert session and session._collector and session._collector.process
             collector = session._collector.process
-            registration = function_registration(data_parallel=True)
-            registration = replace(
-                registration,
-                implementation=replace(
-                    registration.implementation,
-                    implementation_ref=QualifiedReference.parse(
-                        "tests.integrations.reporting_workload:core_reporting_fragment"
-                    ),
-                ),
-                runtime=replace(
-                    registration.runtime,
-                    result_reducer_ref=QualifiedReference.parse(
-                        "tests.integrations.reporting_workload:core_reporting_reducer"
-                    ),
-                ),
-            )
-            dispatcher = dispatcher_for(registration, RayTaskRuntime())
-            invocation = InputExecutionContext(
-                {
-                    "binary-fixture": FakeInputInvocation(
-                        FakeTabularPayload(
-                            {
-                                "x0": (0, 1, 2, 3),
-                                "x1": (4, 5, 6, 7),
-                                "label": (0, 0, 1, 1),
-                            }
-                        )
-                    )
-                }
-            )
-            outcome = dispatcher.execute(
-                request_for("external_function", AlgorithmOperation.FIT), invocation
-            )
-            assert (
-                outcome.execution.status == "succeeded"
-                and outcome.execution.metrics["row_count"] == 4
-            )
-            assert (
-                ray.is_initialized()
-                and ray.get_runtime_context().get_job_id() == caller_job
-            )
-            assert session._collector.process is collector and collector.poll() is None
-            worker_rows = _wait_rows("tributo.fix3.core.worker", 2)
-            reducer_rows = _wait_rows("tributo.fix3.core.reducer")
-            assert len(worker_rows) == 2 and len(reducer_rows) == 1
-
             first = json.loads(session.producer_policy())
             first["context"] = {
                 "operation_id": "op-kernel-a",
@@ -726,11 +666,11 @@ def _run_review_regressions(config: ReportingConfig) -> None:
             assert identities["serving-sse"]["run_id"] == "sse-run"
             assert identities["serving-sse"]["execution_id"] == "sse-execution"
             assert all(row["status"] == "cancelled" for row in identities.values())
+            assert ray.get_runtime_context().get_job_id() == caller_job
+            assert collector.poll() is None
             _evidence(
                 "review-regressions",
                 caller_job=caller_job,
-                worker_rows=worker_rows,
-                reducer_rows=reducer_rows,
                 kernels=rows,
                 serving_rows=serving_rows,
                 stream_terminal=terminal,

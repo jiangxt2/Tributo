@@ -1,7 +1,6 @@
 """Tributo training public API.
 
-Framework-specific first-party trainers are loaded on demand so importing this
-package does not bootstrap Trainer implementations or optional dependencies.
+Algorithm and optional integration implementations are loaded on demand.
 """
 
 from __future__ import annotations
@@ -20,8 +19,6 @@ from tributo.training.algorithm_spec import (
     ProblemType,
     ResourceHints,
 )
-from tributo.training.base import BaseTrainer, TrainerSpec
-from tributo.training.graph_trainer import BaseGraphTrainer
 from tributo.training.results import (
     BundleStatus,
     TrainingHookStatus,
@@ -40,7 +37,6 @@ from tributo.training.tune_space import (
 
 if TYPE_CHECKING:
     from tributo.training.causal_estimator import (
-        BaseCausalEstimator,
         CausalEffect,
         CausalGraph,
         RefutationResult,
@@ -53,14 +49,9 @@ if TYPE_CHECKING:
         submit_training_job_with_retry,
         wait_for_job,
     )
-    from tributo.training.portable_tune import PortableTuneRunner
-    from tributo.training.registry import get_trainer, list_trainers, register
-    from tributo.training.tune_runner import TuneRunner, extract_best_params
+    from tributo.training.portable_tune import PortableTuneRunner, extract_best_params
 
 _LAZY_EXPORTS = {
-    "get_trainer": ("tributo.training.registry", "get_trainer"),
-    "list_trainers": ("tributo.training.registry", "list_trainers"),
-    "register": ("tributo.training.registry", "register"),
     "JobAttempt": ("tributo.training.job_submitter", "JobAttempt"),
     "TrainingJobResult": (
         "tributo.training.job_submitter",
@@ -79,18 +70,13 @@ _LAZY_EXPORTS = {
         "submit_training_job_with_identity",
     ),
     "wait_for_job": ("tributo.training.job_submitter", "wait_for_job"),
-    "TuneRunner": ("tributo.training.tune_runner", "TuneRunner"),
     "PortableTuneRunner": (
         "tributo.training.portable_tune",
         "PortableTuneRunner",
     ),
     "extract_best_params": (
-        "tributo.training.tune_runner",
+        "tributo.training.portable_tune",
         "extract_best_params",
-    ),
-    "BaseCausalEstimator": (
-        "tributo.training.causal_estimator",
-        "BaseCausalEstimator",
     ),
     "CausalEffect": ("tributo.training.causal_estimator", "CausalEffect"),
     "CausalGraph": ("tributo.training.causal_estimator", "CausalGraph"),
@@ -119,7 +105,6 @@ __all__ = [
     "TrainingStatus",
     "AlgorithmSpec",
     "AlgorithmStatus",
-    "BaseTrainer",
     "Capability",
     "DataContract",
     "DataLoadingMode",
@@ -127,11 +112,6 @@ __all__ = [
     "ProblemFamily",
     "ProblemType",
     "ResourceHints",
-    "TrainerSpec",
-    "get_trainer",
-    "list_trainers",
-    "register",
-    "BaseGraphTrainer",
     "JobAttempt",
     "TrainingJobResult",
     "submit_training_job",
@@ -139,7 +119,6 @@ __all__ = [
     "submit_training_job_with_retry",
     "wait_for_job",
     "TuneSearchConfig",
-    "TuneRunner",
     "PortableTuneRunner",
     "extract_best_params",
     "SearchSpaceSpec",
@@ -151,7 +130,6 @@ __all__ = [
 ]
 
 __all__ += [
-    "BaseCausalEstimator",
     "CausalEffect",
     "CausalGraph",
     "RefutationResult",

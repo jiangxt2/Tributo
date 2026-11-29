@@ -376,20 +376,11 @@ class IngestionInputRuntimeAdapter:
                 )
             )
         if plan.runtime.topology in {
-            RuntimeTopology.DATA_PARALLEL,
             RuntimeTopology.RAY_MAP_REDUCE,
             RuntimeTopology.RAY_ITERATIVE_OPTIMIZATION,
         }:
             try:
-                expected_total_rows = (
-                    lease.handle.dataset.count()
-                    if plan.runtime.topology
-                    in {
-                        RuntimeTopology.RAY_MAP_REDUCE,
-                        RuntimeTopology.RAY_ITERATIVE_OPTIMIZATION,
-                    }
-                    else None
-                )
+                expected_total_rows = lease.handle.dataset.count()
                 if expected_total_rows is not None and (
                     not isinstance(expected_total_rows, int)
                     or isinstance(expected_total_rows, bool)
