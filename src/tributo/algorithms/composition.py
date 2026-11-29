@@ -44,7 +44,6 @@ def build_algorithm_dispatcher(
     from tributo.integrations.algorithm_runtimes.parallel_ensemble import (
         RayParallelUnitRuntime,
     )
-    from tributo.integrations.algorithm_runtimes.ray_task import RayTaskRuntime
     from tributo.integrations.algorithm_runtimes.ray_train_torch import (
         RayTrainTorchRuntime,
     )
@@ -56,7 +55,6 @@ def build_algorithm_dispatcher(
     )
     input_adapter = IngestionInputRuntimeAdapter()
     runtimes: tuple[Any, ...] = (
-        RayTaskRuntime(),
         RayTrainCollectiveRuntime(),
         RayTrainTorchRuntime(),
         RayMapReduceRuntime(),

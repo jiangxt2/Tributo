@@ -31,13 +31,13 @@ the stable package baseline does not imply validation of every platform.
 | File conformance | `../integration/test_data_ingestion_conformance.py` | `manual_external` | Local/MinIO Parquet and CSV through Ray Data | Local Ray runtime + MinIO |
 | Table conformance | `../integration/test_table_format_ingestion.py` | `manual_external` | Local/MinIO Iceberg and Lance through Ray Data | Local Ray runtime + MinIO |
 | PostgreSQL conformance | `../integration/test_postgresql_ingestion.py` | `manual_external` | Structured table read through Ray Data | Data Ingestion Docker gate + PostgreSQL 16.14 |
-| Inference Ray Jobs | `../integration/test_inference_ray_jobs.py`, `../integration/test_lance_result_sink_ray.py` | `manual_external` | Bundle, real post-training inline/detached inference, MLflow import, external artifacts, retry identity, credential domains, empty/NaN behavior, Lance-Ray local/S3 create/append/overwrite, and vector schemas | Isolated version-locked Docker Ray + Lance-Ray + MLflow + MinIO |
+| Inference Ray Jobs | `../integration/test_inference_request_ray_jobs.py`, `../integration/test_lance_result_sink_ray.py` | `manual_external` | Bundle and user Predictor requests through Ray Jobs, Parquet results, and local Lance create/append/overwrite with vector schemas | Isolated version-locked Docker Ray + Lance-Ray + MLflow + MinIO |
 | Streaming | `test_e2e_streaming.py` | `quarantine` | Streaming inference service | Model and service lifecycle pending |
-| Tune trial correctness | `../integration/test_tune_ray_cluster.py` | `manual_external` | Ray Jobs → two concurrent XGBoost Tune trials, strict target metric, isolated checkpoints, ResultGrid, and zero Bundle publication | Isolated version-locked Docker Ray cluster via `run_tune_it.sh` |
+| Tune intermediate reports | `../integration/test_tune_ray_cluster.py` | `manual_external` | Portable ASHA intermediate reports and worker termination | Isolated version-locked Docker Ray cluster via `run_tune_it.sh` |
 | Explainability Ray Jobs | `../integration/test_explainability_ray_jobs.py` | `manual_external` | Explanation submission, distributed execution, and output evidence | Lifecycle-owned Ray Jobs runner |
-| Core algorithm runtimes | `../algorithms/test_distributed_ray_runtime.py`, `../algorithms/test_decomposition_runtimes.py` | `manual_external` | Core-owned local Ray worker, decomposition, and execution receipt contracts | Isolated Linux container with the locked Core environment |
+| Core algorithm runtimes | `../algorithms/test_decomposition_runtimes.py` | `manual_external` | Core-owned local Ray worker, decomposition, and execution receipt contracts | Isolated Linux container with the locked Core environment |
 | Distributed algorithms | `../integration/test_distributed_algorithm_local.py` | `manual_external` | Collective and MapReduce execution, sharding, receipts, and Bundle atomicity | Isolated multi-worker Ray environment |
-| Core algorithm contract Ray Jobs | `../../scripts/run_algorithm_contract_ray_jobs_it.sh` | `manual_external` | Fixture Bundle installation, portable execution channels, offline dependency delivery, Core graph partition contracts, and Framework Native role coverage | Lifecycle-owned Docker Ray Jobs cluster, MinIO, and two workers |
+| Core algorithm contract Ray Jobs | `../../scripts/run_algorithm_contract_ray_jobs_it.sh` | `manual_external` | Fixture Bundle installation, fit-only Portable Tune trials, offline dependency delivery, Core graph partition contracts, and Framework Native role coverage | Lifecycle-owned Docker Ray Jobs cluster, MinIO, and two workers |
 | Ray runtime environment | `../integration/test_ray_runtime_env.py` | `manual_external` | uv runtime-environment propagation into Ray workers | Host capable of starting the required Ray runtime |
 
 ## Core Algorithm Contract Ray Jobs Suite
@@ -48,9 +48,12 @@ Run the fixture-only external suite from the repository root:
 ./scripts/run_algorithm_contract_ray_jobs_it.sh
 ```
 
+Use `--suite train-tune` to run only the real Torch training and fit-only Tune
+Ray Jobs cases with the same fixture Bundle.
+
 The runner builds the current Core Wheel and test fixture Wheels, prepares
 offline Bundles, starts a unique Docker Compose Ray cluster with MinIO, and runs
-the third-party plugin, portable execution, Core graph partition, and
+the third-party plugin, Core graph partition, and
 Framework Native role coverage tests inside the owned Ray head. It captures
 pytest, Ray Job, image, and service logs under
 `/tmp/tributo-algorithm-contract-it-*`, then removes only that Compose
@@ -65,7 +68,10 @@ Use only the lifecycle-owned runner:
 ./scripts/run_inference_it.sh
 ```
 
-Do not invoke `test_inference_ray_jobs.py` against a developer Ray cluster.
+Use `--suite requests` to run only the Bundle and user Predictor request cases.
+
+Do not invoke `test_inference_request_ray_jobs.py` or
+`test_lance_result_sink_ray.py` against a developer Ray cluster.
 The test module fails when the Compose ownership marker is absent. The runner
 uses `inference-it-versions.conf`, creates a unique Compose project, exposes no
 host ports, and runs pytest inside `ray-head`. The locked `lance-ray` and

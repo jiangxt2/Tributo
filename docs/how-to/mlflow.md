@@ -102,8 +102,9 @@ completed. Terminal receipts use the persisted completion time.
 
 This Hook logs ordinary artifacts and provenance only. It does not generate an
 `MLmodel`, create a Model Version, assign an Alias, or implement an Outbox or
-asynchronous worker. Training metrics remain the responsibility of
-`MLflowTrackingCallback`; model governance remains a separate concern.
+asynchronous worker. Training parameters, metrics, and failure state are not
+automatically tracked; callers may record them using MLflow directly. Model
+governance remains a separate concern.
 
 ## Credentials
 

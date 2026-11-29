@@ -15,6 +15,7 @@ from tributo.exporting.manifest import ManifestSignature, SignatureField
 from tributo.inference.contracts import (
     InferenceRequest,
     ModelReference,
+    PredictorReference,
     ResolvedInference,
     ResolvedInputSelection,
     ResolvedModelBinding,
@@ -68,13 +69,24 @@ class InferenceResolver:
         # plain payload before any importer, Bundle reader, or Data Gateway
         # side effect so the aggregate credential and JSON gates run again.
         request = InferenceRequest.model_validate(request.model_dump(mode="python"))
-        resolved_model = self._models.resolve(request.model)
-        _validate_bindings(
-            request,
-            input_signature=resolved_model.input_signature,
-            output_signature=resolved_model.output_signature,
-            unsafe=resolved_model.selection.unsafe,
-        )
+        if isinstance(request.model, PredictorReference):
+            resolved_model = ResolvedModelBinding(
+                selection=request.model,
+                input_signature=ManifestSignature(),
+                output_signature=ManifestSignature(),
+            )
+        else:
+            resolved_model = self._models.resolve(request.model)
+            if not isinstance(resolved_model.selection, ResolvedModelSelection):
+                raise JobConfigurationError(
+                    "model resolver must return a Bundle selection"
+                )
+            _validate_bindings(
+                request,
+                input_signature=resolved_model.input_signature,
+                output_signature=resolved_model.output_signature,
+                unsafe=resolved_model.selection.unsafe,
+            )
 
         resolved_input = self._inputs.describe(_bind_input_projection(request))
 
@@ -191,14 +203,21 @@ def _validate_input_layouts(
 def _plan_digest(
     *,
     request: InferenceRequest,
-    model: ResolvedModelSelection,
+    model: ResolvedModelSelection | PredictorReference,
     resolved_input: ResolvedInputSelection,
 ) -> str:
+    model_identity = (
+        {"predictor": model.model_dump(mode="json")}
+        if isinstance(model, PredictorReference)
+        else {
+            "bundle": model.bundle_ref.model_dump(mode="json"),
+            "role": model.role,
+            "flavor_id": model.flavor_id,
+        }
+    )
     payload = {
         "schema_version": request.schema_version,
-        "bundle": model.bundle_ref.model_dump(mode="json"),
-        "role": model.role,
-        "flavor_id": model.flavor_id,
+        **model_identity,
         "input_descriptor": resolved_input.descriptor.model_dump(mode="json"),
         "input_binding": request.input_binding.model_dump(mode="json"),
         "output_binding": request.output_binding.model_dump(mode="json"),

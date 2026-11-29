@@ -72,26 +72,6 @@ class TestJobRunnerSubmissionId:
         assert "submission_id" in call_kwargs
         assert call_kwargs["submission_id"].startswith("tributo-train-")
 
-    def test_inference_job_passes_submission_id(self):
-        """inference/job_runner 应将 submission_id 传给 Ray API。"""
-        mock_client = MagicMock()
-        mock_client.submit_job.return_value = "job-789"
-
-        with patch(
-            "tributo.inference.job_runner.JobSubmissionClient",
-            return_value=mock_client,
-        ):
-            from tributo.inference.job_runner import submit_inference_job
-
-            submit_inference_job(
-                config_path="jobs/inference.yaml",
-                dashboard_url="http://127.0.0.1:8265",
-            )
-
-        call_kwargs = mock_client.submit_job.call_args.kwargs
-        assert "submission_id" in call_kwargs
-        assert call_kwargs["submission_id"].startswith("tributo-infer-")
-
 
 if __name__ == "__main__":
     sys.exit(pytest.main(["-sv", __file__]))

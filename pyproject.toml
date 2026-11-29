@@ -171,8 +171,6 @@ tributo = "tributo.cli:main"
 
 [project.entry-points."tributo.write_bindings"]
 
-[project.entry-points."tributo.trainers"]
-
 [project.entry-points."tributo.algorithms"]
 
 [project.entry-points."tributo.exporters"]
@@ -323,10 +321,7 @@ ignore_errors = true
 [[tool.mypy.overrides]]
 # Modules with only no-any-return / no-untyped-def from external deps.
 module = [
-    "tributo.inference.pipeline",
     "tributo.registry.mlflow_util",
-    "tributo.training.local_runner",
-    "tributo.training.tune_runner",
 ]
 warn_return_any = false
 disallow_untyped_defs = false

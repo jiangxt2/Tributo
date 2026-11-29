@@ -60,29 +60,21 @@ from the legacy setup-only propagation rule.
 
 | Module | Level | Notes |
 |--------|-------|-------|
-| `tributo.training.config` — `TrainingDataConfig` and trainer-specific config models | `beta` | Training data and trainer configuration contracts |
-| `tributo.training.base` — `BaseTrainer`, `TrainerSpec` | `beta` | First-party trainers default to an explicit-destination Bundle; raw artifacts require `legacy_export=True` |
+| `tributo.training.config` | `developer` | Portable Tune configuration overrides |
 | `tributo.training.results` — `TrainingResult` and status enums | `beta` | Closed training, Bundle, Hook, URI, and execution identity result contract |
 | `tributo.training.checkpoint` | `beta` | Resume checkpoint contract |
-| `tributo.training.xgboost_trainer` | `deprecated` | Production implementations moved to the official `tributo-algorithms` Wheels |
-| `tributo.training.dnn_trainer` | `deprecated` | Production implementations moved to the official `tributo-algorithms` Wheels |
-| `tributo.training.pu_trainer` | `deprecated` | Production implementations moved to the official `tributo-algorithms` Wheels |
-| `tributo.training.graph_trainer` | `alpha` | Early-stage graph training |
-| `tributo.training.causal_estimator` | `beta` | Causal effect estimation (docstring was alpha; aligned to @PublicAPI) |
+| `tributo.training.causal_estimator` | `beta` | Causal domain value types |
 | `tributo.training.algorithm_spec` | `beta` | Algorithm capability declarations |
 | `tributo.training.catalog` | `beta` | Algorithm registry |
 | `tributo.training.data_loader` | `beta` | Ray compatibility adapter over IngestionGateway |
 | `tributo.training.tune_config` | `beta` | Hyperparameter tuning config |
-| `tributo.training.tune_runner` | `beta` | Tune execution |
-| `tributo.training.portable_tune` | `alpha` | Portable distributed fit-only Tune execution |
+| `tributo.training.portable_tune` | `alpha` | Portable distributed fit-only Tune execution; `extract_best_params` remains `beta` |
 | `tributo.training.tune_space` | `beta` | Search space definitions |
 | `tributo.training.priors` | `beta` | Class prior estimation |
 | `tributo.training.flavor` | `beta` | Model flavor adapter |
-| `tributo.training.onnx_exporter` | `deprecated` | Use `tributo.exporting` instead |
 | `tributo.training.exporters.*` | `deprecated` | Use `tributo.exporting` / `tributo.integrations.exporters` instead |
-| `tributo.training.registry` | `beta` | Trainer registration API |
+| `tributo.training.registry` | `developer` | Portable registry and Catalog composition |
 | `tributo.training.job_submitter` | `beta` | Job submission helpers |
-| `tributo.training.local_runner` | `beta` | Local training runner |
 | `tributo.training.features` | `beta` | Feature declarations and transformations |
 | `tributo.training.losses` | `beta` | Training loss implementations |
 | `tributo.training.models` | `beta` | First-party model definitions |
@@ -245,8 +237,6 @@ custom Flavor execution follows its own declared contract.
 |--------|-------|-------|
 | `tributo.integrations.algorithm_inputs` | `alpha` | Production IngestionGateway bridge with invocation-scoped request refs and explicit Ray Worker adapters |
 | `tributo.integrations.algorithm_inputs.ingestion` | `alpha` | Ingestion input bridge |
-| `tributo.integrations.algorithm_runtimes.legacy_descriptors` | `developer` | Internal lightweight descriptors for the bounded Trainer compatibility bridge |
-| `tributo.integrations.algorithm_runtimes.legacy_trainer` | `developer` | Internal Worker-only execution adapter; not a native first-party runtime |
 | `tributo.integrations.algorithm_runtimes.collective` | `developer` | Internal Ray Train collective runtime adapter |
 | `tributo.integrations.algorithm_runtimes.framework_native` | `developer` | Internal framework-native distributed runtime adapter |
 | `tributo.integrations.algorithm_runtimes.map_reduce` | `developer` | Internal bounded tree-MapReduce runtime adapter |
@@ -279,9 +269,6 @@ custom Flavor execution follows its own declared contract.
 
 | Module | Level | Notes |
 |--------|-------|-------|
-| `tributo.inference.base` — `BasePredictor` | `beta` | Batch predictor contract |
-| `tributo.inference.batch_predictor` | `beta` | Batch predictor implementation |
-| `tributo.inference.pipeline` | `beta` | Inference pipeline; data loading delegates the Ray Gateway adapter |
 | `tributo.inference.job_runner` | `beta` | Inference job runner |
 | `tributo.inference.contracts` | `alpha` | Compatibility request/result contracts plus stripped prepared execution and sink ports |
 | `tributo.inference.api` | `alpha` | Bundle-aware resolve and execute entry points |
@@ -314,7 +301,6 @@ custom Flavor execution follows its own declared contract.
 | Module | Level | Notes |
 |--------|-------|-------|
 | `tributo.registry.model_registry` | `beta` | Model registry client |
-| `tributo.registry.callback` | `beta` | Training callback |
 | `tributo.registry.schema` | `beta` | Registry schema types |
 | `tributo.registry.mlflow_util` | `developer` | Internal MLflow utilities |
 
@@ -345,13 +331,10 @@ custom Flavor execution follows its own declared contract.
 | Old API | Replacement | Deprecated Since | Removal Window |
 |---------|------------|-----------------|----------------|
 | `tributo.training.exporters.*` | `tributo.exporting.*` + `tributo.integrations.exporters.*` | v1.0.0 | ≥ 2 minor versions (E4) |
-| `tributo.training.onnx_exporter` | `tributo.exporting.service.BundleExportService` | v1.0.0 | ≥ 2 minor versions (E4) |
-| `BaseTrainer.run(..., legacy_export=True)` | Default Bundle publication with an explicit `BundleOutputConfig.bundle_uri` | v1.0.0 | ≥ 2 minor versions (E4); emits `DeprecationWarning` per invocation |
 | `tributo.exporting.protocols.SourceProvider` (name) | `ExportSourceProvider` (E1) | After E1 merge | 2 minor versions with DeprecationWarning |
 | Legacy flat data config | `CanonicalSourceInput` / `IngestionRequest` | v1.0.0 | Conversion-only adapter retained for its deprecation window; direct dispatch removed |
 | `TRIBUTO_DATA_BACKEND=legacy` | Default Provider/Gateway path | v1.0.0 | Selector is accepted with `FutureWarning` during the compatibility window; it no longer restores direct dispatch |
 | Third-party Provider `normalize()+open()` SPI | `plan()` + `EngineBinding` | v1.0.0 | Provider `open()` remains a standalone SPI; canonical Gateway never falls back and the removed Ray adapter warning is no longer emitted |
-| `InferenceConfig.s3_config` | Independent source/model/sink storage profiles | Inference architecture P0 | One compatibility window with `DeprecationWarning` |
 | `tributo.job.RayJob` | `tributo.job.TributoClient` | Runtime warning exists in v1.0.0 | Removal version is not declared; the `stable` annotation remains authoritative until a separate API decision changes it |
 
 ## Unannotated Code
@@ -379,7 +362,6 @@ This is informative only — `STABILITY.md` is the canonical reference.
 
 - `tributo.data.transform_ir` — versioned engine-neutral ETL contract
 - `tributo.data.ingestion` — candidate Ray Data ingestion API
-- `tributo.training.graph_trainer` — "Alpha; GNN training"
 - `tributo.serving.streaming_deployment` — "Alpha; streaming inference service"
 
 ### Marked as beta

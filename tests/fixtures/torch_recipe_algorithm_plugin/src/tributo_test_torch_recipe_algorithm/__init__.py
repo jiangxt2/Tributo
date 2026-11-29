@@ -139,7 +139,11 @@ DESCRIPTOR = AlgorithmBuilder.from_torch(
         supported_tasks=("fit",),
         operations=("fit",),
         problem_types=(ProblemType.BINARY_CLASSIFICATION,),
-        capabilities=(Capability.EXPORTABLE, Capability.DISTRIBUTED),
+        capabilities=(
+            Capability.EXPORTABLE,
+            Capability.DISTRIBUTED,
+            Capability.TUNABLE,
+        ),
         extras_group="model-export-torch",
         learning_paradigm="supervised",
         model_family="linear_model",

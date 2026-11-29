@@ -14,6 +14,11 @@ from ray.tune.integration.ray_train import TuneReportCallback
 from ray.tune.schedulers import ASHAScheduler
 
 from tributo._common.immutable import deep_thaw
+from tributo._common.reporting.session import (
+    current_policy,
+    producer_scope,
+    reporting_context,
+)
 from tributo.algorithms.api import (
     DistributedAlgorithmDescriptor,
     DistributionStrategy,
@@ -25,16 +30,16 @@ from tributo.algorithms.api import (
 )
 from tributo.algorithms.spi import InputExecutionContext, InputResolutionContext
 from tributo.exceptions import JobConfigurationError, JobExecutionError
-from tributo.training.algorithm_spec import Capability
-from tributo.training.config import apply_dot_overrides
-from tributo.training.tune_config import TuneSearchConfig
-from tributo.training.tune_runner import (
+from tributo.training._tune_common import (
     _DISTRIBUTION_SEARCH_PATHS,
     _SCHEDULER_MAP,
     _SEARCH_ALG_MAP,
     _extract_target_metric,
     _join_storage_path,
 )
+from tributo.training.algorithm_spec import Capability
+from tributo.training.config import apply_dot_overrides
+from tributo.training.tune_config import TuneSearchConfig
 from tributo.training.tune_space import SearchSpaceSpec, to_ray_param_space
 from tributo.util.annotations import PublicAPI
 
@@ -167,6 +172,10 @@ class PortableTuneRunner:
             raise JobConfigurationError(
                 "portable Tune trials must attach to an initialized Ray cluster"
             )
+        if request.resume_from is not None:
+            raise JobConfigurationError(
+                "portable Tune does not support resuming from a training checkpoint"
+            )
         if forbidden := sorted(
             parameter.path
             for parameter in search_space.parameters
@@ -182,6 +191,15 @@ class PortableTuneRunner:
             raise JobConfigurationError(
                 "portable Tune worker count is outside the descriptor range"
             )
+        effective_config = dict(deep_thaw(descriptor.registration.spec.default_config))
+        effective_config.update(deep_thaw(request.algorithm_request.algorithm_config))
+        request = replace(
+            request,
+            algorithm_request=replace(
+                request.algorithm_request,
+                algorithm_config=effective_config,
+            ),
+        )
         self._descriptor = descriptor
         self._request = request
         self._tune_config = tune_config
@@ -229,9 +247,22 @@ class PortableTuneRunner:
         resolution_context = self._resolution_context
         metric_name = self._tune_config.metric
         progress_attr = self._tune_config.progress_attr
+        reporting_policy = current_policy()
 
         def trainable(sampled_values: dict[str, Any]) -> None:
             from ray import tune as ray_tune
+
+            with producer_scope(reporting_policy, ray_worker=True) as session:
+                identity: dict[str, str] = {}
+                if session is not None:
+                    try:
+                        identity["trial_id"] = ray_tune.get_context().get_trial_id()
+                    except Exception:
+                        session.diagnose("sender.trial_id_unavailable")
+                with reporting_context(**identity):
+                    execute_trial(sampled_values, ray_tune)
+
+        def execute_trial(sampled_values: dict[str, Any], ray_tune: Any) -> None:
             from ray.train import Checkpoint
 
             from tributo.algorithms import build_algorithm_dispatcher
@@ -298,12 +329,16 @@ class PortableTuneRunner:
 
         distribution = self._descriptor.registration.distribution_spec
         assert distribution is not None
-        resources = distribution.resources_per_worker
+        resources = (
+            self._request.resources_per_worker or distribution.resources_per_worker
+        )
         worker_bundle = {
             "CPU": resources.num_cpus,
             "GPU": resources.num_gpus,
             **dict(resources.custom),
         }
+        if resources.memory_bytes is not None:
+            worker_bundle["memory"] = resources.memory_bytes
         placement = PlacementGroupFactory(
             [
                 {"CPU": 1},
@@ -337,4 +372,37 @@ class PortableTuneRunner:
         return tuner.fit()
 
 
-__all__ = ["PortableTuneRunner"]
+@PublicAPI(stability="beta")
+def extract_best_params(
+    result_grid: ResultGrid,
+    metric: str = "loss",
+    mode: str = "min",
+) -> dict[str, Any]:
+    """Extract the best trial's hyperparameters from a ResultGrid.
+
+    Args:
+        result_grid: Return value of PortableTuneRunner.run().
+        metric: Optimization metric name.
+        mode: Optimization direction (min/max).
+
+    Returns:
+        Hyperparameter dictionary of the best trial.
+
+    Raises:
+        JobExecutionError: When the best trial has no available configuration.
+    """
+    try:
+        best_result = result_grid.get_best_result(metric=metric, mode=mode)
+    except RuntimeError as exc:
+        raise JobExecutionError(
+            f"No best result found for metric='{metric}', mode='{mode}'. "
+            "This usually means all trials failed or no trial reported the metric."
+        ) from exc
+    if best_result.config is None:
+        raise JobExecutionError(
+            f"No valid config found in best result for metric={metric}, mode={mode}"
+        )
+    return best_result.config
+
+
+__all__ = ["PortableTuneRunner", "extract_best_params"]

@@ -105,6 +105,7 @@ def _submit_torch_recipe_gate_job(
     *,
     root: Path,
     plugin_bundle: Path,
+    module: str = "tests.training.jobs.torch_recipe_gate_job",
 ) -> dict[str, Any]:
     submission_id = f"torch-recipe-{uuid.uuid4().hex}"
     artifact = AlgorithmArtifact(
@@ -131,10 +132,7 @@ def _submit_torch_recipe_gate_job(
         raise AssertionError("Ray runtime_env did not include the Torch recipe Bundle")
     if "pip" not in runtime_env:
         raise AssertionError("Ray runtime_env did not install the Torch recipe Bundle")
-    entrypoint_code = (
-        "from tests.training.jobs.torch_recipe_gate_job import main; "
-        "raise SystemExit(main())"
-    )
+    entrypoint_code = f"from {module} import main; raise SystemExit(main())"
     job_id = job_client.submit_job(
         entrypoint=f"python -c {json.dumps(entrypoint_code)}",
         runtime_env=runtime_env,
@@ -188,6 +186,33 @@ def test_out_of_tree_torch_recipe_completes_on_ray_cluster(
             worker["batch_count"] <= worker["collective_steps"]
             for worker in receipt["workers"]
         )
+    finally:
+        shutil.rmtree(gate_root, ignore_errors=True)
+
+
+def test_portable_tune_trials_remain_fit_only_on_ray_jobs(
+    job_client: JobSubmissionClient,
+) -> None:
+    """Run two real Tune trials without publishing a production Bundle."""
+    if os.environ.get("TRIBUTO_DOCKER_ALGORITHM_CONTRACT_IT") != "1":
+        pytest.fail("portable Tune IT must run in its owned Ray Jobs cluster")
+    gate_root = Path(f"/workspace/tributo-work/tributo-tune-{uuid.uuid4().hex}")
+    try:
+        result = _submit_torch_recipe_gate_job(
+            job_client,
+            root=gate_root,
+            plugin_bundle=_torch_recipe_plugin_bundle(),
+            module="tests.training.jobs.portable_tune_gate_job",
+        )
+        assert result["status"] == JobStatus.SUCCEEDED, (
+            f"Portable Tune Gate failed:\n{result['message']}\n{result['logs']}"
+        )
+        records = _result_from_logs(str(result["logs"]))
+        assert len(records) == 1
+        assert records[0]["num_trials"] == 2
+        assert records[0]["num_errors"] == 0
+        assert records[0]["trial_seeds"] == [3, 7]
+        assert records[0]["bundle_manifests"] == 0
     finally:
         shutil.rmtree(gate_root, ignore_errors=True)
 

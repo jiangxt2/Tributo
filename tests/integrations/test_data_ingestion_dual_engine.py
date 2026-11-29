@@ -16,7 +16,6 @@ from contextlib import ExitStack
 from pathlib import Path
 from typing import Any
 
-import numpy as np
 import pyarrow as pa
 import pyarrow.fs as pafs
 import pyarrow.parquet as pq
@@ -59,8 +58,17 @@ from tributo.data import (
     open_ingestion,
     ray_worker_distribution_probe,
 )
-from tributo.inference.base import BasePredictor
-from tributo.inference.pipeline import InferenceConfig, run_batch_inference
+from tributo.inference import (
+    InferenceRequest,
+    InputBindingSpec,
+    OutputBindingSpec,
+    ParquetResultSinkRequest,
+    PredictorReference,
+    RayExecutionPolicy,
+    TensorInputBinding,
+    TensorOutputBinding,
+    run_inference,
+)
 from tributo.integrations.algorithm_runtimes.ray_data_config import (
     ExactCoverageDataConfig,
 )
@@ -728,16 +736,6 @@ def _consume_exact_shard(iterator: Any) -> list[int]:
     return [int(row["id"]) for row in iterator.iter_rows()]
 
 
-class _CompatibilityPredictor(BasePredictor):
-    """Exercise the public caller-owned predictor path without a model download."""
-
-    def _load_model(self) -> None:
-        assert self.model_uri == "memory://compatibility-test"
-
-    def __call__(self, batch: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
-        return {"id": batch["id"], "prediction": batch["id"] + 1}
-
-
 def test_exact_coverage_and_batch_inference_on_audited_ray() -> None:
     """Preserve a remainder row across Train shards and execute the SDK actor path."""
     _configure_cluster()
@@ -758,18 +756,36 @@ def test_exact_coverage_and_batch_inference_on_audited_ray() -> None:
     source = root / "input.parquet"
     destination = root / "predictions"
     pq.write_table(pa.table({"id": list(range(7))}), source)
-    result = run_batch_inference(
-        InferenceConfig(
-            source=ParquetSourceConfig(path=str(source), columns=("id",)),
-            output_uri=str(destination),
-            model_uri="memory://compatibility-test",
-            batch_size=2,
-            concurrency=1,
-            num_cpus_per_actor=0.5,
-        ),
-        predictor_cls=_CompatibilityPredictor,
+    result = run_inference(
+        InferenceRequest(
+            model=PredictorReference(
+                factory="tests.support.inference_predictors:IncrementPredictor"
+            ),
+            input=IngestionRequest(
+                source=ParquetSourceConfig(path=str(source)), engine="ray"
+            ),
+            input_binding=InputBindingSpec(
+                tensors=(
+                    TensorInputBinding(
+                        tensor_name="id", columns=("id",), single_column_mode="scalar"
+                    ),
+                ),
+                passthrough_columns=("id",),
+            ),
+            output_binding=OutputBindingSpec(
+                tensors=(
+                    TensorOutputBinding(
+                        tensor_name="prediction", column="prediction", semantic="score"
+                    ),
+                )
+            ),
+            result_sink=ParquetResultSinkRequest(uri=str(destination)),
+            execution=RayExecutionPolicy(
+                batch_size=2, concurrency=1, num_cpus_per_actor=0.5
+            ),
+        )
     )
-    assert result["status"] == "completed"
+    assert result.status == "succeeded"
     output = pq.read_table(destination).to_pylist()
     assert sorted(output, key=lambda row: row["id"]) == [
         {"id": i, "prediction": i + 1} for i in range(7)

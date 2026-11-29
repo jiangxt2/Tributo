@@ -1,4 +1,4 @@
-"""Tests for AlgorithmSpec, DataContract, ResourceHints, and TrainerSpec alias."""
+"""Tests for AlgorithmSpec, DataContract, and ResourceHints."""
 
 from __future__ import annotations
 
@@ -17,29 +17,15 @@ from tributo.training.algorithm_spec import (
     ProblemType,
     ResourceHints,
 )
-from tributo.training.base import TrainerSpec
 
 # ---------------------------------------------------------------------------
 # TrainerSpec alias
 # ---------------------------------------------------------------------------
 
 
-class TestTrainerSpecAlias:
-    """TrainerSpec is a pure alias for AlgorithmSpec in Phase 1."""
-
-    def test_is_identical(self) -> None:
-        assert TrainerSpec is AlgorithmSpec
-
-    def test_instantiation_via_alias(self) -> None:
-        """Legacy code uses TrainerSpec(name=..., trainer_cls=...)."""
-        spec = TrainerSpec(name="xgboost", trainer_cls=type("FakeTrainer", (), {}))
-        assert isinstance(spec, AlgorithmSpec)
-        assert spec.name == "xgboost"
-
-    def test_instantiation_via_algorithm_spec(self) -> None:
-        spec = AlgorithmSpec(name="dnn", trainer_cls=type("FakeTrainer", (), {}))
-        assert isinstance(spec, TrainerSpec)  # works both ways
-        assert spec.name == "dnn"
+class TestAlgorithmSpec:
+    def test_capabilities_default_to_empty(self) -> None:
+        assert AlgorithmSpec(name="test", trainer_cls=None).capabilities == ()
 
     def test_trainer_cls_remains_an_explicit_constructor_argument(self) -> None:
         kwargs = {"name": "incomplete-plugin"}

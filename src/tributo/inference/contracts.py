@@ -144,8 +144,34 @@ class ArtifactModelReference(_FrozenContract):
         return normalised
 
 
+@PublicAPI(stability="alpha")
+class PredictorReference(_FrozenContract):
+    """Trusted importable predictor factory and its credential-free options."""
+
+    kind: Literal["predictor"] = "predictor"
+    factory: str = Field(min_length=1)
+    options: dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("factory")
+    @classmethod
+    def _qualified_factory(cls, value: str) -> str:
+        module, separator, name = value.partition(":")
+        if (
+            not separator
+            or not all(part.isidentifier() for part in module.split("."))
+            or not all(part.isidentifier() for part in name.split("."))
+        ):
+            raise ValueError("predictor factory must use module:attribute syntax")
+        return value
+
+
 ModelReference = Annotated[
-    Union[BundleModelReference, RegistryModelReference, ArtifactModelReference],
+    Union[
+        BundleModelReference,
+        RegistryModelReference,
+        ArtifactModelReference,
+        PredictorReference,
+    ],
     Field(discriminator="kind"),
 ]
 
@@ -312,9 +338,7 @@ class LanceResultSinkRequest(_FrozenContract):
     supported fixed-shape Ray or Arrow tensor columns to Lance fixed-size list
     columns.  It does not infer model task semantics, pooling, normalization,
     dtype conversion, or vector metadata.
-    Direct requests default to provider-native ``create``.  The legacy
-    ``InferenceConfig`` pipeline separately retains its historical
-    ``overwrite`` default for compatibility.  Tributo does not add stricter
+    Direct requests default to provider-native ``create``. Tributo does not add stricter
     create, empty-input, schema-evolution, fragment-count, or dataset-version
     guarantees.
     """
@@ -435,9 +459,9 @@ class ResolvedModelSelection(_FrozenContract):
 
 @PublicAPI(stability="alpha")
 class ResolvedModelBinding(_FrozenContract):
-    """Opaque model selection plus its verified tensor signatures."""
+    """Model selection and, when available, verified tensor signatures."""
 
-    selection: ResolvedModelSelection
+    selection: ResolvedModelSelection | PredictorReference
     input_signature: ManifestSignature
     output_signature: ManifestSignature
 
@@ -470,7 +494,7 @@ class ResolvedInference(_FrozenContract):
 
     schema_version: Literal[1] = 1
     plan_digest: str = Field(pattern=r"^[0-9a-f]{64}$")
-    model: ResolvedModelSelection
+    model: ResolvedModelSelection | PredictorReference
     input: ResolvedInputSelection
     input_signature: ManifestSignature
     output_signature: ManifestSignature
@@ -499,9 +523,18 @@ class PreparedModelProvenance(_FrozenContract):
     """Opaque model identity retained only for execution provenance."""
 
     model_id: str = Field(min_length=1)
-    version_digest: str = Field(pattern=r"^[0-9a-f]{64}$")
+    version_digest: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     role: str = Field(min_length=1)
     runtime_id: str = Field(min_length=1)
+    kind: Literal["bundle", "predictor"] = "bundle"
+
+    @model_validator(mode="after")
+    def _check_identity(self) -> "PreparedModelProvenance":
+        if self.kind == "bundle" and self.version_digest is None:
+            raise ValueError("Bundle provenance requires a manifest digest")
+        if self.kind == "predictor" and self.version_digest is not None:
+            raise ValueError("Predictor provenance cannot claim a manifest digest")
+        return self
 
 
 @PublicAPI(stability="alpha")
@@ -578,8 +611,9 @@ class InferenceResult(_FrozenContract):
     submission_id: str
     parent_run_id: str | None = None
     plan_digest: str
-    bundle_id: str
-    manifest_sha256: str
+    bundle_id: str | None
+    manifest_sha256: str | None
+    predictor_ref: str | None = None
     role: str
     flavor_id: str
     source_ref_id: str
@@ -594,6 +628,11 @@ class InferenceResult(_FrozenContract):
 
     @model_validator(mode="after")
     def _check_terminal_payload(self) -> "InferenceResult":
+        if self.predictor_ref is None:
+            if self.bundle_id is None or self.manifest_sha256 is None:
+                raise ValueError("Bundle inference requires Bundle identity")
+        elif self.bundle_id is not None or self.manifest_sha256 is not None:
+            raise ValueError("Predictor inference cannot claim Bundle identity")
         if self.status == "succeeded":
             if self.sink_receipt is None:
                 raise ValueError("succeeded inference requires a sink receipt")
@@ -721,6 +760,7 @@ __all__ = [
     "ParquetResultSinkRequest",
     "PreparedInferencePlan",
     "PreparedModelProvenance",
+    "PredictorReference",
     "RayExecutionPolicy",
     "RegistryModelReference",
     "ResolvedInference",

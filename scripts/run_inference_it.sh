@@ -9,7 +9,7 @@ versions_file="${project_root}/tests/integrations/inference-it-versions.conf"
 suite="inference"
 
 usage() {
-  echo "Usage: $0 [--suite inference|explainability|all]" >&2
+  echo "Usage: $0 [--suite inference|requests|explainability|all]" >&2
 }
 
 while [ "$#" -gt 0 ]; do
@@ -33,7 +33,7 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 case "$suite" in
-  inference|explainability|all) ;;
+  inference|requests|explainability|all) ;;
   *)
     usage
     exit 2
@@ -275,10 +275,14 @@ fi
 "${compose[@]}" exec -T minio minio --version
 
 set -o pipefail
-if [ "$suite" = "inference" ] || [ "$suite" = "all" ]; then
+if [ "$suite" = "inference" ] || [ "$suite" = "requests" ] || [ "$suite" = "all" ]; then
+  inference_tests=(tests/integration/test_inference_request_ray_jobs.py)
+  if [ "$suite" != "requests" ]; then
+    inference_tests+=(tests/integration/test_lance_result_sink_ray.py)
+  fi
   "${compose[@]}" exec -T ray-head \
     python -m pytest \
-    tests/integration/test_lance_result_sink_ray.py \
+    "${inference_tests[@]}" \
     -o "addopts=" \
     -m integration \
     -v --tb=short --timeout=600 \

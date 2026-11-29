@@ -102,6 +102,10 @@ class BundleModelReferenceResolver:
         if isinstance(reference, BundleModelReference):
             return reference, "tributo-bundle"
 
+        if not isinstance(reference, (RegistryModelReference, ArtifactModelReference)):
+            raise JobConfigurationError(
+                "Bundle resolver requires a Bundle, registry, or artifact reference"
+            )
         bundle_ref = self._importers.import_model(reference)
         if isinstance(reference, RegistryModelReference):
             selector = reference.version or reference.alias

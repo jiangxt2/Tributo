@@ -165,7 +165,6 @@ class FakeInputRuntimeAdapter:
             plan.runtime.worker_count
             if plan.runtime.topology
             in {
-                RuntimeTopology.DATA_PARALLEL,
                 RuntimeTopology.RAY_MAP_REDUCE,
                 RuntimeTopology.RAY_ITERATIVE_OPTIMIZATION,
                 RuntimeTopology.RAY_TRAIN_COLLECTIVE,

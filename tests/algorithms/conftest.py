@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+from contextlib import nullcontext
+from dataclasses import replace
+from types import SimpleNamespace
+
 import pytest
 
 from tributo.algorithms.api import (
@@ -14,20 +18,20 @@ from tributo.algorithms.api import (
     EnvironmentSpec,
     ExecutionMode,
     ExecutionProfile,
+    ExecutionRequest,
     ImplementationDescriptor,
     InputBinding,
     InputDistribution,
     MapReducePolicy,
     QualifiedReference,
-    RuntimeBinding,
     RuntimeTopology,
     StateCoordination,
     StateField,
+    WorkerExecutionEvidence,
     WorkerRange,
     WorkerResources,
 )
 from tributo.algorithms.core import (
-    AlgorithmBuilder,
     AlgorithmDispatcher,
     AlgorithmPlanner,
     AlgorithmRegistrationRegistry,
@@ -60,9 +64,7 @@ def make_spec(
         problem_types=(ProblemType.BINARY_CLASSIFICATION,),
         learning_paradigm="supervised",
         model_family=(
-            "linear_model"
-            if mode is ExecutionMode.MANAGED_ESTIMATOR
-            else "user_defined"
+            "linear_model" if mode is ExecutionMode.JOBLIB_ESTIMATOR else "user_defined"
         ),
         data_modalities=("tabular",),
         lifecycle_kind="batch_fit",
@@ -70,33 +72,6 @@ def make_spec(
         config_contract_ref=f"test.{name}.config.v1",
         input_contract_ref="test.tabular.binary.v1",
         output_contract_ref="test.binary.prediction.v1",
-    )
-
-
-def fake_runtime_binding(
-    *,
-    topology: RuntimeTopology = RuntimeTopology.SINGLE_WORKER,
-    worker_count: int = 1,
-    framework_parallelism: int = 1,
-) -> RuntimeBinding:
-    """Return the Ray task and in-memory Worker input binding."""
-    return RuntimeBinding(
-        runtime_id="tributo.ray_task",
-        worker_input_adapter_ref=QualifiedReference.parse(
-            "tributo.algorithms.input.fake:prepare_input"
-        ),
-        topology=topology,
-        worker_count=worker_count,
-        framework_parallelism=framework_parallelism,
-        result_reducer_ref=(
-            QualifiedReference.parse(
-                "tests.support.portable_algorithms:reduce_custom_training_results"
-            )
-            if topology is RuntimeTopology.DATA_PARALLEL
-            else None
-        ),
-        num_cpus=0,
-        max_retries=0,
     )
 
 
@@ -123,92 +98,6 @@ def fake_input_compatibility(
             )
         ),
         distribution_policy=topologies,
-    )
-
-
-def sklearn_registration(
-    *,
-    pipeline: bool = False,
-    framework_managed: bool = False,
-) -> AlgorithmRegistration:
-    """Build an external-style managed sklearn registration."""
-    factory = (
-        "tests.support.portable_algorithms:ray_joblib_probe_factory"
-        if framework_managed
-        else (
-            "tests.support.portable_algorithms:logistic_pipeline_factory"
-            if pipeline
-            else "tests.support.portable_algorithms:logistic_regression_factory"
-        )
-    )
-    allowed = (
-        ("n_jobs", "task_count")
-        if framework_managed
-        else (("model__C",) if pipeline else ("C", "max_iter"))
-    )
-    return AlgorithmBuilder.from_sklearn(
-        spec=make_spec(
-            "external_sklearn",
-            operations=("fit", "evaluate", "predict"),
-            mode=ExecutionMode.MANAGED_ESTIMATOR,
-        ),
-        implementation_id=(
-            "tests.sklearn_pipeline" if pipeline else "tests.sklearn_logistic"
-        ),
-        implementation_version="1.0.0",
-        estimator_factory=factory,
-        environment=EnvironmentSpec(
-            environment_id="tests.sklearn",
-            dependencies=("scikit-learn>=1.4,<2",),
-        ),
-        runtime=(
-            fake_runtime_binding(
-                topology=RuntimeTopology.FRAMEWORK_MANAGED,
-                framework_parallelism=2,
-            )
-            if framework_managed
-            else fake_runtime_binding()
-        ),
-        input_compatibility=fake_input_compatibility(
-            RuntimeTopology.SINGLE_WORKER,
-            RuntimeTopology.FRAMEWORK_MANAGED,
-        ),
-        allowed_config_keys=allowed,
-        trusted_pickle=True,
-        is_default=True,
-    )
-
-
-def function_registration(
-    function: str = "tests.support.portable_algorithms:custom_training_fragment",
-    *,
-    data_parallel: bool = False,
-) -> AlgorithmRegistration:
-    """Build an external-style custom function registration."""
-    return AlgorithmBuilder.from_ray_function(
-        spec=make_spec(
-            "external_function",
-            operations=("fit",),
-            mode=ExecutionMode.CUSTOM_RAY_FUNCTION,
-        ),
-        implementation_id="tests.custom_function",
-        implementation_version="1.0.0",
-        function=function,
-        environment=EnvironmentSpec(environment_id="tests.user_function"),
-        runtime=(
-            fake_runtime_binding(
-                topology=RuntimeTopology.DATA_PARALLEL,
-                worker_count=2,
-            )
-            if data_parallel
-            else fake_runtime_binding()
-        ),
-        input_compatibility=fake_input_compatibility(
-            RuntimeTopology.SINGLE_WORKER,
-            RuntimeTopology.DATA_PARALLEL,
-        ),
-        allowed_config_keys=("threshold",),
-        is_default=True,
     )
 
 
@@ -292,9 +181,69 @@ def request_for(
     )
 
 
+def formal_registration(name: str = "external_function") -> AlgorithmRegistration:
+    """Reuse the MapReduce contract for generic portable-planning tests."""
+    registration = map_reduce_registration()
+    return replace(
+        registration,
+        spec=replace(registration.spec, name=name),
+        implementation=replace(
+            registration.implementation,
+            implementation_id=f"tests.{name}",
+            allowed_config_keys=("alpha", "threshold"),
+        ),
+    )
+
+
+def formal_request(request: AlgorithmRequest, workers: int = 1) -> ExecutionRequest:
+    return ExecutionRequest(
+        algorithm_request=request, profile=ExecutionProfile.LOCAL, worker_count=workers
+    )
+
+
+def map_reduce_evidence(worker_count: int) -> dict[str, object]:
+    workers = [
+        WorkerExecutionEvidence(
+            worker_id=f"worker-{rank}",
+            node_id="test-node",
+            rank=rank,
+            world_size=worker_count,
+            shard_id=f"shard-{rank}",
+            resources=WorkerResources(),
+            rows_processed=1,
+        ).to_dict()
+        for rank in range(worker_count)
+    ]
+    return {
+        "workers": workers,
+        "state": {
+            "coordination": "associative_reduce",
+            "synchronized": True,
+            "bounded": True,
+            "global_model_digest": "a" * 64,
+        },
+        "input_complete": True,
+        "driver_materialized_training_rows": 0,
+    }
+
+
+class FakeRuntimeManager:
+    """Keep portable lifecycle tests independent of a running Ray cluster."""
+
+    def open(self, *args, **kwargs):
+        return nullcontext(
+            SimpleNamespace(
+                cluster_resources={},
+                runtime_owned=False,
+                resource_preflight="validated",
+            )
+        )
+
+
 def dispatcher_for(
     registration: AlgorithmRegistration,
     runtime: PortableRuntimeAdapter,
+    runtime_manager=None,
 ) -> AlgorithmDispatcher:
     """Compose Core with injected input and Runtime adapters."""
     registry = AlgorithmRegistrationRegistry()
@@ -306,7 +255,7 @@ def dispatcher_for(
         input_adapters={resolver.resolver_id: FakeInputRuntimeAdapter()},
         runtimes={runtime.runtime_id: runtime},
     )
-    return AlgorithmDispatcher(planner, coordinator)
+    return AlgorithmDispatcher(planner, coordinator, runtime_manager=runtime_manager)
 
 
 @pytest.fixture

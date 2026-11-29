@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+from unittest.mock import MagicMock
+
 import pytest
 
 from tributo.algorithms.api import (
@@ -11,14 +14,19 @@ from tributo.algorithms.api import (
     ExecutionRequest,
     RuntimeTopology,
     WorkerResources,
+    canonical_digest,
 )
-from tributo.algorithms.core import AlgorithmPlanner, AlgorithmRegistrationRegistry
+from tributo.algorithms.core import (
+    AlgorithmDispatcher,
+    AlgorithmPlanner,
+    AlgorithmRegistrationRegistry,
+)
 from tributo.algorithms.input import FakeInputResolver
+from tributo.algorithms.spi import InputExecutionContext
 
 from .conftest import (
     map_reduce_registration,
     request_for,
-    sklearn_registration,
 )
 
 
@@ -61,15 +69,23 @@ def test_formal_registration_requires_explicit_execution_request() -> None:
         )
 
 
-def test_legacy_joblib_registration_cannot_claim_formal_distribution() -> None:
-    request = ExecutionRequest(
-        algorithm_request=request_for("external_sklearn", AlgorithmOperation.FIT),
-        profile=ExecutionProfile.CLUSTER,
-        worker_count=2,
+def test_dispatcher_rejects_a_legacy_plan_before_opening_runtime() -> None:
+    planner = _planner(map_reduce_registration())
+    formal = planner.plan(_request(worker_count=1))
+    provisional = replace(formal, distribution_spec=None, plan_id="0" * 64)
+    legacy = replace(
+        provisional,
+        plan_id=canonical_digest(provisional.to_dict(include_plan_id=False)),
     )
+    coordinator = MagicMock()
+    manager = MagicMock()
+    dispatcher = AlgorithmDispatcher(planner, coordinator, runtime_manager=manager)
 
-    with pytest.raises(AlgorithmConfigurationError, match="legacy compatibility"):
-        _planner(sklearn_registration(framework_managed=True)).plan(request)
+    with pytest.raises(AlgorithmConfigurationError, match="portable DistributionSpec"):
+        dispatcher.execute_plan(legacy, InputExecutionContext({}))
+
+    manager.open.assert_not_called()
+    coordinator.execute.assert_not_called()
 
 
 def test_planner_fails_before_input_open_when_cluster_resources_are_insufficient() -> (

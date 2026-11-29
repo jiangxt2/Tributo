@@ -21,17 +21,11 @@ class AlgorithmRegistrationRegistry:
     def __init__(self) -> None:
         self._registrations: dict[tuple[str, str], AlgorithmRegistration] = {}
         self._specs: dict[str, AlgorithmSpec] = {}
-        self._compatibility_specs: dict[str, AlgorithmSpec] = {}
         self._lock = threading.Lock()
 
     def register(self, registration: AlgorithmRegistration) -> None:
         """Register one implementation and reject duplicate or split facts."""
         with self._lock:
-            if registration.spec.name in self._compatibility_specs:
-                raise AlgorithmResolutionError(
-                    f"algorithm {registration.spec.name!r} already has a "
-                    "compatibility-only fact"
-                )
             self._validate_and_add(
                 registration,
                 registrations=self._registrations,
@@ -58,11 +52,6 @@ class AlgorithmRegistrationRegistry:
             candidate_registrations = dict(self._registrations)
             candidate_specs = dict(self._specs)
             for registration in batch:
-                if registration.spec.name in self._compatibility_specs:
-                    raise AlgorithmResolutionError(
-                        f"algorithm {registration.spec.name!r} already has a "
-                        "compatibility-only fact"
-                    )
                 self._validate_and_add(
                     registration,
                     registrations=candidate_registrations,
@@ -71,25 +60,6 @@ class AlgorithmRegistrationRegistry:
             self._validate_default_selection(candidate_registrations)
             self._registrations = candidate_registrations
             self._specs = candidate_specs
-
-    def register_compatibility(self, spec: AlgorithmSpec) -> None:
-        """Register a Beta-only fact that has no executable implementation."""
-        with self._lock:
-            if spec.name in self._specs or spec.name in self._compatibility_specs:
-                raise AlgorithmResolutionError(
-                    f"algorithm fact already registered: {spec.name!r}"
-                )
-            self._compatibility_specs[spec.name] = spec
-
-    def unregister_compatibility(self, algorithm: str) -> None:
-        """Remove one compatibility-only fact, primarily for Beta teardown."""
-        with self._lock:
-            self._compatibility_specs.pop(algorithm, None)
-
-    def get_compatibility(self, algorithm: str) -> AlgorithmSpec | None:
-        """Return one compatibility-only fact without consulting executions."""
-        with self._lock:
-            return self._compatibility_specs.get(algorithm)
 
     @staticmethod
     def _validate_and_add(
@@ -209,30 +179,6 @@ class AlgorithmRegistrationRegistry:
         """Return a deterministic copy of the canonical algorithm facts."""
         with self._lock:
             return dict(sorted(self._specs.items()))
-
-    def compatibility_snapshot(self) -> dict[str, AlgorithmSpec]:
-        """Return a deterministic copy of Beta-only compatibility facts."""
-        with self._lock:
-            return dict(sorted(self._compatibility_specs.items()))
-
-    def catalog_spec_snapshot(self) -> dict[str, AlgorithmSpec]:
-        """Return every canonical Catalog fact from the same Registry lock."""
-        with self._lock:
-            return dict(sorted({**self._specs, **self._compatibility_specs}.items()))
-
-    def catalog_snapshot(
-        self,
-    ) -> tuple[
-        tuple[AlgorithmRegistration, ...],
-        dict[str, AlgorithmSpec],
-    ]:
-        """Atomically snapshot executable registrations and compatibility facts."""
-        with self._lock:
-            registrations = tuple(
-                value for _, value in sorted(self._registrations.items())
-            )
-            compatibility = dict(sorted(self._compatibility_specs.items()))
-        return registrations, compatibility
 
 
 __all__ = ["AlgorithmRegistrationRegistry"]

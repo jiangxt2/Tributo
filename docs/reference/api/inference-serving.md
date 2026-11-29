@@ -185,20 +185,6 @@ documentation for every public stability tier.
 ```
 
 
-## `tributo.inference.base`
-
-```{autoclass} tributo.inference.base.BasePredictor
-:no-members:
-```
-
-
-## `tributo.inference.batch_predictor`
-
-```{autoclass} tributo.inference.batch_predictor.XGBoostONNXPredictor
-:no-members:
-```
-
-
 ## `tributo.inference.bundle_predictor`
 
 ```{autoclass} tributo.inference.bundle_predictor.BundleBatchPredictor
@@ -253,6 +239,10 @@ documentation for every public stability tier.
 ```
 
 ```{autoclass} tributo.inference.contracts.ParquetResultSinkRequest
+:no-members:
+```
+
+```{autoclass} tributo.inference.contracts.PredictorReference
 :no-members:
 ```
 
@@ -347,9 +337,6 @@ documentation for every public stability tier.
 ```{autofunction} tributo.inference.job_runner.map_ray_job_status
 ```
 
-```{autofunction} tributo.inference.job_runner.submit_inference_job
-```
-
 ```{autofunction} tributo.inference.job_runner.submit_inference_request
 ```
 
@@ -385,19 +372,6 @@ documentation for every public stability tier.
 
 ```{autoclass} tributo.inference.kernel.PredictionKernelFactory
 :no-members:
-```
-
-
-## `tributo.inference.pipeline`
-
-```{autoclass} tributo.inference.pipeline.InferenceConfig
-:no-members:
-```
-
-```{autofunction} tributo.inference.pipeline.run_batch_inference
-```
-
-```{autofunction} tributo.inference.pipeline.run_inference_from_json
 ```
 
 

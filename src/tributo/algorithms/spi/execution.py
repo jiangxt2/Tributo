@@ -33,17 +33,6 @@ class AlgorithmExecutionContext:
 
 @PublicAPI(stability="alpha")
 @dataclass(frozen=True)
-class ExecutionEnvelope:
-    """Serializable control/data handoff consumed by one WorkerBootstrap."""
-
-    plan: ResolvedAlgorithmPlan
-    input_payload: WorkerInputPayload | WorkerInputPayloadSet
-    artifacts: tuple[ArtifactDraft, ...] = field(default_factory=tuple)
-    cancelled: bool = False
-
-
-@PublicAPI(stability="alpha")
-@dataclass(frozen=True)
 class RuntimeExecutionEnvelope:
     """Driver-to-Runtime handoff for one Worker or a data-parallel group."""
 
@@ -64,7 +53,6 @@ class RuntimeExecutionEnvelope:
             self.plan.runtime.worker_count
             if self.plan.runtime.topology
             in {
-                RuntimeTopology.DATA_PARALLEL,
                 RuntimeTopology.RAY_MAP_REDUCE,
                 RuntimeTopology.RAY_ITERATIVE_OPTIMIZATION,
                 RuntimeTopology.RAY_TRAIN_TORCH,
@@ -75,15 +63,6 @@ class RuntimeExecutionEnvelope:
             raise AlgorithmConfigurationError(
                 "Runtime envelope payload count does not match the resolved topology"
             )
-
-    def worker_envelope(self, rank: int) -> ExecutionEnvelope:
-        """Create one rank-specific envelope without changing the resolved plan."""
-        return ExecutionEnvelope(
-            plan=self.plan,
-            input_payload=self.input_payloads[rank],
-            artifacts=self.artifacts,
-            cancelled=self.cancelled,
-        )
 
 
 @PublicAPI(stability="alpha")
@@ -411,7 +390,6 @@ __all__ = [
     "AlgorithmExecutionContext",
     "CollectiveAlgorithm",
     "Evaluable",
-    "ExecutionEnvelope",
     "Fittable",
     "FrameworkNativeAlgorithm",
     "EnsembleUnitSpec",

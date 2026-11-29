@@ -47,7 +47,7 @@ from tributo.integrations.algorithm_inputs import (
 )
 from tributo.integrations.algorithm_inputs import ingestion as ingestion_bridge
 
-from .conftest import function_registration, request_for, sklearn_registration
+from .conftest import formal_registration, formal_request, request_for
 
 _COLUMNS: dict[str, tuple[object, ...]] = {
     "x0": (-2.0, -1.0, 1.0, 2.0),
@@ -123,11 +123,11 @@ def test_planned_descriptor_contains_gateway_facts_but_not_request_body() -> Non
         request_for("external_sklearn", AlgorithmOperation.FIT),
         input_binding=_binding(),
     )
-    registration = sklearn_registration()
+    registration = formal_registration("external_sklearn")
     registration = replace(
         registration,
-        runtime=replace(
-            registration.runtime,
+        implementation=replace(
+            registration.implementation,
             worker_input_adapter_ref=QualifiedReference.parse(
                 "tributo.integrations.algorithm_inputs.ingestion:"
                 "prepare_ingestion_input"
@@ -142,7 +142,7 @@ def test_planned_descriptor_contains_gateway_facts_but_not_request_body() -> Non
         registry,
         {resolver.resolver_id: resolver},
     ).plan(
-        request,
+        formal_request(request),
         InputResolutionContext(values={request.input_binding.reference: invocation}),
     )
 
@@ -165,7 +165,7 @@ def test_planner_rejects_incompatible_worker_adapter_before_gateway_open() -> No
     gateway = StubIngestionGateway(_COLUMNS)
     resolver = _resolver(gateway)
     registry = AlgorithmRegistrationRegistry()
-    registry.register(sklearn_registration())
+    registry.register(formal_registration("external_sklearn"))
     request = replace(
         request_for("external_sklearn", AlgorithmOperation.FIT),
         input_binding=_binding(),
@@ -173,7 +173,7 @@ def test_planner_rejects_incompatible_worker_adapter_before_gateway_open() -> No
 
     with pytest.raises(AlgorithmConfigurationError, match="incompatible"):
         AlgorithmPlanner(registry, {resolver.resolver_id: resolver}).plan(
-            request,
+            formal_request(request),
             InputResolutionContext(
                 values={
                     request.input_binding.reference: ingestion_invocation(engine="ray")
@@ -273,7 +273,7 @@ def test_managed_materialization_rejects_nested_column_values() -> None:
         prepare_ingestion_input(WorkerInputPayload("train", _binding(), handle))
 
 
-def _data_parallel_plan(
+def _map_reduce_plan(
     gateway: StubIngestionGateway,
     *,
     engine: Literal["ray"],
@@ -284,11 +284,11 @@ def _data_parallel_plan(
     InputExecutionContext,
 ]:
     resolver = _resolver(gateway)
-    registration = function_registration(data_parallel=True)
+    registration = formal_registration()
     registration = replace(
         registration,
-        runtime=replace(
-            registration.runtime,
+        implementation=replace(
+            registration.implementation,
             worker_input_adapter_ref=QualifiedReference.parse(
                 "tributo.integrations.algorithm_inputs.ingestion:"
                 "prepare_ingestion_input"
@@ -311,17 +311,15 @@ def _data_parallel_plan(
         {request.input_binding.reference: invocation}
     )
     plan = AlgorithmPlanner(registry, {resolver.resolver_id: resolver}).plan(
-        request,
+        formal_request(request, workers=2),
         resolution_context,
     )
     return resolver, request, plan, execution_context
 
 
-def test_data_parallel_ray_handle_uses_public_streaming_split() -> None:
+def test_map_reduce_ray_handle_uses_public_streaming_split() -> None:
     gateway = StubIngestionGateway(_COLUMNS)
-    resolver, request, plan, execution_context = _data_parallel_plan(
-        gateway, engine="ray"
-    )
+    resolver, request, plan, execution_context = _map_reduce_plan(gateway, engine="ray")
     lease = resolver.open(
         request.input_binding,
         plan.input_descriptor,

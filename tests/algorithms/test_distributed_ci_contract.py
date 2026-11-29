@@ -11,7 +11,7 @@ _WORKFLOW = _ROOT / ".github" / "workflows" / "pr-test-suite.yml"
 _PYPROJECT = _ROOT / "pyproject.toml"
 _MANIFEST = _ROOT / "ci" / "test-suites.json"
 _DISTRIBUTED_RUNTIME_TEST = (
-    _ROOT / "tests" / "algorithms" / "test_distributed_ray_runtime.py"
+    _ROOT / "tests" / "algorithms" / "test_decomposition_runtimes.py"
 )
 
 

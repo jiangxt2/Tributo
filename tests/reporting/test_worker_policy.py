@@ -8,7 +8,6 @@ import subprocess
 import sys
 from copy import deepcopy
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
@@ -40,59 +39,6 @@ def test_producer_without_policy_never_inherits_owner_switch(
         assert producer is None and business() == 42
     with pytest.raises(ReportingError, match="reporting.config.invalid"):
         business()
-
-
-@pytest.mark.parametrize("enabled", [False, True])
-def test_core_task_and_reducer_options_preserve_caller_hook(
-    monkeypatch: pytest.MonkeyPatch, enabled: bool
-) -> None:
-    from tributo.algorithms.api import (
-        AlgorithmExecutionResult,
-        RuntimeTopology,
-        WorkerExecutionResult,
-    )
-    from tributo.integrations.algorithm_runtimes import ray_task
-
-    if enabled:
-        _owner(monkeypatch)
-    result = WorkerExecutionResult(AlgorithmExecutionResult(status="succeeded"), {})
-    task, reducer = MagicMock(), MagicMock()
-    task.options.return_value.remote.return_value = result
-    reducer.remote.return_value = result
-    reducer.options.return_value.remote.return_value = result
-    monkeypatch.setattr(ray_task, "_execute_on_worker", task)
-    monkeypatch.setattr(ray_task, "_reduce_on_worker", reducer)
-    monkeypatch.setattr(ray_task.ray, "is_initialized", lambda: True)
-    monkeypatch.setattr(ray_task.ray, "get", lambda value: value)
-    init = MagicMock(side_effect=AssertionError("must not reinitialize caller Ray"))
-    monkeypatch.setattr(ray_task.ray, "init", init)
-    topology = SimpleNamespace(
-        topology=RuntimeTopology.DATA_PARALLEL,
-        worker_count=2,
-        framework_parallelism=1,
-        num_cpus=0,
-        num_gpus=0,
-        memory_bytes=None,
-        max_retries=0,
-    )
-    envelope = SimpleNamespace(
-        plan=SimpleNamespace(runtime=topology),
-        input_payloads=(object(), object()),
-        artifacts=(),
-        cancelled=False,
-    )
-    assert ray_task.RayTaskRuntime().execute(envelope) is result
-    assert task.options.call_count == 2
-    for call in task.options.call_args_list:
-        if enabled:
-            runtime_env = call.kwargs["runtime_env"]
-            assert set(runtime_env) == {"env_vars"}
-            policy = json.loads(runtime_env["env_vars"][POLICY_ENV])
-            assert policy["role"] == "producer" and "read_profile" not in policy
-        else:
-            assert "runtime_env" not in call.kwargs
-    assert reducer.options.call_count == int(enabled)
-    init.assert_not_called()
 
 
 def _owner(

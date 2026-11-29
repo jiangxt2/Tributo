@@ -513,13 +513,6 @@ documentation for every public stability tier.
 ```
 
 
-## `tributo.registry.callback`
-
-```{autoclass} tributo.registry.callback.MLflowTrackingCallback
-:no-members:
-```
-
-
 ## `tributo.registry.model_registry`
 
 ```{autoclass} tributo.registry.model_registry.ModelRegistry

@@ -14,7 +14,6 @@ from tributo.algorithms.api import (
     AlgorithmConfigurationError,
     AlgorithmExecutionError,
     AlgorithmExecutionResult,
-    AlgorithmRequest,
     AlgorithmRunResult,
     ArtifactDraft,
     DistributionStrategy,
@@ -481,7 +480,7 @@ class AlgorithmDispatcher:
 
     def plan(
         self,
-        request: AlgorithmRequest | ExecutionRequest,
+        request: ExecutionRequest,
         context: InputResolutionContext | None = None,
     ) -> ResolvedAlgorithmPlan:
         """Resolve a request without loading code or opening runtime input."""
@@ -489,7 +488,7 @@ class AlgorithmDispatcher:
 
     def explain(
         self,
-        request: AlgorithmRequest | ExecutionRequest,
+        request: ExecutionRequest,
         context: InputResolutionContext | None = None,
     ) -> dict[str, object]:
         """Return a credential-free deterministic plan projection."""
@@ -498,7 +497,7 @@ class AlgorithmDispatcher:
     @reporting_operation
     def execute(
         self,
-        request: AlgorithmRequest | ExecutionRequest,
+        request: ExecutionRequest,
         context: InputExecutionContext,
         *,
         artifacts: tuple[ArtifactDraft, ...] = (),
@@ -525,9 +524,12 @@ class AlgorithmDispatcher:
     ) -> AlgorithmRunResult:
         """Execute one already validated plan through the normal lifecycle."""
         plan.validate_integrity()
+        if plan.runtime.execution_profile is None or plan.distribution_spec is None:
+            raise AlgorithmConfigurationError(
+                "execution requires a portable DistributionSpec and profile"
+            )
         is_torch = (
-            plan.distribution_spec is not None
-            and plan.distribution_spec.strategy is DistributionStrategy.RAY_TRAIN_TORCH
+            plan.distribution_spec.strategy is DistributionStrategy.RAY_TRAIN_TORCH
         )
         if is_torch and cancelled:
             raise AlgorithmExecutionError("Torch execution was cancelled")
@@ -535,18 +537,6 @@ class AlgorithmDispatcher:
         if is_torch:
             torch_run_id = cast(str, run_id)
             self._coordinator.torch_preflight(plan, run_id=torch_run_id)
-        if plan.runtime.execution_profile is None:
-            return self._coordinator.execute(
-                plan,
-                context,
-                artifacts,
-                cancelled=cancelled,
-                run_id=run_id,
-            )
-        if plan.distribution_spec is None:
-            raise AlgorithmConfigurationError(
-                "formal execution profile requires a DistributionSpec"
-            )
         resources = WorkerResources(
             num_cpus=plan.runtime.num_cpus,
             num_gpus=plan.runtime.num_gpus,

@@ -1,33 +1,4 @@
-"""Algorithm specification with ML metadata.
-
-Extends the legacy ``TrainerSpec`` with three semantic groups of fields:
-
-* **execution_kind** — what lifecycle shape the algorithm follows
-  (``TRAIN`` / ``ESTIMATE`` / ``TRANSFORM``).
-* **capabilities** — what infrastructure features the algorithm supports
-  (``TUNABLE`` / ``EXPORTABLE`` / ``DISTRIBUTED`` / ``INCREMENTAL``).
-* **problem_types** — what ML problems it *solves* (classification, ranking, etc.).
-* **data_contract** — what data shape it *expects and produces*.
-
-The canonical implementation adds:
-
-* **taxonomy** — ``AlgorithmStatus``, ``ProblemFamily``, ``DataLoadingMode``.
-* **lifecycle** — ``status``, ``deprecated_since``, ``replacement`` with
-  ``__post_init__`` invariants.
-* **deep immutability** — all container fields are recursively frozen via
-  ``deep_freeze`` so that a ``Catalog`` snapshot cannot be mutated back
-  into the ``Registry``.
-
-Phase 4 (algorithm extensibility) adds:
-
-* **execution kind** — ``ExecutionKind`` orthogonal to data modality and
-  problem type; determines lifecycle skeleton.
-* **capability tags** — Composable ``Capability`` flags that let
-  ``TuneRunner``, ``BundleExportService``, and other infrastructure
-  components gate their behaviour without hard-coding trainer subclasses.
-
-Backward-compatible: ``TrainerSpec`` is a pure type alias in ``base.py``.
-"""
+"""Immutable algorithm metadata for discovery and portable execution."""
 
 from __future__ import annotations
 
@@ -37,7 +8,6 @@ from enum import Enum
 from typing import TYPE_CHECKING, Any
 
 from tributo._common.immutable import deep_freeze
-from tributo.exceptions import JobConfigurationError
 from tributo.util.annotations import PublicAPI
 
 if TYPE_CHECKING:
@@ -185,7 +155,7 @@ class Capability(str, Enum):
     """Algorithm capability tags — composable flags, not mutually exclusive.
 
     Each tag gates a specific infrastructure feature:
-    ``TUNABLE`` — supports ``TuneRunner`` hyperparameter search.
+    ``TUNABLE`` — supports portable Ray Tune hyperparameter search.
     ``EXPORTABLE`` — produces a serialisable artifact.
     ``DISTRIBUTED`` — supports multi-worker distributed execution.
     ``INCREMENTAL`` — supports incremental / online updates.
@@ -264,8 +234,8 @@ class AlgorithmSpec:
 
     Attributes:
         name: Short algorithm name (e.g. ``"xgboost"``).
-        trainer_cls: Legacy ``BaseTrainer`` subclass. New portable
-            registrations set this explicitly to ``None``.
+        trainer_cls: Historical descriptor field; portable registrations
+            require ``None`` and never construct a trainer from it.
         default_config: Default configuration dict (deep-frozen at init).
         supported_tasks: Lifecycle actions the algorithm supports.
         version: Algorithm implementation version.
@@ -304,7 +274,7 @@ class AlgorithmSpec:
     name: str
     trainer_cls: type | None
 
-    # -- legacy TrainerSpec fields ---------------------------------------------
+    # -- algorithm configuration -----------------------------------------------
     default_config: Mapping[str, Any] = field(default_factory=dict)
     supported_tasks: tuple[str, ...] = ("train",)
 
@@ -329,7 +299,7 @@ class AlgorithmSpec:
     execution_kind: ExecutionKind = ExecutionKind.TRAIN
     # No default capabilities: every algorithm must declare the
     # infrastructure features it actually supports, otherwise capability
-    # gates (e.g. TuneRunner's TUNABLE check) can never reject anything.
+    # gates can reject undeclared capabilities.
     capabilities: tuple[Capability, ...] = ()
 
     # -- lifecycle -------------------------------------------------------------
@@ -459,22 +429,3 @@ class AlgorithmSpec:
                     f"Algorithm '{self.name}': replacement must be None "
                     f"when status={self.status.value}"
                 )
-
-
-def require_legacy_trainer_cls(
-    spec: AlgorithmSpec,
-    *,
-    consumer: str,
-) -> type:
-    """Return a legacy Trainer class or raise an accurate compatibility error."""
-    trainer_cls = spec.trainer_cls
-    if trainer_cls is not None:
-        return trainer_cls
-    if spec.operations:
-        reason = "uses the portable execution path"
-    else:
-        reason = "is missing the required trainer_cls declaration"
-    raise JobConfigurationError(
-        f"Algorithm {spec.name!r} {reason} and cannot be constructed by "
-        f"the legacy {consumer}"
-    )

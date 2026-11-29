@@ -83,8 +83,6 @@ from tributo.data.source_config import (
     SqlPartitioning,
     SqlSourceConfig,
     apply_source_projection,
-    normalize_legacy_inference_json_source,
-    normalize_legacy_inference_source,
     source_projection,
 )
 from tributo.data.transform_ir import (
@@ -210,8 +208,6 @@ __all__ = [
     "SqlPartitioning",
     "source_projection",
     "apply_source_projection",
-    "normalize_legacy_inference_source",
-    "normalize_legacy_inference_json_source",
     # Native-engine writing control plane
     "WriteBinding",
     "DataWriteTargetRequest",

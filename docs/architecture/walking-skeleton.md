@@ -1,7 +1,8 @@
 # Walking skeleton
 
-The walking skeleton is a real distributed external validation for the
-model-export architecture:
+This page describes a historical model-export validation. Its Trainer-based
+job has been removed; it does not establish current validation evidence for
+the portable training path.
 
 ```text
 isolated Docker Compose project

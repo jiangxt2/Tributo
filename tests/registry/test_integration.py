@@ -18,7 +18,6 @@ import mlflow
 import pytest
 import requests
 
-from tributo.registry.callback import MLflowTrackingCallback
 from tributo.registry.mlflow_util import _MLflowTrackerUtil
 from tributo.registry.model_registry import ModelRegistry
 
@@ -226,100 +225,6 @@ class TestMLflowUtilIntegration:
 
 # ---------------------------------------------------------------------------
 # TestCallbackIntegration
-# ---------------------------------------------------------------------------
-
-
-def _make_trainer(config: dict | None = None):
-    """创建模拟的 BaseTrainer 实例。"""
-    from unittest.mock import MagicMock
-
-    trainer = MagicMock()
-    trainer.config = config or {"lr": 0.01, "epochs": 10, "batch_size": 32}
-    return trainer
-
-
-class TestCallbackIntegration:
-    """MLflowTrackingCallback 集成测试。"""
-
-    def test_full_training_lifecycle(
-        self, experiment_name: str, mlflow_client: MlflowClient
-    ):
-        """完整训练生命周期：on_setup_start → on_run_complete。"""
-        cb = MLflowTrackingCallback(
-            experiment_name=experiment_name,
-            tracking_uri=MLFLOW_TRACKING_URI,
-            run_name="integration-test",
-            tags={"project": "tributo"},
-        )
-
-        trainer = _make_trainer({"lr": 0.001, "epochs": 5})
-
-        # 训练开始
-        cb.on_setup_start(trainer)
-        assert cb._run_id is not None
-
-        # 训练结束
-        summary = {"status": "succeeded", "loss": 0.15, "accuracy": 0.92}
-        cb.on_run_complete(trainer, summary)
-
-        # 验证 MLflow 中的数据
-        run = mlflow_client.get_run(cb._run_id)
-        assert run.info.status == "FINISHED"
-        assert run.data.tags["project"] == "tributo"
-        assert run.data.params["lr"] == "0.001"
-        assert run.data.params["epochs"] == "5"
-        assert run.data.metrics["loss"] == 0.15
-        assert run.data.metrics["accuracy"] == 0.92
-
-    def test_training_failure_marks_failed(
-        self, experiment_name: str, mlflow_client: MlflowClient
-    ):
-        """训练失败 → run status == FAILED。"""
-        cb = MLflowTrackingCallback(
-            experiment_name=experiment_name,
-            tracking_uri=MLFLOW_TRACKING_URI,
-        )
-
-        trainer = _make_trainer()
-        cb.on_setup_start(trainer)
-
-        # 模拟训练失败
-        cb.on_run_error(trainer, RuntimeError("GPU OOM"))
-
-        run = mlflow_client.get_run(cb._run_id)
-        assert run.info.status == "FAILED"
-
-    def test_export_artifact_logged(
-        self, experiment_name: str, mlflow_client: MlflowClient
-    ):
-        """on_export_end → artifact 存在。"""
-        cb = MLflowTrackingCallback(
-            experiment_name=experiment_name,
-            tracking_uri=MLFLOW_TRACKING_URI,
-        )
-
-        trainer = _make_trainer()
-        cb.on_setup_start(trainer)
-
-        # 创建临时模型文件
-        with tempfile.NamedTemporaryFile(mode="w", suffix=".onnx", delete=False) as f:
-            f.write("fake onnx model")
-            tmp_path = f.name
-
-        try:
-            cb.on_export_end(trainer, tmp_path)
-            cb.on_run_complete(trainer, {"status": "succeeded"})
-
-            # 验证 artifact
-            artifacts = mlflow_client.list_artifacts(cb._run_id)
-            artifact_names = [a.path for a in artifacts]
-            assert os.path.basename(tmp_path) in artifact_names
-        finally:
-            os.unlink(tmp_path)
-
-
-# ---------------------------------------------------------------------------
-# TestModelRegistryIntegration
 # ---------------------------------------------------------------------------
 
 

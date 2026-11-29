@@ -179,31 +179,15 @@ the [formal algorithm guide](docs/algorithms/getting-started.md).
 ### Positive-unlabeled learning
 
 The formal nnPU/uPU implementation uses the shared Ray Train/PyTorch DDP kernel
-with an explicit class prior and PU-specific fail-closed data checks. The Beta
-`PUTrainerImpl` compatibility entry delegates to the same distributed kernel
-and accepts one or more Ray Train workers. See the
+with an explicit class prior and PU-specific fail-closed data checks. See the
 [PU learning guide](docs/how-to/pu-learning.md) and
 [support matrix](docs/reference/support-matrix.md).
 
 ### Custom batch inference
 
-Distributed inference with a user-supplied Ray `BasePredictor`, output to
-Parquet or Lance.
-
-```python
-from tributo.inference import BasePredictor, InferenceConfig, run_batch_inference
-
-
-class MyPredictor(BasePredictor):
-    def _load_model(self):
-        self.model = load_model_from_your_runtime()
-
-    def __call__(self, batch):
-        return predict_with_your_model(self.model, batch)
-
-
-run_batch_inference(config, predictor_cls=MyPredictor)
-```
+Provide an importable Predictor and run it through the same `InferenceRequest`
+and Ray Data path as Bundle-backed models. See the
+[batch inference guide](docs/how-to/inference.md#user-provided-predictors-and-lance-output).
 
 ### ONNX inference serving
 
@@ -217,18 +201,8 @@ uv run tributo serve stop
 
 ### Batch inference
 
-XGBoost + ONNX distributed batch inference.
-
-```python
-from tributo.inference.pipeline import InferenceConfig, run_batch_inference
-
-config = InferenceConfig(
-    input_uri="s3://bucket/input.parquet",
-    output_uri="s3://bucket/output/",
-    model_uri="s3://bucket/model.onnx",
-)
-run_batch_inference(config)
-```
+Use `InferenceRequest` with explicit model, input, tensor bindings, and result
+sink. See the [batch inference example](examples/batch_inference.py).
 
 ### Streaming LLM inference
 
@@ -245,21 +219,14 @@ Random search / BayesOpt with FIFO / ASHA / HyperBand schedulers.
 BayesOpt requires the optional `tune` extra
 (`uv sync --locked --no-dev --extra tune`); the full runtime image already
 contains it.
-Tune trials execute setup and fit only: they report the configured metric and
-checkpoint without publishing production Bundles. After selecting parameters,
-run the Trainer explicitly to publish the single production Bundle.
-Ray owns experiment and checkpoint state below the Tune output root's
-`trials/` namespace; Tributo does not remove that recovery state. Treat the
-Tune output root as Ray-managed storage, not as a production Bundle destination.
+Tune trials are fit-only and do not publish production Bundles. After choosing
+parameters, execute a separate formal training request to publish a Bundle.
+Submit Tune through Ray Jobs with a cluster-profile execution envelope; the
+configuration and search-space files must be available inside the cluster.
 
 ```bash
-uv run tributo tune run \
-  --trainer xgboost \
-  --config train_config.json \
-  --space search_space.json \
-  --output ./tune_results \
-  --num-samples 50 \
-  --search-alg bayesopt
+uv run tributo submit --master http://ray-head:8265 \
+  --entrypoint "python -m tributo.cli tune run --config /workspace/execution.json --space /workspace/search_space.json --output /workspace/tune-results"
 ```
 
 ---
@@ -276,7 +243,7 @@ src/tributo/
 ├── _common/             # Shared utilities (runtime_env, IO, logging, Serve)
 ├── data/                # Ingestion, transforms, typed handles, and writing
 ├── algorithms/          # Formal distributed algorithm execution contracts
-├── training/            # Trainer compatibility, XGBoost, DNN, PU, and Tune
+├── training/            # Algorithm metadata and portable Ray Tune
 ├── exporting/           # Model bundle planning, validation, and publication
 ├── inference/           # Bundle-backed distributed batch inference
 ├── serving/             # Ray Serve HTTP, gRPC, and streaming transports
