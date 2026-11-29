@@ -465,16 +465,28 @@ def test_wait_deleted_confirms_rayjob_disappearance() -> None:
 
 def test_old_submission_cannot_observe_replacement_rayjob() -> None:
     api = MagicMock()
+    core = MagicMock()
     api.create_namespaced_custom_object.return_value = {"metadata": {"uid": "old"}}
     api.get_namespaced_custom_object.return_value = {
         "metadata": {"uid": "new"},
         "status": {"jobStatus": "SUCCEEDED"},
     }
-    submitter = KubeRayJobSubmitter(custom_objects_api=api)
-    submission = submitter.submit(_request())
+    submitter = KubeRayJobSubmitter(custom_objects_api=api, core_api=core)
+    submission = submitter.submit(_request()).model_copy(
+        update={"ray_cluster_name": "old-cluster"}
+    )
 
     with pytest.raises(JobExecutionError, match="no longer exists"):
         submitter.wait(submission, timeout=1, poll_interval=0.01)
+    with pytest.raises(JobExecutionError, match="no longer exists"):
+        submitter.get_logs(submission)
+    core.list_namespaced_pod.assert_not_called()
+    with pytest.raises(JobExecutionError, match="no longer exists"):
+        submitter.get_ray_cluster(submission)
+    assert all(
+        call.args[3] == "rayjobs"
+        for call in api.get_namespaced_custom_object.call_args_list
+    )
     submitter.wait_deleted(submission, timeout=1, poll_interval=0.01)
 
 
@@ -518,9 +530,11 @@ def test_submission_without_uid_preserves_name_based_observation() -> None:
         submitter.wait_deleted(submission, timeout=0.001, poll_interval=0.001)
 
 
-def test_get_logs_reads_only_submitter_pods_for_the_rayjob() -> None:
+@pytest.mark.parametrize("uid", [None, "uid-1"])
+def test_get_logs_reads_only_submitter_pods_for_the_rayjob(uid: str | None) -> None:
     custom_api = MagicMock()
-    custom_api.create_namespaced_custom_object.return_value = {"metadata": {}}
+    custom_api.create_namespaced_custom_object.return_value = {"metadata": {"uid": uid}}
+    custom_api.get_namespaced_custom_object.return_value = {"metadata": {"uid": uid}}
     core_api = MagicMock()
     core_api.list_namespaced_pod.return_value.items = [
         type(
@@ -538,10 +552,33 @@ def test_get_logs_reads_only_submitter_pods_for_the_rayjob() -> None:
     submission = submitter.submit(request)
 
     assert "RESULT:" in submitter.get_logs(submission)
+    assert custom_api.get_namespaced_custom_object.call_count == (1 if uid else 0)
     core_api.list_namespaced_pod.assert_called_once_with(
         "tributo-it",
         label_selector=f"job-name={submission.name}",
     )
+
+
+@pytest.mark.parametrize("cached", [False, True])
+def test_get_ray_cluster_checks_submission_uid(cached: bool) -> None:
+    api = MagicMock()
+    api.create_namespaced_custom_object.return_value = {"metadata": {"uid": "uid-1"}}
+    api.get_namespaced_custom_object.side_effect = [
+        {"metadata": {"uid": "uid-1"}, "status": {"rayClusterName": "cluster-1"}},
+        {"metadata": {"name": "cluster-1"}},
+    ]
+    submitter = KubeRayJobSubmitter(custom_objects_api=api)
+    submission = submitter.submit(_request())
+    if cached:
+        submission = submission.model_copy(update={"ray_cluster_name": "cluster-1"})
+
+    assert submitter.get_ray_cluster(submission)["metadata"]["name"] == "cluster-1"
+    assert [
+        call.args[3] for call in api.get_namespaced_custom_object.call_args_list
+    ] == [
+        "rayjobs",
+        "rayclusters",
+    ]
 
 
 def test_native_manifest_preserves_kuberay_fields_and_input() -> None:

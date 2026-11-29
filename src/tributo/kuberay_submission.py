@@ -889,9 +889,10 @@ class KubeRayJobSubmitter:
 
     def get_ray_cluster(self, submission: KubeRayJobSubmission) -> dict[str, Any]:
         """Return the RayCluster linked to one submitted RayJob."""
-        cluster_name = (
-            submission.ray_cluster_name or self.get_status(submission).ray_cluster_name
-        )
+        cluster_name = submission.ray_cluster_name
+        if submission.uid is not None or not cluster_name:
+            status = self.get_status(submission)
+            cluster_name = cluster_name or status.ray_cluster_name
         if not cluster_name:
             raise JobExecutionError(
                 f"KubeRay RayJob {submission.name!r} has no RayCluster identity"
@@ -972,6 +973,8 @@ class KubeRayJobSubmitter:
             raise JobConfigurationError(
                 "KubeRay log retrieval requires the Kubernetes CoreV1 API"
             )
+        if submission.uid is not None:
+            self.get_status(submission)
         pod_items = self.list_pods(
             namespace=submission.namespace,
             label_selector=f"job-name={submission.name}",
