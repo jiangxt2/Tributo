@@ -88,6 +88,8 @@ The Beta `serve streaming` command and `start_streaming_serving` API have
 been removed. For LLM serving, use [Ray Serve LLM](https://docs.ray.io/en/latest/serve/llm/index.html)
 directly; its configuration and request format differ from the legacy service.
 Custom SSE services can continue to use `StreamingInferenceService`.
+The `streaming` extra has also been removed; install any dependencies required
+by a custom service separately.
 
 ## Use gRPC inference
 

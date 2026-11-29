@@ -968,7 +968,7 @@
       "owns_tests": true,
       "entrypoint": [],
       "args": [],
-      "extras": ["grpc", "streaming"],
+      "extras": ["grpc"],
       "test_paths": [
         "tests/serving/test_grpc_integration.py",
         "tests/serving/test_grpc_local_integration.py",
