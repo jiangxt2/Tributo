@@ -22,11 +22,9 @@
         "registry",
         "model-export-hf",
         "graph",
-        "hive-ray",
         "postgresql",
         "clickhouse"
       ],
-      "hive_image": "apache/hive:4.2.0@sha256:b0d2842722567a89ac35da8af9002b6bba0fc2d0eb272664954a1fa46d694472",
       "minio_image": "minio/minio:RELEASE.2025-09-07T16-13-09Z@sha256:14cea493d9a34af32f524e538b8346cf79f3321eff8e708c1e2960462bd8936e",
       "postgres_image": "postgres:16.14@sha256:95206741a5b214807675e14165369d05b93a9cf692223b616d07cca227e74b0b",
       "clickhouse_image": "clickhouse/clickhouse-server:26.8.1.2041@sha256:9f8fa0d51f86611fda226c4085cdafdddce35312a60c934de2e4450d61fcb99a",
@@ -36,9 +34,7 @@
         "pyarrow",
         "ray",
         "ray-doris",
-        "ray-hive",
-        "ray-clickhouse",
-        "thrift"
+        "ray-clickhouse"
       ]
     },
     "database-filter": {
@@ -79,7 +75,6 @@
       "dockerfile": "docker/tributo-runtime/Dockerfile",
       "extras": [
         "data",
-        "hive-ray",
         "postgresql",
         "clickhouse",
         "mysql",
@@ -106,9 +101,7 @@
         "pyarrow",
         "ray",
         "ray-doris",
-        "ray-hive",
-        "ray-clickhouse",
-        "thrift"
+        "ray-clickhouse"
       ]
     }
   },

@@ -229,16 +229,12 @@ to those references; historical recipes retain the versions actually tested.
   FileIO rejection, empty-table, and MinIO Iceberg tests. Tributo must not
   support a second FileIO by inheriting backend-specific string semantics;
   that requires a separately declared and tested Connector/Binding.
-- Connector extras declare minimum stable versions: `ray-hive>=1.2`,
-  `ray-doris>=2.0`, and `ray-clickhouse>=1.2`. These minimums
+- Connector extras declare minimum stable versions: `ray-doris>=2.0` and `ray-clickhouse>=1.2`. These minimums
   apply to master and release branches and increase only when required APIs or
   fixes justify a change. SDK bindings record installed versions and retain
   driver/worker consistency checks; exact versions and hashes belong to the
   locked test/image environment. A lower bound does not certify every future
   release. Known incompatible versions require an evidence-based exclusion or
-  upper bound. Changes to the Hive adapter or connector behavior require
-  affected Provider/Binding tests and the
-  Hive Data Ingestion Gate for worker execution, projection, schema, receipt,
-  and credential boundaries.
+  upper bound.
 
 <!-- END -->

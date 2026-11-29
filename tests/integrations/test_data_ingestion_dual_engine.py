@@ -46,7 +46,6 @@ from tributo.data import (
     IngestionRuntimeContext,
     Limit,
     ParquetSourceConfig,
-    ProviderSourceConfig,
     RayDataHandle,
     RenameColumns,
     S3Config,
@@ -517,61 +516,6 @@ def test_s3_parquet_conformance_on_ray_cluster_and_minio() -> None:
         filesystem.delete_dir(bucket)
 
 
-def test_hive_server2_projection_on_worker() -> None:
-    _configure_cluster()
-    current_node_id = ray.get_runtime_context().get_node_id()
-    current_node = next(
-        node for node in ray.nodes() if str(node.get("NodeID")) == current_node_id
-    )
-    assert float((current_node.get("Resources") or {}).get("CPU", 0)) == 0
-
-    source = ProviderSourceConfig(
-        provider="tributo.hive",
-        uri=(
-            f"hive://{os.environ['TRIBUTO_HIVE_HOST']}:"
-            f"{os.environ['TRIBUTO_HIVE_PORT']}/tributo_it/events"
-        ),
-        options={
-            "columns": ["id", "category"],
-            "auth": "NOSASL",
-            "transport": "binary",
-            "fetch_rows": 1,
-            "session_options": {
-                "hive.local.time.zone": "UTC",
-                "hive.resultset.use.unique.column.names": "false",
-            },
-        },
-    )
-    context = IngestionRuntimeContext(
-        distribution_probe=ray_worker_distribution_probe,
-        require_worker_validation=True,
-    )
-    with open_ingestion(
-        IngestionRequest(source=source, engine="tributo.ray_data"),
-        context,
-    ) as result:
-        assert isinstance(result.handle, RayDataHandle)
-        schema = result.handle.dataset.schema()
-        assert schema is not None
-        assert schema.names == ["id", "category"]
-        assert schema.types == [pa.int32(), pa.string()]
-        rows = sorted(result.handle.dataset.take_all(), key=lambda row: row["id"])
-        assert rows == [
-            {"id": 1, "category": "drop"},
-            {"id": 2, "category": "keep"},
-            {"id": 3, "category": "keep"},
-        ]
-        assert result.receipt.binding_id == "tributo.ray.hive"
-        assert result.receipt.reader_api == "ray_hive.read_hive"
-        assert result.receipt.transport_id == "hiveserver2.binary"
-        evidence = {
-            item.distribution_name: item for item in result.receipt.component_versions
-        }
-        assert evidence["ray-hive"].driver_version == "1.2"
-        assert evidence["ray-hive"].worker_validation_complete is True
-        assert set(evidence["ray-hive"].worker_versions) == {"1.2"}
-
-
 def test_clickhouse_append_round_trip_and_native_receipt() -> None:
     """Append through Tributo in Docker Ray, then read the real ClickHouse table."""
     import clickhouse_connect
@@ -690,7 +634,6 @@ def test_exact_coverage_and_batch_inference_on_audited_ray() -> None:
 if __name__ == "__main__":
     test_local_parquet_conformance_on_ray_cluster()
     test_s3_parquet_conformance_on_ray_cluster_and_minio()
-    test_hive_server2_projection_on_worker()
     test_clickhouse_append_round_trip_and_native_receipt()
     test_exact_coverage_and_batch_inference_on_audited_ray()
     print("Ray ingestion conformance passed")
