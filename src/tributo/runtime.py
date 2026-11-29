@@ -59,10 +59,12 @@ def default_explainability_reference_provider() -> ReferenceProvider:
 
 @DeveloperAPI
 def default_model_kernel_provider() -> ModelKernelProvider:
-    """Build the default Bundle-backed model-kernel provider."""
-    from tributo.integrations.model_runtimes import BundleModelKernelProvider
+    """Build the default inference model-kernel provider."""
+    from tributo.integrations.model_runtimes.predictor import (
+        InferenceModelKernelProvider,
+    )
 
-    return BundleModelKernelProvider()
+    return InferenceModelKernelProvider()
 
 
 @DeveloperAPI

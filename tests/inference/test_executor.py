@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 from unittest.mock import patch
 
+import numpy as np
 import pytest
 from pydantic import ValidationError
 
@@ -15,9 +16,11 @@ from tributo.exceptions import ResultMaterializationError, ResultWriteError
 from tributo.exporting.manifest import ManifestSignature, SignatureField
 from tributo.exporting.models import BundleRef
 from tributo.inference.contracts import (
+    InferenceRequest,
     InputBindingSpec,
     OutputBindingSpec,
     ParquetResultSinkRequest,
+    PredictorReference,
     RayExecutionPolicy,
     ResolvedInference,
     ResolvedInputSelection,
@@ -27,6 +30,7 @@ from tributo.inference.contracts import (
     TensorOutputBinding,
 )
 from tributo.inference.executor import RayMapBatchesExecutor, prepared_inference_plan
+from tributo.inference.resolver import InferenceResolver
 
 
 def _descriptor() -> IngestionDescriptor:
@@ -205,6 +209,65 @@ class _Factory:
 
     def create(self):
         raise AssertionError("kernel factories must load only inside Ray actors")
+
+
+class _UserKernel:
+    def __init__(self, increment: int) -> None:
+        self.increment = increment
+
+    def predict(self, inputs):
+        return {"score": inputs["x"] + self.increment}
+
+    def close(self) -> None:
+        pass
+
+
+def make_user_kernel(increment: int) -> _UserKernel:
+    return _UserKernel(increment)
+
+
+def test_user_predictor_uses_the_same_resolved_ray_execution_path() -> None:
+    original = _plan()
+    reference = PredictorReference(
+        factory="tests.inference.test_executor:make_user_kernel",
+        options={"increment": 2},
+    )
+    request = InferenceRequest(
+        model=reference,
+        input=original.input.request,
+        input_binding=original.input_binding,
+        output_binding=original.output_binding,
+        result_sink=original.result_sink,
+        execution=original.execution,
+    )
+
+    class Inputs(_Inputs):
+        def describe(self, request):
+            return original.input
+
+    dataset = _Dataset()
+    inputs = Inputs(dataset)
+    resolver = InferenceResolver(input_resolver=inputs)
+    resolved = resolver.resolve(request)
+    transported = ResolvedInference.model_validate_json(resolved.model_dump_json())
+    updated = request.model_copy(
+        update={"model": reference.model_copy(update={"options": {"increment": 3}})}
+    )
+    assert resolver.resolve(updated).plan_digest != resolved.plan_digest
+
+    with patch("ray.data.ActorPoolStrategy", return_value=object()):
+        result = RayMapBatchesExecutor(inputs).execute(transported, _Sink())
+
+    assert result.status == "succeeded"
+    assert result.bundle_id is None
+    assert result.manifest_sha256 is None
+    assert result.predictor_ref == reference.factory
+    args, kwargs = dataset.map_kwargs
+    actor = args[0](*kwargs["fn_constructor_args"], **kwargs["fn_constructor_kwargs"])
+    np.testing.assert_array_equal(
+        actor({"feature": np.array([1, 2])})["score"], [[3], [4]]
+    )
+    actor.close()
 
 
 def _executor(inputs: _Inputs) -> RayMapBatchesExecutor:

@@ -113,40 +113,48 @@ credential-free ingestion receipt alongside the sink receipt.
 
 ## User-provided predictors
 
-The first-phase extension point for an arbitrary Hugging Face model or task is
-the existing `run_batch_inference(config, predictor_cls=...)` entry point (or a
-user-owned Ray Job that builds the same Ray Data graph). Tributo and Ray do not
-choose an `AutoModel` class, tokenizer, processor, task, pooling strategy,
-normalization, output interpretation, dtype, or embedding metadata.
+A `PredictorReference` names an importable factory that returns an object with
+`predict(inputs)` and `close()` methods. `inputs` and the return value are
+mappings of tensor names to NumPy arrays. Tributo loads the factory inside each
+Ray Data actor; model initialization stays in user code.
 
 ```python
-from tributo.inference import BasePredictor, InferenceConfig, run_batch_inference
+# example_predictor.py, available to Ray workers
+class IncrementPredictor:
+    def predict(self, inputs):
+        return {"prediction": inputs["value"] + 1}
 
-
-class MyPredictor(BasePredictor):
-    def _load_model(self):
-        self.tokenizer = load_your_tokenizer(self.model_uri)
-        self.model = load_your_hugging_face_model(self.model_uri)
-
-    def __call__(self, batch):
-        return predict_and_format_your_outputs(self.tokenizer, self.model, batch)
-
-
-config = InferenceConfig(
-    input_uri="s3://data/input.parquet",
-    output_uri="s3://results/output.parquet",
-    model_uri="model-id-or-local-artifact",
-)
-run_batch_inference(config, predictor_cls=MyPredictor)
+    def close(self):
+        pass
 ```
 
-The non-Bundle path passes `(model_uri, predictor_config)` to the custom
-Predictor constructor. The Bundle path passes the existing six-argument
-Bundle constructor shape. A custom Predictor must explicitly support the
-shape selected by the configuration; inheriting `BasePredictor` does not
-change this boundary. The formal `InferenceRequest` executor remains fixed to
-`BundleBatchPredictor` until a separately designed trusted Predictor reference
-contract is approved.
+Use the same `InferenceRequest` shown above, replacing its model and bindings:
+
+```python
+from tributo.inference import (
+    InputBindingSpec, OutputBindingSpec, PredictorReference,
+    TensorInputBinding, TensorOutputBinding,
+)
+
+request = request.model_copy(update={
+    "model": PredictorReference(factory="example_predictor:IncrementPredictor"),
+    "input_binding": InputBindingSpec(tensors=(
+        TensorInputBinding(tensor_name="value", columns=("value",), single_column_mode="scalar"),
+    )),
+    "output_binding": OutputBindingSpec(tensors=(
+        TensorOutputBinding(tensor_name="prediction", column="prediction", semantic="score"),
+    )),
+})
+result = run_inference(request)
+```
+
+The callable receives `PredictorReference.options` as keyword arguments. Its
+code and dependencies must be available to the Ray workers. References identify
+trusted executable code; they do not attest its contents. Bundle signatures are
+not available for user Predictors, so the caller owns the tensor bindings.
+A Predictor result records its factory reference; Bundle ID and manifest digest
+are absent. Tributo does not choose a model class, tokenizer, task, pooling
+strategy, normalization, or embedding metadata.
 
 Submit the same request as a detached Ray Job with
 `submit_inference_request(request)`. The request is resolved once before
@@ -184,104 +192,16 @@ Detached post-training submission accepts the same `env_vars` and
 named storage-profile definitions into the Ray Job; credentials remain outside
 `PostTrainingInferenceAction` and the serialized inference request.
 
-## Legacy compatibility
+## Migration and Ray Jobs
 
-### Python entry
+The former `InferenceConfig`, `run_batch_inference`, and JSON job entry points
+have been removed. Create an `InferenceRequest`, provide explicit tensor
+bindings and a result sink, and call `run_inference` or
+`submit_inference_request`. Import a raw ONNX artifact with
+`ArtifactModelReference` or supply a `PredictorReference` for user-owned code.
 
-```python
-from tributo.data import ParquetSourceConfig
-from tributo.inference import InferenceConfig, run_batch_inference
-
-config = InferenceConfig(
-    source=ParquetSourceConfig(
-        path="s3://your-bucket/input/*.parquet",
-        columns=["feature_0", "feature_1"],
-    ),
-    output_uri="s3://your-bucket/output/predictions/",
-    model_uri="s3://your-bucket/models/xgboost_model.onnx",
-    predictor_config={"prediction_column": "prediction", "return_probs": True},
-    batch_size=4096,
-    concurrency=4,
-)
-
-result = run_batch_inference(config)
-print(f"Inference complete: {result['input_path']} -> {result['output_path']}")
-```
-
-`result["input_path"]` is a credential-free display identifier. For SQL
-sources it includes the dialect, host, port when non-default, and database;
-it is not a connection string for re-use.
-
-### JSON configuration
-
-Create `inference.json`:
-
-```json
-{
-  "source": {
-    "type": "parquet",
-    "path": "s3://your-bucket/input/*.parquet",
-    "columns": ["feature_0", "feature_1"]
-  },
-  "model": {
-    "uri": "s3://your-bucket/models/xgboost_model.onnx",
-    "return_probs": true
-  },
-  "output": {
-    "uri": "s3://your-bucket/output/",
-    "prediction_column": "prediction"
-  },
-  "ray": {"batch_size": 4096, "concurrency": 4, "num_cpus_per_actor": 1.0}
-}
-```
-
-`source` accepts the same canonical `SourceConfig` and `provider`/`uri`
-shapes used by training and generic inference. The historical `data.uri`,
-`data.input`, and ClickHouse fields remain compatible and are normalized
-before execution; they must not be mixed with `source`. The root, `model`,
-`output`, and `ray` JSON objects reject unknown fields. Validation errors do
-not echo submitted values.
-
-```python
-from tributo.inference import run_inference_from_json
-
-run_inference_from_json("inference.json")
-```
-
-### Ray Jobs submission
-
-```python
-from tributo.inference import submit_inference_job
-
-job_id = submit_inference_job(
-    "inference.json",
-    dashboard_url="http://127.0.0.1:8265",
-)
-print(f"Job submitted: {job_id}")
-```
-
-Resolved request submission freezes the complete credential-free plan and
-transports it through `TRIBUTO_INFERENCE_PLAN_B64`. The encoded value is limited
-to 65,536 bytes; larger plans fail before Ray Job submission. Keep raw SQL and
-binding metadata bounded, or move large external state behind immutable
-references rather than embedding it in a request.
-
-### Configuration reference
-
-| Field | Type | Description |
-|---|---|---|
-| `source` | object | Canonical bounded input source. |
-| `input_uri` | str | Legacy input URI accepted by direct Python callers. |
-| `output_uri` | str | S3 or local directory for output predictions. |
-| `model_uri` | str | S3 or local path to ONNX model. |
-| `bundle_uri` | str | Published model bundle URI, mutually exclusive with `model_uri`. |
-| `source.columns` | list[str] | Provider-native feature projection. Omit to auto-detect from ONNX metadata. |
-| `prediction_column` | str | Name of the output prediction column. Default: `prediction`. |
-| `return_probs` | bool | Include probability scores. Default: `true`. |
-| `batch_size` | int | Rows per inference batch. Default: `4096`. |
-| `concurrency` | int | Number of parallel inference actors. Default: `4`. |
-| `num_cpus_per_actor` | float | CPUs per actor. Default: `1.0`. |
-| `output_format` | `parquet` | Explicit result format. Default: `parquet`. |
+Resolved request submission transports the credential-free plan through
+`TRIBUTO_INFERENCE_PLAN_B64`. The encoded value is limited to 65,536 bytes.
 
 ## Identity Predictor Output Contract
 
@@ -300,21 +220,9 @@ models with this predictor.
 
 ## S3 Authentication
 
-Same three methods as [training](training.md#s3-authentication): IAM Role
-(preferred), environment variables, or a storage profile. Legacy direct
-callers may continue to use `s3_config` for one compatibility window. It emits
-`DeprecationWarning`; migrate to independent source, model, and output profile
-references.
-
-Legacy JSON `data.s3` belongs only to the input source. It is never propagated
-to an S3 model or result sink; configurations that relied on that behavior emit
-a migration warning without logging credential values. Configure
-`model.storage_profile` and `output.storage_profile` independently. Canonical
-sources constructed through the Python API emit the same sanitized warning when
-they contain inline S3 settings and target an S3 model or sink without the
-corresponding independent profile. Canonical sources also cannot be combined
-with legacy `feature_columns`; built-in file sources use `source.columns`, while
-reusable transformations use the shared Transform IR.
+Use IAM, environment variables, or independent source, model, and result
+storage profiles. Configure each domain separately; plaintext credentials
+are rejected in the inference request.
 
 For a canonical SQL input with an S3 output, the output sink remains separate
 from the SQL connection. Configure output credentials through IAM or the AWS

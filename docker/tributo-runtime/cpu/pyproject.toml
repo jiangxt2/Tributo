@@ -137,8 +137,6 @@ causal = [
 ]
 test-integration = [
     "tributo[training]",
-    "catboost>=1.2,<2",
-    "causal-learn==0.1.4.8",
     "dowhy==0.14",
     "lightgbm>=4.5,<5",
     "onnxmltools>=1.13.0",
@@ -153,8 +151,6 @@ test-integration = [
 tributo = "tributo.cli:main"
 
 [project.entry-points."tributo.write_bindings"]
-
-[project.entry-points."tributo.trainers"]
 
 [project.entry-points."tributo.algorithms"]
 
@@ -300,16 +296,6 @@ module = [
     "tributo.serving.streaming_deployment",
 ]
 ignore_errors = true
-
-[[tool.mypy.overrides]]
-# Modules with only no-any-return / no-untyped-def from external deps.
-module = [
-    "tributo.inference.pipeline",
-    "tributo.training.local_runner",
-    "tributo.training.tune_runner",
-]
-warn_return_any = false
-disallow_untyped_defs = false
 
 [dependency-groups]
 dev = [

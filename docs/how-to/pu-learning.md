@@ -39,15 +39,6 @@ Invalid input fails before training.
 The `kubernetes` profile uses the same envelope inside an existing KubeRay
 RayJob. Only the `local` profile accepts `local_runtime`.
 
-## Use the compatibility Trainer
-
-`PUTrainerImpl` is a Beta compatibility entry that uses the same shared
-DNN/PU DDP worker kernel and accepts `ray.num_workers` greater than one. Direct
-callers provide datasets and Trainer configuration instead of the formal
-execution envelope, and pass the Bundle destination separately with
-`BundleOutputConfig`. `output.onnx_path` belongs only to the deprecated
-raw-artifact path and is not a Bundle URI.
-
 ## Choose a loss
 
 | Loss | Description | When to use |
@@ -113,12 +104,9 @@ provides standalone post-training evaluation helpers:
 | `pu_f1` | Harmonic mean of PU precision and recall. |
 | `pu_auc` | Area under the PU-ROC curve. |
 
-These `pu_*` metrics are computed by `tributo.training.pu_metrics`; the Trainer
-does not emit them automatically in v1.0.0.
+These `pu_*` metrics are provided by the official tabular algorithm package.
 
 ## See also
 
-- `src/tributo/training/priors.py`: standalone prior estimation utilities.
-- `src/tributo/training/pu_metrics.py`: PU evaluation metrics.
-- `src/tributo/training/pu_trainer.py`: formal worker kernel and compatibility
-  Trainer implementation.
+- `tributo-algorithms` tabular-torch package: PU prior estimation, metrics,
+  and the distributed algorithm recipe.

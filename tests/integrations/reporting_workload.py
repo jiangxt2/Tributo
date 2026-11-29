@@ -77,35 +77,6 @@ def tune_trial(config: dict[str, Any]) -> None:
         tune.report({"ok": 1})
 
 
-def core_reporting_fragment(context: Any) -> None:
-    from tests.support.portable_algorithms import custom_training_fragment
-    from tributo._common.reporting.session import active_session
-
-    result = emit("tributo.fix3.core.worker")
-    session = active_session()
-    assert (
-        session
-        and session.role == "producer"
-        and session._collector is None
-        and session.config is None
-    )
-    assert not result["owner_credentials"]
-    assert os.environ.get("REPORTING_IT_HOOK_RAN") == "1"
-    custom_training_fragment(context)
-
-
-def core_reporting_reducer(plan: Any, results: Any) -> Any:
-    from tests.support.portable_algorithms import reduce_custom_training_results
-    from tributo._common.reporting.session import active_session
-
-    result = emit("tributo.fix3.core.reducer")
-    session = active_session()
-    assert session and session.role == "producer" and session._collector is None
-    assert not result["owner_credentials"]
-    assert os.environ.get("REPORTING_IT_HOOK_RAN") == "1"
-    return reduce_custom_training_results(plan, results)
-
-
 class PolicyScopeActor:
     def __init__(self, first: str, second: str) -> None:
         from tests.reporting.conftest import reporting_kernel

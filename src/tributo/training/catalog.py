@@ -193,12 +193,9 @@ class AlgorithmCatalog:
                     runtime_topologies=tuple(
                         sorted(
                             {
-                                (
-                                    registration.runtime.topology.value
-                                    if registration.runtime is not None
-                                    else registration.distribution_spec.strategy.value
-                                )
+                                registration.distribution_spec.strategy.value
                                 for registration in entry.registrations
+                                if registration.distribution_spec is not None
                             }
                         )
                     ),

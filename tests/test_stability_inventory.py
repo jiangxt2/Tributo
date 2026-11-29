@@ -60,19 +60,16 @@ STABILITY_MAP: dict[str, str] = {
     # Util — stable
     "tributo.util.annotations": "stable",
     # Training — beta
-    "tributo.training.base": "beta",
     "tributo.training.results": "beta",
     "tributo.training.checkpoint": "beta",
-    "tributo.training.config": "beta",
+    "tributo.training.config": "developer",
     "tributo.training.flavor": "beta",
     "tributo.training.algorithm_spec": "beta",
     "tributo.training.catalog": "beta",
     "tributo.training.data_loader": "beta",
-    "tributo.training.registry": "beta",
+    "tributo.training.registry": "developer",
     "tributo.training.job_submitter": "beta",
-    "tributo.training.local_runner": "beta",
     "tributo.training.tune_config": "beta",
-    "tributo.training.tune_runner": "beta",
     "tributo.training.portable_tune": "alpha",
     "tributo.training.tune_space": "beta",
     "tributo.training.causal_estimator": "beta",
@@ -82,7 +79,6 @@ STABILITY_MAP: dict[str, str] = {
     "tributo.training.exporters.artifact_protocol": "deprecated",
     # Training — alpha / deprecated
     "tributo.training.features.fitted": "alpha",
-    "tributo.training.graph_trainer": "alpha",
     "tributo.training.exporters": "deprecated",
     # Data — beta
     "tributo.data.source_config": "beta",
@@ -161,9 +157,6 @@ STABILITY_MAP: dict[str, str] = {
     "tributo.integrations.broker": "alpha",
     "tributo.integrations.broker_registry": "alpha",
     # Inference — beta
-    "tributo.inference.base": "beta",
-    "tributo.inference.batch_predictor": "beta",
-    "tributo.inference.pipeline": "beta",
     "tributo.inference.job_runner": "beta",
     "tributo.inference.api": "alpha",
     "tributo.inference.bundle_predictor": "alpha",
@@ -254,6 +247,7 @@ _SYMBOL_OVERRIDES: dict[str, str] = {
     "tributo.inference.job_runner.submit_inference_request_with_retry": "alpha",
     "tributo.inference.job_runner.wait_for_job": "alpha",
     "tributo.training.job_submitter.submit_training_job_with_identity": "alpha",
+    "tributo.training.portable_tune.extract_best_params": "beta",
 }
 
 

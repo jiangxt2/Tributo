@@ -1,10 +1,9 @@
-"""Ray Jobs adapters for legacy configs and frozen inference plans."""
+"""Ray Jobs adapters for frozen inference plans."""
 
 from __future__ import annotations
 
 import base64
 import logging
-import shlex
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -93,66 +92,6 @@ def map_ray_job_status(status: JobStatus | str) -> InferenceJobStatus:
         "STOPPED": "cancelled",
     }
     return mapping[status_name]
-
-
-@PublicAPI(stability="beta")
-def submit_inference_job(
-    config_path: str,
-    *,
-    dashboard_url: str = DEFAULT_DASHBOARD_URL,
-    runtime_target: RuntimeTarget | None = None,
-    env_vars: dict[str, str] | None = None,
-    project_root: Path | None = None,
-    run_id: str | None = None,
-    attempt_id: str = "attempt-1",
-) -> str:
-    """Submit the legacy strict-JSON entry point with stable job identity."""
-    if runtime_target is not None:
-        if runtime_target.execution_mode is RuntimeExecutionMode.LOCAL:
-            raise JobConfigurationError(
-                "local runtime targets require submit_inference_request_with_retry"
-            )
-        if runtime_target.is_managed:
-            raise JobConfigurationError(
-                "managed runtime targets require submit_inference_request_with_retry"
-            )
-        dashboard_url = runtime_target.require_jobs_address()
-    _validate_env_vars(env_vars)
-    resolved_run_id = run_id or generate_submission_id(
-        "infer-run", config_path, str(sorted((env_vars or {}).items()))
-    )
-    submission_id = generate_submission_id("infer", resolved_run_id, attempt_id)
-    job_env = dict(env_vars or {})
-    job_env.update(
-        {
-            "TRIBUTO_RUN_ID": resolved_run_id,
-            "TRIBUTO_ATTEMPT_ID": attempt_id,
-            "TRIBUTO_SUBMISSION_ID": submission_id,
-            "TRIBUTO_JOB_KIND": "inference",
-        }
-    )
-    runtime_env = build_runtime_env(
-        project_root=project_root,
-        env_vars=job_env,
-    )
-    entrypoint = (
-        f"python -m tributo.inference.batch_job --config {shlex.quote(config_path)}"
-    )
-    client = _get_submission_client(dashboard_url)
-    submission = _submit_attempt(
-        client,
-        entrypoint=entrypoint,
-        runtime_env=runtime_env,
-        run_id=resolved_run_id,
-        attempt_id=attempt_id,
-        submission_id=submission_id,
-    )
-    logger.info(
-        "Submitted inference job %s: config=%s",
-        submission.submission_id,
-        config_path,
-    )
-    return submission.submission_id
 
 
 @PublicAPI(stability="alpha")
@@ -499,7 +438,6 @@ __all__ = [
     "InferenceJobAttempt",
     "InferenceJobResult",
     "map_ray_job_status",
-    "submit_inference_job",
     "submit_inference_request",
     "submit_inference_request_with_identity",
     "submit_inference_request_with_retry",

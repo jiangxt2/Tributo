@@ -6,6 +6,14 @@ PROJECT_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 COMPOSE_FILE="${PROJECT_ROOT}/tests/integrations/docker-compose.data-ingestion.yml"
 VERSIONS_FILE="${PROJECT_ROOT}/tests/integrations/component-versions.env"
 
+suite="all"
+if [[ $# -eq 2 && "$1" == "--suite" && "$2" == "train-tune" ]]; then
+  suite="train-tune"
+elif [[ $# -ne 0 ]]; then
+  echo "Usage: $0 [--suite train-tune]" >&2
+  exit 2
+fi
+
 tributo_it() {
   uv run --no-project --python 3.12 python \
     "${PROJECT_ROOT}/tools/tributo_it.py" "$@"
@@ -47,6 +55,7 @@ OFFLINE_BUCKET="tributo-algorithm-contract-it"
 OFFLINE_KEY="${PROJECT_NAME}/offline-bundle.zip"
 OFFLINE_URI="s3://${OFFLINE_BUCKET}/${OFFLINE_KEY}"
 TORCH_RECIPE_CONTAINER_DIR="${PLUGIN_CONTAINER_DIR}/torch-recipe-bundle"
+OFFLINE_ARCHIVE_SHA256=""
 
 DOCKER=(env -u HTTP_PROXY -u HTTPS_PROXY -u ALL_PROXY
   -u http_proxy -u https_proxy -u all_proxy docker)
@@ -293,6 +302,7 @@ uv run --locked python tools/build_algorithm_bundle.py \
   --profile-id "data-ingestion.cpu.v1" \
   2>&1 | tee "${LOG_DIR}/torch-recipe-bundle.log"
 
+if [[ "${suite}" == "all" ]]; then
 uv build --wheel --out-dir "${OFFLINE_DIST_DIR}" --no-create-gitignore \
   tests/fixtures/offline_algorithm_dependency \
   2>&1 | tee "${LOG_DIR}/offline-dependency-wheel.log"
@@ -334,6 +344,7 @@ import sys
 print(hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest())
 PY
 )"
+fi
 
 prepare_args=(prepare-runtime --profile data-ingestion)
 if [[ -n "${TRIBUTO_IT_RUNTIME_REGISTRY:-}" ]]; then
@@ -382,6 +393,7 @@ for torch_recipe_wheel in "${TORCH_RECIPE_BUNDLE_DIR}"/wheelhouse/*.whl; do
   compose cp "${torch_recipe_wheel}" \
     "ray-head:${TORCH_RECIPE_CONTAINER_DIR}/wheelhouse/"
 done
+if [[ "${suite}" == "all" ]]; then
 for bundle_file in algorithm.whl requirements.lock manifest.json; do
   compose cp "${OFFLINE_BUNDLE_DIR}/${bundle_file}" \
     "ray-head:${OFFLINE_CONTAINER_DIR}/${bundle_file}"
@@ -402,6 +414,21 @@ compose exec -T \
 try: client.head_bucket(Bucket=bucket)
 except ClientError: client.create_bucket(Bucket=bucket)
 client.upload_file(archive, bucket, key); print(f"uploaded s3://{bucket}/{key}")'
+fi
+
+if [[ "${suite}" == "train-tune" ]]; then
+  test_targets=(
+    tests/training/test_dnn_pu_training.py::test_out_of_tree_torch_recipe_completes_on_ray_cluster
+    tests/training/test_dnn_pu_training.py::test_portable_tune_trials_remain_fit_only_on_ray_jobs
+  )
+else
+  test_targets=(
+    tests/training/test_dnn_pu_training.py
+    tests/integration/test_fitted_preprocessing_ray.py
+    tests/training/test_graph_core_gate.py
+    tests/training/test_framework_native_input_coverage.py
+  )
+fi
 
 compose exec -T \
   --env TRIBUTO_DOCKER_ALGORITHM_CONTRACT_IT=1 \
@@ -417,11 +444,7 @@ compose exec -T \
   --env "TRIBUTO_DISTRIBUTED_GATE_LOG=/workspace/tributo-work/algorithm-contract-ray-jobs.log" \
   ray-head \
   python -m pytest \
-  tests/training/test_dnn_pu_training.py \
-  tests/integration/test_fitted_preprocessing_ray.py \
-  tests/integration/algorithm_jobs/test_portable_execution_jobs.py \
-  tests/training/test_graph_core_gate.py \
-  tests/training/test_framework_native_input_coverage.py \
+  "${test_targets[@]}" \
   -o addopts= \
   -o cache_dir=/workspace/tributo-work/cache/pytest-algorithm-contract-ray-jobs \
   -m "integration and slow" -vv -rP --tb=short --timeout=7200 \

@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import importlib
-from dataclasses import replace
 from typing import cast
 
 import pytest
@@ -14,10 +12,7 @@ from tributo.algorithms.api import (
     AlgorithmInputError,
     AlgorithmOperation,
     AlgorithmRegistration,
-    InputBinding,
-    QualifiedReference,
     ResolvedAlgorithmPlan,
-    ResolvedInputDescriptor,
     WorkerExecutionResult,
 )
 from tributo.algorithms.core import (
@@ -26,7 +21,6 @@ from tributo.algorithms.core import (
     AlgorithmRegistrationRegistry,
     AlgorithmRunCoordinator,
 )
-from tributo.algorithms.core.worker import worker_bootstrap
 from tributo.algorithms.input import (
     FakeInputInvocation,
     FakeInputResolver,
@@ -44,19 +38,25 @@ from tributo.algorithms.spi import (
     WorkerInputPayload,
 )
 
-from .conftest import function_registration, request_for
+from .conftest import (
+    FakeRuntimeManager,
+    formal_registration,
+    formal_request,
+    map_reduce_evidence,
+    request_for,
+)
 
 
 class _SuccessfulRuntime:
     @property
     def runtime_id(self) -> str:
-        return "tributo.ray_task"
+        return "tributo.ray_map_reduce"
 
     def execute(self, envelope: RuntimeExecutionEnvelope) -> WorkerExecutionResult:
-        del envelope
         return WorkerExecutionResult(
             execution=AlgorithmExecutionResult(status="succeeded"),
             actual_versions={},
+            worker_metadata=map_reduce_evidence(envelope.plan.runtime.worker_count),
         )
 
 
@@ -73,14 +73,6 @@ class _FailingRuntime(_SuccessfulRuntime):
     def execute(self, envelope: RuntimeExecutionEnvelope) -> WorkerExecutionResult:
         del envelope
         raise AlgorithmExecutionError("primary runtime failure")
-
-
-class _DirectWorkerRuntime(_SuccessfulRuntime):
-    def execute(self, envelope: RuntimeExecutionEnvelope) -> WorkerExecutionResult:
-        return worker_bootstrap(
-            envelope.worker_envelope(0),
-            {"worker_id": "lifecycle-worker", "world_rank": 0, "world_size": 1},
-        )
 
 
 class _InvalidResultRuntime(_SuccessfulRuntime):
@@ -105,22 +97,6 @@ class _CloseFailingInputAdapter(FakeInputRuntimeAdapter):
         return _CloseFailingBinding(binding.payload)
 
 
-class _TrackedFakeInputResolver(FakeInputResolver):
-    def describe(
-        self,
-        binding: InputBinding,
-        context: InputResolutionContext,
-    ) -> ResolvedInputDescriptor:
-        descriptor = super().describe(binding, context)
-        return replace(
-            descriptor,
-            compatible_worker_input_adapter_refs=(
-                *descriptor.compatible_worker_input_adapter_refs,
-                "tests.support.portable_algorithms:prepare_tracked_input",
-            ),
-        )
-
-
 def _dispatcher(
     runtime: PortableRuntimeAdapter,
     input_adapter: InputRuntimeAdapter | None = None,
@@ -128,7 +104,7 @@ def _dispatcher(
     resolver: FakeInputResolver | None = None,
 ) -> AlgorithmDispatcher:
     registry = AlgorithmRegistrationRegistry()
-    registry.register(registration or function_registration())
+    registry.register(registration or formal_registration())
     resolved_input_resolver = resolver or FakeInputResolver()
     return AlgorithmDispatcher(
         AlgorithmPlanner(
@@ -143,6 +119,7 @@ def _dispatcher(
             },
             runtimes={runtime.runtime_id: runtime},
         ),
+        runtime_manager=FakeRuntimeManager(),
     )
 
 
@@ -202,7 +179,7 @@ def test_coordinator_closes_lease_once_on_success(
 ) -> None:
     calls: list[str] = []
     result = _dispatcher(_SuccessfulRuntime()).execute(
-        request_for("external_function", AlgorithmOperation.FIT),
+        formal_request(request_for("external_function", AlgorithmOperation.FIT)),
         InputExecutionContext(
             {
                 "binary-fixture": FakeInputInvocation(
@@ -224,7 +201,7 @@ def test_coordinator_uses_one_run_identity_for_runtime_and_result(
     runtime = _RunIdentityRuntime()
 
     result = _dispatcher(runtime).execute(
-        request_for("external_function", AlgorithmOperation.FIT),
+        formal_request(request_for("external_function", AlgorithmOperation.FIT)),
         InputExecutionContext(
             {"binary-fixture": FakeInputInvocation(FakeTabularPayload(binary_columns))}
         ),
@@ -239,7 +216,7 @@ def test_coordinator_cancels_lease_and_preserves_primary_failure(
     calls: list[str] = []
     with pytest.raises(AlgorithmExecutionError, match="primary runtime failure") as exc:
         _dispatcher(_FailingRuntime(), _CloseFailingInputAdapter()).execute(
-            request_for("external_function", AlgorithmOperation.FIT),
+            formal_request(request_for("external_function", AlgorithmOperation.FIT)),
             InputExecutionContext(
                 {
                     "binary-fixture": FakeInputInvocation(
@@ -261,7 +238,7 @@ def test_coordinator_still_closes_lease_when_binding_cleanup_fails(
     calls: list[str] = []
     with pytest.raises(AlgorithmExecutionError, match="cleanup failed"):
         _dispatcher(_SuccessfulRuntime(), _CloseFailingInputAdapter()).execute(
-            request_for("external_function", AlgorithmOperation.FIT),
+            formal_request(request_for("external_function", AlgorithmOperation.FIT)),
             InputExecutionContext(
                 {
                     "binary-fixture": FakeInputInvocation(
@@ -281,7 +258,7 @@ def test_coordinator_cancels_lease_for_invalid_runtime_result(
     calls: list[str] = []
     with pytest.raises(AlgorithmExecutionError, match="invalid WorkerExecutionResult"):
         _dispatcher(_InvalidResultRuntime()).execute(
-            request_for("external_function", AlgorithmOperation.FIT),
+            formal_request(request_for("external_function", AlgorithmOperation.FIT)),
             InputExecutionContext(
                 {
                     "binary-fixture": FakeInputInvocation(
@@ -296,64 +273,17 @@ def test_coordinator_cancels_lease_for_invalid_runtime_result(
     assert calls == ["cancelled"]
 
 
-@pytest.mark.parametrize(
-    "function",
-    [
-        "tests.support.portable_algorithms:custom_training_fragment",
-        "tests.support.portable_algorithms:failing_training_fragment",
-    ],
-)
-def test_worker_prepared_input_closes_once_on_success_and_failure(
-    binary_columns: dict[str, tuple[object, ...]],
-    function: str,
-) -> None:
-    portable_algorithms = importlib.import_module("tests.support.portable_algorithms")
-    portable_algorithms.WORKER_CLEANUP_EVENTS.clear()
-    registration = function_registration(function)
-    tracked_adapter = QualifiedReference.parse(
-        "tests.support.portable_algorithms:prepare_tracked_input"
-    )
-    registration = replace(
-        registration,
-        implementation=replace(
-            registration.implementation,
-            input_compatibility=replace(
-                registration.implementation.input_compatibility,
-                supported_explicit_adapters=(
-                    *registration.implementation.input_compatibility.supported_explicit_adapters,
-                    tracked_adapter,
-                ),
-            ),
-        ),
-        runtime=replace(
-            registration.runtime,
-            worker_input_adapter_ref=tracked_adapter,
-        ),
-    )
-
-    _dispatcher(
-        _DirectWorkerRuntime(),
-        registration=registration,
-        resolver=_TrackedFakeInputResolver(),
-    ).execute(
-        request_for("external_function", AlgorithmOperation.FIT),
-        InputExecutionContext(
-            {"binary-fixture": FakeInputInvocation(FakeTabularPayload(binary_columns))}
-        ),
-    )
-
-    assert portable_algorithms.WORKER_CLEANUP_EVENTS == ["closed"]
-
-
 def test_fake_data_parallel_binding_partitions_every_row_once(
     binary_columns: dict[str, tuple[object, ...]],
 ) -> None:
-    registration = function_registration(data_parallel=True)
+    registration = formal_registration()
     registry = AlgorithmRegistrationRegistry()
     registry.register(registration)
     resolver = FakeInputResolver()
     request = request_for("external_function", AlgorithmOperation.FIT)
-    plan = AlgorithmPlanner(registry, {resolver.resolver_id: resolver}).plan(request)
+    plan = AlgorithmPlanner(registry, {resolver.resolver_id: resolver}).plan(
+        formal_request(request, workers=2)
+    )
     lease = resolver.open(
         request.input_binding,
         plan.input_descriptor,

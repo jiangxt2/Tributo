@@ -8,7 +8,6 @@ from typing import Any, cast
 from tributo._common.immutable import deep_thaw
 from tributo.algorithms.api import (
     AlgorithmConfigurationError,
-    AlgorithmRequest,
     AlgorithmResolution,
     DistributionStrategy,
     ExecutionRequest,
@@ -57,17 +56,17 @@ class AlgorithmPlanner:
 
     def plan(
         self,
-        request: AlgorithmRequest | ExecutionRequest,
+        request: ExecutionRequest,
         context: InputResolutionContext | None = None,
         *,
         available_resources: Mapping[str, float] | None = None,
     ) -> ResolvedAlgorithmPlan:
         """Build an immutable deterministic plan for one bounded request."""
-        algorithm_request = (
-            request.algorithm_request
-            if isinstance(request, ExecutionRequest)
-            else request
-        )
+        if not isinstance(request, ExecutionRequest):
+            raise AlgorithmConfigurationError(
+                "algorithm execution requires an ExecutionRequest"
+            )
+        algorithm_request = request.algorithm_request
         registration = self._registry.resolve(
             algorithm=algorithm_request.algorithm,
             operation=algorithm_request.operation,
@@ -230,8 +229,7 @@ class AlgorithmPlanner:
                 f"{selected_adapter}"
             )
         if (
-            runtime.topology
-            in {RuntimeTopology.DATA_PARALLEL, RuntimeTopology.RAY_MAP_REDUCE}
+            runtime.topology is RuntimeTopology.RAY_MAP_REDUCE
             and "shardable" not in descriptor.input_capabilities
         ):
             raise AlgorithmConfigurationError(
@@ -275,26 +273,15 @@ class AlgorithmPlanner:
     @staticmethod
     def _resolve_runtime(
         registration: AlgorithmRegistration,
-        request: AlgorithmRequest | ExecutionRequest,
+        request: ExecutionRequest,
         *,
         available_resources: Mapping[str, float] | None,
     ) -> RuntimeBinding:
         """Resolve a static declaration into one invocation-scoped binding."""
         distribution = registration.distribution_spec
         if distribution is None:
-            if isinstance(request, ExecutionRequest):
-                raise AlgorithmConfigurationError(
-                    "legacy compatibility registrations do not accept "
-                    "ExecutionRequest and cannot claim distributed training"
-                )
-            if registration.runtime is None:
-                raise AlgorithmConfigurationError(
-                    "legacy registration is missing its compatibility runtime"
-                )
-            return registration.runtime
-        if not isinstance(request, ExecutionRequest):
             raise AlgorithmConfigurationError(
-                "formal distributed registrations require an ExecutionRequest"
+                "registration requires a DistributionSpec"
             )
         if not distribution.supports(request.profile, request.worker_count):
             raise AlgorithmConfigurationError(
@@ -326,7 +313,6 @@ class AlgorithmPlanner:
             worker_input_adapter_ref=implementation.worker_input_adapter_ref,
             topology=topology,
             worker_count=request.worker_count,
-            framework_parallelism=1,
             num_cpus=resolved.num_cpus,
             num_gpus=resolved.num_gpus,
             memory_bytes=resolved.memory_bytes,
@@ -395,7 +381,7 @@ class AlgorithmPlanner:
 
     def explain(
         self,
-        request: AlgorithmRequest | ExecutionRequest,
+        request: ExecutionRequest,
         context: InputResolutionContext | None = None,
         *,
         available_resources: Mapping[str, float] | None = None,

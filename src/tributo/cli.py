@@ -12,7 +12,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path
-from typing import Any, Optional
+from typing import TYPE_CHECKING, Any, Optional
 
 import click
 
@@ -36,6 +36,11 @@ from tributo.runtime import (
 from tributo.runtime_providers import open_job_submission_client, open_ray_client
 
 logger = logging.getLogger(__name__)
+
+if TYPE_CHECKING:
+    from tributo.algorithms.api import ExecutionRequest
+    from tributo.algorithms.spi import InputExecutionContext, InputResolutionContext
+    from tributo.config import AlgorithmExecutionConfig
 
 
 class _LazyTributoGroup(click.Group):
@@ -1140,34 +1145,101 @@ def algo_config_schema(name: str):
     help="Path to config JSON file",
 )
 def algo_validate(algo_name: str, config_path: str):
-    """Validate a training config against an algorithm's config model."""
-    from tributo.training.catalog import get_algorithm_catalog
-    from tributo.training.config import build_effective_config
+    """Validate a config against a portable algorithm's declared contract."""
+    from tributo._common.immutable import deep_thaw
+    from tributo.algorithms.api import AlgorithmOperation
+    from tributo.algorithms.core.contracts import validate_contract_value
+    from tributo.training.registry import get_execution_registry
 
-    catalog = get_algorithm_catalog()
     try:
-        spec = catalog.get_spec(algo_name)
-    except TributoError as e:
-        click.echo(f"Error: {e}", err=True)
-        sys.exit(1)
-
-    if spec.config_model is None:
-        click.echo(
-            f"Validation unavailable: algorithm '{algo_name}' "
-            f"does not declare a config_model."
+        registration = get_execution_registry().resolve(
+            algorithm=algo_name,
+            operation=AlgorithmOperation.FIT,
+            implementation_id=None,
         )
-        sys.exit(2)
-
-    with open(config_path, encoding="utf-8") as f:
-        user_config = json.load(f)
-
-    try:
-        build_effective_config(spec, user_config, datasets_supplied=False)
-    except TributoError as e:
-        click.echo(f"Validation FAILED:\n{e}", err=True)
-        sys.exit(1)
+        user_config = json.loads(Path(config_path).read_text(encoding="utf-8"))
+        if not isinstance(user_config, dict):
+            raise JobConfigurationError("algorithm config must be a JSON object")
+        config = dict(deep_thaw(registration.spec.default_config))
+        config.update(user_config)
+        if registration.contract_bindings is None:
+            raise JobConfigurationError("algorithm has no executable config contract")
+        unknown = sorted(
+            set(config) - set(registration.implementation.allowed_config_keys)
+        )
+        if unknown:
+            raise JobConfigurationError(
+                f"configuration contains undeclared keys: {unknown}"
+            )
+        normalized = validate_contract_value(
+            registration.contract_bindings.config, config
+        )
+        if set(normalized) - set(registration.implementation.allowed_config_keys):
+            raise JobConfigurationError("validated config contains undeclared keys")
+    except (OSError, ValueError, TributoError) as exc:
+        raise click.ClickException(
+            f"Validation failed: {type(exc).__name__}: {exc}"
+        ) from exc
 
     click.echo(f"Config is valid for algorithm '{algo_name}'.")
+
+
+def _algorithm_execution_inputs(
+    execution_config: AlgorithmExecutionConfig,
+) -> tuple[ExecutionRequest, InputExecutionContext, InputResolutionContext]:
+    """Build the same portable request and input contexts for run and Tune."""
+    from tributo.algorithms.api import (
+        AlgorithmRequest,
+        ExecutionRequest,
+        InputBinding,
+        WorkerResources,
+    )
+    from tributo.algorithms.spi import InputExecutionContext, InputResolutionContext
+    from tributo.integrations.algorithm_inputs import (
+        INGESTION_RESOLVER_ID,
+        IngestionInputInvocation,
+    )
+
+    request_key = "tributo.cli-input"
+    values = {
+        request_key: IngestionInputInvocation(request=execution_config.input.ingestion)
+    }
+    binding = InputBinding(
+        name="train",
+        resolver_id=INGESTION_RESOLVER_ID,
+        reference=request_key,
+        feature_names=tuple(execution_config.input.features),
+        label_name=execution_config.input.label,
+        sample_weight_name=execution_config.input.sample_weight,
+    )
+    resources = execution_config.resources_per_worker
+    request = ExecutionRequest(
+        algorithm_request=AlgorithmRequest(
+            algorithm=execution_config.algorithm,
+            operation=execution_config.operation,
+            input_binding=binding,
+            algorithm_config=execution_config.algorithm_config,
+            implementation_id=execution_config.implementation_id,
+        ),
+        profile=execution_config.profile,
+        worker_count=execution_config.worker_count,
+        resources_per_worker=(
+            WorkerResources(
+                num_cpus=resources.num_cpus,
+                num_gpus=resources.num_gpus,
+                memory_bytes=resources.memory_bytes,
+                custom=resources.custom,
+            )
+            if resources is not None
+            else None
+        ),
+        resume_from=execution_config.resume_from,
+    )
+    return (
+        request,
+        InputExecutionContext(values=values),
+        InputResolutionContext(values=values),
+    )
 
 
 @algo.command("run")
@@ -1193,20 +1265,9 @@ def algo_run(config_path: str, master: str | None, wait: bool) -> None:
     from pydantic import ValidationError
 
     from tributo._common.immutable import deep_thaw
-    from tributo.algorithms.api import (
-        AlgorithmRequest,
-        ExecutionRequest,
-        InputBinding,
-        WorkerResources,
-    )
     from tributo.algorithms.composition import build_algorithm_dispatcher
     from tributo.algorithms.core import LocalRuntimeOptions, RayRuntimeManager
-    from tributo.algorithms.spi import InputExecutionContext, InputResolutionContext
     from tributo.config import AlgorithmExecutionConfig
-    from tributo.integrations.algorithm_inputs import (
-        INGESTION_RESOLVER_ID,
-        IngestionInputInvocation,
-    )
 
     path = Path(config_path)
     if path.suffix.lower() in {".yaml", ".yml"}:
@@ -1254,18 +1315,9 @@ def algo_run(config_path: str, master: str | None, wait: bool) -> None:
 
     def execute_workload() -> None:
         """Execute the shared workload through the selected Ray context."""
-        request_key = "tributo.cli-input"
-        invocation = IngestionInputInvocation(request=execution_config.input.ingestion)
-        values = {request_key: invocation}
-        binding = InputBinding(
-            name="train",
-            resolver_id=INGESTION_RESOLVER_ID,
-            reference=request_key,
-            feature_names=tuple(execution_config.input.features),
-            label_name=execution_config.input.label,
-            sample_weight_name=execution_config.input.sample_weight,
+        request, input_context, resolution_context = _algorithm_execution_inputs(
+            execution_config
         )
-        resources = execution_config.resources_per_worker
         local_runtime = execution_config.local_runtime
         manager = RayRuntimeManager(
             default_local_options=(
@@ -1277,34 +1329,12 @@ def algo_run(config_path: str, master: str | None, wait: bool) -> None:
                 else None
             )
         )
-        request = ExecutionRequest(
-            algorithm_request=AlgorithmRequest(
-                algorithm=execution_config.algorithm,
-                operation=execution_config.operation,
-                input_binding=binding,
-                algorithm_config=execution_config.algorithm_config,
-                implementation_id=execution_config.implementation_id,
-            ),
-            profile=execution_config.profile,
-            worker_count=execution_config.worker_count,
-            resources_per_worker=(
-                WorkerResources(
-                    num_cpus=resources.num_cpus,
-                    num_gpus=resources.num_gpus,
-                    memory_bytes=resources.memory_bytes,
-                    custom=resources.custom,
-                )
-                if resources is not None
-                else None
-            ),
-            resume_from=execution_config.resume_from,
-        )
         dispatcher = build_algorithm_dispatcher(runtime_manager=manager)
         try:
             result = dispatcher.execute(
                 request,
-                InputExecutionContext(values=values),
-                resolution_context=InputResolutionContext(values=values),
+                input_context,
+                resolution_context=resolution_context,
             )
         except TributoError as exc:
             raise click.ClickException(
@@ -1399,11 +1429,6 @@ def tune():
 
 @tune.command("run")
 @click.option(
-    "--trainer",
-    required=True,
-    help="Trainer name (e.g., xgboost)",
-)
-@click.option(
     "--space",
     required=True,
     type=click.Path(exists=True),
@@ -1472,14 +1497,7 @@ def tune():
     default="tributo-tune",
     help="Experiment name for Ray Tune",
 )
-@click.option(
-    "--local",
-    is_flag=True,
-    default=False,
-    help="Run a single local trial without a Ray cluster (dev/debug mode)",
-)
 def tune_run(
-    trainer: str,
     space: str,
     config: str,
     output: str,
@@ -1492,99 +1510,54 @@ def tune_run(
     time_budget: float | None,
     fail_fast: bool,
     experiment_name: str,
-    local: bool,
-):
-    """Run hyperparameter search with Ray Tune (or local trial with --local)."""
+) -> None:
+    """Run portable fit-only trials on an attached Ray cluster."""
+    from pydantic import ValidationError
+    from ray.tune import FailureConfig, RunConfig, TuneConfig
+
+    from tributo._common.immutable import deep_thaw
+    from tributo.algorithms.api import AlgorithmOperation, ExecutionProfile
+    from tributo.algorithms.core import RayRuntimeManager
+    from tributo.config import AlgorithmExecutionConfig
+    from tributo.training._tune_common import (
+        _SCHEDULER_MAP,
+        _SEARCH_ALG_MAP,
+        _join_storage_path,
+    )
+    from tributo.training.portable_tune import PortableTuneRunner, extract_best_params
+    from tributo.training.registry import _registry
+    from tributo.training.tune_config import TuneSearchConfig
+    from tributo.training.tune_space import (
+        parse_search_space,
+        to_ray_param_space,
+        validate_search_targets,
+        warn_search_space_conflicts,
+    )
+
     try:
-        from tributo.training.registry import get_execution_registry, get_trainer
-
-        # Parse config
         if Path(config).suffix.lower() in {".yaml", ".yml"}:
-            raise ValueError(
-                "YAML training config is no longer supported; please use JSON."
-            )
-        with open(config, encoding="utf-8") as f:
-            training_cfg = json.load(f) or {}
-        if not isinstance(training_cfg, dict):
-            raise JobConfigurationError("Training config must be a JSON mapping")
-
-        trainer_spec = get_trainer(trainer)
-        distribution_spec = None
-        try:
-            from tributo.algorithms.api import AlgorithmOperation
-
-            registration = get_execution_registry().resolve(
-                algorithm=trainer,
-                operation=AlgorithmOperation.FIT,
-                implementation_id=None,
-            )
-            distribution_spec = registration.distribution_spec
-        except TributoError:
-            # Programmatic Beta-only Trainer registrations remain compatibility
-            # paths and cannot claim formal distributed resource semantics.
-            pass
-
-        # Prep order: parse → merge → validate → search check → data → runner
-        from tributo.training.config import (
-            apply_dot_overrides,
-            build_effective_config,
-            resolve_data_source,
+            raise JobConfigurationError("Tune execution requires JSON configuration")
+        execution_config = AlgorithmExecutionConfig.model_validate_json(
+            Path(config).read_text(encoding="utf-8")
         )
-        from tributo.training.tune_space import (
-            parse_search_space,
-            resolve_local_overrides,
-            validate_search_targets,
-            warn_search_space_conflicts,
+        if execution_config.operation is not AlgorithmOperation.FIT:
+            raise JobConfigurationError("Tune requires the fit operation")
+        if execution_config.profile is not ExecutionProfile.CLUSTER:
+            raise JobConfigurationError("Portable Tune requires the cluster profile")
+        request, input_context, resolution_context = _algorithm_execution_inputs(
+            execution_config
         )
-
+        descriptor = _registry.distributed_descriptor(
+            execution_config.algorithm,
+            execution_config.operation,
+            execution_config.implementation_id,
+        )
         space_spec = parse_search_space(space)
-        effective = build_effective_config(
-            trainer_spec, training_cfg, datasets_supplied=False
-        )
-        warn_search_space_conflicts(training_cfg, space_spec)
-        validate_search_targets(effective, space_spec)
-
-        if local:
-            # ── local mode: single trial, no Ray ──────────────────────────
-            from tributo.training.local_runner import run_local_trial
-
-            overrides = resolve_local_overrides(space_spec, effective)
-            local_config = apply_dot_overrides(effective, overrides)
-            # Re-validate with dot overrides applied.
-            from tributo.training.config import (
-                validate_and_normalize_config,
-                validate_execution_config,
-            )
-
-            local_config = validate_and_normalize_config(trainer_spec, local_config)
-            validate_execution_config(
-                trainer_spec, local_config, datasets_supplied=False
-            )
-
-            click.echo(f"Running local trial (trainer={trainer})...")
-            result = run_local_trial(
-                trainer_spec=trainer_spec,
-                effective_config=local_config,
-                output_path=output,
-            )
-            if result.get("status") == "succeeded":
-                click.echo(
-                    f"Local trial completed in {result['duration_sec']}s → "
-                    f"{result.get('model_path', output)}"
-                )
-            else:
-                click.echo(
-                    f"Local trial failed after {result['duration_sec']}s", err=True
-                )
-                sys.exit(1)
-            return
-
-        # ── distributed mode: Ray Tune ───────────────────────────────────
-        from tributo.training.data_loader import load_ray_dataset_from_source
-        from tributo.training.tune_config import TuneSearchConfig
-        from tributo.training.tune_runner import TuneRunner, extract_best_params
-
-        tune_config = TuneSearchConfig(
+        effective_config = dict(deep_thaw(descriptor.registration.spec.default_config))
+        effective_config.update(deep_thaw(execution_config.algorithm_config))
+        validate_search_targets(effective_config, space_spec)
+        warn_search_space_conflicts(execution_config.algorithm_config, space_spec)
+        search_config = TuneSearchConfig(
             metric=metric,
             mode=mode,
             num_samples=num_samples,
@@ -1594,37 +1567,48 @@ def tune_run(
             scheduler=scheduler,
             fail_fast=fail_fast,
         )
-
-        # Load dataset from canonical source (DRIVER mode only).
-        datasets: dict[str, Any] = {}
-        if trainer_spec.data_loading.value != "canonical_trainer":
-            source = resolve_data_source(trainer_spec, effective)
-            train_ds = load_ray_dataset_from_source(source)
-            datasets = {"train": train_ds}
-
-        runner = TuneRunner(
-            trainer_spec,
+        search_factory = _SEARCH_ALG_MAP[search_config.search_alg]
+        tune_config = TuneConfig(
+            metric=search_config.metric,
+            mode=search_config.mode,
+            num_samples=search_config.num_samples,
+            max_concurrent_trials=search_config.max_concurrent_trials,
+            time_budget_s=search_config.time_budget_s,
+            search_alg=(
+                search_factory(search_config.metric, search_config.mode)
+                if search_factory is not None
+                else None
+            ),
+            scheduler=_SCHEDULER_MAP[search_config.scheduler](None, None),
+        )
+        runner = PortableTuneRunner(
+            descriptor,
+            request,
             tune_config,
-            space_spec,
-            effective_config=effective,
-            distribution_spec=distribution_spec,
+            to_ray_param_space(space_spec),
+            input_context,
+            resolution_context,
         )
-        result_grid = runner.run(
-            datasets=datasets,
-            output_path=output,
-            experiment_name=experiment_name,
-        )
-
-        # Output best result
-        best_params = extract_best_params(result_grid, metric, mode)
+        with RayRuntimeManager().open(ExecutionProfile.CLUSTER):
+            result_grid = runner.run(
+                run_config=RunConfig(
+                    name=experiment_name,
+                    storage_path=_join_storage_path(output, "trials"),
+                    failure_config=FailureConfig(fail_fast=search_config.fail_fast),
+                )
+            )
+            best_params = extract_best_params(result_grid, metric, mode)
         click.echo(f"Best parameters: {best_params}")
-
-    except TributoError as e:
-        click.echo(f"Error: {e}", err=True)
-        sys.exit(1)
-    except Exception as e:
-        click.echo(f"Unexpected error: {e}", err=True)
-        sys.exit(1)
+    except ValidationError as exc:
+        diagnostics = "; ".join(
+            f"{'.'.join(str(item) for item in error['loc'])}: {error['msg']}"
+            for error in exc.errors(include_url=False, include_input=False)
+        )
+        raise click.ClickException(
+            f"Invalid Tune configuration: {diagnostics}"
+        ) from exc
+    except (OSError, TributoError, ValueError) as exc:
+        raise click.ClickException(f"Tune failed: {type(exc).__name__}: {exc}") from exc
 
 
 if __name__ == "__main__":

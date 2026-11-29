@@ -22,6 +22,7 @@ from tributo.inference.contracts import (
     InputBindingSpec,
     OutputBindingSpec,
     ParquetResultSinkRequest,
+    PredictorReference,
     PreprocessingInput,
     ResolvedInputSelection,
     TensorInputBinding,
@@ -43,6 +44,17 @@ def test_inference_resolver_does_not_import_bundle_runtime_implementations() -> 
     assert "tributo.exporting.bundle_reader" not in imports
     assert "tributo.exporting.runtime" not in imports
     assert "tributo.integrations.model_importers" not in imports
+
+
+def test_bundle_resolver_rejects_predictor_reference() -> None:
+    from tributo.integrations.model_runtimes.resolver import (
+        BundleModelReferenceResolver,
+    )
+
+    with pytest.raises(JobConfigurationError, match="Bundle resolver requires"):
+        BundleModelReferenceResolver().resolve(
+            PredictorReference(factory="example:Predictor")
+        )
 
 
 def _manifest_digest(bundle: Path) -> str:
@@ -127,6 +139,16 @@ def _request(
 
 
 class TestInferenceResolver:
+    def test_predictor_rejects_fitted_preprocessing(self, tmp_path: Path) -> None:
+        request = _request(tmp_path).model_copy(
+            update={
+                "model": PredictorReference(factory="example:Predictor"),
+                "preprocessing": PreprocessingInput(mode="raw", raw_columns=("x",)),
+            }
+        )
+        with pytest.raises(JobConfigurationError, match="requires a Bundle model"):
+            InferenceResolver().resolve(request)
+
     def test_fitted_bundle_requires_mode_and_projects_raw_columns(
         self, tmp_path: Path
     ) -> None:

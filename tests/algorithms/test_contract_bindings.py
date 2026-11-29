@@ -34,8 +34,11 @@ from tributo.algorithms.spi import (
 )
 
 from .conftest import (
+    FakeRuntimeManager,
     dispatcher_for,
-    function_registration,
+    formal_registration,
+    formal_request,
+    map_reduce_evidence,
     map_reduce_registration,
     request_for,
 )
@@ -246,7 +249,7 @@ def test_input_coverage_contract_rejects_inconsistent_role_declarations() -> Non
 
 
 def test_registration_rejects_contract_identity_drift() -> None:
-    registration = function_registration()
+    registration = formal_registration()
     contracts = _contracts(registration)
 
     with pytest.raises(AlgorithmConfigurationError, match="identities"):
@@ -260,7 +263,7 @@ def test_registration_rejects_contract_identity_drift() -> None:
 
 
 def test_planner_loads_selected_contracts_and_normalizes_config() -> None:
-    registration = function_registration()
+    registration = formal_registration()
     registration = replace(
         registration,
         contract_bindings=_contracts(registration),
@@ -270,7 +273,7 @@ def test_planner_loads_selected_contracts_and_normalizes_config() -> None:
     resolver = FakeInputResolver()
 
     plan = AlgorithmPlanner(registry, {resolver.resolver_id: resolver}).plan(
-        request_for("external_function", AlgorithmOperation.FIT)
+        formal_request(request_for("external_function", AlgorithmOperation.FIT))
     )
 
     assert dict(plan.algorithm_config) == {"threshold": 0.5}
@@ -279,7 +282,7 @@ def test_planner_loads_selected_contracts_and_normalizes_config() -> None:
 
 
 def test_planner_rejects_validator_schema_digest_drift_before_input_access() -> None:
-    registration = function_registration()
+    registration = formal_registration()
     contracts = _contracts(registration)
     registration = replace(
         registration,
@@ -299,7 +302,7 @@ def test_planner_rejects_validator_schema_digest_drift_before_input_access() -> 
 
     with pytest.raises(AlgorithmConfigurationError, match="schema digest mismatch"):
         AlgorithmPlanner(registry, {resolver.resolver_id: resolver}).plan(
-            request_for("external_function", AlgorithmOperation.FIT)
+            formal_request(request_for("external_function", AlgorithmOperation.FIT))
         )
 
 
@@ -309,18 +312,19 @@ class _SuccessfulRuntime:
 
     @property
     def runtime_id(self) -> str:
-        return "tributo.ray_task"
+        return "tributo.ray_map_reduce"
 
     def execute(self, envelope: RuntimeExecutionEnvelope) -> WorkerExecutionResult:
         self.payload = envelope.input_payloads[0]
         return WorkerExecutionResult(
             execution=AlgorithmExecutionResult(status="succeeded"),
             actual_versions={},
+            worker_metadata=map_reduce_evidence(envelope.plan.runtime.worker_count),
         )
 
 
 def test_coordinator_enforces_selected_output_contract() -> None:
-    registration = function_registration()
+    registration = formal_registration()
     contracts = _contracts(registration)
     registration = replace(
         registration,
@@ -336,8 +340,10 @@ def test_coordinator_enforces_selected_output_contract() -> None:
     )
 
     with pytest.raises(AlgorithmConfigurationError, match="validation failed"):
-        dispatcher_for(registration, _SuccessfulRuntime()).execute(
-            request_for("external_function", AlgorithmOperation.FIT),
+        dispatcher_for(
+            registration, _SuccessfulRuntime(), FakeRuntimeManager()
+        ).execute(
+            formal_request(request_for("external_function", AlgorithmOperation.FIT)),
             InputExecutionContext(
                 {
                     "binary-fixture": FakeInputInvocation(
@@ -355,7 +361,7 @@ def test_coordinator_enforces_selected_output_contract() -> None:
 
 
 def test_coordinator_combines_role_payloads_and_provenance() -> None:
-    registration = function_registration()
+    registration = formal_registration()
     runtime = _SuccessfulRuntime()
     request = request_for("external_function", AlgorithmOperation.FIT)
     train = request.input_binding
@@ -378,8 +384,8 @@ def test_coordinator_combines_role_payloads_and_provenance() -> None:
         "label": (0, 1),
     }
 
-    result = dispatcher_for(registration, runtime).execute(
-        request,
+    result = dispatcher_for(registration, runtime, FakeRuntimeManager()).execute(
+        formal_request(request),
         InputExecutionContext(
             {
                 "binary-fixture": FakeInputInvocation(FakeTabularPayload(columns)),

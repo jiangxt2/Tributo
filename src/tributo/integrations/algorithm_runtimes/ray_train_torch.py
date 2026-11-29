@@ -1777,9 +1777,9 @@ def _run_logged_worker(
 ) -> None:
     import ray.train
 
+    from tributo._common.cancellation import _is_cancellation
     from tributo._common.logging import apply_logging_policy, emit_event
     from tributo._common.logging_policy import LoggingPolicy, resolve_policy
-    from tributo.training.lifecycle import _is_cancellation
 
     raw = config.get("_core_logging_policy")
     apply_logging_policy(

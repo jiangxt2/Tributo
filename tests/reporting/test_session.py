@@ -299,36 +299,34 @@ def test_tune_trial_binds_captured_policy_and_restores(
     tmp_path: object,
 ) -> None:
     owner, a, b, logger = producer
-    from dataclasses import replace
-
     from ray import tune
 
-    from tests.training.test_tune_runner import MockTrainer
-    from tests.training.test_tune_runner import trainer_spec as make_trainer_spec
-    from tributo.training import tune_runner as module
-    from tributo.training.tune_config import TuneSearchConfig
-    from tributo.training.tune_space import SearchSpaceSpec
+    from tests.training.test_portable_tune import _runner_for_trainable
+    from tributo.training import portable_tune as module
 
-    class Trainer(MockTrainer):
-        def training_loop(self) -> object:
+    class Dispatcher:
+        def plan(self, *_args):
+            return SimpleNamespace(distribution_spec=None)
+
+        def execute_plan(self, *_args):
             logger.info("hidden", extra={"event": "tributo.scope.tune"})
-            return super().training_loop()
+            return SimpleNamespace(execution=SimpleNamespace(metrics={"loss": 0.5}))
 
-    spec = replace(make_trainer_spec.__wrapped__(), trainer_cls=Trainer)
-    monkeypatch.setattr(module, "_build_trial_run_config", lambda *args, **kwargs: None)
     monkeypatch.setattr(
-        tune, "get_context", lambda: SimpleNamespace(get_trial_id=lambda: "trial-b")
+        "tributo.algorithms.build_algorithm_dispatcher", lambda: Dispatcher()
+    )
+    monkeypatch.setattr(module, "_fit_only_plan", lambda plan: plan)
+    monkeypatch.setattr(
+        tune,
+        "get_context",
+        lambda: SimpleNamespace(
+            get_trial_id=lambda: "trial-b", get_trial_dir=lambda: str(tmp_path)
+        ),
     )
     reported = []
     monkeypatch.setattr(tune, "report", lambda metrics: reported.append(metrics))
     with sessions.producer_scope(b):
-        runner = module.TuneRunner(
-            spec,
-            TuneSearchConfig(metric="loss", mode="min", num_samples=1),
-            SearchSpaceSpec(parameters=()),
-            {},
-        )
-        trial = runner._build_trainable({}, str(tmp_path))
+        trial = _runner_for_trainable()._trainable()
     trial({})
     assert reported == [{"loss": 0.5}]
     assert owner and owner._sender and owner._sender.flush(2.0)

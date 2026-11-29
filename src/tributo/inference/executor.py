@@ -13,6 +13,7 @@ from tributo.inference.contracts import (
     BoundResultSink,
     FailureDiagnostic,
     InferenceResult,
+    PredictorReference,
     PreparedInferencePlan,
     PreparedModelProvenance,
     ResolvedInference,
@@ -271,8 +272,9 @@ class _ResultIdentity(TypedDict):
     submission_id: str
     parent_run_id: str | None
     plan_digest: str
-    bundle_id: str
-    manifest_sha256: str
+    bundle_id: str | None
+    manifest_sha256: str | None
+    predictor_ref: str | None
     role: str
     flavor_id: str
     source_ref_id: str
@@ -291,8 +293,17 @@ def _result_identity(
         "submission_id": plan.submission_id,
         "parent_run_id": plan.parent_run_id,
         "plan_digest": plan.plan_digest,
-        "bundle_id": plan.model_provenance.model_id,
+        "bundle_id": (
+            plan.model_provenance.model_id
+            if plan.model_provenance.kind == "bundle"
+            else None
+        ),
         "manifest_sha256": plan.model_provenance.version_digest,
+        "predictor_ref": (
+            plan.model_provenance.model_id
+            if plan.model_provenance.kind == "predictor"
+            else None
+        ),
         "role": plan.model_provenance.role,
         "flavor_id": plan.model_provenance.runtime_id,
         "source_ref_id": source_ref,
@@ -319,14 +330,23 @@ def _default_model_kernel_provider() -> ModelKernelProvider:
 def prepared_inference_plan(plan: ResolvedInference) -> PreparedInferencePlan:
     """Strip compatibility data/model/output requests from a resolved plan."""
     plan = ResolvedInference.model_validate(plan.model_dump(mode="python"))
-    return PreparedInferencePlan(
-        plan_digest=plan.plan_digest,
-        model_provenance=PreparedModelProvenance(
+    if isinstance(plan.model, PredictorReference):
+        provenance = PreparedModelProvenance(
+            kind="predictor",
+            model_id=plan.model.factory,
+            role="predictor",
+            runtime_id="python-predictor",
+        )
+    else:
+        provenance = PreparedModelProvenance(
             model_id=plan.model.bundle_ref.bundle_id,
             version_digest=plan.model.bundle_ref.manifest_sha256,
             role=plan.model.role,
             runtime_id=plan.model.flavor_id,
-        ),
+        )
+    return PreparedInferencePlan(
+        plan_digest=plan.plan_digest,
+        model_provenance=provenance,
         source_ref_id=plan.input.descriptor.source_ref,
         output_port_id=plan.result_sink.sink_id,
         input_binding=plan.input_binding,

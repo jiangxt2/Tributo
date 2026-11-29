@@ -9,14 +9,6 @@ Discovery groups:
         trusted, pre-installed package. Tributo does not install dependencies
         or manage plugin lifecycles.
 
-    ``tributo.trainers``
-        New entries expose a lightweight ``LegacyTrainerDescriptor`` through
-        an explicit attribute. Module-only entries with a ``trainer_spec``
-        remain available only through the Beta compatibility API. Example::
-
-            [project.entry-points."tributo.trainers"]
-            my_algo = "my_package.descriptors:MY_ALGO_DESCRIPTOR"
-
     ``tributo.bundle_repositories`` / ``tributo.bundle_alias_stores``
         Each entry point must point to a storage adapter class implementing
         the corresponding versioned repository protocol. Adapter constructors
@@ -147,80 +139,6 @@ def _entry_point_enabled(
         and (selector.name is None or selector.name == entry_point.name)
         for selector in selectors
     )
-
-
-def discover_trainer_descriptors(
-    diagnostics: list[PluginLoadDiagnostic] | None = None,
-    compatibility_entry_points: list[Any] | None = None,
-) -> list[Any]:
-    """Collect lightweight Trainer descriptors without importing old plugins.
-
-    Entry points with an explicit attribute may expose a
-    ``LegacyTrainerDescriptor``. Module-only legacy entry points are retained
-    as compatibility-only metadata and are loaded only if the Beta
-    ``get_trainer`` API explicitly requests them.
-    """
-    from tributo.integrations.algorithm_runtimes.legacy_descriptors import (
-        LegacyTrainerDescriptor,
-    )
-
-    enabled = _get_enabled_plugins()
-    descriptors: list[Any] = []
-    for ep in _iter_trainer_entry_points():
-        if not _entry_point_enabled(ep, "tributo.trainers", enabled):
-            logger.debug("Skipping trainer plugin %r (not in TRIBUTO_PLUGINS)", ep.name)
-            continue
-        if ":" not in ep.value:
-            if compatibility_entry_points is not None:
-                compatibility_entry_points.append(ep)
-            _record_diagnostic(
-                diagnostics,
-                "tributo.trainers",
-                ep.name,
-                "compatibility-only: entry point does not expose a lightweight descriptor",
-            )
-            continue
-        try:
-            descriptor = ep.load()
-        except Exception as exc:
-            logger.warning(
-                "Failed to load trainer descriptor %r (%s)",
-                ep.name,
-                ep.value,
-                exc_info=True,
-            )
-            _record_diagnostic(
-                diagnostics,
-                "tributo.trainers",
-                ep.name,
-                "Failed to load lightweight trainer descriptor",
-                error_type=type(exc).__name__,
-            )
-            continue
-        if not isinstance(descriptor, LegacyTrainerDescriptor):
-            if compatibility_entry_points is not None:
-                compatibility_entry_points.append(ep)
-            _record_diagnostic(
-                diagnostics,
-                "tributo.trainers",
-                ep.name,
-                "compatibility-only: entry point does not export a LegacyTrainerDescriptor",
-                error_type=type(descriptor).__name__,
-            )
-            continue
-        if descriptor.name != ep.name:
-            _record_diagnostic(
-                diagnostics,
-                "tributo.trainers",
-                ep.name,
-                "descriptor algorithm identity does not match the entry-point name",
-            )
-            raise JobConfigurationError(
-                f"Trainer entry point {ep.name!r} exposes descriptor identity "
-                f"{descriptor.name!r}"
-            )
-        descriptors.append(descriptor)
-    return descriptors
 
 
 @PublicAPI(stability="alpha")
@@ -408,19 +326,6 @@ def _iter_entry_points(group: str) -> Any:
             ep.value,
         ),
     )
-
-
-def _iter_trainer_entry_points() -> Any:
-    """Iterate over Trainer entries in deterministic discovery order."""
-    eps = sorted(
-        entry_points(group="tributo.trainers"),
-        key=lambda ep: (
-            _entry_point_distribution_name(ep),
-            ep.name,
-            ep.value,
-        ),
-    )
-    yield from eps
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
