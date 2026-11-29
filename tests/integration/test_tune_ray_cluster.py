@@ -64,3 +64,8 @@ def test_intermediate_reports_allow_asha_to_stop_a_trial() -> None:
     assert max(payload["histories"]["1.0"]) < 8
     assert max(payload["worker_rounds"]["1.0"]) < 8
     assert payload["nodes"] >= 4
+
+
+def test_native_tune_runs_real_fit_only_trials() -> None:
+    payload = _run_tune_job("portable_tune_native_job.py", train_v2=True)
+    assert payload == {"trials": 2, "bundles": 0}

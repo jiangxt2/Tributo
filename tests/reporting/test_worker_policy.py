@@ -187,9 +187,7 @@ def _trusted_failing_hook() -> None:
     raise RuntimeError("trusted-hook-failure")
 
 
-@pytest.mark.parametrize(
-    "module", ["inference.batch_job", "explainability.batch_job", "vector_index.job"]
-)
+@pytest.mark.parametrize("module", ["inference.batch_job", "explainability.batch_job"])
 @pytest.mark.parametrize(
     "user_hook", [None, "tests.reporting.test_worker_policy._trusted_failing_hook"]
 )

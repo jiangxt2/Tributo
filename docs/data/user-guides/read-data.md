@@ -20,8 +20,6 @@ Replace `engine="daft"` with `engine="ray"` and consume the returned
 and the `tributo.daft_to_ray` adapter are no longer available. Check the
 selected Ray binding's capabilities: for example, the PostgreSQL binding
 rejects parallel shard requirements and supports a single read.
-For Lance, Ray does not support `asof` reads. Select an explicit numeric
-version or tag corresponding to the required point in time.
 
 ## Choose a source
 
@@ -30,62 +28,10 @@ Use `ProviderSourceConfig` for a versioned third-party provider. Check the
 [support matrix](../../reference/support-matrix.md) because adapter discovery
 alone is not verification evidence.
 
-## Tune a Lance scan with Ray Data
-
-Lance scanner controls are available only with `engine="ray"`. Pass the
-bounded `scanner_options` object through the `tributo.lance` provider:
-
-```python
-from tributo.data import IngestionRequest, ProviderSourceConfig, open_ingestion
-
-source = ProviderSourceConfig(
-    provider="tributo.lance",
-    uri="/data/images.lance",
-    options={
-        "columns": ["id", "image_bytes"],
-        "filter": "id > 0",
-        "scanner_options": {
-            "batch_size": 128,
-            "batch_readahead": 1,
-            "fragment_readahead": 0,
-            "io_buffer_size": 32 * 1024 * 1024,
-            "late_materialization": ["image_bytes"],
-        },
-    },
-)
-
-with open_ingestion(IngestionRequest(source=source, engine="ray")) as result:
-    dataset = result.handle.dataset
-```
-
-The accepted scanner fields are `batch_size`, `batch_readahead`,
-`fragment_readahead`, `io_buffer_size`, and `late_materialization`. They tune
-scan execution and do not change the source identity. These settings are not a hard process-memory
-limit; `batch_readahead` must be positive, while `fragment_readahead` can be
-zero. Keep `io_buffer_size` large enough for the largest scanned batch.
-
-## Read a HiveServer2 table with Ray Data
-
-Install `tributo[hive-ray]`, then configure a structured database/table URI and
-select Ray explicitly:
-
-```python
-from tributo.data import IngestionRequest, ProviderSourceConfig, open_ingestion
-
-source = ProviderSourceConfig(
-    provider="tributo.hive",
-    uri="hive://hiveserver2.example:10000/analytics/events",
-    options={"columns": ["id", "category"]},
-)
-
-with open_ingestion(IngestionRequest(source=source, engine="ray")) as result:
-    dataset = result.handle.dataset
-```
-
-The built-in route accepts only structured table reads over binary
-HiveServer2. Passwords use an environment-variable reference through
-`password_env`; raw SQL, native ORC/HDFS files, HTTP transport, TLS,
-Kerberos, and writes are not part of this contract.
+Built-in Hive reads have been removed. Configurations using the `tributo.hive`
+provider or `hive` alias and the `hive-ray` installation extra must be replaced
+by a separately installed integration. A future Ray Data `read_hive` integration
+requires a separate review of the released API and compatibility.
 
 ## Read a Doris table with Ray Data
 

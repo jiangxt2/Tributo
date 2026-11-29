@@ -34,7 +34,6 @@ _RAY_DORIS_INSTALL_HINT = (
     "Install ray-doris: "
     "uv sync --locked --extra mysql; use --extra doris-flight for Flight"
 )
-_RAY_HIVE_INSTALL_HINT = "Install ray-hive: uv sync --locked --extra hive-ray"
 _POSTGRESQL_INSTALL_HINT = "pip install 'tributo[postgresql]'"
 
 
@@ -118,21 +117,6 @@ _ICEBERG = _BuiltinBinding(
     dependencies=("pyiceberg",),
     hints=frozenset({_PARALLEL}),
 )
-_LANCE = _BuiltinBinding(
-    BindingKey("tributo.ray_data", ScanKind.TABLE, "lance", "tributo.ray.lance"),
-    "ray_lance",
-    "RayLanceBinding",
-    frozenset(
-        {
-            SourceCapability.PROJECTION,
-            SourceCapability.PREDICATE_PUSHDOWN,
-            SourceCapability.SNAPSHOT,
-        }
-    ),
-    _DATA_INSTALL_HINT,
-    dependencies=("pylance",),
-    hints=frozenset({_PARALLEL, _CONCURRENCY}),
-)
 _CLICKHOUSE = _BuiltinBinding(
     BindingKey(
         "tributo.ray_data", ScanKind.SQL, "clickhouse", "ray_clickhouse.ray.clickhouse"
@@ -160,15 +144,6 @@ _DORIS = _BuiltinBinding(
     distribution="ray-doris",
     dependencies=("ray-doris", "PyMySQL"),
     hints=frozenset({_PARALLEL, _BATCH, _CONCURRENCY}),
-)
-_HIVE = _BuiltinBinding(
-    BindingKey("tributo.ray_data", ScanKind.SQL, "hive", "tributo.ray.hive"),
-    "ray_hive",
-    "RayHiveBinding",
-    _PROJECTION,
-    _RAY_HIVE_INSTALL_HINT,
-    distribution="ray-hive",
-    dependencies=("ray-hive", "thrift"),
 )
 _POSTGRESQL = _BuiltinBinding(
     BindingKey(
@@ -256,20 +231,12 @@ def _ray_iceberg_descriptor() -> BindingDescriptor:
     return _descriptor(_ICEBERG)
 
 
-def _ray_lance_descriptor() -> BindingDescriptor:
-    return _descriptor(_LANCE)
-
-
 def _ray_clickhouse_descriptor() -> BindingDescriptor:
     return _descriptor(_CLICKHOUSE)
 
 
 def _ray_doris_descriptor() -> BindingDescriptor:
     return _descriptor(_DORIS)
-
-
-def _ray_hive_descriptor() -> BindingDescriptor:
-    return _descriptor(_HIVE)
 
 
 def _ray_postgresql_descriptor() -> BindingDescriptor:
@@ -360,10 +327,8 @@ def default_engine_bindings() -> EngineBindings:
             (_HDFS_PARQUET, lambda: _ray_hdfs_descriptor("parquet")),
             (_HDFS_CSV, lambda: _ray_hdfs_descriptor("csv")),
             (_ICEBERG, _ray_iceberg_descriptor),
-            (_LANCE, _ray_lance_descriptor),
             (_CLICKHOUSE, _ray_clickhouse_descriptor),
             (_DORIS, _ray_doris_descriptor),
-            (_HIVE, _ray_hive_descriptor),
             (_POSTGRESQL, _ray_postgresql_descriptor),
         ):
             _register_optional(

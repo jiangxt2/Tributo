@@ -12,7 +12,7 @@ are separate, and outputs are selected by name rather than by position.
 The compatibility facade resolves data, model, and output configuration through
 the top-level composition root. The Ray executor itself receives a format-neutral
 PredictionKernelFactory and BoundResultSink; it does not branch on ONNX, UBJ,
-XGBoost JSON, Parquet, Lance, or database target kinds. Advanced orchestration
+XGBoost JSON, Parquet, or database target kinds. Advanced orchestration
 can call `run_prepared_inference()` with an already-opened Ray input and already
 bound runtime/output ports. Its `PreparedInferencePlan` contains only tensor
 bindings, Ray execution policy, output-port identity, and opaque provenance;
@@ -102,7 +102,7 @@ Batch inference in v1.0.0 requires the explicit Ray ingestion engine. Input feat
 shared Data Transform IR. The final result includes the Data Gateway's
 credential-free ingestion receipt alongside the sink receipt.
 
-## User-provided predictors and Lance output
+## User-provided predictors
 
 A `PredictorReference` names an importable factory that returns an object with
 `predict(inputs)` and `close()` methods. `inputs` and the return value are
@@ -146,45 +146,6 @@ not available for user Predictors, so the caller owns the tensor bindings.
 A Predictor result records its factory reference; Bundle ID and manifest digest
 are absent. Tributo does not choose a model class, tokenizer, task, pooling
 strategy, normalization, or embedding metadata.
-
-`LanceResultSinkRequest` selects a generic Lance ResultSink. Declare
-`vector_columns` when fixed-size floating-point vector validation is
-required. For declared columns, the sink accepts an exact `FixedSizeList`, a
-fixed-shape Ray V1/V2 tensor, or a one-dimensional Arrow fixed-shape tensor.
-The declared dimension and dtype must match exactly; the sink does not flatten
-higher-rank tensors or perform dtype conversion. It normalizes accepted tensor
-columns to Lance `FixedSizeList` columns in the existing distributed Arrow
-validation step. Only declared vector columns are converted; if another column
-in a worker batch differs from the driver target schema, the sink fails instead
-of coercing that column.
-
-The sink builds a credential-safe `WriteRequest` and selects the stable
-`tributo.ray.lance` Binding. That Binding delegates the physical write to
-`lance_ray.write_lance(stream=False)`. The sink receipt records the normalized
-schema fingerprint; the sink does not probe a post-write dataset version or
-build an ANN index. A Lance table may contain ordinary columns as well as
-user-produced vectors.
-
-`LanceResultSinkRequest` defaults to provider-native `create`. Tributo forwards `create`, `append`, and
-`overwrite` without inspecting or rewriting target state. Empty-input,
-concurrent-create, fragment-count, and version behavior therefore follows the
-locked Lance-Ray provider rather than a stronger Tributo contract.
-
-`LanceResultSink` never imports Lance-Ray directly; it enters `WriteGateway`.
-The exposed request options are limited to the
-intersection needed by Lance-Ray and Ray Data: mode, URI, storage options,
-minimum/maximum rows per file, and Lance data-storage version. A future switch
-to `Dataset.write_lance` changes only `RayLanceWriteBinding` and its dependency
-declaration. Empty-input behavior, schema compatibility or evolution,
-concurrent-create semantics, fragment layout, and post-write dataset versions
-remain provider-owned behavior rather than Tributo guarantees.
-
-Earlier beta releases exposed format-specific write facades and could infer
-Parquet from the absence of a floating-point list column. Those facades are
-removed; select the Parquet or Lance ResultSink explicitly. The removed
-`tributo.embeddings` API has no compatibility shim; migrate its model semantics
-into a user-supplied Predictor and select the generic Lance ResultSink only
-when Lance output is desired.
 
 Submit the same request as a detached Ray Job with
 `submit_inference_request(request)`. The request is resolved once before
@@ -261,15 +222,8 @@ environment; SQL connection credentials are not reused as S3 credentials.
 ## External model systems
 
 `RegistryModelReference`, `ArtifactModelReference`, and the explicit
-`ModelImporter` protocol are alpha contracts. Two first-party importers are
-available:
+`ModelImporter` protocol are alpha contracts. The first-party importer is:
 
-- `mlflow.v2` resolves a numeric Model Version or Alias, immediately freezes
-  the result to its numeric version, and accepts a bounded `runs:/` source
-  containing either an existing Tributo Bundle or an MLflow model with an
-  ONNX flavor and named tensor signature. The importer lists and bounds the
-  artifact tree before download, then rejects path escapes, symlinks, tree
-  changes, excessive depth, excessive entries, and excessive total size.
 - `tributo.artifact` acquires an explicit local, `file://`, or `s3://` artifact.
   It supports ONNX and native XGBoost JSON/UBJ when the caller provides the
   exact format, flavor, and typed input/output signature. An optional expected
@@ -284,10 +238,10 @@ available:
   deprecated input and is normalized before import; third-party providers are
   not rewritten.
 
-Both paths publish and verify a Tributo Bundle before Ray execution. They never
-put an MLflow PyFunc, XGBoost Booster, SDK client, or mutable alias in the
-resolved plan. Safetensors remains fail-closed without a trusted architecture
-and ModelFactory; it is not inferred from the file extension.
+The first-party importer publishes and verifies a Tributo Bundle before Ray
+execution. It does not put a live model or SDK client in the resolved plan.
+Safetensors remains fail-closed without a trusted architecture and
+ModelFactory; it is not inferred from the file extension.
 
 `import_bundle_uri` is required because Tributo does not yet configure a
 default Artifact Repository. It must identify a durable location accessible to
@@ -304,8 +258,8 @@ Inference integration tests must run through the repository-owned entry point:
 ./scripts/run_inference_it.sh
 ```
 
-The runner builds an isolated Docker Ray cluster and test-owned MLflow and
-MinIO services. It verifies the Python, Ray, uv, MLflow, model-runtime, and
+The runner builds an isolated Docker Ray cluster and a test-owned MinIO
+service. It verifies the Python, Ray, uv, model-runtime, and
 data-library versions before pytest starts. Those versions and immutable
 infrastructure image digests are recorded in
 `tests/integrations/inference-it-versions.conf`.
@@ -330,16 +284,7 @@ type and does not retroactively mark the committed result failed or make it
 retryable.
 
 ```python
-from tributo.inference import ArtifactModelReference, RegistryModelReference
-
-mlflow_model = RegistryModelReference(
-    provider_id="mlflow.v2",
-    model_name="fraud-classifier",
-    alias="champion",
-    import_bundle_uri="s3://models/tributo-imports",
-    import_storage_profile="model-store",
-    options={"tracking_uri": "https://mlflow.example.com"},
-)
+from tributo.inference import ArtifactModelReference
 
 xgboost_model = ArtifactModelReference(
     provider_id="tributo.artifact",
@@ -367,11 +312,9 @@ xgboost_model = ArtifactModelReference(
 )
 ```
 
-Pass either reference as `InferenceRequest.model`. `resolve_inference()` performs
-external acquisition and immutable version resolution once. Use
-`submit_resolved_inference()` when the plan must be frozen before a later Ray
-Job submission, for example before changing an MLflow Alias. MLflow access uses
-the MLflow/AWS environment chain; Bundle publication uses only
+Pass the reference as `InferenceRequest.model`. `resolve_inference()` performs
+external acquisition once. Use `submit_resolved_inference()` when the plan
+must be frozen before a later Ray Job submission. Bundle publication uses
 `import_storage_profile`.
 
 ## See Also

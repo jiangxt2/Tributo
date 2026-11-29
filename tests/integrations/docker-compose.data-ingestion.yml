@@ -21,8 +21,6 @@ x-ray-common: &ray-common
     XDG_CACHE_HOME: /workspace/tributo-work/cache
     TRIBUTO_RAY_DASHBOARD_URL: http://127.0.0.1:8265
     TRIBUTO_RAY_MINIO_ENDPOINT: http://minio:9000
-    TRIBUTO_HIVE_HOST: hiveserver2
-    TRIBUTO_HIVE_PORT: "10000"
     TRIBUTO_POSTGRESQL_HOST: postgres
     TRIBUTO_POSTGRESQL_PORT: "5432"
     TRIBUTO_POSTGRESQL_DB: tributo
@@ -38,11 +36,8 @@ x-ray-common: &ray-common
     HADOOP_CONF_DIR: /workspace/tributo-src/tests/integrations/hdfs
     LD_LIBRARY_PATH: /opt/hadoop/lib/native:/opt/java/openjdk/lib/server
     CLASSPATH: /opt/hadoop/etc/hadoop:/opt/hadoop/share/hadoop/common/*:/opt/hadoop/share/hadoop/common/lib/*:/opt/hadoop/share/hadoop/hdfs/*:/opt/hadoop/share/hadoop/hdfs/lib/*:/opt/hadoop/share/hadoop/yarn/*:/opt/hadoop/share/hadoop/yarn/lib/*:/opt/hadoop/share/hadoop/mapreduce/*:/opt/hadoop/share/hadoop/mapreduce/lib/*
-    TRIBUTO_STORAGE_PROFILE_VECTOR_IT: '{"endpoint":"http://minio:9000","region":"us-east-1","access_key_id":"minioadmin","secret_access_key":"minioadmin123","use_ssl":false,"path_style":true}'
-    MLFLOW_TRACKING_URI: http://mlflow:5000
     PYTHON_VERSION: ${PYTHON_VERSION}
     RAY_VERSION: ${RAY_VERSION}
-    MLFLOW_VERSION: ${MLFLOW_VERSION}
     BOTO3_VERSION: ${BOTO3_VERSION}
     BOTOCORE_VERSION: ${BOTOCORE_VERSION}
     XGBOOST_VERSION: ${XGBOOST_VERSION}
@@ -298,96 +293,9 @@ services:
         condition: service_completed_successfully
     restart: "no"
 
-  hiveserver2:
-    image: ${TRIBUTO_IT_HIVE_IMAGE:-tributo-hive-disabled:local}
-    pull_policy: never
-    profiles: ["hive-ingestion"]
-    environment:
-      SERVICE_NAME: hiveserver2
-      SERVICE_OPTS: >-
-        -Dhive.server2.authentication=NOSASL
-        -Dhive.server2.thrift.resultset.serialize.in.tasks=false
-        -Dhive.exec.mode.local.auto=true
-        -Dhive.execution.engine=mr
-    volumes:
-      - hive-warehouse:/opt/hive/data/warehouse
-    healthcheck:
-      test:
-        - CMD-SHELL
-        - bash -c '</dev/tcp/127.0.0.1/10000'
-      interval: 5s
-      timeout: 3s
-      retries: 60
-      start_period: 30s
-
-  hive-init:
-    <<: *ray-common
-    profiles: ["hive-ingestion"]
-    entrypoint:
-      - python
-    command:
-      - /workspace/tributo-src/tests/integrations/setup_hive_fixture.py
-      - /workspace/tributo-src/tests/integrations/hive-setup.sql
-      - --host
-      - hiveserver2
-      - --port
-      - "10000"
-    depends_on:
-      hiveserver2:
-        condition: service_healthy
-      source-init:
-        condition: service_completed_successfully
-    restart: "no"
-
-  mlflow:
-    <<: *ray-common
-    profiles: ["model-export"]
-    command:
-      - mlflow
-      - server
-      - --backend-store-uri
-      - sqlite:////mlflow/mlflow.db
-      - --artifacts-destination
-      - /mlflow/artifacts
-      - --host
-      - 0.0.0.0
-      - --port
-      - "5000"
-      - --allowed-hosts
-      - mlflow:5000,127.0.0.1:5000,localhost:5000
-    volumes:
-      - mlflow-data:/mlflow
-    healthcheck:
-      test:
-        - CMD-SHELL
-        - >-
-          python -c "import urllib.request;
-          urllib.request.urlopen('http://127.0.0.1:5000/health', timeout=2).read()"
-      interval: 5s
-      timeout: 5s
-      retries: 24
-      start_period: 10s
-    depends_on:
-      mlflow-init:
-        condition: service_completed_successfully
-
-  mlflow-init:
-    <<: *ray-common
-    profiles: ["model-export"]
-    user: root
-    command:
-      - chown
-      - ray:users
-      - /mlflow
-    restart: "no"
-    volumes:
-      - mlflow-data:/mlflow
-
 volumes:
-  hive-warehouse:
   ingestion-source:
   ingestion-workspace:
-  mlflow-data:
   postgres-data:
   hdfs-name-data:
   hdfs-data-data:

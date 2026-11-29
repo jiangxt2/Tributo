@@ -141,14 +141,10 @@ Kerberos
 Kubernetes
 KubeRay
 kwargs
-Lance
-pylance
-PyLance
-LanceResultSinkRequest
-LanceVectorColumnSpec
 labelled
 Lifecycle
 lifecycle
+llm
 logit
 logits
 lockfile
@@ -184,6 +180,7 @@ normalizer
 num
 nullable
 Observability
+observability
 ONNX
 onnx
 ONNXRuntime
@@ -368,3 +365,6 @@ OTel
 loopback
 readback
 stdout
+boolean
+installable
+serializable

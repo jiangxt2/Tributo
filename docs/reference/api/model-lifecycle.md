@@ -481,17 +481,6 @@ documentation for every public stability tier.
 ```
 
 
-## `tributo.integrations.hooks.mlflow_hook`
-
-```{autoclass} tributo.integrations.hooks.mlflow_hook.MLflowHookOptions
-:no-members:
-```
-
-```{autoclass} tributo.integrations.hooks.mlflow_hook.MLflowPostPublishHook
-:no-members:
-```
-
-
 ## `tributo.integrations.storage.gc`
 
 ```{autoclass} tributo.integrations.storage.gc.S3BundleGarbageCollector
@@ -509,27 +498,5 @@ documentation for every public stability tier.
 ## `tributo.integrations.validators.onnx_runtime`
 
 ```{autoclass} tributo.integrations.validators.onnx_runtime.ONNXRuntimeValidator
-:no-members:
-```
-
-
-## `tributo.registry.model_registry`
-
-```{autoclass} tributo.registry.model_registry.ModelRegistry
-:no-members:
-```
-
-
-## `tributo.registry.schema`
-
-```{autoclass} tributo.registry.schema.ExperimentInfo
-:no-members:
-```
-
-```{autoclass} tributo.registry.schema.ModelVersion
-:no-members:
-```
-
-```{autoclass} tributo.registry.schema.RunMetrics
 :no-members:
 ```

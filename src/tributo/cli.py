@@ -34,7 +34,6 @@ from tributo.runtime import (
     RuntimeTarget,
 )
 from tributo.runtime_providers import open_job_submission_client, open_ray_client
-from tributo.vector_index.cli import vector as vector_group
 
 logger = logging.getLogger(__name__)
 
@@ -390,7 +389,7 @@ def stop(address: str, job_id: str):
     multiple=True,
     help=(
         "Post-publish HookBinding as JSON (repeatable), for example "
-        '\'{"hook_id":"mlflow-log-artifacts-v1","options":{...}}\''
+        '\'{"hook_id":"example-hook-v1","options":{...}}\''
     ),
 )
 @click.option(
@@ -642,7 +641,7 @@ def _get_tributo_version() -> str:
 
 @main.group()
 def serve():
-    """Manage ONNX inference service."""
+    """Manage inference services."""
     pass
 
 
@@ -778,139 +777,6 @@ def serve_status(app_name: str, ray_address: str | None):
 
     try:
         status = get_serving_status(app_name, ray_address=ray_address)
-        click.echo(f"App: {status['app_name']}")
-        click.echo(f"Running: {status['running']}")
-        click.echo(f"Route: {status['route']}")
-        click.echo(f"Status: {status['status']}")
-        click.echo(f"Deployments: {', '.join(status['deployments'])}")
-    except Exception as e:
-        click.echo(f"Error: {e}", err=True)
-        sys.exit(1)
-
-
-@serve.group(name="streaming")
-def serve_streaming_group():
-    """Manage LLM streaming inference service."""
-    pass
-
-
-@serve_streaming_group.command("start")
-@click.option(
-    "--model-path",
-    required=True,
-    help="Path to LLM model directory",
-)
-@click.option(
-    "--tokenizer-path",
-    required=True,
-    help="Path to tokenizer directory",
-)
-@click.option(
-    "--app-name",
-    default="tributo-streaming",
-    help="Serve application name",
-)
-@click.option(
-    "--route-prefix",
-    default="/v1/chat/completions",
-    help="HTTP route prefix",
-)
-@click.option(
-    "--num-replicas",
-    default=1,
-    type=int,
-    help="Number of serve replicas",
-)
-@click.option(
-    "--max-tokens",
-    default=512,
-    type=int,
-    help="Default max tokens to generate",
-)
-@click.option(
-    "--max-workers",
-    default=4,
-    type=int,
-    help="Inference thread pool size",
-)
-@click.option(
-    "--ray-address",
-    default=None,
-    help="Ray cluster address (e.g., ray://127.0.0.1:10001)",
-)
-def serve_streaming_start(
-    model_path: str,
-    tokenizer_path: str,
-    app_name: str,
-    route_prefix: str,
-    num_replicas: int,
-    max_tokens: int,
-    max_workers: int,
-    ray_address: str | None,
-):
-    """Start LLM streaming inference service."""
-    from tributo.serving.streaming_runner import start_streaming_serving
-
-    try:
-        start_streaming_serving(
-            model_path=model_path,
-            tokenizer_path=tokenizer_path,
-            app_name=app_name,
-            route_prefix=route_prefix,
-            num_replicas=num_replicas,
-            max_tokens=max_tokens,
-            max_workers=max_workers,
-            ray_address=ray_address,
-        )
-        click.echo(f"Streaming serve app '{app_name}' started at {route_prefix}")
-    except Exception as e:
-        click.echo(f"Error: {e}", err=True)
-        sys.exit(1)
-
-
-@serve_streaming_group.command("stop")
-@click.option(
-    "--app-name",
-    default="tributo-streaming",
-    help="Serve application name",
-)
-@click.option(
-    "--ray-address",
-    default=None,
-    help="Ray cluster address (e.g., ray://127.0.0.1:10001)",
-)
-def serve_streaming_stop(app_name: str, ray_address: str | None):
-    """Stop LLM streaming inference service."""
-    from tributo.serving.streaming_runner import stop_streaming_serving
-
-    try:
-        stopped = stop_streaming_serving(app_name, ray_address=ray_address)
-        if stopped:
-            click.echo(f"Streaming serve app '{app_name}' stopped.")
-        else:
-            click.echo(f"Failed to stop streaming serve app '{app_name}'.")
-    except Exception as e:
-        click.echo(f"Error: {e}", err=True)
-        sys.exit(1)
-
-
-@serve_streaming_group.command("status")
-@click.option(
-    "--app-name",
-    default="tributo-streaming",
-    help="Serve application name",
-)
-@click.option(
-    "--ray-address",
-    default=None,
-    help="Ray cluster address (e.g., ray://127.0.0.1:10001)",
-)
-def serve_streaming_status(app_name: str, ray_address: str | None):
-    """Get LLM streaming inference service status."""
-    from tributo.serving.streaming_runner import get_streaming_serving_status
-
-    try:
-        status = get_streaming_serving_status(app_name, ray_address=ray_address)
         click.echo(f"App: {status['app_name']}")
         click.echo(f"Running: {status['running']}")
         click.echo(f"Route: {status['route']}")
@@ -1647,16 +1513,23 @@ def tune_run(
 ) -> None:
     """Run portable fit-only trials on an attached Ray cluster."""
     from pydantic import ValidationError
+    from ray.tune import FailureConfig, RunConfig, TuneConfig
 
     from tributo._common.immutable import deep_thaw
     from tributo.algorithms.api import AlgorithmOperation, ExecutionProfile
     from tributo.algorithms.core import RayRuntimeManager
     from tributo.config import AlgorithmExecutionConfig
+    from tributo.training._tune_common import (
+        _SCHEDULER_MAP,
+        _SEARCH_ALG_MAP,
+        _join_storage_path,
+    )
     from tributo.training.portable_tune import PortableTuneRunner, extract_best_params
     from tributo.training.registry import _registry
     from tributo.training.tune_config import TuneSearchConfig
     from tributo.training.tune_space import (
         parse_search_space,
+        to_ray_param_space,
         validate_search_targets,
         warn_search_space_conflicts,
     )
@@ -1684,7 +1557,7 @@ def tune_run(
         effective_config.update(deep_thaw(execution_config.algorithm_config))
         validate_search_targets(effective_config, space_spec)
         warn_search_space_conflicts(execution_config.algorithm_config, space_spec)
-        tune_config = TuneSearchConfig(
+        search_config = TuneSearchConfig(
             metric=metric,
             mode=mode,
             num_samples=num_samples,
@@ -1694,17 +1567,35 @@ def tune_run(
             scheduler=scheduler,
             fail_fast=fail_fast,
         )
+        search_factory = _SEARCH_ALG_MAP[search_config.search_alg]
+        tune_config = TuneConfig(
+            metric=search_config.metric,
+            mode=search_config.mode,
+            num_samples=search_config.num_samples,
+            max_concurrent_trials=search_config.max_concurrent_trials,
+            time_budget_s=search_config.time_budget_s,
+            search_alg=(
+                search_factory(search_config.metric, search_config.mode)
+                if search_factory is not None
+                else None
+            ),
+            scheduler=_SCHEDULER_MAP[search_config.scheduler](None, None),
+        )
         runner = PortableTuneRunner(
             descriptor,
             request,
             tune_config,
-            space_spec,
+            to_ray_param_space(space_spec),
             input_context,
             resolution_context,
         )
         with RayRuntimeManager().open(ExecutionProfile.CLUSTER):
             result_grid = runner.run(
-                output_path=output, experiment_name=experiment_name
+                run_config=RunConfig(
+                    name=experiment_name,
+                    storage_path=_join_storage_path(output, "trials"),
+                    failure_config=FailureConfig(fail_fast=search_config.fail_fast),
+                )
             )
             best_params = extract_best_params(result_grid, metric, mode)
         click.echo(f"Best parameters: {best_params}")
@@ -1718,172 +1609,6 @@ def tune_run(
         ) from exc
     except (OSError, TributoError, ValueError) as exc:
         raise click.ClickException(f"Tune failed: {type(exc).__name__}: {exc}") from exc
-
-
-# ── Registry ───────────────────────────────────────────────────────────────────
-
-
-@main.group()
-@click.option(
-    "--tracking-uri",
-    default=None,
-    help="MLflow tracking server URI (e.g., http://127.0.0.1:8050)",
-)
-@click.pass_context
-def registry(ctx: click.Context, tracking_uri: str | None):
-    """Model registry management (MLflow)."""
-    ctx.ensure_object(dict)
-    ctx.obj["tracking_uri"] = tracking_uri
-
-
-def _handle_registry_error(error: Exception) -> None:
-    """Unified handler for common exceptions in registry commands."""
-    if isinstance(error, ImportError):
-        click.echo(
-            "Error: mlflow is required for registry commands. "
-            "Install with: pip install tributo[registry]",
-            err=True,
-        )
-    elif isinstance(error, ValueError):
-        click.echo(f"Error: {error}", err=True)
-    else:
-        click.echo(f"Unexpected error: {error}", err=True)
-    sys.exit(1)
-
-
-@registry.command("register")
-@click.option("--name", required=True, help="Model name")
-@click.option(
-    "--uri",
-    required=True,
-    help="Model URI (e.g., runs:/<run_id>/model)",
-)
-@click.option("--description", default=None, help="Model description")
-@click.pass_context
-def registry_register(ctx: click.Context, name: str, uri: str, description: str | None):
-    """Register a model to Model Registry."""
-    try:
-        from tributo.registry import ModelRegistry
-
-        reg = ModelRegistry(tracking_uri=ctx.obj.get("tracking_uri"))
-        mv = reg.register_model(model_uri=uri, name=name, description=description)
-        click.echo(f"Registered: {mv.name} v{mv.version}")
-    except TributoError as e:
-        click.echo(f"Error: {e}", err=True)
-        sys.exit(1)
-    except Exception as e:
-        _handle_registry_error(e)
-
-
-@registry.command("get")
-@click.option("--name", required=True, help="Model name")
-@click.option("--version", type=int, default=None, help="Version number")
-@click.option(
-    "--stage",
-    default=None,
-    help="Model stage (Staging/Production/Archived)",
-)
-@click.pass_context
-def registry_get(ctx: click.Context, name: str, version: int | None, stage: str | None):
-    """Get model version info."""
-    try:
-        from tributo.registry import ModelRegistry
-
-        reg = ModelRegistry(tracking_uri=ctx.obj.get("tracking_uri"))
-        mv = reg.get_model(name=name, version=version, stage=stage)
-        click.echo(mv.model_dump_json(indent=2))
-    except TributoError as e:
-        click.echo(f"Error: {e}", err=True)
-        sys.exit(1)
-    except Exception as e:
-        _handle_registry_error(e)
-
-
-@registry.command("list")
-@click.pass_context
-def registry_list(ctx: click.Context):
-    """List all registered models."""
-    try:
-        from tributo.registry import ModelRegistry
-
-        reg = ModelRegistry(tracking_uri=ctx.obj.get("tracking_uri"))
-        models = reg.list_models()
-        for m in models:
-            click.echo(m)
-    except TributoError as e:
-        click.echo(f"Error: {e}", err=True)
-        sys.exit(1)
-    except Exception as e:
-        _handle_registry_error(e)
-
-
-@registry.command("transition")
-@click.option("--name", required=True, help="Model name")
-@click.option("--version", required=True, type=int, help="Version number")
-@click.option(
-    "--stage",
-    required=True,
-    help="Target stage (Staging/Production/Archived)",
-)
-@click.pass_context
-def registry_transition(ctx: click.Context, name: str, version: int, stage: str):
-    """Transition model stage."""
-    try:
-        from tributo.registry import ModelRegistry
-
-        reg = ModelRegistry(tracking_uri=ctx.obj.get("tracking_uri"))
-        reg.transition_stage(name=name, version=version, stage=stage)
-        click.echo(f"Transitioned {name} v{version} to {stage}")
-    except TributoError as e:
-        click.echo(f"Error: {e}", err=True)
-        sys.exit(1)
-    except Exception as e:
-        _handle_registry_error(e)
-
-
-@registry.command("delete-version")
-@click.option("--name", required=True, help="Model name")
-@click.option(
-    "--version",
-    required=True,
-    type=int,
-    help="Version number to delete",
-)
-@click.pass_context
-def registry_delete_version(ctx: click.Context, name: str, version: int):
-    """Delete a specific model version."""
-    try:
-        from tributo.registry import ModelRegistry
-
-        reg = ModelRegistry(tracking_uri=ctx.obj.get("tracking_uri"))
-        reg.delete_model_version(name=name, version=version)
-        click.echo(f"Deleted {name} v{version}")
-    except TributoError as e:
-        click.echo(f"Error: {e}", err=True)
-        sys.exit(1)
-    except Exception as e:
-        _handle_registry_error(e)
-
-
-@registry.command("delete-model")
-@click.option("--name", required=True, help="Model name")
-@click.pass_context
-def registry_delete_model(ctx: click.Context, name: str):
-    """Delete a registered model and all its versions."""
-    try:
-        from tributo.registry import ModelRegistry
-
-        reg = ModelRegistry(tracking_uri=ctx.obj.get("tracking_uri"))
-        reg.delete_model(name=name)
-        click.echo(f"Deleted model '{name}'")
-    except TributoError as e:
-        click.echo(f"Error: {e}", err=True)
-        sys.exit(1)
-    except Exception as e:
-        _handle_registry_error(e)
-
-
-main.add_command(vector_group)
 
 
 if __name__ == "__main__":

@@ -170,11 +170,11 @@ def test_automatic_sql_sharding_round_trip() -> None:
         AsOfVersionRef(datetime(2026, 8, 5, tzinfo=UTC)),
     ],
 )
-def test_lance_compatible_table_scan_round_trip(version_ref: Any) -> None:
+def test_uri_table_scan_round_trip(version_ref: Any) -> None:
     plan = TableScan(
-        provider_id="tributo.lance",
-        connector_id="lance",
-        table=UriTableRef("s3://bucket/features.lance"),
+        provider_id="example.table",
+        connector_id="example-table",
+        table=UriTableRef("s3://bucket/features.data"),
         version_ref=version_ref,
     )
 

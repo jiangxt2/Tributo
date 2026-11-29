@@ -140,6 +140,11 @@ async def reporting_serving_request(kind, identity, emit, *, invalid=False):
     service.input_name = "input"
     service.model_path = "test-model"
     service._bundle_id = service._model_version = "test-bundle"
+    if kind != "http":
+        service._model = ONNXModel.__new__(ONNXModel)
+        service._model._runtime = service._runtime
+        service._model._session = service._session
+        service._model.input_name = service.input_name
     traceparent = "00-" + "1" * 32 + "-" + "2" * 16 + "-01"
     metadata = (("x-request-id", identity), ("traceparent", traceparent))
     if kind == "http":

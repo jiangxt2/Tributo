@@ -30,10 +30,37 @@ sklearn estimators are not automatically converted to distributed models.
 
 ## Portable Tune Intermediate Metrics
 
+`PortableTuneRunner` accepts Ray's `TuneConfig`, `RunConfig`, and a parameter
+space with flat dot-path keys, and returns Ray's `ResultGrid`:
+
+```python
+from ray import tune
+from ray.tune.schedulers import ASHAScheduler
+from tributo.training.portable_tune import PortableTuneRunner
+
+config = tune.TuneConfig(
+    metric="train-logloss", mode="min",
+    scheduler=ASHAScheduler(time_attr="training_rounds", max_t=100),
+)
+runner = PortableTuneRunner(
+    descriptor, request, config, {"model.learning_rate": tune.grid_search([0.01, 0.1])},
+    input_context, resolution_context, progress_attr="training_rounds",
+)
+results = runner.run(run_config=tune.RunConfig(storage_path="/shared/tune"))
+best = results.get_best_result()
+```
+
+The cluster must be initialized and the storage path must be accessible to all
+trial nodes. For native ASHA, `time_attr` must match `progress_attr`; the
+current check reads Ray's internal scheduler field, so compatibility is tested
+against the locked Ray version. Portable Tune's former `TuneSearchConfig` and
+`output_path` interface is replaced by Ray configuration objects. Arbitrary
+pause/resume schedulers and Tune trial recovery are not supported.
+
 For XGBoost running with Ray Train V2, enable
-`training.checkpoint_interval_rounds` and set `TuneSearchConfig.progress_attr`
-to the reported progress field. ASHA requires `scheduler_max_t` in the same
-units. FIFO also receives intermediate reports. Use
+`training.checkpoint_interval_rounds` and set `progress_attr` to the reported
+progress field. Configure ASHA's `time_attr` and `max_t` in the same units.
+FIFO also receives intermediate reports. Use
 `progress_attr="training_rounds"` with an emitted metric such as
 `metric="train-logloss"`. Core recognizes the XGBoost recovery report's training
 phase; other algorithms and XGBoost runs without periodic reports retain their

@@ -102,11 +102,6 @@ STABILITY_MAP: dict[str, str] = {
     "tributo.data.writing.contracts": "stable",
     "tributo.data.writing.gateway": "stable",
     "tributo.data.writing": "stable",
-    # Distributed Lance vector indexing — alpha
-    "tributo.vector_index.contracts": "alpha",
-    "tributo.vector_index.index_job": "alpha",
-    "tributo.vector_index.maintenance": "alpha",
-    "tributo.vector_index.search": "alpha",
     # Exporting — beta
     "tributo.exporting.service": "beta",
     "tributo.exporting.models": "beta",
@@ -146,7 +141,6 @@ STABILITY_MAP: dict[str, str] = {
     "tributo.integrations.flavors": "beta",
     "tributo.integrations.flavors.onnx_runtime": "stable",
     "tributo.integrations.model_importers.artifact": "alpha",
-    "tributo.integrations.model_importers.mlflow": "alpha",
     "tributo.integrations.model_importers.registry": "alpha",
     "tributo.integrations.model_runtimes.bundle": "alpha",
     "tributo.integrations.model_runtimes.explainability": "alpha",
@@ -157,7 +151,6 @@ STABILITY_MAP: dict[str, str] = {
     "tributo.integrations.storage": "beta",
     "tributo.integrations.hooks": "beta",
     "tributo.integrations.sinks.parquet": "alpha",
-    "tributo.integrations.sinks.lance": "alpha",
     "tributo.integrations.sinks.data_write": "alpha",
     "tributo.integrations.sinks.explainability": "alpha",
     "tributo.integrations.broker": "alpha",
@@ -180,16 +173,11 @@ STABILITY_MAP: dict[str, str] = {
     "tributo.serving.schema": "beta",
     "tributo.serving.grpc_deployment": "beta",
     "tributo.serving.grpc_runner": "beta",
-    "tributo.serving.streaming_runner": "beta",
     "tributo.serving.composition": "beta",
     # Serving — alpha
     "tributo.serving.streaming_deployment": "alpha",
     # Serving — developer (generated)
     "tributo.serving.proto": "developer",
-    # Registry — beta
-    "tributo.registry.model_registry": "beta",
-    "tributo.registry.schema": "beta",
-    "tributo.registry.mlflow_util": "developer",
     # Plugin — beta
     "tributo.plugin": "beta",
     # Common — developer

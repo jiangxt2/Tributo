@@ -23,8 +23,8 @@ New: DataSourceProvider / IngestionGateway (one execution path)
 ```
 
 Current exit-gate status:
-- [x] All built-in logical sources (Parquet, CSV, Iceberg, Lance, ClickHouse,
-  Doris, PostgreSQL, and Hive) have Provider implementations with contract tests.
+- [x] All built-in logical sources (Parquet, CSV, Iceberg, ClickHouse,
+  Doris, and PostgreSQL) have Provider implementations with contract tests.
   Adapter presence is not a runtime-support claim; each physical combination
   still needs its own infrastructure gate.
 - [x] Representative compatibility comparisons show that canonical and legacy
@@ -108,8 +108,8 @@ installed package publishes a versioned logical Provider through
 `tributo.ingestion_providers` and physical Ray Bindings through
 `tributo.ingestion_bindings`. Provider-declared projection and relative-path
 metadata replace consumer-side provider maps. Catalog and storage-format
-Binding constraints allow Hive tables backed by Parquet, ORC, or Iceberg
-without changing the Gateway or any algorithm consumer. Duplicate or ambiguous
+Binding constraints allow an external Provider to describe catalog tables
+backed by Parquet, ORC, or Iceberg without changing the Gateway or any algorithm consumer. Duplicate or ambiguous
 registrations fail closed; discovery never overrides an existing route.
 
 ### Data Write Gateway
@@ -122,7 +122,7 @@ WriteRequest → WriteTargetRegistry → WriteBindingRegistry
 Ray typed handle → native Dataset writer
 ```
 
-All bounded writers and Parquet/Lance inference sinks use `WriteGateway`
+All bounded writers and Parquet inference sinks use `WriteGateway`
 directly. The Gateway carries only credential-free request/digest/descriptor/
 receipt data. Engine-native runtime configuration is resolved inside the
 binding and is passed to Ray according to its supported
@@ -132,14 +132,9 @@ Current exit-gate status:
 
 - [x] Ray Parquet and CSV native bindings are covered by contract tests and
   Docker cluster/MinIO IT.
-- [x] Iceberg and Ray Lance use native engine data-plane writers; PyIceberg
-  usage in Tributo is limited to catalog/table control-plane preflight.
-- [x] Static boundaries reject Tributo-owned Lance fragment/commit and other
-  direct storage data-plane markers.
-- [x] Ray Lance is delegated by `tributo.ray.lance` to the official
-  `lance_ray.write_lance(stream=False)` integration with locked Lance-Ray and
-  PyLance versions. Consumers depend only on the Binding contract, so a future
-  `Dataset.write_lance` switch does not change their APIs or architecture.
+- [x] Iceberg uses native engine data-plane writers; PyIceberg usage in
+  Tributo is limited to catalog/table control-plane preflight.
+- [x] Static boundaries reject direct storage data-plane implementations.
 - [x] Legacy `DataConnector.write()` and its conversion adapter are removed;
   canonical `WriteRequest`/`WriteGateway` contract tests remain.
 

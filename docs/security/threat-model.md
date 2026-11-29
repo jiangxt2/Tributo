@@ -1,7 +1,7 @@
 # Security threat model
 
 This document describes the principal security boundaries for model bundles,
-plugins, data references, explainability, vector-index jobs, and stream
+plugins, data references, explainability, and stream
 offsets. It complements the implementation-specific validation and tests.
 
 ## Threat categories
@@ -111,19 +111,3 @@ Mitigations:
   retention declarations in the receipt.
 - Each leased attempt writes to a distinct directory, so a replacement driver
   cannot overwrite another attempt.
-
-### Vector-index credential and result leakage
-
-Threat: A dataset reference, query vector, filter, or materialized Top-K result
-can reveal credentials or sensitive vector data.
-
-Mitigations:
-
-- Lance references accept only local, `file://`, S3, or explicit namespace
-  modes and reject URI user information, queries, and fragments.
-- Storage and namespace credentials resolve through named worker-side
-  environment references.
-- Query vectors are hidden from request representations and have finite-value,
-  dimension, and serialized-size bounds.
-- Inline results enforce row and byte limits; materialized results require an
-  explicit Parquet destination.

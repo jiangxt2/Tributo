@@ -143,14 +143,14 @@ class TestBundleOutputConfig:
 
     def test_hook_bindings_are_explicit_and_unique(self) -> None:
         cfg = BundleOutputConfig(
-            hooks=(HookBinding(hook_id="mlflow-v1", required=True),)
+            hooks=(HookBinding(hook_id="example-hook-v1", required=True),)
         )
         assert cfg.hooks[0].required is True
         with pytest.raises(ValidationError, match="hook_id values must be unique"):
             BundleOutputConfig(
                 hooks=(
-                    HookBinding(hook_id="mlflow-v1"),
-                    HookBinding(hook_id="mlflow-v1"),
+                    HookBinding(hook_id="example-hook-v1"),
+                    HookBinding(hook_id="example-hook-v1"),
                 )
             )
 

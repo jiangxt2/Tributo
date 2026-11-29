@@ -46,7 +46,7 @@ covered by the external `runtime-image` suite.
 | Surface | Level | Notes |
 |--------|-------|-------|
 | `tools/build_tributo_image.py` | `alpha` | JSON-only Buildx builder for the pinned image validated for CPU execution by default, with explicit `linux/amd64`/`linux/arm64` targeting; it performs dependency-closure discovery, manifest sealing, and fail-closed import checks |
-| `tools/tributo-runtime-full.json` | `alpha` | Pinned Ray base and host uv export, native-platform default, complete first-party runtime-extra closure including locked stable Ray Doris, Ray Hive and Ray ClickHouse packages; the CPU image/Ray Jobs gate passed on Linux arm64, while native `amd64` and GPU execution remain unverified |
+| `tools/tributo-runtime-full.json` | `alpha` | Pinned Ray base and host uv export, native-platform default, complete first-party runtime-extra closure including locked stable Ray Doris and Ray ClickHouse packages; a preceding image passed the CPU image/Ray Jobs gate on Linux arm64. The image after Hive removal and native `amd64` and GPU execution remain unverified |
 | `manifest.json` / `image-profile.json` | `alpha` | Build attestations consumed for immutable image selection and algorithm artifact compatibility; not a registry or deployment API |
 | `tools/publish_tributo_image.py` | `alpha` | Builds and publishes one platform image to Docker Hub; reuses a tag only when its registry manifest points to the same local image config, and emits a registry-backed `ImageProfile` |
 | `.github/workflows/publish-runtime-image.yml` | `alpha` | Manual `master` dispatch for Tributo 1.2.0 and automatic publication on stable GitHub Releases; checks out the release source, verifies its package version, then builds and publishes the arm64 CPU image; the Ray Jobs gate is separately recorded in the support matrix |
@@ -139,15 +139,6 @@ options retain their provider-owned meaning. Credentials belong to trusted
 configuration only: repr hides designated credential fields, while model dumps
 and validation details must be sanitized before public logging. DatasetRef and
 source identity reject credential material rather than persist it.
-
-### Distributed Lance vector indexing (tributo.vector_index.*)
-
-| Module | Level | Notes |
-|--------|-------|-------|
-| `tributo.vector_index.contracts` | `alpha` | Credential-free build, search, maintenance, result-delivery, and receipt contracts |
-| `tributo.vector_index.index_job` | `alpha` | Planning-baseline distributed index build orchestration and coverage evidence |
-| `tributo.vector_index.search` | `alpha` | Fixed-version Lance-Ray Top-K query orchestration |
-| `tributo.vector_index.maintenance` | `alpha` | Lance-Ray index optimization and distributed compaction orchestration |
 
 ### Exporting / Bundle (tributo.exporting.*)
 
@@ -252,14 +243,13 @@ custom Flavor execution follows its own declared contract.
 | `tributo.integrations.storage` | `beta` | Built-in storage adapter package |
 | `tributo.integrations.storage.*` | `beta` | Built-in storage backends |
 | `tributo.integrations.hooks` | `beta` | Built-in Hook package |
-| `tributo.integrations.hooks.*` | `beta` | Built-in hooks (MLflow etc.) |
+| `tributo.integrations.hooks.*` | `beta` | Hook extension namespace |
 | `tributo.integrations.flavors.xgboost_native` | `alpha` | Safe native JSON/UBJ XGBoost runtime flavor |
 | `tributo.integrations.flavors.x_learner` | `alpha` | Safe batch-only fixed-composition X-Learner runtime flavor |
 | `tributo.integrations.sources.ray_x_learner` | `alpha` | Five-checkpoint X-Learner ExportSource provider |
-| `tributo.integrations.model_importers.*` | `alpha` | Canonical ModelImporter protocol/registry plus explicit MLflow and typed artifact-to-Bundle implementations |
+| `tributo.integrations.model_importers.*` | `alpha` | Canonical ModelImporter protocol/registry and typed artifact-to-Bundle implementation |
 | `tributo.integrations.model_runtimes.*` | `alpha` | Bundle-backed model reference, prediction-kernel, and explainability capability adapters |
 | `tributo.integrations.sinks.parquet` | `alpha` | Parquet inference ResultSink adapter |
-| `tributo.integrations.sinks.lance` | `alpha` | Generic Lance inference ResultSink adapter |
 | `tributo.integrations.sinks.data_write` | `alpha` | Generic data-module-backed inference ResultSink adapter |
 | `tributo.integrations.sinks.explainability` | `alpha` | Explainability ResultSink, inspection, receipt and cleanup adapter |
 | `tributo.integrations.broker` | `alpha` | Minimal transport-neutral Broker API v1; transport implementations and consume loops are external |
@@ -289,20 +279,11 @@ custom Flavor execution follows its own declared contract.
 | `tributo.serving.model_deployment` | `beta` | Model deployment config |
 | `tributo.serving.grpc_deployment` | `beta` | gRPC serving deployment |
 | `tributo.serving.grpc_runner` | `beta` | gRPC runner |
-| `tributo.serving.streaming_deployment` | `alpha` | Streaming serving |
-| `tributo.serving.streaming_runner` | `beta` | Streaming runner |
+| `tributo.serving.streaming_deployment` | `alpha` | Custom SSE streaming service base |
 | `tributo.serving.composition` | `beta` | Composite model inference |
 | `tributo.serving.schema` | `beta` | Serving schema types |
 | `tributo.serving.proto.*` | `developer` | Generated protobuf code |
 | `tributo.serving.proto` | `developer` | Generated protobuf package |
-
-### Registry (tributo.registry.*)
-
-| Module | Level | Notes |
-|--------|-------|-------|
-| `tributo.registry.model_registry` | `beta` | Model registry client |
-| `tributo.registry.schema` | `beta` | Registry schema types |
-| `tributo.registry.mlflow_util` | `developer` | Internal MLflow utilities |
 
 ### Plugin (tributo.plugin)
 
@@ -336,6 +317,24 @@ custom Flavor execution follows its own declared contract.
 | `TRIBUTO_DATA_BACKEND=legacy` | Default Provider/Gateway path | v1.0.0 | Selector is accepted with `FutureWarning` during the compatibility window; it no longer restores direct dispatch |
 | Third-party Provider `normalize()+open()` SPI | `plan()` + `EngineBinding` | v1.0.0 | Provider `open()` remains a standalone SPI; canonical Gateway never falls back and the removed Ray adapter warning is no longer emitted |
 | `tributo.job.RayJob` | `tributo.job.TributoClient` | Runtime warning exists in v1.0.0 | Removal version is not declared; the `stable` annotation remains authoritative until a separate API decision changes it |
+
+## Beta compatibility exception
+
+The legacy Trainer lifecycle and batch inference entry points are removed
+without the usual Beta deprecation window as an approved exception. Use
+portable algorithm execution and `InferenceRequest`; see the
+[training](how-to/training.md) and [inference](how-to/inference.md) guides.
+
+The legacy `tributo.serving.streaming_runner` API and `serve streaming` CLI
+are removed without the usual Beta deprecation window as an approved exception.
+For LLM serving, use Ray Serve LLM directly. See the
+[migration guide](how-to/serving.md#migrate-the-legacy-llm-service).
+
+The MLflow-backed `tributo.registry` Beta APIs, including the training callback
+and Registry schema, and the built-in MLflow publication Hook are removed
+without the usual Beta deprecation window as an approved exception. See the
+[MLflow migration guide](how-to/mlflow.md) for affected configuration and
+alternatives.
 
 ## Unannotated Code
 

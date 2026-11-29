@@ -119,7 +119,6 @@ def test_generated_public_api_reference_covers_source_inventory() -> None:
         "algorithms-training",
         "core",
         "data",
-        "vector-index",
         "extensions",
         "inference-serving",
         "model-lifecycle",

@@ -278,7 +278,7 @@ set -o pipefail
 if [ "$suite" = "inference" ] || [ "$suite" = "requests" ] || [ "$suite" = "all" ]; then
   inference_tests=(tests/integration/test_inference_request_ray_jobs.py)
   if [ "$suite" != "requests" ]; then
-    inference_tests+=(tests/integration/test_lance_result_sink_ray.py)
+    inference_tests+=(tests/integration/test_parquet_result_sink_ray.py)
   fi
   "${compose[@]}" exec -T ray-head \
     python -m pytest \

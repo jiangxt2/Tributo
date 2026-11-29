@@ -590,13 +590,13 @@ class TestModelReferences:
     def test_registry_selector_must_be_exactly_version_or_alias(self) -> None:
         with pytest.raises(ValidationError, match="exactly one"):
             RegistryModelReference(
-                provider_id="mlflow.v2",
+                provider_id="example.registry",
                 model_name="classifier",
                 import_bundle_uri="/imported",
             )
         with pytest.raises(ValidationError, match="exactly one"):
             RegistryModelReference(
-                provider_id="mlflow.v2",
+                provider_id="example.registry",
                 model_name="classifier",
                 version="4",
                 alias="champion",

@@ -267,8 +267,6 @@ class ProviderRegistry:
             provider_id = "tributo.postgresql"
         elif data_type == "iceberg":
             provider_id = "tributo.iceberg"
-        elif data_type == "lance":
-            provider_id = "tributo.lance"
         elif data_type in _UNSUPPORTED_SQL_DIALECTS:
             raise JobConfigurationError(
                 f"SQL dialect {data_type!r} is unsupported: "

@@ -43,13 +43,11 @@ from tributo.data.ingestion import (
 )
 from tributo.data.persistence import (
     CheckpointStore,
-    LanceRayBinding,
     LocalS3ObjectStore,
     ObjectFile,
     ObjectStore,
     ParquetInspection,
     RayCheckpointStore,
-    ResolvedLanceDataset,
     default_checkpoint_store,
     default_object_store,
     inspect_parquet_output,
@@ -176,9 +174,7 @@ __all__ = [
     "list_providers",
     # Checkpoint persistence boundary
     "CheckpointStore",
-    "LanceRayBinding",
     "RayCheckpointStore",
-    "ResolvedLanceDataset",
     "default_checkpoint_store",
     "LocalS3ObjectStore",
     "ObjectFile",

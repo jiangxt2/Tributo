@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 
 import ray
+from ray import tune
 
 from tests.training.jobs.distributed_algorithm_gate_job import _stage_parquet
 from tributo.algorithms.api import (
@@ -25,8 +26,6 @@ from tributo.integrations.algorithm_inputs import (
     IngestionInputInvocation,
 )
 from tributo.training.portable_tune import PortableTuneRunner
-from tributo.training.tune_config import TuneSearchConfig
-from tributo.training.tune_space import SearchParamSpec, SearchSpaceSpec
 
 
 def main() -> int:
@@ -81,18 +80,16 @@ def main() -> int:
         runner = PortableTuneRunner(
             DESCRIPTOR,
             request,
-            TuneSearchConfig(metric="train_loss", mode="min", max_concurrent_trials=1),
-            SearchSpaceSpec(
-                parameters=(
-                    SearchParamSpec(
-                        path="training.seed", kind="grid_search", values=(3, 7)
-                    ),
-                )
-            ),
+            tune.TuneConfig(metric="train_loss", mode="min", max_concurrent_trials=1),
+            {"training.seed": tune.grid_search([3, 7])},
             InputExecutionContext(values=values),
             InputResolutionContext(values=values),
         )
-        results = runner.run(output_path=str(root / "tune"))
+        results = runner.run(
+            run_config=tune.RunConfig(
+                name="tributo-portable-tune", storage_path=str(root / "tune" / "trials")
+            )
+        )
         records = [results[index] for index in range(len(results))]
         if any(result.error is not None for result in records):
             raise AssertionError("a portable Tune trial failed")

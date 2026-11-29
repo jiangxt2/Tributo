@@ -59,7 +59,7 @@ class DataSourceError(TributoError):
     """Raised when data source I/O operations fail.
 
     Covers business-domain I/O errors such as S3 connection timeouts,
-    Lance write conflicts, or unexpected data format issues.
+    write conflicts, or unexpected data format issues.
     """
 
 

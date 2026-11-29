@@ -1,6 +1,6 @@
 """Built-in logical providers for canonical bounded ingestion.
 
-Parquet, CSV, Iceberg, Lance, ClickHouse, Doris, PostgreSQL, and Hive normalize input
+Parquet, CSV, Iceberg, ClickHouse, Doris, and PostgreSQL normalize input
 and build logical plans. Execution is delegated directly to Ray Data or
 an installed engine Binding. Provider IDs identify logical sources, not
 execution engines.
@@ -15,12 +15,9 @@ credential; the digest used for identity never leaks the raw query.
 from __future__ import annotations
 
 import logging
-import math
 import os
-import re
-from datetime import datetime
 from typing import TYPE_CHECKING, Any, ClassVar, Mapping
-from urllib.parse import quote, unquote, urlsplit, urlunsplit
+from urllib.parse import unquote, urlsplit, urlunsplit
 
 from pydantic import ValidationError
 
@@ -57,11 +54,6 @@ _FILE_IDENTITY_KEYS: frozenset[str] = frozenset({"columns"})
 _ICEBERG_IDENTITY_KEYS: frozenset[str] = frozenset(
     {"selected_fields", "snapshot_id", "row_filter"}
 )
-# SQL text and parameters are represented by digests; projection is safe to
-# retain directly because it is a bounded list of result column names.
-_LANCE_IDENTITY_KEYS: frozenset[str] = frozenset(
-    {"columns", "filter", "version", "asof"}
-)
 
 # Option-key whitelists for the provider/uri shape: an unrecognized key is a
 # configuration error (never silently ignored — that would read the wrong
@@ -91,14 +83,6 @@ _SQL_OPTION_TYPES: dict[str, type] = {
     "ray_remote_args": dict,
 }
 
-_LANCE_OPTION_TYPES: dict[str, type] = {
-    "columns": list,
-    "filter": str,
-    "asof": str,
-    "s3": dict,
-    "scanner_options": dict,
-}
-
 _ICEBERG_OPTION_TYPES: dict[str, type] = {
     "selected_fields": list,
     "snapshot_id": int,
@@ -111,34 +95,8 @@ _ICEBERG_OPTION_TYPES: dict[str, type] = {
 
 _FILE_OPTION_KEYS = frozenset(_FILE_OPTION_TYPES)
 _SQL_OPTION_KEYS = frozenset(_SQL_OPTION_TYPES)
-_LANCE_OPTION_KEYS = frozenset(_LANCE_OPTION_TYPES) | {"version"}
 _ICEBERG_OPTION_KEYS = frozenset(_ICEBERG_OPTION_TYPES)
 
-
-_HIVE_OPTION_KEYS: frozenset[str] = frozenset(
-    {
-        "columns",
-        "username",
-        "password_env",
-        "auth",
-        "transport",
-        "fetch_rows",
-        "target_batch_bytes",
-        "query_timeout",
-        "connect_timeout",
-        "rpc_timeout",
-        "session_options",
-    }
-)
-_HIVE_SESSION_OPTION_KEYS: frozenset[str] = frozenset(
-    {
-        "hive.cli.print.header",
-        "hive.fetch.task.conversion",
-        "hive.local.time.zone",
-        "hive.resultset.use.unique.column.names",
-        "hive.server2.thrift.resultset.serialize.in.tasks",
-    }
-)
 
 # Dialect connection defaults (mirror of _DIALECT_DEFAULTS in source_config).
 _DIALECT_DEFAULTS: dict[str, dict[str, int | str]] = {
@@ -400,78 +358,6 @@ def _require_option_types(
                         f"{provider_id}: option {key!r} keys and values "
                         f"must be str; invalid entries: {list(bad_entries)!r}"
                     )
-
-
-_LANCE_SCANNER_OPTION_KEYS: frozenset[str] = frozenset(
-    {
-        "batch_size",
-        "batch_readahead",
-        "fragment_readahead",
-        "io_buffer_size",
-        "late_materialization",
-    }
-)
-
-
-def _normalize_lance_scanner_options(
-    provider_id: str, value: Any
-) -> dict[str, Any] | None:
-    """Validate the bounded scanner subset exposed by the Ray Lance reader."""
-    if value is None:
-        return None
-    if not isinstance(value, dict):
-        raise JobConfigurationError(
-            f"{provider_id}: option 'scanner_options' must be a mapping"
-        )
-
-    unknown = [
-        key
-        for key in value
-        if not isinstance(key, str) or key not in _LANCE_SCANNER_OPTION_KEYS
-    ]
-    if unknown:
-        names = sorted(str(key) for key in unknown)
-        raise JobConfigurationError(
-            f"{provider_id}: unknown scanner option(s) {names}; "
-            f"supported: {sorted(_LANCE_SCANNER_OPTION_KEYS)}"
-        )
-
-    normalized: dict[str, Any] = {}
-    minimums = {
-        "batch_size": 1,
-        "batch_readahead": 1,
-        "fragment_readahead": 0,
-        "io_buffer_size": 1,
-    }
-    for key, minimum in minimums.items():
-        option = value.get(key)
-        if option is None:
-            continue
-        if isinstance(option, bool) or not isinstance(option, int):
-            raise JobConfigurationError(
-                f"{provider_id}: scanner option {key!r} must be an integer"
-            )
-        if option < minimum:
-            comparison = "positive" if minimum == 1 else "non-negative"
-            raise JobConfigurationError(
-                f"{provider_id}: scanner option {key!r} must be {comparison}"
-            )
-        normalized[key] = option
-
-    late_materialization = value.get("late_materialization")
-    if late_materialization is not None:
-        if isinstance(late_materialization, bool):
-            normalized["late_materialization"] = late_materialization
-        elif isinstance(late_materialization, (list, tuple)) and all(
-            isinstance(column, str) and column for column in late_materialization
-        ):
-            normalized["late_materialization"] = list(late_materialization)
-        else:
-            raise JobConfigurationError(
-                f"{provider_id}: scanner option 'late_materialization' must be "
-                "a bool or a list/tuple of non-empty column names"
-            )
-    return normalized
 
 
 def _check_option_keys(
@@ -845,101 +731,6 @@ class IcebergProvider(DataSourceProvider):
                 if snapshot_id is not None
                 else None
             ),
-            required_capabilities=frozenset(required),
-            options=resolved.identity_options,
-        )
-
-
-class LanceProvider(DataSourceProvider):
-    """Logical Lance table source delegated to Ray Data."""
-
-    provider_id = "tributo.lance"
-    aliases = frozenset({"lance"})
-    projection_option_name = "columns"
-    relative_uri_is_path = True
-
-    def normalize(self, source: CanonicalSourceInput) -> ResolvedSource:
-        if not isinstance(source, ProviderSourceConfig):
-            raise JobConfigurationError(
-                "tributo.lance requires the provider/uri source shape"
-            )
-        _check_provider(source.provider, self.provider_id, self.aliases)
-        _validate_file_uri(self.provider_id, source.uri)
-        _check_option_keys(self.provider_id, source.options, _LANCE_OPTION_KEYS)
-        _require_option_types(self.provider_id, source.options, _LANCE_OPTION_TYPES)
-        scanner_options = _normalize_lance_scanner_options(
-            self.provider_id, source.options.get("scanner_options")
-        )
-        version = source.options.get("version")
-        if version is not None and (
-            isinstance(version, bool) or not isinstance(version, (int, str))
-        ):
-            raise JobConfigurationError(
-                "tributo.lance: option 'version' must be int or str"
-            )
-        if version is not None and source.options.get("asof") is not None:
-            raise JobConfigurationError(
-                "tributo.lance: version and asof are mutually exclusive"
-            )
-        identity, runtime = _split_options(source.options, _LANCE_IDENTITY_KEYS)
-        normalized_uri = _strip_uri_credentials(source.uri)
-        s3_identity = _identity_s3(
-            source.options.get("s3"),
-            include_environment=urlsplit(normalized_uri).scheme.lower() == "s3",
-        )
-        if s3_identity:
-            identity["s3"] = s3_identity
-        runtime["s3"] = source.options.get("s3")
-        if scanner_options:
-            runtime["scanner_options"] = scanner_options
-        else:
-            runtime.pop("scanner_options", None)
-        return ResolvedSource(
-            provider_id=self.provider_id,
-            canonical_uri=normalized_uri,
-            identity_options=identity,
-            runtime_options=runtime,
-        )
-
-    def plan(self, resolved: ResolvedSource) -> "LogicalScanPlan":
-        from tributo.data.scan_plan import (
-            AsOfVersionRef,
-            NumericVersionRef,
-            SourceCapability,
-            TableScan,
-            TagVersionRef,
-            UriTableRef,
-        )
-
-        required: set[SourceCapability] = set()
-        if resolved.identity_options.get("columns"):
-            required.add(SourceCapability.PROJECTION)
-        if resolved.identity_options.get("filter"):
-            required.add(SourceCapability.PREDICATE_PUSHDOWN)
-        version = resolved.identity_options.get("version")
-        asof = resolved.identity_options.get("asof")
-        version_ref: Any = None
-        if isinstance(version, int):
-            version_ref = NumericVersionRef(version=version)
-        elif isinstance(version, str):
-            version_ref = TagVersionRef(tag=version)
-        elif isinstance(asof, str):
-            try:
-                timestamp = datetime.fromisoformat(asof)
-            except ValueError as exc:
-                raise JobConfigurationError(
-                    "tributo.lance: option 'asof' must be an ISO-8601 timestamp"
-                ) from exc
-            if timestamp.tzinfo is None or timestamp.utcoffset() is None:
-                raise JobConfigurationError(
-                    "tributo.lance: option 'asof' must include a timezone offset"
-                )
-            version_ref = AsOfVersionRef(timestamp=timestamp)
-        return TableScan(
-            provider_id=self.provider_id,
-            connector_id="lance",
-            table=UriTableRef(uri=resolved.canonical_uri),
-            version_ref=version_ref,
             required_capabilities=frozenset(required),
             options=resolved.identity_options,
         )
@@ -1389,230 +1180,6 @@ class PostgreSqlProvider(_SqlProvider):
     aliases = frozenset({"postgresql"})
 
 
-class HiveProvider(DataSourceProvider):
-    """Logical HiveServer2 table source delegated to the ray-hive Binding."""
-
-    provider_id = "tributo.hive"
-    aliases = frozenset({"hive"})
-    projection_option_name = "columns"
-
-    def normalize(self, source: CanonicalSourceInput) -> ResolvedSource:
-        if not isinstance(source, ProviderSourceConfig):
-            raise JobConfigurationError(
-                f"{self.provider_id}: only ProviderSourceConfig is supported"
-            )
-        _check_provider(source.provider, self.provider_id, self.aliases)
-        _check_option_keys(self.provider_id, source.options, _HIVE_OPTION_KEYS)
-        options = dict(source.options)
-        parsed = self._parse_uri(source.uri)
-        columns = self._columns(options.get("columns"))
-        session_options = self._session_options(options.get("session_options"))
-        username = self._optional_text(options, "username")
-        password_env = self._optional_text(options, "password_env")
-        if (
-            password_env is not None
-            and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", password_env) is None
-        ):
-            raise JobConfigurationError(
-                f"{self.provider_id}: password_env must be an environment variable name"
-            )
-        auth = str(options.get("auth") or "NOSASL").upper()
-        if auth not in {"NONE", "NOSASL", "LDAP"}:
-            raise JobConfigurationError(
-                f"{self.provider_id}: auth must be NONE, NOSASL, or LDAP"
-            )
-        transport = str(options.get("transport") or "binary").lower()
-        if transport != "binary":
-            raise JobConfigurationError(
-                f"{self.provider_id}: initial Hive support requires binary transport"
-            )
-        if auth == "LDAP" and (not username or not password_env):
-            raise JobConfigurationError(
-                f"{self.provider_id}: LDAP requires username and password_env"
-            )
-        if auth != "LDAP" and password_env is not None:
-            raise JobConfigurationError(
-                f"{self.provider_id}: password_env is only valid with LDAP"
-            )
-
-        fetch_rows = self._positive_int(options, "fetch_rows", 10_000)
-        target_batch_bytes = self._positive_int(
-            options, "target_batch_bytes", 64 * 1024 * 1024
-        )
-        query_timeout = self._positive_number(options, "query_timeout", 600.0)
-        connect_timeout = self._positive_number(options, "connect_timeout", 10.0)
-        rpc_timeout = self._positive_number(options, "rpc_timeout", 60.0)
-        host, port, database, table = parsed
-        uri_host = host if ":" not in host or host.startswith("[") else f"[{host}]"
-        canonical_uri = (
-            f"hive://{uri_host}:{port}/"
-            f"{quote(database, safe='')}/{quote(table, safe='')}"
-        )
-        identity: dict[str, Any] = {"database": database, "table": table}
-        if columns:
-            identity["columns"] = list(columns)
-        if session_options:
-            identity["session_options"] = dict(session_options)
-        runtime = {
-            "host": host,
-            "port": port,
-            "database": database,
-            "table": table,
-            "columns": columns,
-            "username": username,
-            "password_env": password_env,
-            "auth": auth,
-            "transport": transport,
-            "fetch_rows": fetch_rows,
-            "target_batch_bytes": target_batch_bytes,
-            "query_timeout": query_timeout,
-            "connect_timeout": connect_timeout,
-            "rpc_timeout": rpc_timeout,
-            "session_options": session_options,
-        }
-        return ResolvedSource(
-            provider_id=self.provider_id,
-            canonical_uri=canonical_uri,
-            identity_options=identity,
-            runtime_options=runtime,
-        )
-
-    def plan(self, resolved: ResolvedSource) -> "LogicalScanPlan":
-        from tributo.data.scan_plan import (
-            ConsistencyRequirement,
-            SqlScan,
-            SqlTableRead,
-        )
-
-        database = resolved.identity_options.get("database")
-        table = resolved.identity_options.get("table")
-        if not isinstance(database, str) or not isinstance(table, str):
-            raise JobConfigurationError(
-                f"{self.provider_id}: resolved source has no Hive table target"
-            )
-        session_options = resolved.identity_options.get("session_options")
-        plan_options = (
-            {"session_options_digest": digest(dict(session_options))}
-            if isinstance(session_options, Mapping)
-            else {}
-        )
-        return SqlScan(
-            provider_id=self.provider_id,
-            connector_id="hive",
-            target=SqlTableRead(
-                schema=database,
-                table=table,
-                projection=tuple(resolved.identity_options.get("columns", ())),
-            ),
-            consistency=ConsistencyRequirement.STATEMENT,
-            options=plan_options,
-        )
-
-    @staticmethod
-    def _parse_uri(uri: str) -> tuple[str, int, str, str]:
-        try:
-            parsed = urlsplit(uri)
-            host = parsed.hostname
-            port = parsed.port if parsed.port is not None else 10000
-        except ValueError as exc:
-            raise JobConfigurationError("tributo.hive: invalid Hive URI") from exc
-        if parsed.scheme != "hive" or host is None:
-            raise JobConfigurationError(
-                "tributo.hive: uri must be hive://host[:port]/database/table"
-            )
-        if parsed.username is not None or parsed.password is not None:
-            raise JobConfigurationError(
-                "tributo.hive: uri must not contain userinfo; use explicit options"
-            )
-        if parsed.query or parsed.fragment:
-            raise JobConfigurationError(
-                "tributo.hive: uri must not contain query or fragment"
-            )
-        if not 1 <= port <= 65535:
-            raise JobConfigurationError(
-                "tributo.hive: uri port must be between 1 and 65535"
-            )
-        raw_parts = parsed.path.split("/")
-        if len(raw_parts) != 3 or raw_parts[0] or not all(raw_parts[1:]):
-            raise JobConfigurationError(
-                "tributo.hive: uri path must contain exactly database/table"
-            )
-        parts = tuple(unquote(part) for part in raw_parts[1:])
-        if any("\x00" in part or "/" in part for part in parts):
-            raise JobConfigurationError(
-                "tributo.hive: uri path must contain exactly database/table"
-            )
-        return host, port, parts[0], parts[1]
-
-    @staticmethod
-    def _columns(value: Any) -> tuple[str, ...]:
-        if value is None or value == []:
-            return ()
-        if not isinstance(value, list) or any(
-            not isinstance(column, str) or not column or "\x00" in column
-            for column in value
-        ):
-            raise JobConfigurationError(
-                "tributo.hive: columns must be a list of non-empty strings"
-            )
-        if len(set(value)) != len(value):
-            raise JobConfigurationError("tributo.hive: columns must be unique")
-        return tuple(value)
-
-    @staticmethod
-    def _session_options(value: Any) -> dict[str, str]:
-        if value is None:
-            return {}
-        if not isinstance(value, Mapping) or any(
-            not isinstance(key, str) or not isinstance(item, str)
-            for key, item in value.items()
-        ):
-            raise JobConfigurationError(
-                "tributo.hive: session_options must map strings to strings"
-            )
-        unknown = sorted(set(value) - _HIVE_SESSION_OPTION_KEYS)
-        if unknown:
-            raise JobConfigurationError(
-                f"tributo.hive: unsupported session option {unknown[0]!r}"
-            )
-        return dict(sorted(value.items()))
-
-    @staticmethod
-    def _optional_text(options: Mapping[str, Any], key: str) -> str | None:
-        value = options.get(key)
-        if value is None:
-            return None
-        if not isinstance(value, str) or "\x00" in value:
-            raise JobConfigurationError(
-                f"tributo.hive: option {key!r} must be a string"
-            )
-        return value
-
-    @staticmethod
-    def _positive_int(options: Mapping[str, Any], key: str, default: int) -> int:
-        value = options.get(key, default)
-        # ``type(...) is int`` intentionally rejects bool, which is an int subclass.
-        if type(value) is not int or value <= 0:
-            raise JobConfigurationError(
-                f"tributo.hive: option {key!r} must be a positive integer"
-            )
-        return value
-
-    @staticmethod
-    def _positive_number(options: Mapping[str, Any], key: str, default: float) -> float:
-        value = options.get(key, default)
-        if (
-            isinstance(value, bool)
-            or not isinstance(value, int | float)
-            or not math.isfinite(value)
-            or value <= 0
-        ):
-            raise JobConfigurationError(
-                f"tributo.hive: option {key!r} must be a positive number"
-            )
-        return float(value)
-
-
 # ── Built-in registration (module import triggers registration) ──
 
 from tributo.data.provider_registry import register_provider  # noqa: E402
@@ -1621,10 +1188,8 @@ for _provider_cls in (
     ParquetProvider,
     CsvProvider,
     IcebergProvider,
-    LanceProvider,
     ClickHouseProvider,
     DorisProvider,
     PostgreSqlProvider,
-    HiveProvider,
 ):
     register_provider(_provider_cls)

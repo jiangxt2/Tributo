@@ -11,7 +11,6 @@ from pydantic import ValidationError
 
 from tributo.exceptions import ResultWriteError, UnsupportedArtifactFormat
 from tributo.inference.contracts import (
-    LanceResultSinkRequest,
     ParquetResultSinkRequest,
     ResultSink,
     ResultSinkReceipt,
@@ -28,7 +27,7 @@ class _FakeSink:
     def write(
         self,
         dataset: Any,
-        request: ParquetResultSinkRequest | LanceResultSinkRequest,
+        request: ParquetResultSinkRequest,
         *,
         run_id: str,
         plan_digest: str,
@@ -45,7 +44,7 @@ class _FakeSink:
 def assert_result_sink_conformance(
     sink: ResultSink,
     *,
-    request: ParquetResultSinkRequest | LanceResultSinkRequest | None = None,
+    request: ParquetResultSinkRequest | None = None,
     dataset: object | None = None,
 ) -> None:
     assert isinstance(sink, ResultSink)
@@ -85,7 +84,7 @@ def test_sink_failure_and_unsupported_are_distinct() -> None:
         def write(
             self,
             dataset: Any,
-            request: ParquetResultSinkRequest | LanceResultSinkRequest,
+            request: ParquetResultSinkRequest,
             *,
             run_id: str,
             plan_digest: str,
@@ -97,7 +96,7 @@ def test_sink_failure_and_unsupported_are_distinct() -> None:
         def write(
             self,
             dataset: Any,
-            request: ParquetResultSinkRequest | LanceResultSinkRequest,
+            request: ParquetResultSinkRequest,
             *,
             run_id: str,
             plan_digest: str,
@@ -123,7 +122,7 @@ def test_sink_releases_temporary_staging_state() -> None:
         def write(
             self,
             dataset: Any,
-            request: ParquetResultSinkRequest | LanceResultSinkRequest,
+            request: ParquetResultSinkRequest,
             *,
             run_id: str,
             plan_digest: str,

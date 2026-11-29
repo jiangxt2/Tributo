@@ -69,17 +69,17 @@ entry points after the environment, execution scope, logs, and cleanup are
 agreed. A semantic pytest marker alone does not select or authorize a Gate.
 See the [test execution policy](docs/developer/testing.md).
 
-The full repository precheck is:
+The repository PR static precheck is:
 
 ```bash
 uv run --locked --no-sync python scripts/pr-precheck.py
 ```
 
-It uses the existing checks, including the CI Python matrix and applicable
-documentation gates. Its default is offline: prepare the declared
-interpreters and locked dependencies first. Use `--allow-network` only when
-you intend to permit its dependency resolution and environment preparation.
-`--skip-tests` skips only the changed-test layer and is not the full precheck.
+The precheck uses the existing locked environment and does not run tests or
+build documentation. Run the applicable suites and external validation from the
+impact plan separately. CI selects its own jobs from the same test policy; a
+precheck pass does not imply that those jobs have run or passed. The former
+`--skip-tests` and `--allow-network` precheck options are no longer supported.
 
 ## Pull request guidelines
 
@@ -120,8 +120,8 @@ status rules, review criteria, and document responsibilities.
 
 We use [ruff](https://docs.astral.sh/ruff/) for linting and formatting. Run
 `uv run --locked --no-sync python scripts/pr-precheck.py` before
-pushing. The precheck is repository-owned so local and CI checks use the same
-implementation and locked dependencies.
+pushing. The precheck is repository-owned and uses the locked dependencies. CI runs its
+own applicable checks.
 
 - Line length: 88
 - Docstrings: Google-style

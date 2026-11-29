@@ -38,7 +38,7 @@ Each domain gets an independent, non-overlapping ID namespace.
 ```
 Format:      "<domain>.<name>"
 Domain:      "tributo" for built-in providers
-Examples:    "tributo.parquet", "tributo.lance", "tributo.iceberg", "tributo.clickhouse"
+Examples:    "tributo.parquet", "tributo.csv", "tributo.iceberg", "tributo.clickhouse"
 Third-party: "<package>.<name>"  (e.g. "myorg.mysql")
 ```
 
@@ -268,7 +268,7 @@ resulting matrix is:
               ▼                 ▼                  ▼
      ┌───────────────┐  ┌──────────────┐  ┌──────────────┐
      │ DataSourceProvider │  │DataSourceProvider│  │DataSourceProvider│
-     │  (parquet)         │  │  (lance)        │  │  (clickhouse)    │
+     │  (parquet)         │  │  (iceberg)      │  │  (clickhouse)    │
      └───────┬───────┘  └──────┬───────┘  └──────┬───────┘
              │                 │                  │
              ▼                 ▼                  ▼

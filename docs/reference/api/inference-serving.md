@@ -226,14 +226,6 @@ documentation for every public stability tier.
 :no-members:
 ```
 
-```{autoclass} tributo.inference.contracts.LanceResultSinkRequest
-:no-members:
-```
-
-```{autoclass} tributo.inference.contracts.LanceVectorColumnSpec
-:no-members:
-```
-
 ```{autoclass} tributo.inference.contracts.OutputBindingSpec
 :no-members:
 ```
@@ -417,17 +409,6 @@ documentation for every public stability tier.
 ```
 
 
-## `tributo.integrations.model_importers.mlflow`
-
-```{autoclass} tributo.integrations.model_importers.mlflow.MLflowImportOptions
-:no-members:
-```
-
-```{autoclass} tributo.integrations.model_importers.mlflow.MLflowModelImporter
-:no-members:
-```
-
-
 ## `tributo.integrations.model_importers.registry`
 
 ```{autoclass} tributo.integrations.model_importers.registry.ModelImporter
@@ -452,13 +433,6 @@ documentation for every public stability tier.
 ## `tributo.integrations.sinks.explainability`
 
 ```{autoclass} tributo.integrations.sinks.explainability.ParquetExplainabilityResultStore
-:no-members:
-```
-
-
-## `tributo.integrations.sinks.lance`
-
-```{autoclass} tributo.integrations.sinks.lance.LanceResultSink
 :no-members:
 ```
 
@@ -532,22 +506,6 @@ documentation for every public stability tier.
 
 ## `tributo.serving.streaming_deployment`
 
-```{autoclass} tributo.serving.streaming_deployment.LLMStreamingService
-:no-members:
-```
-
 ```{autoclass} tributo.serving.streaming_deployment.StreamingInferenceService
 :no-members:
-```
-
-
-## `tributo.serving.streaming_runner`
-
-```{autofunction} tributo.serving.streaming_runner.get_streaming_serving_status
-```
-
-```{autofunction} tributo.serving.streaming_runner.start_streaming_serving
-```
-
-```{autofunction} tributo.serving.streaming_runner.stop_streaming_serving
 ```

@@ -3,13 +3,12 @@
 Run inside ``ray-head`` with ``TRIBUTO_DOCKER_RAY_TEST=1``. The test path is
 under the cluster's shared writable work mount so Ray workers see the
 same files, while every node imports from one read-only source snapshot. The
-MinIO case also exercises native Parquet, CSV, Iceberg, and Lance writes over S3.
+MinIO case also exercises native Parquet, CSV, and Iceberg writes over S3.
 """
 
 from __future__ import annotations
 
 import os
-import tempfile
 import time
 import uuid
 from contextlib import ExitStack
@@ -46,7 +45,6 @@ from tributo.data import (
     IngestionRuntimeContext,
     Limit,
     ParquetSourceConfig,
-    ProviderSourceConfig,
     RayDataHandle,
     RenameColumns,
     S3Config,
@@ -299,20 +297,6 @@ def _assert_native_write_conformance() -> None:
             assert receipt.committed is True
             assert list(target.rglob("*." + target_kind))
 
-        lance_target = output_root / f"{engine}-lance"
-        handle = RayDataHandle(ray.data.from_items(rows))
-        receipt = gateway.execute(
-            WriteRequest(
-                engine=engine,
-                target_kind="lance",
-                target=str(lance_target),
-                mode=WriteMode.OVERWRITE,
-            ),
-            handle,
-        )
-        assert receipt.committed is True
-        assert lance_target.exists()
-
         print(f"{engine} Iceberg native write")
         catalog_name = f"{engine}-write-catalog"
         catalog_uri = f"sqlite:///{output_root / f'{engine}-iceberg.db'}"
@@ -349,7 +333,7 @@ def _assert_native_write_conformance() -> None:
 
 
 def _assert_native_s3_write_conformance(s3: S3Config) -> None:
-    """Exercise native Ray Parquet, CSV, Iceberg, and Lance on MinIO."""
+    """Exercise native Ray Parquet, CSV, and Iceberg on MinIO."""
     from pyiceberg.catalog import load_catalog
 
     from tributo.data._s3 import merge_iceberg_properties
@@ -397,21 +381,6 @@ def _assert_native_s3_write_conformance(s3: S3Config) -> None:
                 )
                 assert receipt.committed is True
                 assert_files(prefix)
-
-            lance_prefix = f"{bucket}/{engine}-lance"
-            handle = RayDataHandle(ray.data.from_items(rows))
-            receipt = gateway.execute(
-                WriteRequest(
-                    engine=engine,
-                    target_kind="lance",
-                    target=f"s3://{lance_prefix}",
-                    mode=WriteMode.OVERWRITE,
-                    runtime_options={"s3": s3},
-                ),
-                handle,
-            )
-            assert receipt.committed is True
-            assert_files(lance_prefix)
 
             print(f"{engine} Iceberg native S3 write")
             catalog_name = f"{engine}-s3-write-catalog"
@@ -555,120 +524,6 @@ def test_s3_parquet_conformance_on_ray_cluster_and_minio() -> None:
         filesystem.delete_dir(bucket)
 
 
-def test_lance_scanner_options_preserve_binary_image_reads_on_ray_cluster() -> None:
-    """Ray scanner tuning must preserve every selected image byte."""
-    import lance
-
-    _configure_cluster()
-    shared_dir = Path("/workspace/tributo-work")
-    shared_dir.mkdir(parents=True, exist_ok=True)
-    payloads = [bytes([index + 1]) * (1024 * 1024 + index) for index in range(3)]
-    expected_rows = [{"id": index, "image_bytes": payloads[index]} for index in (1, 2)]
-    scanner_options = {
-        "batch_size": 1,
-        "batch_readahead": 1,
-        "fragment_readahead": 0,
-        "io_buffer_size": 32 * 1024 * 1024,
-        "late_materialization": ["image_bytes"],
-    }
-
-    with tempfile.TemporaryDirectory(
-        prefix="tributo-lance-scanner-", dir=shared_dir
-    ) as temporary_dir:
-        dataset_uri = str(Path(temporary_dir) / "images.lance")
-        lance.write_dataset(
-            pa.table(
-                {
-                    "id": [0, 1, 2],
-                    "image_bytes": pa.array(payloads, type=pa.binary()),
-                }
-            ),
-            dataset_uri,
-        )
-
-        def read_images(
-            configured_scanner_options: dict[str, Any] | None,
-        ) -> list[dict[str, Any]]:
-            source_options: dict[str, Any] = {
-                "columns": ["id", "image_bytes"],
-                "filter": "id > 0",
-            }
-            if configured_scanner_options is not None:
-                source_options["scanner_options"] = configured_scanner_options
-            source = ProviderSourceConfig(
-                provider="tributo.lance",
-                uri=dataset_uri,
-                options=source_options,
-            )
-            with open_ingestion(
-                IngestionRequest(source=source, engine="ray"),
-                IngestionRuntimeContext(),
-            ) as result:
-                assert isinstance(result.handle, RayDataHandle)
-                return result.handle.dataset.take_all()
-
-        baseline = sorted(read_images(None), key=lambda row: row["id"])
-        tuned = sorted(read_images(scanner_options), key=lambda row: row["id"])
-
-    assert baseline == expected_rows
-    assert tuned == expected_rows
-
-
-def test_hive_server2_projection_on_worker() -> None:
-    _configure_cluster()
-    current_node_id = ray.get_runtime_context().get_node_id()
-    current_node = next(
-        node for node in ray.nodes() if str(node.get("NodeID")) == current_node_id
-    )
-    assert float((current_node.get("Resources") or {}).get("CPU", 0)) == 0
-
-    source = ProviderSourceConfig(
-        provider="tributo.hive",
-        uri=(
-            f"hive://{os.environ['TRIBUTO_HIVE_HOST']}:"
-            f"{os.environ['TRIBUTO_HIVE_PORT']}/tributo_it/events"
-        ),
-        options={
-            "columns": ["id", "category"],
-            "auth": "NOSASL",
-            "transport": "binary",
-            "fetch_rows": 1,
-            "session_options": {
-                "hive.local.time.zone": "UTC",
-                "hive.resultset.use.unique.column.names": "false",
-            },
-        },
-    )
-    context = IngestionRuntimeContext(
-        distribution_probe=ray_worker_distribution_probe,
-        require_worker_validation=True,
-    )
-    with open_ingestion(
-        IngestionRequest(source=source, engine="tributo.ray_data"),
-        context,
-    ) as result:
-        assert isinstance(result.handle, RayDataHandle)
-        schema = result.handle.dataset.schema()
-        assert schema is not None
-        assert schema.names == ["id", "category"]
-        assert schema.types == [pa.int32(), pa.string()]
-        rows = sorted(result.handle.dataset.take_all(), key=lambda row: row["id"])
-        assert rows == [
-            {"id": 1, "category": "drop"},
-            {"id": 2, "category": "keep"},
-            {"id": 3, "category": "keep"},
-        ]
-        assert result.receipt.binding_id == "tributo.ray.hive"
-        assert result.receipt.reader_api == "ray_hive.read_hive"
-        assert result.receipt.transport_id == "hiveserver2.binary"
-        evidence = {
-            item.distribution_name: item for item in result.receipt.component_versions
-        }
-        assert evidence["ray-hive"].driver_version == "1.2"
-        assert evidence["ray-hive"].worker_validation_complete is True
-        assert set(evidence["ray-hive"].worker_versions) == {"1.2"}
-
-
 def test_clickhouse_append_round_trip_and_native_receipt() -> None:
     """Append through Tributo in Docker Ray, then read the real ClickHouse table."""
     import clickhouse_connect
@@ -795,8 +650,6 @@ def test_exact_coverage_and_batch_inference_on_audited_ray() -> None:
 if __name__ == "__main__":
     test_local_parquet_conformance_on_ray_cluster()
     test_s3_parquet_conformance_on_ray_cluster_and_minio()
-    test_lance_scanner_options_preserve_binary_image_reads_on_ray_cluster()
-    test_hive_server2_projection_on_worker()
     test_clickhouse_append_round_trip_and_native_receipt()
     test_exact_coverage_and_batch_inference_on_audited_ray()
     print("Ray ingestion conformance passed")

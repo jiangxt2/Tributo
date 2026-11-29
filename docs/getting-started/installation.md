@@ -22,8 +22,7 @@ determine which patch or minor release will be published next.
 The optional profiles below describe this documentation's source tree.
 
 The development source requires Ray 2.59.0 or newer. Connector extras
-declare minimum stable versions: `ray-doris>=2.0`, `ray-hive>=1.2`,
-and `ray-clickhouse>=1.2`. These packages are available on
+declare minimum stable versions: `ray-doris>=2.0` and `ray-clickhouse>=1.2`. These packages are available on
 PyPI. The committed `uv.lock` selects their exact versions and hashes for the
 development, CI, and image environment. Use the locked `uv sync` commands
 below to reproduce that environment.
@@ -31,10 +30,10 @@ below to reproduce that environment.
 The locked runtime image and integration baseline use Ray 2.59.0. Ray 2.60.0
 is also checked against Core public APIs, binding contracts, and Train dataset
 assignment in CI; this is not a distributed execution certification. The
-currently locked `ray-clickhouse` 1.2, `ray-doris` 2.0, and `ray-hive` 1.2
+currently locked `ray-clickhouse` 1.2 and `ray-doris` 2.0
 releases each require Ray earlier than 2.60. Environments using these releases
 cannot combine Ray 2.60.0 with the `clickhouse`, `mysql`, `doris-flight`,
-`hive-ray`, or `training` extras. The algorithm artifact ImageProfile
+or `training` extras. The algorithm artifact ImageProfile
 preflight remains limited to the locked Ray baseline. Bindings record installed
 versions and retain driver/worker consistency checks.
 Each connector maintains its own Ray compatibility requirements. The
@@ -73,7 +72,6 @@ Pydantic, ONNX Runtime, PyArrow, pandas, and S3 filesystem support.
 | Workload | Installation |
 | --- | --- |
 | Ray Data table formats | `uv sync --locked --no-dev --extra data` |
-| HiveServer2 via Ray Data connector package | `uv sync --locked --no-dev --extra hive-ray` |
 | PostgreSQL ingestion | `uv sync --locked --no-dev --extra postgresql` |
 | ClickHouse via Ray Data | `uv sync --locked --no-dev --extra clickhouse` |
 | Doris via Ray Data | `uv sync --locked --no-dev --extra mysql` |
@@ -81,10 +79,8 @@ Pydantic, ONNX Runtime, PyArrow, pandas, and S3 filesystem support.
 | Training data, export, and storage profile | `uv sync --locked --no-dev --extra training` |
 | BayesOpt search for Ray Tune | `uv sync --locked --no-dev --extra tune` |
 | Explainability | `uv sync --locked --no-dev --extra explainability` |
-| Lance vector indexing | `uv sync --locked --no-dev --extra vector-index` |
 | Torch model export | `uv sync --locked --no-dev --extra model-export-torch` |
 | Hugging Face sources/exporters | `uv sync --locked --no-dev --extra model-export-hf` |
-| MLflow registry | `uv sync --locked --no-dev --extra registry` |
 | gRPC serving | `uv sync --locked --no-dev --extra grpc` |
 | Opt-in lifecycle log reporting (Alpha) | `uv sync --locked --no-dev --extra log-reporting` |
 
@@ -100,9 +96,7 @@ optional BayesOpt search implementation. In this locked checkout, the `clickhous
 shared ClickHouse driver and locked `ray-clickhouse==1.2` for the
 explicit Ray read/write route. `mysql`
 installs `ray-doris==2.0`, while `doris-flight` adds
-its Flight dependencies. The `hive-ray` extra installs `ray-hive==1.2` for
-the built-in Ray-only HiveServer2 Provider/Binding route. This does not add
-native ORC/HDFS access, raw SQL, or Hive writes.
+its Flight dependencies.
 
 The `training` extra aggregates Core's optional data, export, and storage
 dependencies for training workloads. It does not install XGBoost or any
@@ -139,4 +133,4 @@ not install official algorithm implementations.
 ## Use JSON configuration
 
 Tributo rejects `.yaml` and `.yml` configuration files. Use JSON for persisted
-job, algorithm, inference, explainability, and vector-index requests.
+job, algorithm, inference, and explainability requests.
