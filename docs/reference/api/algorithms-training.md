@@ -830,6 +830,34 @@ documentation for every public stability tier.
 ```
 
 
+## `tributo.training.features.fitted`
+
+```{autoclass} tributo.training.features.fitted.CategoricalFeature
+:no-members:
+```
+
+```{autoclass} tributo.training.features.fitted.FittedPreprocessing
+:no-members:
+```
+
+```{autoclass} tributo.training.features.fitted.NumericFeature
+:no-members:
+```
+
+```{autoclass} tributo.training.features.fitted.PreprocessingSpec
+:no-members:
+```
+
+```{autofunction} tributo.training.features.fitted.apply_preprocessing
+```
+
+```{autofunction} tributo.training.features.fitted.fit_and_apply_roles
+```
+
+```{autofunction} tributo.training.features.fitted.fit_preprocessing
+```
+
+
 ## `tributo.training.flavor`
 
 ```{autoclass} tributo.training.flavor.ModelFlavor

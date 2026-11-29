@@ -246,6 +246,10 @@ documentation for every public stability tier.
 :no-members:
 ```
 
+```{autoclass} tributo.inference.contracts.PreprocessingInput
+:no-members:
+```
+
 ```{autoclass} tributo.inference.contracts.RayExecutionPolicy
 :no-members:
 ```
