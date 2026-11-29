@@ -36,8 +36,6 @@ from tributo.training.portable_tune import (
     _trial_reporter,
     _trial_request,
 )
-from tributo.training.tune_config import TuneSearchConfig
-from tributo.training.tune_space import SearchParamSpec, SearchSpaceSpec
 
 
 def _resolved_plan():
@@ -247,65 +245,6 @@ def _descriptor_and_request():
     return distributed, request
 
 
-def test_portable_tune_requires_tunable_descriptor_and_cluster_profile() -> None:
-    distributed, request = _descriptor_and_request()
-    search_space = SearchSpaceSpec(
-        parameters=(
-            SearchParamSpec(
-                path="learning_rate", kind="uniform", lower=0.01, upper=0.1
-            ),
-        )
-    )
-
-    def make_runner(config: TuneSearchConfig) -> PortableTuneRunner:
-        return PortableTuneRunner(
-            distributed,
-            request,
-            config,
-            search_space,
-            InputExecutionContext({}),
-            InputResolutionContext({}),
-        )
-
-    assert make_runner(TuneSearchConfig(metric="loss", num_samples=1)) is not None
-
-    configured = make_runner(
-        TuneSearchConfig(
-            metric="loss", scheduler="asha", progress_attr="round", scheduler_max_t=200
-        )
-    )
-    assert configured._scheduler._time_attr == "round"
-    assert configured._scheduler._max_t == 200
-    assert configured._scheduler.set_search_properties("loss", "min")
-
-    with pytest.raises(JobConfigurationError, match="requires scheduler_max_t"):
-        make_runner(
-            TuneSearchConfig(metric="loss", scheduler="asha", progress_attr="round")
-        )
-
-    legacy_asha = make_runner(TuneSearchConfig(metric="loss", scheduler="asha"))
-    assert legacy_asha._scheduler._time_attr == "training_iteration"
-    assert legacy_asha._scheduler._max_t == 100
-
-    fifo = make_runner(
-        TuneSearchConfig(metric="loss", scheduler="fifo", progress_attr="round")
-    )
-    assert fifo._scheduler.set_search_properties("loss", "min")
-
-    with pytest.raises(JobConfigurationError, match="do not support HyperBand"):
-        make_runner(
-            TuneSearchConfig(
-                metric="loss", scheduler="hyperband", progress_attr="round"
-            )
-        )
-
-    legacy_hyperband = make_runner(
-        TuneSearchConfig(metric="loss", scheduler="hyperband")
-    )
-    assert legacy_hyperband._scheduler._time_attr == "training_iteration"
-    assert legacy_hyperband._scheduler.set_search_properties("loss", "min")
-
-
 def test_native_tune_passes_ray_configuration_through(
     monkeypatch: pytest.MonkeyPatch, tmp_path
 ) -> None:
@@ -358,6 +297,8 @@ def test_native_tune_rejects_invalid_parameters_and_scheduler() -> None:
 
     with pytest.raises(JobConfigurationError, match="target metric"):
         make_runner(tune.TuneConfig())
+    with pytest.raises(JobConfigurationError, match="requires Ray TuneConfig"):
+        make_runner(object())
     for path in ("data.source", "output", "ray", "ray.num_workers"):
         with pytest.raises(JobConfigurationError):
             make_runner(tune.TuneConfig(metric="loss"), {path: tune.choice([1])})
@@ -384,6 +325,7 @@ def test_native_tune_rejects_invalid_parameters_and_scheduler() -> None:
         tune.TuneConfig(metric="loss", scheduler=ASHAScheduler(time_attr="round")),
         progress_attr="round",
     )
+    make_runner(tune.TuneConfig(metric="loss", scheduler=HyperBandScheduler()))
 
 
 def test_native_tune_accepts_missing_optional_config_section() -> None:
