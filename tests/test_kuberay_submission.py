@@ -214,12 +214,13 @@ def test_submit_create_and_status_are_associated_with_ray_identities() -> None:
         },
     }
     api.get_namespaced_custom_object.return_value = {
+        "metadata": {"uid": "uid-1"},
         "status": {
             "jobStatus": "SUCCEEDED",
             "jobDeploymentStatus": "Complete",
             "jobId": "ray-job-1",
             "rayClusterName": "ray-cluster-1",
-        }
+        },
     }
 
     request = _request()
@@ -309,6 +310,20 @@ def test_submit_reconciles_same_profile_after_conflict() -> None:
 
     assert submission.submission_id == manifest["spec"]["jobId"]
     api.get_namespaced_custom_object.assert_called_once()
+
+
+def test_submit_rejects_existing_rayjob_being_deleted() -> None:
+    class ConflictError(Exception):
+        status = 409
+
+    api = MagicMock()
+    api.create_namespaced_custom_object.side_effect = ConflictError()
+    existing = build_kuberay_rayjob_manifest(_request())
+    existing["metadata"]["deletionTimestamp"] = "2026-01-01T00:00:00Z"
+    api.get_namespaced_custom_object.return_value = existing
+
+    with pytest.raises(JobSubmissionError, match="being deleted"):
+        KubeRayJobSubmitter(custom_objects_api=api).submit(_request())
 
 
 @pytest.mark.parametrize("first_explicit", [False, True])
@@ -448,6 +463,61 @@ def test_wait_deleted_confirms_rayjob_disappearance() -> None:
     submitter.wait_deleted(submission, timeout=1, poll_interval=0.01)
 
 
+def test_old_submission_cannot_observe_replacement_rayjob() -> None:
+    api = MagicMock()
+    api.create_namespaced_custom_object.return_value = {"metadata": {"uid": "old"}}
+    api.get_namespaced_custom_object.return_value = {
+        "metadata": {"uid": "new"},
+        "status": {"jobStatus": "SUCCEEDED"},
+    }
+    submitter = KubeRayJobSubmitter(custom_objects_api=api)
+    submission = submitter.submit(_request())
+
+    with pytest.raises(JobExecutionError, match="no longer exists"):
+        submitter.wait(submission, timeout=1, poll_interval=0.01)
+    submitter.wait_deleted(submission, timeout=1, poll_interval=0.01)
+
+
+@pytest.mark.parametrize("observed_uid", ["old", None])
+def test_submission_uid_status_and_deletion_observation(
+    observed_uid: str | None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class NotFoundError(Exception):
+        status = 404
+
+    api = MagicMock()
+    api.create_namespaced_custom_object.return_value = {"metadata": {"uid": "old"}}
+    obj = {"metadata": {"uid": observed_uid}, "status": {"jobStatus": "SUCCEEDED"}}
+    api.get_namespaced_custom_object.return_value = obj
+    submitter = KubeRayJobSubmitter(custom_objects_api=api)
+    submission = submitter.submit(_request())
+    if observed_uid is None:
+        with pytest.raises(JobExecutionError, match="no observed UID"):
+            submitter.get_status(submission)
+        with pytest.raises(JobExecutionError, match="no observed UID"):
+            submitter.wait_deleted(submission, timeout=1, poll_interval=0.01)
+    else:
+        assert submitter.get_status(submission).job_status == "SUCCEEDED"
+        api.get_namespaced_custom_object.side_effect = [obj, NotFoundError()]
+        monkeypatch.setattr("tributo.kuberay_submission.time.sleep", lambda _: None)
+        submitter.wait_deleted(submission, timeout=1, poll_interval=0.01)
+        assert api.get_namespaced_custom_object.call_count == 3
+
+
+def test_submission_without_uid_preserves_name_based_observation() -> None:
+    api = MagicMock()
+    api.create_namespaced_custom_object.return_value = {"metadata": {}}
+    api.get_namespaced_custom_object.return_value = {
+        "metadata": {"uid": "new"},
+        "status": {"jobStatus": "SUCCEEDED"},
+    }
+    submitter = KubeRayJobSubmitter(custom_objects_api=api)
+    submission = submitter.submit(_request())
+    assert submitter.get_status(submission).job_status == "SUCCEEDED"
+    with pytest.raises(JobTimeoutError):
+        submitter.wait_deleted(submission, timeout=0.001, poll_interval=0.001)
+
+
 def test_get_logs_reads_only_submitter_pods_for_the_rayjob() -> None:
     custom_api = MagicMock()
     custom_api.create_namespaced_custom_object.return_value = {"metadata": {}}
@@ -529,6 +599,29 @@ def test_native_manifest_conflict_requires_same_request() -> None:
     changed["spec"]["entrypoint"] = "python other.py"
     with pytest.raises(JobSubmissionError, match="different request"):
         submitter.submit_manifest(changed, run_id="run-1")
+
+
+def test_native_manifest_rejects_existing_rayjob_being_deleted() -> None:
+    class ConflictError(Exception):
+        status = 409
+
+    api = MagicMock()
+    api.create_namespaced_custom_object.return_value = {"metadata": {}}
+    manifest = {
+        "apiVersion": "ray.io/v1",
+        "kind": "RayJob",
+        "metadata": {"name": "native-job", "namespace": "tributo-it"},
+        "spec": {"entrypoint": "python train.py"},
+    }
+    submitter = KubeRayJobSubmitter(custom_objects_api=api)
+    submitter.submit_manifest(manifest, run_id="run-1")
+    existing = api.create_namespaced_custom_object.call_args.args[4]
+    existing["metadata"]["deletionTimestamp"] = "2026-01-01T00:00:00Z"
+    api.create_namespaced_custom_object.side_effect = ConflictError()
+    api.get_namespaced_custom_object.return_value = existing
+
+    with pytest.raises(JobSubmissionError, match="being deleted"):
+        submitter.submit_manifest(manifest, run_id="run-1")
 
 
 def test_native_submission_preserves_explicit_job_id() -> None:

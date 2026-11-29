@@ -620,6 +620,26 @@ def _as_dict(value: Any) -> dict[str, Any]:
     raise JobExecutionError("Kubernetes API returned an unsupported object")
 
 
+def _matches_submission_uid(
+    submission: KubeRayJobSubmission, obj: Mapping[str, Any]
+) -> bool:
+    if submission.uid is None:
+        return True
+    uid = (obj.get("metadata") or {}).get("uid")
+    if not uid:
+        raise JobExecutionError(
+            f"KubeRay RayJob {submission.name!r} has no observed UID"
+        )
+    return str(uid) == submission.uid
+
+
+def _reject_deleting_rayjob(obj: Mapping[str, Any], name: str) -> None:
+    if (obj.get("metadata") or {}).get("deletionTimestamp"):
+        raise JobSubmissionError(
+            f"KubeRay RayJob {name!r} is being deleted; retry after deletion completes"
+        )
+
+
 @PublicAPI(stability="alpha")
 class KubeRayJobSubmitter:
     """Submit and observe one KubeRay RayJob without owning the cluster."""
@@ -726,6 +746,7 @@ class KubeRayJobSubmitter:
                     f"failed to submit KubeRay RayJob {name!r}"
                 ) from exc
             existing = self._get(namespace, name)
+            _reject_deleting_rayjob(existing, name)
             labels = (existing.get("metadata") or {}).get("labels") or {}
             expected_digest = request.resource_profile.digest()[:16]
             if labels.get("tributo.io/resource-profile") != expected_digest:
@@ -815,6 +836,7 @@ class KubeRayJobSubmitter:
                     f"failed to submit KubeRay RayJob {name!r}"
                 ) from exc
             existing = self._get(namespace, name)
+            _reject_deleting_rayjob(existing, name)
             existing_annotations = (existing.get("metadata") or {}).get(
                 "annotations"
             ) or {}
@@ -846,6 +868,11 @@ class KubeRayJobSubmitter:
     def get_status(self, submission: KubeRayJobSubmission) -> KubeRayJobStatus:
         """Read one KubeRay RayJob status."""
         obj = self._get(submission.namespace, submission.name)
+        if not _matches_submission_uid(submission, obj):
+            raise JobExecutionError(
+                f"KubeRay RayJob {submission.name!r} no longer exists; "
+                "a different object has the same name"
+            )
         status = obj.get("status") or {}
         return KubeRayJobStatus(
             namespace=submission.namespace,
@@ -1032,12 +1059,14 @@ class KubeRayJobSubmitter:
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             try:
-                self._custom_objects_api.get_namespaced_custom_object(
-                    self.group,
-                    self.version,
-                    submission.namespace,
-                    self.plural,
-                    submission.name,
+                obj = _as_dict(
+                    self._custom_objects_api.get_namespaced_custom_object(
+                        self.group,
+                        self.version,
+                        submission.namespace,
+                        self.plural,
+                        submission.name,
+                    )
                 )
             except Exception as exc:
                 if _status_code(exc) == 404:
@@ -1045,6 +1074,8 @@ class KubeRayJobSubmitter:
                 raise JobExecutionError(
                     f"failed to observe deletion of KubeRay RayJob {submission.name!r}"
                 ) from exc
+            if not _matches_submission_uid(submission, obj):
+                return
             time.sleep(poll_interval)
         raise JobTimeoutError(
             f"KubeRay RayJob {submission.name!r} was not deleted within {timeout}s"
