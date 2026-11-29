@@ -1015,6 +1015,7 @@
       "test_paths": [
         "tests/integrations/test_e2e_streaming.py",
         "tests/serving/test_grpc_integration.py",
+        "tests/serving/test_grpc_local_integration.py",
         "tests/serving/test_streaming_integration.py"
       ],
       "trigger_domains": [],
@@ -1022,6 +1023,7 @@
         "src/tributo/serving/**",
         "tests/integrations/test_e2e_streaming.py",
         "tests/serving/test_grpc_integration.py",
+        "tests/serving/test_grpc_local_integration.py",
         "tests/serving/test_streaming_integration.py"
       ],
       "requires": ["fixed_model_path", "external_model_download", "ray_serve"],

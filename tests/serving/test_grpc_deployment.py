@@ -505,6 +505,28 @@ class TestGrpcBundleAndVersionedInputs:
         assert response.model_version == ""
 
     @pytest.mark.asyncio
+    async def test_unary_and_stream_preserve_predictions_and_metadata(self):
+        from tributo.serving.grpc_deployment import gRPCInferenceService
+
+        service = gRPCInferenceService.__new__(gRPCInferenceService)
+        service._input_names = ("input",)
+        service._run = lambda inputs: [np.array([0.25, 0.75])]
+        request = inference_pb2.PredictRequest(features=[1.0, 2.0])
+        metadata = (("x-request-id", "shared-request"),)
+        unary_context, stream_context = _RpcContext(metadata), _RpcContext(metadata)
+
+        unary = await service.Predict(request, unary_context)
+        stream = [item async for item in service.StreamPredict(request, stream_context)]
+
+        assert unary_context.code is None and stream_context.code is None
+        assert list(unary.predictions) == [0.25, 0.75]
+        assert [item.predictions[0] for item in stream] == list(unary.predictions)
+        assert unary.confidence == 0.75
+        assert [item.confidence for item in stream] == [0.25, 0.75]
+        assert unary.request_id == "shared-request"
+        assert all(item.request_id == unary.request_id for item in stream)
+
+    @pytest.mark.asyncio
     async def test_empty_unary_request_is_invalid_argument(self):
         """Empty unary requests fail with INVALID_ARGUMENT."""
         from tributo.serving.grpc_deployment import gRPCInferenceService
