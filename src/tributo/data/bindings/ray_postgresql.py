@@ -12,7 +12,11 @@ from tributo.data.bindings._postgresql import (
     PsycopgConnectionFactory,
     compile_table_query,
 )
-from tributo.data.bindings._shared import canonical_engine_schema, residual_decisions
+from tributo.data.bindings._shared import (
+    prepare_ray_transforms,
+    residual_decisions,
+    wrap_ray_handle,
+)
 from tributo.data.bindings._sql_shared import require_sql_table, resolve_sql_target
 from tributo.data.engine_binding import (
     BindingCompilation,
@@ -20,19 +24,9 @@ from tributo.data.engine_binding import (
     BindingStageError,
     binding_stage,
 )
-from tributo.data.ingestion import (
-    PhysicalSplitSummary,
-    RayDataHandle,
-    TransformDecision,
-)
-from tributo.data.refs import schema_fingerprint
+from tributo.data.ingestion import TransformDecision
 from tributo.data.scan_plan import SqlScan, SqlShardMode
-from tributo.data.transform_compiler import (
-    CompiledPipeline,
-    ConcreteTransformCompiler,
-    TransformBackend,
-    apply_pipeline_to_ray_ds,
-)
+from tributo.data.transform_compiler import CompiledPipeline
 from tributo.exceptions import JobConfigurationError
 
 
@@ -81,10 +75,7 @@ class RayPostgreSqlBinding:
             PsycopgConnectionFactory(target),
             **options,
         )
-        schema = canonical_engine_schema(dataset.schema())
-        transforms = ConcreteTransformCompiler().compile(
-            request.transforms, TransformBackend.RAY, schema
-        )
+        schema, transforms = prepare_ray_transforms(dataset, request.transforms)
         return _RayPostgreSqlNativePlan(dataset, schema, transforms)
 
     @staticmethod
@@ -92,26 +83,13 @@ class RayPostgreSqlBinding:
         native_plan: _RayPostgreSqlNativePlan,
         decisions: tuple[TransformDecision, ...],
     ) -> BindingCompilation:
-        transformed = apply_pipeline_to_ray_ds(
-            native_plan.transforms, native_plan.dataset
-        )
-        output_schema = (
-            native_plan.transforms.steps[-1].output_schema
-            if native_plan.transforms.steps
-            else native_plan.input_schema
-        )
-        return BindingCompilation(
-            handle=RayDataHandle(transformed),
-            engine_version=importlib.metadata.version("ray"),
+        return wrap_ray_handle(
+            native_plan,
+            decisions,
             reader_api="ray.data.read_sql",
             transport_id="postgresql_dbapi",
-            transform_decisions=decisions,
-            input_schema_fingerprint=schema_fingerprint(native_plan.input_schema),
-            schema_fingerprint=schema_fingerprint(output_schema),
-            metadata_fetched=True,
-            physical_splits=PhysicalSplitSummary(
-                split_count=1,
-                detail="PostgreSQL batches are delegated to Ray Data",
-            ),
+            distribution_version=importlib.metadata.version,
+            split_count=1,
+            split_detail="PostgreSQL batches are delegated to Ray Data",
             diagnostics=("database metadata I/O was used for schema inference",),
         )

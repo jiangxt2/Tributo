@@ -5,7 +5,6 @@ from __future__ import annotations
 import importlib.metadata
 import logging
 import re
-from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -14,6 +13,7 @@ from packaging.version import InvalidVersion, Version
 
 from tributo import __version__ as tributo_version
 from tributo._common.version_compatibility import tributo_version_matches
+from tributo.data._entrypoints import descriptor_values, discover_values
 from tributo.data.provider import DataSourceProvider
 from tributo.data.provider_registry import ProviderRegistry
 from tributo.exceptions import EngineNotAvailableError
@@ -64,21 +64,7 @@ class ProviderDescriptor:
 
 
 def _as_descriptors(value: Any) -> tuple[ProviderDescriptor, ...]:
-    loaded = (
-        value()
-        if callable(value) and not isinstance(value, ProviderDescriptor)
-        else value
-    )
-    if isinstance(loaded, ProviderDescriptor):
-        return (loaded,)
-    if isinstance(loaded, (str, bytes)) or not isinstance(loaded, Iterable):
-        raise TypeError("Provider entry point must export descriptors")
-    descriptors = tuple(loaded)
-    if not descriptors or any(
-        not isinstance(descriptor, ProviderDescriptor) for descriptor in descriptors
-    ):
-        raise TypeError("Provider entry point must export ProviderDescriptor values")
-    return descriptors
+    return descriptor_values(value, ProviderDescriptor, "Provider")
 
 
 def _validate_installed_versions(descriptor: ProviderDescriptor) -> None:
@@ -117,24 +103,12 @@ def _validate_installed_versions(descriptor: ProviderDescriptor) -> None:
 @DeveloperAPI
 def discover_provider_descriptors() -> tuple[ProviderDescriptor, ...]:
     """Load Provider descriptors deterministically and isolate bad plugins."""
-    discovered: list[ProviderDescriptor] = []
-    entry_points = sorted(
+    return discover_values(
         importlib.metadata.entry_points(group=_ENTRY_POINT_GROUP),
-        key=lambda entry_point: entry_point.name,
+        _as_descriptors,
+        logger,
+        "Skipping ingestion Provider entry point %r after %s",
     )
-    for entry_point in entry_points:
-        failure_type: str | None = None
-        try:
-            discovered.extend(_as_descriptors(entry_point.load()))
-        except Exception as exc:
-            failure_type = type(exc).__name__
-        if failure_type is not None:
-            logger.warning(
-                "Skipping ingestion Provider entry point %r after %s",
-                entry_point.name,
-                failure_type,
-            )
-    return tuple(discovered)
 
 
 @DeveloperAPI

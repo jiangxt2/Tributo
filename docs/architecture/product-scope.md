@@ -70,7 +70,7 @@ Dataset, Ray Data, Iceberg, Lance, and database-specific distributed
 connectors: Tributo describes *what* to read; an installed engine or Binding
 owns file discovery, decoding, SQL, split planning, transport, and batch loops.
 
-The alpha implementation has real Ray Data Conformance evidence for
+The bounded-ingestion implementation has Ray Data Conformance evidence for
 Local/S3 Parquet and CSV, Local/S3 Iceberg and Lance, PostgreSQL, and structured
 Ray HiveServer2 table reads. The Hive vertical slice delegates all SQL,
 transport, ORC-backed fixture decoding, and worker execution to locked

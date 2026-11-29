@@ -7,6 +7,7 @@ import logging
 from collections.abc import Iterable
 from typing import Any
 
+from tributo.data._entrypoints import discover_values
 from tributo.data.writing.contracts import WriteDescriptor
 from tributo.data.writing.registry import WriteBindingRegistry
 from tributo.util.annotations import DeveloperAPI
@@ -40,20 +41,12 @@ def _as_descriptors(value: Any) -> tuple[tuple[WriteDescriptor, Any], ...]:
 @DeveloperAPI
 def discover_write_bindings() -> tuple[tuple[WriteDescriptor, Any], ...]:
     """Discover valid writing plugins deterministically and fail closed."""
-    discovered: list[tuple[WriteDescriptor, Any]] = []
-    for entry_point in sorted(
+    return discover_values(
         importlib.metadata.entry_points(group=_ENTRY_POINT_GROUP),
-        key=lambda item: item.name,
-    ):
-        try:
-            discovered.extend(_as_descriptors(entry_point.load()))
-        except Exception as exc:
-            logger.warning(
-                "Skipping write binding entry point %r after %s",
-                entry_point.name,
-                type(exc).__name__,
-            )
-    return tuple(discovered)
+        _as_descriptors,
+        logger,
+        "Skipping write binding entry point %r after %s",
+    )
 
 
 @DeveloperAPI

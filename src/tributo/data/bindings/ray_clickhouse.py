@@ -10,7 +10,7 @@ from typing import Any
 import pyarrow as pa
 
 from tributo.data._clickhouse_query import query_params_digest
-from tributo.data.bindings._shared import canonical_engine_schema
+from tributo.data.bindings._shared import canonical_engine_schema, wrap_ray_handle
 from tributo.data.bindings._sql_filters import (
     _SqlFilters,
     compile_sql_filters,
@@ -30,12 +30,8 @@ from tributo.data.engine_binding import (
     binding_stage,
     classify_transform_decisions,
 )
-from tributo.data.ingestion import (
-    PhysicalSplitSummary,
-    RayDataHandle,
-    TransformDecision,
-)
-from tributo.data.refs import digest, schema_fingerprint
+from tributo.data.ingestion import TransformDecision
+from tributo.data.refs import digest
 from tributo.data.scan_plan import ParameterizedQuery, SqlScan, SqlShardMode
 from tributo.data.transform_compiler import (
     CompiledPipeline,
@@ -224,30 +220,17 @@ class RayClickHouseBinding:
         native_plan: _RayClickHouseNativePlan,
         decisions: tuple[TransformDecision, ...],
     ) -> BindingCompilation:
-        transformed = apply_pipeline_to_ray_ds(
-            native_plan.transforms,
-            native_plan.dataset,
-            ordinals=native_plan.filters.residual_ordinals,
-        )
-        output_schema = (
-            native_plan.transforms.steps[-1].output_schema
-            if native_plan.transforms.steps
-            else native_plan.input_schema
-        )
-        return BindingCompilation(
-            handle=RayDataHandle(transformed),
-            engine_version=importlib.metadata.version("ray"),
+        return wrap_ray_handle(
+            native_plan,
+            decisions,
             reader_api="ray_clickhouse.read_clickhouse",
             transport_id="clickhouse.http.arrow_stream",
-            transform_decisions=decisions,
-            input_schema_fingerprint=schema_fingerprint(native_plan.input_schema),
-            schema_fingerprint=schema_fingerprint(output_schema),
-            metadata_fetched=True,
-            physical_splits=PhysicalSplitSummary(
-                detail=(
-                    "ClickHouse split planning and bounded Arrow streaming are "
-                    f"delegated to ray-clickhouse ({native_plan.split_mode})"
-                )
+            distribution_version=importlib.metadata.version,
+            split_detail=(
+                "ClickHouse split planning and bounded Arrow streaming are "
+                f"delegated to ray-clickhouse ({native_plan.split_mode})"
             ),
             diagnostics=("ClickHouse schema metadata was fetched by ray-clickhouse",),
+            residual_ordinals=native_plan.filters.residual_ordinals,
+            apply_residuals=apply_pipeline_to_ray_ds,
         )

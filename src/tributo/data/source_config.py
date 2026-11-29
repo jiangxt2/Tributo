@@ -503,9 +503,8 @@ class LegacyConfigNormalizer:
             raise ValueError("missing s3 uri in data config")
         s3_cfg = data_config.get("s3")
         columns = data_config.get("columns")
-        if fmt == "csv":
-            return CsvSourceConfig(path=uri, s3=s3_cfg, columns=columns)
-        return ParquetSourceConfig(path=uri, s3=s3_cfg, columns=columns)
+        config_type = CsvSourceConfig if fmt == "csv" else ParquetSourceConfig
+        return config_type(path=uri, s3=s3_cfg, columns=columns)
 
     @staticmethod
     def _normalize_parquet(data_config: dict) -> ParquetSourceConfig:
@@ -521,44 +520,28 @@ class LegacyConfigNormalizer:
         # Parquet (the legacy default ``format=""`` never matched ``"csv"``).
         fmt = data_config.get("format", "")
         path = data_config.get("path", "")
-        if fmt == "csv":
-            return CsvSourceConfig(path=path)
-        return ParquetSourceConfig(path=path)
+        config_type = CsvSourceConfig if fmt == "csv" else ParquetSourceConfig
+        return config_type(path=path)
 
     @staticmethod
     def _normalize_sql(data_config: dict, dialect: _SqlDialect) -> SqlSourceConfig:
         """Normalise a legacy SQL-dialect config (clickhouse, doris, etc.)."""
-        # Fields set to None signal "apply env fallback at connection time".
-        # Prefix mapping: ch_ for clickhouse; port/database/user/password/sql
-        # are shared keys.  doris/mysql/postgresql use non-prefixed keys.
-        if dialect == "clickhouse":
-            return SqlSourceConfig(
-                dialect=dialect,
-                host=data_config.get("ch_host"),
-                port=(
-                    int(data_config["ch_port"])
-                    if data_config.get("ch_port") is not None
-                    else None
-                ),
-                database=data_config.get("ch_database"),
-                user=data_config.get("ch_user"),
-                password=data_config.get("ch_password"),
-                sql=data_config.get("ch_sql", ""),
-                params=data_config.get("ch_sql_params"),
-            )
+        # None signals connection-time fallback; ClickHouse uses legacy ch_ keys.
+        prefix = "ch_" if dialect == "clickhouse" else ""
+        port_key = f"{prefix}port"
         return SqlSourceConfig(
             dialect=dialect,
-            host=data_config.get("host"),
+            host=data_config.get(f"{prefix}host"),
             port=(
-                int(data_config["port"])
-                if data_config.get("port") is not None
+                int(data_config[port_key])
+                if data_config.get(port_key) is not None
                 else None
             ),
-            database=data_config.get("database"),
-            user=data_config.get("user"),
-            password=data_config.get("password"),
-            sql=data_config.get("sql", ""),
-            params=data_config.get("params"),
+            database=data_config.get(f"{prefix}database"),
+            user=data_config.get(f"{prefix}user"),
+            password=data_config.get(f"{prefix}password"),
+            sql=data_config.get(f"{prefix}sql", ""),
+            params=data_config.get("ch_sql_params" if prefix else "params"),
         )
 
     @staticmethod

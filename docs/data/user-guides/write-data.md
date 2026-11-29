@@ -1,7 +1,7 @@
 # Write bounded data
 
 Use `WriteGateway` to validate a write and delegate it to the selected native
-engine. This Alpha API requires a typed handle produced by ingestion or another
+engine. This API requires a typed handle produced by ingestion or another
 documented engine boundary.
 
 ```{literalinclude} ../../examples/doc_code/local_data.py

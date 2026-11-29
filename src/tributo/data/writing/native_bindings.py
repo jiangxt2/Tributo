@@ -122,9 +122,59 @@ _DORIS_WRITE_OPTIONS = frozenset(
 _ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
-class RayParquetWriteBinding:
+class _RayFileWriteBinding:
+    """Shared file write preparation; Ray owns the actual writer."""
+
+    target_kind: Literal["parquet", "csv"]
+    binding_id: str
+    _descriptor: WriteDescriptor
+
+    def describe(
+        self, plan: LogicalWritePlan, input_handle: WriteHandle
+    ) -> WriteDescriptor:
+        _require_ray(plan, input_handle, self.target_kind)
+        return self._descriptor.model_copy(deep=True)
+
+    def execute(
+        self,
+        plan: LogicalWritePlan,
+        input_handle: WriteHandle,
+        context: WriteExecutionContext,
+    ) -> WriteReceipt:
+        input_handle = _require_ray(plan, input_handle, self.target_kind)
+        if self.target_kind == "parquet":
+            kwargs: dict[str, Any] = {
+                "compression": str(plan.options.get("compression", "zstd")),
+                "mode": ray_mode(plan.mode),
+            }
+            min_rows = plan.options.get("min_rows_per_file")
+            if min_rows is not None:
+                kwargs["min_rows_per_file"] = int(min_rows)
+        else:
+            kwargs = {"mode": ray_mode(plan.mode)}
+        filesystem = ray_filesystem(
+            context.runtime_options,
+            required=plan.target.lower().startswith("s3://"),
+        )
+        if filesystem is not None:
+            kwargs["filesystem"] = filesystem
+        writer = (
+            input_handle.dataset.write_parquet
+            if self.target_kind == "parquet"
+            else input_handle.dataset.write_csv
+        )
+        writer(native_path(plan.target), **kwargs)
+        return write_receipt(
+            plan=plan,
+            binding_id=self.binding_id,
+            native_api=f"ray.data.Dataset.write_{self.target_kind}",
+        )
+
+
+class RayParquetWriteBinding(_RayFileWriteBinding):
     """Delegate Parquet writes to ``ray.data.Dataset.write_parquet``."""
 
+    target_kind = "parquet"
     binding_id = "tributo.ray.parquet"
     _descriptor = _ray_descriptor(
         "parquet",
@@ -138,43 +188,11 @@ class RayParquetWriteBinding:
         ),
     )
 
-    def describe(
-        self, plan: LogicalWritePlan, input_handle: WriteHandle
-    ) -> WriteDescriptor:
-        input_handle = _require_ray(plan, input_handle, "parquet")
-        return self._descriptor.model_copy(deep=True)
 
-    def execute(
-        self,
-        plan: LogicalWritePlan,
-        input_handle: WriteHandle,
-        context: WriteExecutionContext,
-    ) -> WriteReceipt:
-        input_handle = _require_ray(plan, input_handle, "parquet")
-        kwargs: dict[str, Any] = {
-            "compression": str(plan.options.get("compression", "zstd")),
-            "mode": ray_mode(plan.mode),
-        }
-        min_rows = plan.options.get("min_rows_per_file")
-        if min_rows is not None:
-            kwargs["min_rows_per_file"] = int(min_rows)
-        filesystem = ray_filesystem(
-            context.runtime_options,
-            required=plan.target.lower().startswith("s3://"),
-        )
-        if filesystem is not None:
-            kwargs["filesystem"] = filesystem
-        input_handle.dataset.write_parquet(native_path(plan.target), **kwargs)
-        return write_receipt(
-            plan=plan,
-            binding_id=self.binding_id,
-            native_api="ray.data.Dataset.write_parquet",
-        )
-
-
-class RayCsvWriteBinding:
+class RayCsvWriteBinding(_RayFileWriteBinding):
     """Delegate CSV writes to ``ray.data.Dataset.write_csv``."""
 
+    target_kind = "csv"
     binding_id = "tributo.ray.csv"
     _descriptor = _ray_descriptor(
         "csv",
@@ -186,33 +204,6 @@ class RayCsvWriteBinding:
             can_create_target=True,
         ),
     )
-
-    def describe(
-        self, plan: LogicalWritePlan, input_handle: WriteHandle
-    ) -> WriteDescriptor:
-        input_handle = _require_ray(plan, input_handle, "csv")
-        return self._descriptor.model_copy(deep=True)
-
-    def execute(
-        self,
-        plan: LogicalWritePlan,
-        input_handle: WriteHandle,
-        context: WriteExecutionContext,
-    ) -> WriteReceipt:
-        input_handle = _require_ray(plan, input_handle, "csv")
-        kwargs: dict[str, Any] = {"mode": ray_mode(plan.mode)}
-        filesystem = ray_filesystem(
-            context.runtime_options,
-            required=plan.target.lower().startswith("s3://"),
-        )
-        if filesystem is not None:
-            kwargs["filesystem"] = filesystem
-        input_handle.dataset.write_csv(native_path(plan.target), **kwargs)
-        return write_receipt(
-            plan=plan,
-            binding_id=self.binding_id,
-            native_api="ray.data.Dataset.write_csv",
-        )
 
 
 class RayIcebergWriteBinding:

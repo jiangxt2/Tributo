@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from typing import Any
 
 import pytest
 
+from tests.support.entry_points import FakeEntryPoint as _EntryPoint
 from tributo.data.provider import DataSourceProvider, ResolvedSource
 from tributo.data.provider_plugins import (
     ProviderDescriptor,
@@ -36,17 +37,6 @@ def _descriptor(provider_id: str) -> ProviderDescriptor:
         distribution_version="1.2.3",
         tributo_version_spec=">=0.1.0,<2",
     )
-
-
-@dataclass
-class _EntryPoint:
-    name: str
-    value: Any
-
-    def load(self) -> Any:
-        if isinstance(self.value, Exception):
-            raise self.value
-        return self.value
 
 
 def test_discovery_is_deterministic_and_accepts_descriptor_factories(

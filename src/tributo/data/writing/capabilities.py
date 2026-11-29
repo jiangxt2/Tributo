@@ -11,7 +11,7 @@ from tributo.data.contracts.modes import WriteMode
 from tributo.util.annotations import PublicAPI
 
 
-@PublicAPI(stability="alpha")
+@PublicAPI(stability="stable")
 class WriteCapability(BaseModel):
     """Credential-free capabilities that a write binding can guarantee."""
 

@@ -10,6 +10,12 @@ Tributo has one bounded-ingestion control path, an engine-neutral transform
 contract, and a native-write control path. Ray Data or an installed
 binding owns physical data movement.
 
+The annotated consumer requests, handles, receipts, Gateway APIs, and Transform
+IR have stable compatibility guarantees. Individual source routes, modes,
+options, and native execution behavior retain the boundaries listed in the
+support matrix and user guides. Provider and Binding extension APIs have their
+own stability levels.
+
 ## Start with a task
 
 ```{toctree}
@@ -37,9 +43,10 @@ Ray-only loaders are compatibility adapters over this same path.
 
 `tributo.data` is the consumer facade: callers use `IngestionRequest`,
 `IngestionGateway`, typed handles, receipts, and runtime configuration.
-`scan_plan`, `engine_binding`, Provider registries, and native Binding plans
-are Developer SPI for ingestion extensions and must not be imported by
-Training, Inference, or graph algorithms. Historical beta Provider
+`ScanKind` and `SourceCapability` are stable values in ingestion descriptions.
+The remaining `scan_plan` types, `engine_binding`, Provider registries, and
+native Binding plans are Developer SPI for ingestion extensions and must not
+be imported by Training, Inference, or graph algorithms. Historical beta Provider
 exports remain only for their documented compatibility window.
 
 Third-party bounded sources use `ProviderSourceConfig(provider, uri, options)` and may

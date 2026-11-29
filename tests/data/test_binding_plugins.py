@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
 from typing import Any
 
 import pytest
 
+from tests.support.entry_points import FakeEntryPoint as _EntryPoint
 from tests.support.runtime_versions import RAY_VERSION
 from tributo.data.binding_plugins import (
     discover_binding_descriptors,
@@ -42,17 +42,6 @@ def _descriptor(binding_id: str) -> BindingDescriptor:
         distribution_version="1.0.0",
         engine_version_spec=f"=={RAY_VERSION}",
     )
-
-
-@dataclass
-class _EntryPoint:
-    name: str
-    value: Any
-
-    def load(self) -> Any:
-        if isinstance(self.value, Exception):
-            raise self.value
-        return self.value
 
 
 def test_discovery_is_deterministic_and_accepts_descriptor_factories(

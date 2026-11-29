@@ -5,7 +5,7 @@ from enum import Enum
 from tributo.util.annotations import PublicAPI
 
 
-@PublicAPI(stability="beta")
+@PublicAPI(stability="stable")
 class WriteMode(Enum):
     """Compatibility-stable bounded write modes."""
 
