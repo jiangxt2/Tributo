@@ -21,8 +21,7 @@ underlying framework (XGBoost, ONNX, PyTorch, etc.).
         def predict(self, input_data):
             return self._model.predict(input_data)
 
-The flavor abstraction is inspired by MLflow's flavor system but kept
-minimal and framework-agnostic.
+The flavor abstraction is minimal and framework-agnostic.
 """
 
 from __future__ import annotations

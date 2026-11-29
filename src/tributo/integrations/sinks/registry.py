@@ -108,12 +108,6 @@ def default_result_sink_registry() -> ResultSinkRegistry:
                 ),
             )
             registry.register(
-                "lance-v1",
-                lambda: _load_sink(
-                    "tributo.integrations.sinks.lance", "LanceResultSink"
-                ),
-            )
-            registry.register(
                 "data-write-v1",
                 lambda: _load_sink(
                     "tributo.integrations.sinks.data_write", "DataWriteResultSink"

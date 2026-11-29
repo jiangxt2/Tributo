@@ -103,8 +103,6 @@ def main() -> None:
     from tributo.algorithms.spi import InputExecutionContext, InputResolutionContext
     from tributo.training.algorithm_spec import Capability
     from tributo.training.portable_tune import PortableTuneRunner
-    from tributo.training.tune_config import TuneSearchConfig
-    from tributo.training.tune_space import SearchParamSpec, SearchSpaceSpec
 
     os.chdir("/workspace/tributo-work")
     ray.init(address="auto")
@@ -151,27 +149,26 @@ def main() -> None:
             profile=ExecutionProfile.CLUSTER,
             worker_count=2,
         ),
-        TuneSearchConfig(
+        tune.TuneConfig(
             metric="train-logloss",
             mode="min",
-            scheduler="asha",
-            progress_attr="training_rounds",
-            scheduler_max_t=16,
+            scheduler=tune.schedulers.ASHAScheduler(
+                time_attr="training_rounds", max_t=16
+            ),
             max_concurrent_trials=1,
         ),
-        SearchSpaceSpec(
-            parameters=(
-                SearchParamSpec(path="loss", kind="grid_search", values=(0.1, 1.0)),
-            )
-        ),
+        {"loss": tune.grid_search([0.1, 1.0])},
         InputExecutionContext({}),
         InputResolutionContext({}),
+        progress_attr="training_rounds",
     )
     inner_runner = copy(runner)
     runner._trainable = lambda: tune.with_parameters(
         trainable, tracker=tracker, inner_runner=inner_runner
     )
-    results = runner.run(output_path=str(storage), experiment_name="intermediate")
+    results = runner.run(
+        run_config=tune.RunConfig(name="intermediate", storage_path=str(storage))
+    )
     assert results.num_errors == 0
     histories = {}
     for result in results:

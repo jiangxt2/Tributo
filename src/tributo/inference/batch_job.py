@@ -1,7 +1,7 @@
 """Cluster-side entrypoint: batch inference job.
 
 Executed inside the Ray cluster, submitted via Jobs API:
-    python -m tributo.inference.batch_job --config inference.json
+    python -m tributo.inference.batch_job --resolved-plan-env PLAN_ENV
 """
 
 from __future__ import annotations
@@ -26,15 +26,11 @@ logger = logging.getLogger(__name__)
 
 def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Distributed batch inference via Ray Data + ONNX Runtime"
+        description="Distributed batch inference via Ray Data"
     )
-    source = parser.add_mutually_exclusive_group(required=True)
-    source.add_argument(
-        "--config",
-        help="Path to inference JSON config file",
-    )
-    source.add_argument(
+    parser.add_argument(
         "--resolved-plan-env",
+        required=True,
         help="Environment variable containing a base64 encoded ResolvedInference",
     )
     return parser.parse_args(argv)
@@ -50,29 +46,24 @@ def main(args: argparse.Namespace | None = None) -> int:
     ray.init(address="auto", **ray_options(driver=True))
 
     try:
-        if args.resolved_plan_env is not None:
-            inference_result = _run_resolved_plan(args.resolved_plan_env)
-            if inference_result.status != "succeeded":
-                failure = inference_result.failure
-                emit_event(
-                    logger,
-                    "tributo.stage.finished",
-                    level=(
-                        logging.INFO
-                        if inference_result.status == "cancelled"
-                        else logging.ERROR
-                    ),
-                    phase=failure.phase if failure is not None else "batch_driver",
-                    status=inference_result.status,
-                    error_type=failure.error_type if failure is not None else None,
-                    run_id=inference_result.run_id,
-                    attempt_id=inference_result.attempt_id,
-                )
-                return 1
-        else:
-            from tributo.inference.pipeline import run_inference_from_json
-
-            run_inference_from_json(args.config)
+        inference_result = _run_resolved_plan(args.resolved_plan_env)
+        if inference_result.status != "succeeded":
+            failure = inference_result.failure
+            emit_event(
+                logger,
+                "tributo.stage.finished",
+                level=(
+                    logging.INFO
+                    if inference_result.status == "cancelled"
+                    else logging.ERROR
+                ),
+                phase=failure.phase if failure is not None else "batch_driver",
+                status=inference_result.status,
+                error_type=failure.error_type if failure is not None else None,
+                run_id=inference_result.run_id,
+                attempt_id=inference_result.attempt_id,
+            )
+            return 1
         emit_event(
             logger, "tributo.stage.finished", phase="batch_driver", status="succeeded"
         )

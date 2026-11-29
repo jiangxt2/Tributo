@@ -50,7 +50,7 @@ from tributo.algorithms.api import (
 from tributo.algorithms.api.models import FORMAL_DISTRIBUTED_STRATEGY_CONTRACTS
 from tributo.algorithms.core import AlgorithmPlanner, AlgorithmRegistrationRegistry
 
-from .conftest import fake_runtime_binding, make_spec
+from .conftest import make_spec, map_reduce_registration
 
 
 def _formal_policy(
@@ -259,27 +259,11 @@ def test_request_rejects_nested_credentials_but_accepts_secret_references() -> N
 
 
 def test_portable_registration_rejects_legacy_trainer() -> None:
-    spec = make_spec(
-        "legacy",
-        operations=("fit",),
-        mode=ExecutionMode.MANAGED_ESTIMATOR,
-    )
-    spec = replace(spec, trainer_cls=type("LegacyTrainer", (), {}))
-
-    with pytest.raises(
-        AlgorithmConfigurationError,
-        match="must not store trainer_cls",
-    ):
-        AlgorithmBuilder.from_sklearn(
-            spec=spec,
-            implementation_id="tests.legacy",
-            implementation_version="1.0.0",
-            estimator_factory=(
-                "tests.support.portable_algorithms:logistic_regression_factory"
-            ),
-            environment=EnvironmentSpec(environment_id="tests.legacy"),
-            runtime=fake_runtime_binding(),
-            allowed_config_keys=(),
+    registration = map_reduce_registration()
+    with pytest.raises(AlgorithmConfigurationError, match="must not store trainer_cls"):
+        replace(
+            registration,
+            spec=replace(registration.spec, trainer_cls=type("LegacyTrainer", (), {})),
         )
 
 
@@ -588,264 +572,50 @@ def test_distributed_builder_matches_manual_reference_contracts() -> None:
     assert built == manual
 
 
+def _formal_runtime_binding() -> RuntimeBinding:
+    return RuntimeBinding(
+        runtime_id="tests.runtime",
+        worker_input_adapter_ref=QualifiedReference.parse("package.input:prepare"),
+        topology=RuntimeTopology.RAY_MAP_REDUCE,
+        execution_profile=ExecutionProfile.LOCAL,
+        strategy=DistributionStrategy.RAY_MAP_REDUCE,
+        distribution_digest="a" * 64,
+    )
+
+
 def test_runtime_resources_must_be_finite() -> None:
     with pytest.raises(AlgorithmConfigurationError, match="finite"):
-        RuntimeBinding(
-            runtime_id="tests.runtime",
-            worker_input_adapter_ref=QualifiedReference.parse("package.input:prepare"),
-            num_cpus=float("nan"),
-        )
+        replace(_formal_runtime_binding(), num_cpus=float("nan"))
 
 
 @pytest.mark.parametrize(
-    "runtime_kwargs",
+    "updates",
     [
-        {"worker_count": 2},
-        {
-            "topology": RuntimeTopology.FRAMEWORK_MANAGED,
-            "framework_parallelism": 1,
-        },
-        {
-            "topology": RuntimeTopology.FRAMEWORK_MANAGED,
-            "worker_count": 2,
-            "framework_parallelism": 2,
-        },
-        {
-            "topology": RuntimeTopology.DATA_PARALLEL,
-            "worker_count": 2,
-        },
-        {
-            "topology": RuntimeTopology.DATA_PARALLEL,
-            "worker_count": 2,
-            "framework_parallelism": 2,
-            "result_reducer_ref": QualifiedReference.parse(
-                "package.module:reduce_results"
-            ),
-        },
-        {
-            "topology": RuntimeTopology.DATA_PARALLEL,
-            "worker_count": 2,
-            "result_reducer_ref": QualifiedReference.parse(
-                "package.module:reduce_results"
-            ),
-            "max_retries": 1,
-        },
+        {"worker_count": 0},
+        {"topology": RuntimeTopology.FRAMEWORK_NATIVE},
+        {"execution_profile": None},
+        {"distribution_digest": "invalid"},
+        {"max_retries": -1},
     ],
 )
-def test_runtime_topology_rejects_inconsistent_resource_shapes(
-    runtime_kwargs: dict[str, Any],
-) -> None:
+def test_runtime_binding_rejects_invalid_formal_shapes(updates: dict[str, Any]) -> None:
     with pytest.raises(AlgorithmConfigurationError):
-        RuntimeBinding(
-            runtime_id="tests.runtime",
-            worker_input_adapter_ref=QualifiedReference.parse("package.input:prepare"),
-            **runtime_kwargs,
-        )
+        replace(_formal_runtime_binding(), **updates)
 
 
 def test_implementation_rejects_unknown_mode_operation_and_artifact_format() -> None:
-    def build(
-        *,
-        execution_mode: ExecutionMode,
-        operations: tuple[AlgorithmOperation, ...] = (AlgorithmOperation.FIT,),
-        artifact_format: Literal["none", "trusted_pickle"] = "none",
-    ) -> ImplementationDescriptor:
-        return ImplementationDescriptor(
-            implementation_id="tests.invalid",
-            version="1.0.0",
-            execution_mode=execution_mode,
-            implementation_ref=QualifiedReference.parse("package.module:factory"),
-            executable_factory_ref=QualifiedReference.parse(
-                "package.runtime:create_executable"
-            ),
-            operations=operations,
-            input_compatibility=BackendInputCompatibility(
-                accepted_input_views=("materialized_tabular",),
-                accepted_ingestion_engines=("tests.engine",),
-                required_input_capabilities=(),
-                supported_explicit_adapters=(
-                    QualifiedReference.parse("package.input:prepare"),
-                ),
-                distribution_policy=(RuntimeTopology.SINGLE_WORKER,),
-            ),
-            artifact_format=artifact_format,
-        )
-
+    implementation = map_reduce_registration().implementation
     with pytest.raises(AlgorithmConfigurationError, match="mode or operation"):
-        build(execution_mode=cast(ExecutionMode, "unknown"))
+        replace(implementation, execution_mode=cast(ExecutionMode, "unknown"))
     with pytest.raises(AlgorithmConfigurationError, match="mode or operation"):
-        build(
-            execution_mode=ExecutionMode.MANAGED_ESTIMATOR,
+        replace(
+            implementation,
             operations=cast(tuple[AlgorithmOperation, ...], ("unknown",)),
         )
     with pytest.raises(AlgorithmConfigurationError, match="artifact_format"):
-        build(
-            execution_mode=ExecutionMode.MANAGED_ESTIMATOR,
+        replace(
+            implementation,
             artifact_format=cast(Literal["none", "trusted_pickle"], "pickle"),
-        )
-
-
-def test_builders_reject_unsupported_or_unsafe_registration_shapes() -> None:
-    with pytest.raises(AlgorithmConfigurationError, match="does not support"):
-        AlgorithmBuilder.from_sklearn(
-            spec=make_spec(
-                "transformer",
-                operations=("transform",),
-                mode=ExecutionMode.MANAGED_ESTIMATOR,
-            ),
-            implementation_id="tests.transformer",
-            implementation_version="1.0.0",
-            estimator_factory="package.module:factory",
-            environment=EnvironmentSpec(
-                environment_id="tests.transformer",
-                dependencies=("scikit-learn>=1.4,<2",),
-            ),
-            runtime=fake_runtime_binding(),
-            allowed_config_keys=(),
-            trusted_pickle=True,
-        )
-
-    with pytest.raises(AlgorithmConfigurationError, match="persistence mode"):
-        AlgorithmBuilder.from_sklearn(
-            spec=make_spec(
-                "predictor",
-                operations=("fit", "predict"),
-                mode=ExecutionMode.MANAGED_ESTIMATOR,
-            ),
-            implementation_id="tests.predictor",
-            implementation_version="1.0.0",
-            estimator_factory="package.module:factory",
-            environment=EnvironmentSpec(
-                environment_id="tests.predictor",
-                dependencies=("scikit-learn>=1.4,<2",),
-            ),
-            runtime=fake_runtime_binding(),
-            allowed_config_keys=(),
-        )
-
-    with pytest.raises(AlgorithmConfigurationError, match="module-qualified strings"):
-        AlgorithmBuilder.from_ray_function(
-            spec=make_spec(
-                "callable_object",
-                operations=("fit",),
-                mode=ExecutionMode.CUSTOM_RAY_FUNCTION,
-            ),
-            implementation_id="tests.callable_object",
-            implementation_version="1.0.0",
-            function=cast(str, lambda: None),
-            environment=EnvironmentSpec(environment_id="tests.callable_object"),
-            runtime=fake_runtime_binding(),
-        )
-
-
-def test_builders_offer_production_defaults_without_runtime_objects() -> None:
-    sklearn_registration = AlgorithmBuilder.from_sklearn(
-        spec=make_spec(
-            "default_sklearn",
-            operations=("fit",),
-            mode=ExecutionMode.MANAGED_ESTIMATOR,
-        ),
-        implementation_id="tests.default_sklearn",
-        implementation_version="1.0.0",
-        estimator_factory="package.sklearn:factory",
-        environment=EnvironmentSpec(
-            environment_id="tests.default_sklearn",
-            dependencies=("scikit-learn>=1.4,<2",),
-        ),
-        allowed_config_keys=(),
-        framework_parallelism=2,
-    )
-    function_registration = AlgorithmBuilder.from_ray_function(
-        spec=make_spec(
-            "default_function",
-            operations=("fit",),
-            mode=ExecutionMode.CUSTOM_RAY_FUNCTION,
-        ),
-        implementation_id="tests.default_function",
-        implementation_version="1.0.0",
-        function="package.function:train",
-        environment=EnvironmentSpec(environment_id="tests.default_function"),
-        worker_count=2,
-        result_reducer="package.function:reduce",
-    )
-
-    assert sklearn_registration.runtime.topology is RuntimeTopology.FRAMEWORK_MANAGED
-    assert sklearn_registration.runtime.framework_parallelism == 2
-    assert sklearn_registration.runtime.num_cpus == 0
-    assert function_registration.runtime.topology is RuntimeTopology.DATA_PARALLEL
-    assert function_registration.runtime.worker_count == 2
-    assert function_registration.runtime.num_cpus == 1
-    assert str(function_registration.runtime.worker_input_adapter_ref).endswith(
-        ":prepare_ingestion_input"
-    )
-    for registration in (sklearn_registration, function_registration):
-        compatibility = registration.implementation.input_compatibility
-        assert compatibility.accepted_input_views == ("ray_data",)
-        assert compatibility.accepted_ingestion_engines == ("tributo.ray_data",)
-        assert all(
-            "tributo.algorithms.input.fake" not in str(reference)
-            for reference in compatibility.supported_explicit_adapters
-        )
-
-
-def test_builders_reject_multiple_runtime_topology_fact_sources() -> None:
-    sklearn_spec = make_spec(
-        "conflicting_sklearn_runtime",
-        operations=("fit",),
-        mode=ExecutionMode.MANAGED_ESTIMATOR,
-    )
-    function_spec = make_spec(
-        "conflicting_function_runtime",
-        operations=("fit",),
-        mode=ExecutionMode.CUSTOM_RAY_FUNCTION,
-    )
-
-    with pytest.raises(AlgorithmConfigurationError, match="either runtime"):
-        AlgorithmBuilder.from_sklearn(
-            spec=sklearn_spec,
-            implementation_id="tests.conflicting_sklearn_runtime",
-            implementation_version="1.0.0",
-            estimator_factory="package.sklearn:factory",
-            environment=EnvironmentSpec(
-                environment_id="tests.conflicting_sklearn_runtime",
-                dependencies=("scikit-learn>=1.4,<2",),
-            ),
-            allowed_config_keys=(),
-            runtime=fake_runtime_binding(),
-            framework_parallelism=2,
-            num_cpus=0,
-        )
-
-    with pytest.raises(AlgorithmConfigurationError, match="either runtime"):
-        AlgorithmBuilder.from_ray_function(
-            spec=function_spec,
-            implementation_id="tests.conflicting_function_runtime",
-            implementation_version="1.0.0",
-            function="package.function:train",
-            environment=EnvironmentSpec(
-                environment_id="tests.conflicting_function_runtime"
-            ),
-            runtime=fake_runtime_binding(),
-            worker_count=2,
-            result_reducer="package.function:reduce",
-            num_gpus=1,
-        )
-
-
-def test_data_parallel_builder_rejects_reducer_from_another_module() -> None:
-    with pytest.raises(AlgorithmConfigurationError, match="same module"):
-        AlgorithmBuilder.from_ray_function(
-            spec=make_spec(
-                "cross_module_reducer",
-                operations=("fit",),
-                mode=ExecutionMode.CUSTOM_RAY_FUNCTION,
-            ),
-            implementation_id="tests.cross_module_reducer",
-            implementation_version="1.0.0",
-            function="package.function:train",
-            environment=EnvironmentSpec(environment_id="tests.cross_module_reducer"),
-            worker_count=2,
-            result_reducer="package.reducer:reduce",
         )
 
 
@@ -853,7 +623,7 @@ def test_target_spec_fields_project_to_legacy_read_views() -> None:
     spec = make_spec(
         "portable",
         operations=("fit", "predict"),
-        mode=ExecutionMode.MANAGED_ESTIMATOR,
+        mode=ExecutionMode.MAP_REDUCE,
     )
 
     assert spec.trainer_cls is None
@@ -869,7 +639,7 @@ def test_target_and_legacy_spec_fields_cannot_conflict() -> None:
             make_spec(
                 "portable",
                 operations=("fit",),
-                mode=ExecutionMode.MANAGED_ESTIMATOR,
+                mode=ExecutionMode.MAP_REDUCE,
             ),
             data_modality=("graph",),
         )

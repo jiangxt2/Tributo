@@ -5,8 +5,7 @@ contains validated artifacts, manifests, digests, schema signatures, roles,
 and source provenance.
 
 Bundle publication in v1.0.0 supports local paths, `file://` URIs, and S3.
-MLflow tracking and registry integration are optional consumers rather than
-hard dependencies of the core export path.
+Third-party hooks can consume publication events through the plugin contract.
 
 The availability of an exporter does not imply that every runtime can load its
 format. Unified serving requires a registered flavor and loader.

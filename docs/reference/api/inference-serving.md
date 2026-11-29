@@ -185,20 +185,6 @@ documentation for every public stability tier.
 ```
 
 
-## `tributo.inference.base`
-
-```{autoclass} tributo.inference.base.BasePredictor
-:no-members:
-```
-
-
-## `tributo.inference.batch_predictor`
-
-```{autoclass} tributo.inference.batch_predictor.XGBoostONNXPredictor
-:no-members:
-```
-
-
 ## `tributo.inference.bundle_predictor`
 
 ```{autoclass} tributo.inference.bundle_predictor.BundleBatchPredictor
@@ -240,19 +226,15 @@ documentation for every public stability tier.
 :no-members:
 ```
 
-```{autoclass} tributo.inference.contracts.LanceResultSinkRequest
-:no-members:
-```
-
-```{autoclass} tributo.inference.contracts.LanceVectorColumnSpec
-:no-members:
-```
-
 ```{autoclass} tributo.inference.contracts.OutputBindingSpec
 :no-members:
 ```
 
 ```{autoclass} tributo.inference.contracts.ParquetResultSinkRequest
+:no-members:
+```
+
+```{autoclass} tributo.inference.contracts.PredictorReference
 :no-members:
 ```
 
@@ -347,9 +329,6 @@ documentation for every public stability tier.
 ```{autofunction} tributo.inference.job_runner.map_ray_job_status
 ```
 
-```{autofunction} tributo.inference.job_runner.submit_inference_job
-```
-
 ```{autofunction} tributo.inference.job_runner.submit_inference_request
 ```
 
@@ -385,19 +364,6 @@ documentation for every public stability tier.
 
 ```{autoclass} tributo.inference.kernel.PredictionKernelFactory
 :no-members:
-```
-
-
-## `tributo.inference.pipeline`
-
-```{autoclass} tributo.inference.pipeline.InferenceConfig
-:no-members:
-```
-
-```{autofunction} tributo.inference.pipeline.run_batch_inference
-```
-
-```{autofunction} tributo.inference.pipeline.run_inference_from_json
 ```
 
 
@@ -443,17 +409,6 @@ documentation for every public stability tier.
 ```
 
 
-## `tributo.integrations.model_importers.mlflow`
-
-```{autoclass} tributo.integrations.model_importers.mlflow.MLflowImportOptions
-:no-members:
-```
-
-```{autoclass} tributo.integrations.model_importers.mlflow.MLflowModelImporter
-:no-members:
-```
-
-
 ## `tributo.integrations.model_importers.registry`
 
 ```{autoclass} tributo.integrations.model_importers.registry.ModelImporter
@@ -478,13 +433,6 @@ documentation for every public stability tier.
 ## `tributo.integrations.sinks.explainability`
 
 ```{autoclass} tributo.integrations.sinks.explainability.ParquetExplainabilityResultStore
-:no-members:
-```
-
-
-## `tributo.integrations.sinks.lance`
-
-```{autoclass} tributo.integrations.sinks.lance.LanceResultSink
 :no-members:
 ```
 
@@ -558,22 +506,6 @@ documentation for every public stability tier.
 
 ## `tributo.serving.streaming_deployment`
 
-```{autoclass} tributo.serving.streaming_deployment.LLMStreamingService
-:no-members:
-```
-
 ```{autoclass} tributo.serving.streaming_deployment.StreamingInferenceService
 :no-members:
-```
-
-
-## `tributo.serving.streaming_runner`
-
-```{autofunction} tributo.serving.streaming_runner.get_streaming_serving_status
-```
-
-```{autofunction} tributo.serving.streaming_runner.start_streaming_serving
-```
-
-```{autofunction} tributo.serving.streaming_runner.stop_streaming_serving
 ```

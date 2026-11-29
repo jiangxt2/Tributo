@@ -499,10 +499,6 @@ documentation for every public stability tier.
 :no-members:
 ```
 
-```{autoclass} tributo.algorithms.spi.execution.ExecutionEnvelope
-:no-members:
-```
-
 ```{autoclass} tributo.algorithms.spi.execution.Fittable
 :no-members:
 ```
@@ -720,13 +716,6 @@ documentation for every public stability tier.
 ```
 
 
-## `tributo.training.base`
-
-```{autoclass} tributo.training.base.BaseTrainer
-:no-members:
-```
-
-
 ## `tributo.training.catalog`
 
 ```{autoclass} tributo.training.catalog.AlgorithmCatalog
@@ -738,10 +727,6 @@ documentation for every public stability tier.
 
 
 ## `tributo.training.causal_estimator`
-
-```{autoclass} tributo.training.causal_estimator.BaseCausalEstimator
-:no-members:
-```
 
 ```{autoclass} tributo.training.causal_estimator.CausalEffect
 :no-members:
@@ -856,13 +841,6 @@ documentation for every public stability tier.
 ```
 
 
-## `tributo.training.graph_trainer`
-
-```{autoclass} tributo.training.graph_trainer.BaseGraphTrainer
-:no-members:
-```
-
-
 ## `tributo.training.job_submitter`
 
 ```{autoclass} tributo.training.job_submitter.JobAttempt
@@ -886,28 +864,13 @@ documentation for every public stability tier.
 ```
 
 
-## `tributo.training.local_runner`
-
-```{autofunction} tributo.training.local_runner.run_local_trial
-```
-
-
 ## `tributo.training.portable_tune`
 
 ```{autoclass} tributo.training.portable_tune.PortableTuneRunner
 :no-members:
 ```
 
-
-## `tributo.training.registry`
-
-```{autofunction} tributo.training.registry.get_trainer
-```
-
-```{autofunction} tributo.training.registry.list_trainers
-```
-
-```{autofunction} tributo.training.registry.register
+```{autofunction} tributo.training.portable_tune.extract_best_params
 ```
 
 
@@ -934,16 +897,6 @@ documentation for every public stability tier.
 
 ```{autoclass} tributo.training.tune_config.TuneSearchConfig
 :no-members:
-```
-
-
-## `tributo.training.tune_runner`
-
-```{autoclass} tributo.training.tune_runner.TuneRunner
-:no-members:
-```
-
-```{autofunction} tributo.training.tune_runner.extract_best_params
 ```
 
 

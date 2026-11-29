@@ -173,7 +173,7 @@ def submit_training_job(
             Bundle to make available for this Job.
         image_profile: Immutable image compatibility record for the artifact.
         declared_dependencies: Additional PEP 508 constraints to preflight.
-        environment: Optional formal or ``from_sklearn()`` EnvironmentSpec;
+        environment: Optional algorithm EnvironmentSpec;
             its dependencies are merged into the same preflight.
         request_digest: Optional credential-free request digest stored only as
             Ray submission metadata.

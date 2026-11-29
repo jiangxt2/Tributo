@@ -23,6 +23,7 @@ from tributo.inference.contracts import (
     InputBindingSpec,
     OutputBindingSpec,
     ParquetResultSinkRequest,
+    PredictorReference,
     RegistryModelReference,
     ResultSinkReceipt,
     TensorInputBinding,
@@ -81,6 +82,17 @@ class TestBundleModelReference:
             "bundle_id",
             "manifest_sha256",
         }
+
+
+def test_predictor_reference_rejects_invalid_factory_and_inline_credentials() -> None:
+    with pytest.raises(ValidationError, match="module:attribute"):
+        PredictorReference(factory="not a reference")
+    with pytest.raises(ValidationError, match="plaintext credentials"):
+        _request(
+            model=PredictorReference(
+                factory="example:factory", options={"password": "secret"}
+            )
+        )
 
 
 def test_generic_data_write_result_sink_is_target_neutral() -> None:
@@ -578,13 +590,13 @@ class TestModelReferences:
     def test_registry_selector_must_be_exactly_version_or_alias(self) -> None:
         with pytest.raises(ValidationError, match="exactly one"):
             RegistryModelReference(
-                provider_id="mlflow.v2",
+                provider_id="example.registry",
                 model_name="classifier",
                 import_bundle_uri="/imported",
             )
         with pytest.raises(ValidationError, match="exactly one"):
             RegistryModelReference(
-                provider_id="mlflow.v2",
+                provider_id="example.registry",
                 model_name="classifier",
                 version="4",
                 alias="champion",

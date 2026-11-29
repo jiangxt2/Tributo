@@ -672,7 +672,6 @@ def _workflow_errors(manifest: Manifest) -> list[str]:
         errors.append(f"{pr_path} is missing the active matrix suite runner command")
     for forbidden in (
         "data-ingestion-distributed:",
-        "lance-vector-distributed:",
         "inference-distributed:",
         "core-walking-skeleton:",
         "docker",

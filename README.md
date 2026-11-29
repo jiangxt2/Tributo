@@ -28,8 +28,6 @@ model bundles.
   Wheels.
 - Publish validated, multi-format model bundles to local storage or S3.
 - Run bundle-backed batch inference and Ray Serve HTTP or gRPC endpoints.
-- Build, search, optimize, or compact Lance vector indexes as separate
-  workflows.
 - Produce batch explainability reports through registered adapters.
 
 Tributo is an SDK, not a multi-tenant platform or Kubernetes control plane.
@@ -108,17 +106,11 @@ uv sync --locked --no-dev --extra training
 # With BayesOpt search for Ray Tune
 uv sync --locked --no-dev --extra tune
 
-# With data formats (Lance / Iceberg)
+# With Iceberg data
 uv sync --locked --no-dev --extra data
-
-# With structured HiveServer2 table reads through Ray Data
-uv sync --locked --no-dev --extra hive-ray
 
 # With Hugging Face sources/exporters
 uv sync --locked --no-dev --extra model-export-hf
-
-# With Lance vector-index operations
-uv sync --locked --no-dev --extra vector-index
 
 # Development dependencies
 uv sync --locked --extra dev
@@ -134,10 +126,10 @@ uv sync --locked --no-dev --extra data --extra postgresql
 Data sources are opt-in extras where applicable. Install the extra for the
 dialect or backend you use:
 
-The runtime baseline in the [support matrix](docs/reference/support-matrix.md)
-has passed focused local/S3,
-Hive, exact-row coverage and SDK batch prediction gates, plus the full CPU
-runtime image gate on Linux arm64. Other algorithm and platform combinations
+The preceding runtime baseline in the [support matrix](docs/reference/support-matrix.md)
+passed focused local/S3, exact-row coverage and SDK batch prediction gates,
+plus the full CPU runtime image gate on Linux arm64. The updated runtime image
+after Hive removal has not passed that gate. Other algorithm and platform combinations
 retain their separate validation requirements. Connector extras declare the
 minimum supported stable versions; the versions below describe the exact locked
 test/image environment. Bindings record installed versions and retain
@@ -146,12 +138,11 @@ driver/worker consistency checks.
 | Source | Physical reader | Extra | Status |
 |---|---|---|---|
 | Local/S3 Parquet and CSV | Ray Data public readers | core | Alpha; real Ray Conformance |
-| Local/S3 Iceberg and Lance | Ray Data public readers | `tributo[data]` | Alpha; real Ray Conformance |
+| Local/S3 Iceberg | Ray Data public readers | `tributo[data]` | Alpha; real Ray Conformance |
 | PostgreSQL structured table | Ray Data SQL reader | `tributo[postgresql]` | Alpha; real PostgreSQL Conformance |
 | HDFS Parquet/CSV | Ray Data + PyArrow Hadoop filesystem | Ray runtime with HDFS libraries | Adapter present; cluster gate pending |
 | ClickHouse | `ray-clickhouse` | `tributo[clickhouse]` | Adapter only; real-database Tributo Conformance remains the support gate |
 | Doris | `ray-doris` | `tributo[mysql]` or `tributo[doris-flight]` | Adapter only; real-database Conformance remains the support gate |
-| HiveServer2 structured tables | `ray-hive` through the built-in Ray Binding | `tributo[hive-ray]` or `uv sync --locked --no-dev --extra hive-ray` | Alpha; real Hive 4.2.0 structured-projection Conformance |
 | Native ORC files | no built-in reader | — | Unsupported; use an engine or table service that owns ORC decoding |
 
 Provider/binding presence is not a support claim. The canonical full image definition
@@ -161,9 +152,7 @@ the lock and image checks select the exact validated versions.
 See the [installation requirements](docs/getting-started/installation.md).
 These paths remain adapter-only until their real-database Conformance gates
 pass.
-HDFS still requires its own infrastructure gate. Hive is Ray-only, uses binary
-HiveServer2 transport, and does not imply native ORC/HDFS access. Tributo never
-installs optional providers or bindings at runtime.
+HDFS still requires its own infrastructure gate. Built-in Hive reads are not supported; future adoption of Ray Data Hive reads requires a separate compatibility assessment. Tributo never installs optional providers or bindings at runtime.
 
 ---
 
@@ -179,31 +168,15 @@ the [formal algorithm guide](docs/algorithms/getting-started.md).
 ### Positive-unlabeled learning
 
 The formal nnPU/uPU implementation uses the shared Ray Train/PyTorch DDP kernel
-with an explicit class prior and PU-specific fail-closed data checks. The Beta
-`PUTrainerImpl` compatibility entry delegates to the same distributed kernel
-and accepts one or more Ray Train workers. See the
+with an explicit class prior and PU-specific fail-closed data checks. See the
 [PU learning guide](docs/how-to/pu-learning.md) and
 [support matrix](docs/reference/support-matrix.md).
 
 ### Custom batch inference
 
-Distributed inference with a user-supplied Ray `BasePredictor`, output to
-Parquet or Lance.
-
-```python
-from tributo.inference import BasePredictor, InferenceConfig, run_batch_inference
-
-
-class MyPredictor(BasePredictor):
-    def _load_model(self):
-        self.model = load_model_from_your_runtime()
-
-    def __call__(self, batch):
-        return predict_with_your_model(self.model, batch)
-
-
-run_batch_inference(config, predictor_cls=MyPredictor)
-```
+Provide an importable Predictor and run it through the same `InferenceRequest`
+and Ray Data path as Bundle-backed models. See the
+[batch inference guide](docs/how-to/inference.md#user-provided-predictors).
 
 ### ONNX inference serving
 
@@ -217,27 +190,8 @@ uv run tributo serve stop
 
 ### Batch inference
 
-XGBoost + ONNX distributed batch inference.
-
-```python
-from tributo.inference.pipeline import InferenceConfig, run_batch_inference
-
-config = InferenceConfig(
-    input_uri="s3://bucket/input.parquet",
-    output_uri="s3://bucket/output/",
-    model_uri="s3://bucket/model.onnx",
-)
-run_batch_inference(config)
-```
-
-### Streaming LLM inference
-
-SSE-based streaming inference for LLMs on Ray Serve.
-
-```bash
-uv run tributo serve streaming start --model-path /path/to/model --tokenizer-path /path/to/tokenizer
-uv run tributo serve streaming status
-```
+Use `InferenceRequest` with explicit model, input, tensor bindings, and result
+sink. See the [batch inference example](examples/batch_inference.py).
 
 ### Hyperparameter tuning with Ray Tune
 
@@ -245,21 +199,14 @@ Random search / BayesOpt with FIFO / ASHA / HyperBand schedulers.
 BayesOpt requires the optional `tune` extra
 (`uv sync --locked --no-dev --extra tune`); the full runtime image already
 contains it.
-Tune trials execute setup and fit only: they report the configured metric and
-checkpoint without publishing production Bundles. After selecting parameters,
-run the Trainer explicitly to publish the single production Bundle.
-Ray owns experiment and checkpoint state below the Tune output root's
-`trials/` namespace; Tributo does not remove that recovery state. Treat the
-Tune output root as Ray-managed storage, not as a production Bundle destination.
+Tune trials are fit-only and do not publish production Bundles. After choosing
+parameters, execute a separate formal training request to publish a Bundle.
+Submit Tune through Ray Jobs with a cluster-profile execution envelope; the
+configuration and search-space files must be available inside the cluster.
 
 ```bash
-uv run tributo tune run \
-  --trainer xgboost \
-  --config train_config.json \
-  --space search_space.json \
-  --output ./tune_results \
-  --num-samples 50 \
-  --search-alg bayesopt
+uv run tributo submit --master http://ray-head:8265 \
+  --entrypoint "python -m tributo.cli tune run --config /workspace/execution.json --space /workspace/search_space.json --output /workspace/tune-results"
 ```
 
 ---
@@ -276,13 +223,11 @@ src/tributo/
 ├── _common/             # Shared utilities (runtime_env, IO, logging, Serve)
 ├── data/                # Ingestion, transforms, typed handles, and writing
 ├── algorithms/          # Formal distributed algorithm execution contracts
-├── training/            # Trainer compatibility, XGBoost, DNN, PU, and Tune
+├── training/            # Algorithm metadata and portable Ray Tune
 ├── exporting/           # Model bundle planning, validation, and publication
 ├── inference/           # Bundle-backed distributed batch inference
 ├── serving/             # Ray Serve HTTP, gRPC, and streaming transports
-├── vector_index/        # Lance vector-index jobs and maintenance
 ├── explainability/      # Batch explanation planning and adapters
-├── registry/            # MLflow tracking and registry integration
 ├── integrations/        # Optional framework, format, sink, and hook adapters
 └── util/                # @PublicAPI decorator, stability annotations
 ```

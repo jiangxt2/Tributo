@@ -18,7 +18,6 @@ Tributo is a **Ray-native ML Framework/SDK** — not a multi-tenant ML Platform.
 | Training | Distributed XGBoost, DNN, PU Learning, constrained algorithm SPI, and selected sklearn MapReduce adapters | AutoML, managed notebooks, experiment tracking UI |
 | Inference | Batch with Ray Data, explainability batches, and online Ray Serve or gRPC | A/B testing, canary, shadow, auto-rollback |
 | Data | Explicit Ray Data bounded ingestion and native writing | Managed ETL, data catalog, schema registry, unbounded streaming I/O |
-| Vector indexing | Build, search, optimize, and compact existing Lance vector datasets through Lance-Ray | Vector database control plane, automatic embedding or index policy |
 | Observability | Framework-level metrics, logs, trace IDs | Centralized dashboard, alerting, cost attribution |
 
 Ray is the execution runtime; Tributo provides the Framework-level contracts for
@@ -55,7 +54,7 @@ when that trigger fires.
 | Non-Goal | Why Deferred | Re-evaluation Trigger |
 |----------|-------------|----------------------|
 | Multi-tenant control plane | No production multi-tenant demand | Multiple teams request isolated namespaces/quotas |
-| Model Registry governance (approval, canary, rollback) | Out of scope for Framework SDK | MLflow registry used in production with > 10 models |
+| Model Registry governance (approval, canary, rollback) | Out of scope for Framework SDK | External registry integration is requested |
 | Control plane HA / cross-region DR | Platform concern, not SDK concern | Tributo deployed as a service (not library) across regions |
 | Unify unrelated DAG implementations (`_common.dag`, `exporting.planner`) | Each serves a different domain; premature unification creates coupling | The implementations converge on identical semantics |
 | Full PluginManager with lifecycle | A descriptor-only ingestion SPI does not require a platform manager | Third-party extensions require shared lifecycle, isolation, or dependency management |
@@ -66,15 +65,12 @@ when that trigger fires.
 ## Bounded Ingestion Boundary
 
 The bounded-ingestion architecture follows the separation used by Arrow
-Dataset, Ray Data, Iceberg, Lance, and database-specific distributed
+Dataset, Ray Data, Iceberg, and database-specific distributed
 connectors: Tributo describes *what* to read; an installed engine or Binding
 owns file discovery, decoding, SQL, split planning, transport, and batch loops.
 
 The bounded-ingestion implementation has Ray Data Conformance evidence for
-Local/S3 Parquet and CSV, Local/S3 Iceberg and Lance, PostgreSQL, and structured
-Ray HiveServer2 table reads. The Hive vertical slice delegates all SQL,
-transport, ORC-backed fixture decoding, and worker execution to locked
-`ray-hive==1.2`; it does not provide native ORC/HDFS access.
+Local/S3 Parquet and CSV, Local/S3 Iceberg, and PostgreSQL. Built-in Hive table reads are unsupported.
 HDFS has a Ray Data adapter but still requires its cluster gate. ClickHouse and
 Doris have optional thin adapters for independent engine packages but remain
 unsupported until those packages pass real-infrastructure tests. A
@@ -85,8 +81,7 @@ descriptors only. It has no plugin lifecycle, dependency installation, third
 engine, or execution bypass, so it does not amend the Full PluginManager
 non-goal.
 
-Lance is represented as a versioned `TableScan`, not a generic file escape
-hatch. Graph algorithms compose ordinary ingestion requests by semantic role;
+Graph algorithms compose ordinary ingestion requests by semantic role;
 the ingestion module does not implement graph sampling or expose a `GraphScan`.
 This keeps future source and algorithm evolution independent of downstream
 Training and Inference code.

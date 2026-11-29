@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import math
 import os
 import uuid
 from pathlib import Path
@@ -27,9 +26,7 @@ def _result_from_logs(logs: str) -> dict[str, Any]:
     raise AssertionError(f"RESULT line not found in Ray Job logs:\n{logs}")
 
 
-def _run_tune_job(
-    job: str = "tune_trial_correctness_job.py", *, train_v2: bool = False
-) -> dict[str, Any]:
+def _run_tune_job(job: str, *, train_v2: bool = False) -> dict[str, Any]:
     """Submit the Tune Gate through Ray Jobs and return its result payload."""
     if os.environ.get("TRIBUTO_DOCKER_TUNE_IT") != "1":
         pytest.fail("Tune IT must run inside its isolated Docker Ray project")
@@ -69,26 +66,6 @@ def test_intermediate_reports_allow_asha_to_stop_a_trial() -> None:
     assert payload["nodes"] >= 4
 
 
-def test_tune_trials_are_fit_only_and_isolated_through_ray_jobs_api() -> None:
-    payload = _run_tune_job()
-    print(f"TUNE_GATE_RESULT: {json.dumps(payload, sort_keys=True)}")
-
-    assert payload["status"] == "succeeded"
-    assert payload["num_trials"] == 2
-    assert payload["num_errors"] == 0
-    assert len(payload["target_values"]) == 2
-    assert all(math.isfinite(value) for value in payload["target_values"])
-    assert set(payload["best_params"]) == {"model.max_depth"}
-    assert len(set(payload["result_paths"])) == 2
-    assert len(set(payload["checkpoint_paths"])) == 2
-    assert len(set(payload["inner_storage_roots"])) == 2
-    assert all(path.startswith("trials/") for path in payload["inner_storage_roots"])
-    assert payload["bundle_manifests"] == 0
-    assert payload["summary_exists"] is True
-    assert payload["alive_nodes"] >= 4
-    versions = load_it_component_versions()
-    assert payload["python_version"] == versions["PYTHON_VERSION"]
-    assert payload["versions"] == {
-        "ray": versions["RAY_VERSION"],
-        "xgboost": versions["XGBOOST_VERSION"],
-    }
+def test_native_tune_runs_real_fit_only_trials() -> None:
+    payload = _run_tune_job("portable_tune_native_job.py", train_v2=True)
+    assert payload == {"trials": 2, "bundles": 0}

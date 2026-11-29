@@ -24,7 +24,6 @@ from tributo.data.bindings.ray_hdfs import (
     RayHdfsParquetBinding,
 )
 from tributo.data.bindings.ray_iceberg import RayIcebergBinding
-from tributo.data.bindings.ray_lance import RayLanceBinding
 from tributo.data.bindings.ray_postgresql import RayPostgreSqlBinding
 from tributo.data.engine_binding import (
     BindingCompileRequest,
@@ -40,15 +39,12 @@ from tributo.data.refs import digest
 from tributo.data.scan_plan import (
     CatalogTableRef,
     FileScan,
-    NumericVersionRef,
     ParameterizedQuery,
-    SnapshotVersionRef,
     SqlScan,
     SqlShardMode,
     SqlShardRequirement,
     SqlTableRead,
     TableScan,
-    UriTableRef,
 )
 from tributo.data.transform_ir import TransformPipeline
 from tributo.exceptions import JobConfigurationError
@@ -295,109 +291,6 @@ def test_ray_iceberg_binding_delegates_catalog_scan(
     assert calls[0]["selected_fields"] == ("id",)
     assert calls[0]["catalog_kwargs"]["name"] == "prod"
     assert result.reader_api == "ray.data.read_iceberg"
-
-
-@pytest.mark.parametrize(
-    ("binding", "engine_version", "handle_type"),
-    [
-        (RayLanceBinding(), RAY_VERSION, RayDataHandle),
-    ],
-)
-def test_lance_bindings_use_public_engine_readers(
-    monkeypatch: pytest.MonkeyPatch,
-    binding: EngineBinding,
-    engine_version: str,
-    handle_type: type[RayDataHandle],
-) -> None:
-    ray_calls: list[tuple[str, dict[str, Any]]] = []
-    monkeypatch.setattr(
-        "ray.data.read_lance",
-        lambda uri, **kwargs: ray_calls.append((uri, kwargs)) or _RayDataset(),
-    )
-    monkeypatch.setattr(
-        f"{type(binding).__module__}.importlib.metadata.version",
-        lambda name: engine_version,
-    )
-    plan = TableScan(
-        provider_id="tributo.lance",
-        connector_id="lance",
-        table=UriTableRef(uri="/data/table.lance"),
-        version_ref=NumericVersionRef(version=7),
-        options={"columns": ["id"], "filter": "id > 0"},
-    )
-
-    result = binding.compile(_request(plan))
-
-    assert isinstance(result.handle, handle_type)
-    assert result.reader_api == "ray.data.read_lance"
-    assert len(ray_calls) == 1
-    calls = ray_calls
-    assert "scanner_options" not in calls[0][1]
-
-
-@pytest.mark.parametrize(
-    ("late_materialization", "expected_late_materialization"),
-    [
-        (("image_bytes",), ["image_bytes"]),
-        (True, True),
-        (False, False),
-    ],
-)
-def test_ray_lance_binding_forwards_scanner_options(
-    monkeypatch: pytest.MonkeyPatch,
-    late_materialization: tuple[str, ...] | bool,
-    expected_late_materialization: list[str] | bool,
-) -> None:
-    calls: list[tuple[str, dict[str, Any]]] = []
-
-    def read_lance(uri: str, **kwargs: Any) -> _RayDataset:
-        calls.append((uri, kwargs))
-        return _RayDataset()
-
-    monkeypatch.setattr("ray.data.read_lance", read_lance)
-    monkeypatch.setattr(
-        "tributo.data.bindings.ray_lance.importlib.metadata.version",
-        lambda name: RAY_VERSION,
-    )
-    scanner_options = {
-        "batch_size": 8,
-        "batch_readahead": 1,
-        "fragment_readahead": 1,
-        "io_buffer_size": 1024,
-        "late_materialization": late_materialization,
-    }
-    plan = TableScan(
-        provider_id="tributo.lance",
-        connector_id="lance",
-        table=UriTableRef(uri="/data/images.lance"),
-    )
-
-    RayLanceBinding().compile(
-        _request(plan, runtime_options={"scanner_options": scanner_options})
-    )
-
-    assert len(calls) == 1
-    assert calls[0][1]["scanner_options"] == {
-        **scanner_options,
-        "late_materialization": expected_late_materialization,
-    }
-
-
-@pytest.mark.parametrize("binding", [RayLanceBinding()])
-def test_lance_bindings_reject_iceberg_snapshot_refs(
-    binding: EngineBinding,
-) -> None:
-    plan = TableScan(
-        provider_id="tributo.lance",
-        connector_id="lance",
-        table=UriTableRef(uri="/data/table.lance"),
-        version_ref=SnapshotVersionRef(snapshot_id=7),
-    )
-
-    with pytest.raises(BindingStageError) as exc_info:
-        binding.compile(_request(plan))
-
-    assert exc_info.value.diagnostic_code == "unsupported_lance_snapshot_ref"
 
 
 def test_sql_binding_port_error_is_structured(

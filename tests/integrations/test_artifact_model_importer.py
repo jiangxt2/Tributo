@@ -353,6 +353,7 @@ def test_default_registry_uses_exact_first_party_ids() -> None:
     registry = build_default_model_importer_registry()
 
     assert registry.get("tributo.artifact") is ArtifactModelImporter
-    assert registry.get("mlflow.v2").provider_id == "mlflow.v2"
+    with pytest.raises(ValueError, match="Unknown ModelImporter"):
+        registry.get("mlflow.v2")
     with pytest.raises(ValueError, match="Unknown ModelImporter"):
         registry.get("artifact")

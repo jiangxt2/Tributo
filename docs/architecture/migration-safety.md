@@ -23,8 +23,8 @@ New: DataSourceProvider / IngestionGateway (one execution path)
 ```
 
 Current exit-gate status:
-- [x] All built-in logical sources (Parquet, CSV, Iceberg, Lance, ClickHouse,
-  Doris, PostgreSQL, and Hive) have Provider implementations with contract tests.
+- [x] All built-in logical sources (Parquet, CSV, Iceberg, ClickHouse,
+  Doris, and PostgreSQL) have Provider implementations with contract tests.
   Adapter presence is not a runtime-support claim; each physical combination
   still needs its own infrastructure gate.
 - [x] Representative compatibility comparisons show that canonical and legacy
@@ -46,23 +46,22 @@ code.
 
 ### D3 Delivery Record
 
+The following describes the historical D3 migration. The legacy inference
+entry points were subsequently removed; use `InferenceRequest` instead.
+
 Migration impact:
 
-- `InferenceConfig.source` is the canonical input for new callers.
+- `InferenceConfig.source` was the canonical inference input at the time.
 - Legacy `input_uri`, flat ClickHouse fields, `data.uri`, and `data.input`
-  remain compatibility inputs.
+  were compatibility inputs to the removed inference entry points.
 - Feature and text column selection is expressed through provider-native
   projection.
 - Output sinks are unchanged.
 
 Compatibility:
 
-- Legacy inference input forms remain accepted during their deprecation
-  windows.
-- Legacy local-runner `val_path` and `test_path` remain relative to the caller
-  working directory during that window; canonical source objects use the
-  shared project-root path policy.
-- They normalize to the same Provider path and cannot select a legacy backend.
+- The removed inference and local-runner input forms previously normalized to
+  the same Provider path and could not select a legacy backend.
 - The internal training loader normalizes legacy input and constructs an explicit
   `IngestionRequest` for the Gateway with `engine="ray"`; it is a Ray Dataset
   shape adapter, not an alternate reader backend.
@@ -109,8 +108,8 @@ installed package publishes a versioned logical Provider through
 `tributo.ingestion_providers` and physical Ray Bindings through
 `tributo.ingestion_bindings`. Provider-declared projection and relative-path
 metadata replace consumer-side provider maps. Catalog and storage-format
-Binding constraints allow Hive tables backed by Parquet, ORC, or Iceberg
-without changing the Gateway or any algorithm consumer. Duplicate or ambiguous
+Binding constraints allow an external Provider to describe catalog tables
+backed by Parquet, ORC, or Iceberg without changing the Gateway or any algorithm consumer. Duplicate or ambiguous
 registrations fail closed; discovery never overrides an existing route.
 
 ### Data Write Gateway
@@ -123,7 +122,7 @@ WriteRequest → WriteTargetRegistry → WriteBindingRegistry
 Ray typed handle → native Dataset writer
 ```
 
-All bounded writers and Parquet/Lance inference sinks use `WriteGateway`
+All bounded writers and Parquet inference sinks use `WriteGateway`
 directly. The Gateway carries only credential-free request/digest/descriptor/
 receipt data. Engine-native runtime configuration is resolved inside the
 binding and is passed to Ray according to its supported
@@ -133,14 +132,9 @@ Current exit-gate status:
 
 - [x] Ray Parquet and CSV native bindings are covered by contract tests and
   Docker cluster/MinIO IT.
-- [x] Iceberg and Ray Lance use native engine data-plane writers; PyIceberg
-  usage in Tributo is limited to catalog/table control-plane preflight.
-- [x] Static boundaries reject Tributo-owned Lance fragment/commit and other
-  direct storage data-plane markers.
-- [x] Ray Lance is delegated by `tributo.ray.lance` to the official
-  `lance_ray.write_lance(stream=False)` integration with locked Lance-Ray and
-  PyLance versions. Consumers depend only on the Binding contract, so a future
-  `Dataset.write_lance` switch does not change their APIs or architecture.
+- [x] Iceberg uses native engine data-plane writers; PyIceberg usage in
+  Tributo is limited to catalog/table control-plane preflight.
+- [x] Static boundaries reject direct storage data-plane implementations.
 - [x] Legacy `DataConnector.write()` and its conversion adapter are removed;
   canonical `WriteRequest`/`WriteGateway` contract tests remain.
 
@@ -164,12 +158,9 @@ Exit gates before removing old exporters:
 - [ ] `DeprecationWarning` is emitted when old exporter classes are imported.
 - [ ] Migration guide is published and linked from the warning message.
 
-First-party trainers now require an explicit Bundle destination and fill in
-their standard targets when `BundleOutputConfig.targets` is omitted. There is
-no process-wide export backend selector and no automatic fallback. A caller
-that still needs a raw artifact must opt in for that invocation with
-`legacy_export=True`; the call emits `DeprecationWarning` and returns the
-`legacy_artifact_uri` field in its `TrainingResult` projection.
+The historical Trainer raw-artifact entry has been removed. Formal algorithms
+publish a Bundle using their declared output contract; callers can also invoke
+the Bundle export service directly.
 
 Bundle compatibility also requires the following rules:
 

@@ -12,7 +12,6 @@ from typing import Any, ClassVar
 import pytest
 from pydantic import BaseModel, ConfigDict
 
-import tests.conftest as pytest_config
 import tributo.plugin as plugin
 from tributo.exceptions import JobConfigurationError
 from tributo.exporting.dispatch import InlineHookDispatcher
@@ -50,7 +49,7 @@ class _EntryPoint:
         return self.loaded
 
 
-class _TrainerEntryPoint:
+class _EntryPointStub:
     def __init__(
         self,
         name: str,
@@ -74,31 +73,6 @@ class _TrainerEntryPoint:
 
 def _set_entry_points(monkeypatch: pytest.MonkeyPatch, *eps: _EntryPoint) -> None:
     monkeypatch.setattr(plugin, "_iter_entry_points", lambda group: iter(eps))
-
-
-def _set_trainer_entry_points(
-    monkeypatch: pytest.MonkeyPatch,
-    *eps: _TrainerEntryPoint,
-) -> None:
-    monkeypatch.setattr(plugin, "_iter_trainer_entry_points", lambda: iter(eps))
-
-
-def _legacy_descriptor():
-    from tests.algorithms.test_legacy_trainer_adapter import _registration
-    from tributo.algorithms.api import QualifiedReference
-    from tributo.integrations.algorithm_runtimes.legacy_descriptors import (
-        LegacyTrainerDescriptor,
-    )
-
-    registration = _registration()
-    return LegacyTrainerDescriptor(
-        registration=registration,
-        trainer_ref=registration.implementation.implementation_ref,
-        config_model_ref=QualifiedReference.parse(
-            "tests.support.legacy_trainers:ProbeLegacyConfig"
-        ),
-        limitations=(),
-    )
 
 
 def test_resolves_only_exact_requested_hook(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -203,104 +177,14 @@ def test_dispatcher_reports_constructor_failure_as_configuration_error(
     assert "secret-constructor-value" not in str(exc_info.value)
 
 
-def test_mlflow_integration_selection_requires_explicit_opt_in() -> None:
-    integrations_dir = pytest_config._TESTS_DIR / "integrations"
-    mlflow_test = integrations_dir / "test_e2e_mlflow.py"
-
-    assert not pytest_config._mlflow_integration_requested([str(integrations_dir)])
-    assert pytest_config._mlflow_integration_requested([str(mlflow_test)])
-    assert pytest_config._mlflow_integration_requested(["-m=integration"])
-    assert pytest_config._mlflow_integration_requested(
-        ["-m", "integration and not slow"]
-    )
-    assert not pytest_config._mlflow_integration_requested(
-        [str(mlflow_test), "-m", "not integration"]
-    )
-    assert not pytest_config._mlflow_integration_requested(
-        ["-m", "not (integration or slow)"]
-    )
-
-
-def test_trainer_descriptor_discovery_keeps_old_plugins_compatibility_only(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    descriptor = _legacy_descriptor()
-
-    descriptor_ep = _TrainerEntryPoint(
-        descriptor.name,
-        "package.descriptors:LEGACY_DESCRIPTOR",
-        descriptor,
-    )
-    legacy_ep = _TrainerEntryPoint(
-        "legacy",
-        "package.legacy_trainer",
-        RuntimeError("must not load"),
-    )
-    _set_trainer_entry_points(monkeypatch, descriptor_ep, legacy_ep)
-    diagnostics = []
-    compatibility = []
-
-    descriptors = plugin.discover_trainer_descriptors(
-        diagnostics=diagnostics,
-        compatibility_entry_points=compatibility,
-    )
-
-    assert descriptors == [descriptor]
-    assert compatibility == [legacy_ep]
-    assert descriptor_ep.load_calls == 1
-    assert legacy_ep.load_calls == 0
-    assert diagnostics[0].entry_point_name == "legacy"
-    assert "compatibility-only" in diagnostics[0].reason
-
-
-def test_trainer_descriptor_import_failure_is_diagnostic(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    failing = _TrainerEntryPoint(
-        "broken",
-        "package.descriptors:BROKEN",
-        ImportError("optional-secret-path"),
-    )
-    _set_trainer_entry_points(monkeypatch, failing)
-    diagnostics = []
-
-    assert plugin.discover_trainer_descriptors(diagnostics=diagnostics) == []
-    assert diagnostics[0].entry_point_name == "broken"
-    assert diagnostics[0].error_type == "ImportError"
-    assert "optional-secret-path" not in diagnostics[0].reason
-
-
-def test_trainer_descriptor_identity_mismatch_fails_closed(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    descriptor = _legacy_descriptor()
-
-    mismatched = _TrainerEntryPoint(
-        "different-name",
-        "package.descriptors:LEGACY_DESCRIPTOR",
-        descriptor,
-    )
-    _set_trainer_entry_points(monkeypatch, mismatched)
-    diagnostics = []
-
-    with pytest.raises(
-        JobConfigurationError,
-        match=f"descriptor identity '{descriptor.name}'",
-    ):
-        plugin.discover_trainer_descriptors(diagnostics=diagnostics)
-
-    assert diagnostics[0].entry_point_name == "different-name"
-    assert "identity" in diagnostics[0].reason
-
-
 def test_entry_points_are_sorted_by_distribution_name_and_value(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     entries = [
-        _TrainerEntryPoint("same", "package:z", object()),
-        _TrainerEntryPoint("beta", "package:b", object()),
-        _TrainerEntryPoint("same", "package:a", object()),
-        _TrainerEntryPoint("alpha", "package:c", object()),
+        _EntryPointStub("same", "package:z", object()),
+        _EntryPointStub("beta", "package:b", object()),
+        _EntryPointStub("same", "package:a", object()),
+        _EntryPointStub("alpha", "package:c", object()),
     ]
     distribution_names = ("zeta", "alpha", "zeta", "zeta")
     for entry, distribution_name in zip(
@@ -311,7 +195,7 @@ def test_entry_points_are_sorted_by_distribution_name_and_value(
         entry.dist = type("Distribution", (), {"name": distribution_name})()
     monkeypatch.setattr(plugin, "entry_points", lambda **_kwargs: entries)
 
-    ordered = list(plugin._iter_trainer_entry_points())
+    ordered = list(plugin._iter_entry_points("tributo.algorithms"))
 
     assert [(item.dist.name, item.name, item.value) for item in ordered] == [
         ("alpha", "beta", "package:b"),
@@ -325,8 +209,8 @@ def test_non_trainer_entry_points_keep_name_order(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     entries = [
-        _TrainerEntryPoint("zeta", "package:z", object()),
-        _TrainerEntryPoint("alpha", "package:a", object()),
+        _EntryPointStub("zeta", "package:z", object()),
+        _EntryPointStub("alpha", "package:a", object()),
     ]
     monkeypatch.setattr(plugin, "entry_points", lambda **_kwargs: entries)
 
@@ -343,7 +227,7 @@ def test_independent_distributed_algorithm_package_passes_conformance(
     )
     monkeypatch.syspath_prepend(str(fixture_src))
     fixture = importlib.import_module("tributo_test_distributed_algorithm")
-    entry_point = _TrainerEntryPoint(
+    entry_point = _EntryPointStub(
         "third_party_mean_regressor",
         "tributo_test_distributed_algorithm:DESCRIPTOR",
         fixture.DESCRIPTOR,
@@ -391,7 +275,7 @@ def test_independent_torch_recipe_package_passes_narrow_conformance(
     )
     monkeypatch.syspath_prepend(str(fixture_src))
     fixture = importlib.import_module("tributo_test_torch_recipe_algorithm")
-    entry_point = _TrainerEntryPoint(
+    entry_point = _EntryPointStub(
         "third_party_binary_linear",
         "tributo_test_torch_recipe_algorithm:DESCRIPTOR",
         fixture.DESCRIPTOR,
@@ -480,12 +364,12 @@ def test_algorithm_descriptor_core_development_version_range(
 def test_algorithm_artifact_plugin_filter_loads_only_the_selected_entry_point(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    selected = _TrainerEntryPoint(
+    selected = _EntryPointStub(
         "selected_algorithm",
         "package:SELECTED",
         object(),
     )
-    skipped = _TrainerEntryPoint(
+    skipped = _EntryPointStub(
         "unselected_algorithm",
         "package:UNSELECTED",
         RuntimeError("must not load"),
@@ -571,7 +455,7 @@ def test_distributed_algorithm_discovery_rejects_wrong_recipe_base(
     )
     _set_entry_points(
         monkeypatch,
-        _TrainerEntryPoint(
+        _EntryPointStub(
             descriptor.name,
             "tests.test_plugin:INVALID_DESCRIPTOR",
             invalid_descriptor,
@@ -607,7 +491,7 @@ def test_discovery_rejects_descriptor_claiming_another_distribution(
     )
     monkeypatch.syspath_prepend(str(fixture_src))
     fixture = importlib.import_module("tributo_test_distributed_algorithm")
-    entry_point = _TrainerEntryPoint(
+    entry_point = _EntryPointStub(
         "third_party_mean_regressor",
         "tributo_test_distributed_algorithm:DESCRIPTOR",
         fixture.DESCRIPTOR,
@@ -635,13 +519,13 @@ def test_discovery_rejects_descriptor_claiming_another_distribution(
 def test_plugin_selectors_support_distribution_and_group_scope(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    selected = _TrainerEntryPoint(
+    selected = _EntryPointStub(
         "selected_algorithm",
         "package:SELECTED",
         object(),
         "acme-algorithms",
     )
-    other_distribution = _TrainerEntryPoint(
+    other_distribution = _EntryPointStub(
         "selected_algorithm",
         "other:SELECTED",
         RuntimeError("must not load"),
@@ -684,7 +568,7 @@ def test_distributed_algorithm_discovery_rejects_package_version_drift(
 
     _set_entry_points(
         monkeypatch,
-        _TrainerEntryPoint(
+        _EntryPointStub(
             descriptor.name,
             "tributo_test_distributed_algorithm:DESCRIPTOR",
             descriptor,

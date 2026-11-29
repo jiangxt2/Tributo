@@ -343,14 +343,18 @@ _TUNE_REPORTER = object()
 
 
 @pytest.mark.parametrize(
-    ("reporter", "additional_callbacks"),
+    ("reporter", "additional_callbacks", "fit_fails"),
     [
-        pytest.param(None, (), id="without-tune"),
-        pytest.param(_TUNE_REPORTER, (_TUNE_REPORTER,), id="with-tune"),
+        pytest.param(None, (), False, id="without-tune"),
+        pytest.param(_TUNE_REPORTER, (_TUNE_REPORTER,), False, id="with-tune"),
+        pytest.param(None, (), True, id="fit-failure-closes-input"),
     ],
 )
 def test_framework_native_runtime_counts_routes_before_trainer_and_fit(
-    monkeypatch: pytest.MonkeyPatch, reporter: object, additional_callbacks: tuple
+    monkeypatch: pytest.MonkeyPatch,
+    reporter: object,
+    additional_callbacks: tuple,
+    fit_fails: bool,
 ) -> None:
     from ray.train.v2.api import data_parallel_trainer
 
@@ -394,6 +398,8 @@ def test_framework_native_runtime_counts_routes_before_trainer_and_fit(
                 *additional_callbacks,
             ]
             events.append("fit")
+            if fit_fails:
+                raise RuntimeError("fit failed")
             return SimpleNamespace(metrics={"score": 0.75})
 
     class Algorithm:
@@ -469,7 +475,13 @@ def test_framework_native_runtime_counts_routes_before_trainer_and_fit(
 
     token = _trial_reporter.set(reporter)
     try:
-        result = FrameworkNativeRuntime().execute(envelope)
+        if fit_fails:
+            with pytest.raises(RuntimeError, match="fit failed"):
+                FrameworkNativeRuntime().execute(envelope)
+        else:
+            result = FrameworkNativeRuntime().execute(envelope)
+            assert result.execution.status == "succeeded"
+            assert result.worker_metadata["input_complete"] is True
     finally:
         _trial_reporter.reset(token)
 
@@ -477,8 +489,6 @@ def test_framework_native_runtime_counts_routes_before_trainer_and_fit(
         events.index("count:train"), events.index("count:validation")
     )
     assert events.index("fit") > events.index("build")
-    assert result.execution.status == "succeeded"
-    assert result.worker_metadata["input_complete"] is True
     assert prepared.closed
 
 

@@ -65,20 +65,14 @@ REQUIRED_IMPORTS = (
     "tributo.exporting",
     "tributo.inference",
     "tributo.serving",
-    "tributo.vector_index",
     "tributo.explainability",
-    "tributo.registry",
-    "ray_hive",
     "ray_clickhouse",
-    "lance_ray",
-    "lance",
     "pyiceberg",
     "torch",
     "onnx",
     "onnxruntime",
     "transformers",
     "shap",
-    "mlflow",
     "grpc",
     "torch_geometric",
     "ray_doris",
@@ -86,18 +80,14 @@ REQUIRED_IMPORTS = (
 
 REQUIRED_DISTRIBUTIONS = (
     "ray",
-    "ray-hive",
     "ray-clickhouse",
     "tributo",
-    "lance-ray",
-    "pylance",
     "pyiceberg",
     "torch",
     "onnx",
     "onnxruntime",
     "transformers",
     "shap",
-    "mlflow",
     "grpcio",
     "torch-geometric",
     "dowhy",
@@ -106,11 +96,8 @@ REQUIRED_DISTRIBUTIONS = (
     "ray-doris",
     "clickhouse-connect",
     "PyMySQL",
-    "thrift",
     "adbc-driver-manager",
     "adbc-driver-flightsql",
 )
 
-REQUIRED_DISTRIBUTION_VERSIONS = locked_versions(
-    ("ray-hive", "ray-clickhouse", "ray-doris", "thrift")
-)
+REQUIRED_DISTRIBUTION_VERSIONS = locked_versions(("ray-clickhouse", "ray-doris"))

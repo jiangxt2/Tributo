@@ -167,40 +167,11 @@ records the waiver in the distribution receipt. Such a Profile must be
 treated as an exception and remediated before production promotion; the
 waiver must never be attributed to the user algorithm.
 
-## Keep `from_sklearn()` compatible
+## Joblib estimator integration
 
-`from_sklearn()` remains a managed-estimator compatibility path. It does not
-turn an arbitrary sklearn estimator into a distributed single-model trainer.
-Its existing `EnvironmentSpec` is the dependency declaration reused by the
-same artifact preflight:
-
-```python
-from tributo.algorithms import AlgorithmBuilder
-from tributo.algorithms.api import EnvironmentSpec
-
-registration = AlgorithmBuilder.from_sklearn(
-    spec=SKLEARN_SPEC,
-    implementation_id="example.random_forest",
-    implementation_version="1.0.0",
-    estimator_factory="example_algorithms.random_forest:create_estimator",
-    environment=EnvironmentSpec(
-        environment_id="example.random_forest.v1",
-        dependencies=("scikit-learn>=1.6,<1.7",),
-    ),
-    allowed_config_keys=(),
-)
-
-job_id = submit_training_job(
-    "python train.py",
-    algorithm_artifact=artifact,
-    image_profile=profile,
-    environment=registration.environment,
-)
-```
-
-This validates the declared sklearn dependency against the image or offline
-Wheelhouse, while preserving the existing managed-estimator topology and
-support classification. It does not add an implicit `pip install` path.
+Use the declared `RAY_JOBLIB_ESTIMATOR` strategy for a compatible estimator
+recipe, constructed with `AlgorithmBuilder.from_joblib_estimator_recipe()`.
+Its `EnvironmentSpec` supplies dependency constraints to artifact preflight.
 
 ## Choose an image Profile
 
@@ -397,10 +368,8 @@ class DistributedCounter(MapReduceAlgorithm):
         return True
 ```
 
-The `multinomial_nb` built-in is a Bundle-producing reference implementation.
 The independent package under `tests/fixtures/distributed_algorithm_plugin`
-directly implements the same public interface without importing a Tributo
-builtin. Every Ray map
+implements this public interface. Every Ray map
 task reads one exclusive shard, returns only bounded sufficient statistics,
 and the runtime constructs a balanced reduction tree. The finalizer always
 runs, including for fit-only execution. A sequential `partial_fit` loop or a

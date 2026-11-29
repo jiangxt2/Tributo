@@ -9,7 +9,6 @@ x-inference-common: &inference-common
     DEFAULT_DASHBOARD_URL: http://127.0.0.1:8265
     RAY_ACCEL_ENV_VAR_OVERRIDE_ON_ZERO: "0"
     TRIBUTO_DOCKER_INFERENCE_IT: "1"
-    TRIBUTO_MLFLOW_TRACKING_URI: http://mlflow:5000
     TRIBUTO_MINIO_ENDPOINT: http://minio:9000
     TRIBUTO_MINIO_ACCESS_KEY: minioadmin
     TRIBUTO_MINIO_SECRET_KEY: minioadmin123
@@ -18,9 +17,6 @@ x-inference-common: &inference-common
     TRIBUTO_EXPECTED_PYTHON_PREFIX: ${TRIBUTO_EXPECTED_PYTHON_PREFIX:?}
     TRIBUTO_EXPECTED_UV_VERSION: ${TRIBUTO_EXPECTED_UV_VERSION:?}
     TRIBUTO_EXPECTED_RAY_VERSION: ${TRIBUTO_EXPECTED_RAY_VERSION:?}
-    TRIBUTO_EXPECTED_LANCE_RAY_VERSION: ${TRIBUTO_EXPECTED_LANCE_RAY_VERSION:?}
-    TRIBUTO_EXPECTED_PYLANCE_VERSION: ${TRIBUTO_EXPECTED_PYLANCE_VERSION:?}
-    TRIBUTO_EXPECTED_MLFLOW_VERSION: ${TRIBUTO_EXPECTED_MLFLOW_VERSION:?}
     TRIBUTO_EXPECTED_ONNX_VERSION: ${TRIBUTO_EXPECTED_ONNX_VERSION:?}
     TRIBUTO_EXPECTED_ONNXRUNTIME_VERSION: ${TRIBUTO_EXPECTED_ONNXRUNTIME_VERSION:?}
     TRIBUTO_EXPECTED_PYARROW_VERSION: ${TRIBUTO_EXPECTED_PYARROW_VERSION:?}
@@ -36,38 +32,8 @@ services:
     command:
       - sh
       - -c
-      - mkdir -p /workspace/mlflow/artifacts && chown -R ray:users /workspace
+      - chown -R ray:users /workspace
     restart: "no"
-
-  mlflow:
-    <<: *inference-common
-    command:
-      - mlflow
-      - server
-      - --host
-      - 0.0.0.0
-      - --port
-      - "5000"
-      - --allowed-hosts
-      - mlflow:5000,127.0.0.1:5000,localhost:5000
-      - --backend-store-uri
-      - sqlite:////workspace/mlflow/mlflow.db
-      - --artifacts-destination
-      - file:///workspace/mlflow/artifacts
-      - --serve-artifacts
-    healthcheck:
-      test:
-        - CMD
-        - python
-        - -c
-        - import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/health', timeout=2).read()
-      interval: 5s
-      timeout: 5s
-      retries: 24
-      start_period: 10s
-    depends_on:
-      workspace-init:
-        condition: service_completed_successfully
 
   ray-head:
     <<: *inference-common
@@ -88,8 +54,6 @@ services:
     depends_on:
       minio:
         condition: service_started
-      mlflow:
-        condition: service_healthy
       workspace-init:
         condition: service_completed_successfully
 

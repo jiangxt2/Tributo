@@ -425,16 +425,18 @@ class TestGrpcBundleAndVersionedInputs:
         service = gRPCInferenceService(model_path=_make_dummy_onnx(tmp_path))
         inputs = {"float_input": np.array([[0.5, 0.5]], dtype=np.float32)}
         outputs = service._run(inputs)
-        assert len(outputs) == 2  # label + probabilities
         assert outputs[0].shape == (1,)
+        assert outputs[0][0] in (0, 1)
 
     def test_legacy_session_accepts_flat_matrix(self, tmp_path: Path):
         """裸模型 + legacy 平坦矩阵保持兼容。"""
         from tributo.serving.grpc_deployment import gRPCInferenceService
 
         service = gRPCInferenceService(model_path=_make_dummy_onnx(tmp_path))
-        outputs = service._run(np.array([[0.5, 0.5]], dtype=np.float32))
-        assert len(outputs) == 2  # label + probabilities
+        features = np.array([[0.5, 0.5]], dtype=np.float32)
+        legacy = service._run(features)
+        versioned = service._run({"float_input": features})
+        np.testing.assert_array_equal(legacy[0], versioned[0])
 
     def test_bundle_loads_and_predicts(self, tmp_path: Path):
         """gRPC 经 bundle_uri 真实加载并推理。"""
@@ -454,8 +456,8 @@ class TestGrpcBundleAndVersionedInputs:
         t.data.extend([0.5, 0.5])
 
         outputs = service._run(_prepare_inputs(request))
-        assert len(outputs) == 2  # label + probabilities
         assert outputs[0].shape[0] == 1
+        assert outputs[0][0] in (0, 1)
 
     def test_close_idempotent_and_predict_after_close(self, tmp_path: Path):
         """close() 幂等；close 后 predict 仍可用。"""
@@ -466,9 +468,6 @@ class TestGrpcBundleAndVersionedInputs:
         bundle = build_test_bundle(tmp_path, onnx_path=onnx_path)
         service = gRPCInferenceService(bundle_uri=str(bundle), role="inference")
 
-        service.close()
-        service.close()  # 第二次 close 是 no-op
-
         request = inference_pb2.PredictRequest()
         t = request.inputs.add()
         t.schema_version = 1
@@ -477,8 +476,11 @@ class TestGrpcBundleAndVersionedInputs:
         t.datatype = "float32"
         t.data.extend([0.5, 0.5])
 
-        outputs = service._run(_prepare_inputs(request))
-        assert len(outputs) == 2
+        inputs = _prepare_inputs(request)
+        expected = service._run(inputs)[0]
+        service.close()
+        service.close()  # 第二次 close 是 no-op
+        np.testing.assert_array_equal(service._run(inputs)[0], expected)
 
     @pytest.mark.asyncio
     async def test_predict_response_carries_e3_context(self, tmp_path: Path):
@@ -503,6 +505,28 @@ class TestGrpcBundleAndVersionedInputs:
         assert response.traceparent == traceparent
         assert response.bundle_id == ""
         assert response.model_version == ""
+
+    @pytest.mark.asyncio
+    async def test_unary_and_stream_preserve_predictions_and_metadata(self):
+        from tributo.serving.grpc_deployment import gRPCInferenceService
+
+        service = gRPCInferenceService.__new__(gRPCInferenceService)
+        service._input_names = ("input",)
+        service._run = lambda inputs: [np.array([0.25, 0.75])]
+        request = inference_pb2.PredictRequest(features=[1.0, 2.0])
+        metadata = (("x-request-id", "shared-request"),)
+        unary_context, stream_context = _RpcContext(metadata), _RpcContext(metadata)
+
+        unary = await service.Predict(request, unary_context)
+        stream = [item async for item in service.StreamPredict(request, stream_context)]
+
+        assert unary_context.code is None and stream_context.code is None
+        assert list(unary.predictions) == [0.25, 0.75]
+        assert [item.predictions[0] for item in stream] == list(unary.predictions)
+        assert unary.confidence == 0.75
+        assert [item.confidence for item in stream] == [0.25, 0.75]
+        assert unary.request_id == "shared-request"
+        assert all(item.request_id == unary.request_id for item in stream)
 
     @pytest.mark.asyncio
     async def test_empty_unary_request_is_invalid_argument(self):
@@ -546,13 +570,14 @@ class TestGrpcBundleAndVersionedInputs:
     @pytest.mark.asyncio
     async def test_health_reports_all_bundle_input_names(self):
         """Health metadata exposes every input of a multi-input model."""
+        from types import SimpleNamespace
+
         from tributo.serving.grpc_deployment import gRPCInferenceService
 
         service = gRPCInferenceService.__new__(gRPCInferenceService)
         service._input_name = "first"
         service._input_names = ("first", "second")
-        service._runtime = None
-        service._session = object()
+        service._model = SimpleNamespace(_runtime=None, _session=object())
 
         health = await service.health()
 

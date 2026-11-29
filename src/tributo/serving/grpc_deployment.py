@@ -19,17 +19,15 @@ import grpc
 import numpy as np
 
 from tributo._common.model_input_contract import (
-    canonical_onnx_dtype,
     is_onnx_invalid_argument,
-    normalize_model_shape,
     validate_named_inputs,
 )
 from tributo._common.reporting.session import (
     active_session,
-    bootstrap_producer,
     capture_reporting_context,
     reporting_context,
 )
+from tributo.serving.model_deployment import ONNXModel
 from tributo.serving.observability import InferenceContext, log_inference_audit
 from tributo.serving.proto import inference_pb2
 from tributo.serving.schema import PredictInput
@@ -237,107 +235,26 @@ class gRPCInferenceService:
                 flavors that are not safe.
             storage_profile: Storage profile name for S3 bundles.
         """
-        if (model_path is None) == (bundle_uri is None):
-            raise ValueError(
-                "exactly one of 'model_path' (legacy) or 'bundle_uri' must be provided"
-            )
-
-        bootstrap_producer()
-        self._runtime: Any = None
-        self._session: Any = None
-        self._input_name = ""
-        self._input_names: tuple[str, ...] = ()
-        self._input_dtypes: tuple[str | None, ...] = ()
-        self._input_shapes: tuple[tuple[int | None, ...] | None, ...] = ()
-        self._output_names: tuple[str, ...] = ()
-        self._bundle_id: str | None = None
-        self._model_version: str | None = None
-
-        if bundle_uri is not None:
-            self._open_bundle(
-                bundle_uri, role=role, unsafe=unsafe, storage_profile=storage_profile
-            )
-            return
-
-        self._open_legacy(model_path)
-
-    def _open_bundle(
-        self,
-        bundle_uri: str,
-        *,
-        role: str,
-        unsafe: bool,
-        storage_profile: str | None,
-    ) -> None:
-        """Load the model through the shared BundleModelLoader."""
-        from tributo.exporting.runtime import BundleModelLoader
-
-        loader = BundleModelLoader()
-        self._runtime = loader.open(
-            bundle_uri, role=role, unsafe=unsafe, storage_profile=storage_profile
-        )
-        self._input_name = self._runtime.model.input_names[0]
-        self._input_names = tuple(self._runtime.model.input_names)
-        self._input_dtypes = tuple(self._runtime.model.input_dtypes)
-        self._input_shapes = tuple(self._runtime.model.input_shapes)
-        self._output_names = self._runtime.model.output_names
-        self._bundle_id = self._runtime.bundle_id
-        self._model_version = self._runtime.model_version
-        logger.info(
-            "gRPC bundle loaded from %s (role=%r), input_name=%s, inputs=%s",
-            bundle_uri,
-            role,
-            self._input_name,
-            self._runtime.model.input_names,
-        )
-
-    def _open_legacy(self, model_path: str | None) -> None:
-        """Legacy compat path: raw ONNX file, no bundle manifest."""
-        assert model_path is not None  # guarded by the exclusivity check
-        try:
-            import onnxruntime as ort
-        except ImportError as e:
-            raise ImportError(
-                "onnxruntime is required for gRPC serving. Install with: uv sync"
-            ) from e
-
-        self._session = ort.InferenceSession(model_path)
-        session_inputs = self._session.get_inputs()
-        self._input_name = session_inputs[0].name
-        self._input_names = tuple(inp.name for inp in session_inputs)
-        self._input_dtypes = tuple(
-            canonical_onnx_dtype(getattr(inp, "type", None)) for inp in session_inputs
-        )
-        self._input_shapes = tuple(
-            normalize_model_shape(getattr(inp, "shape", None)) for inp in session_inputs
-        )
-        self._output_names = tuple(
-            out.name if out.name else f"output_{i}"
-            for i, out in enumerate(self._session.get_outputs())
-        )
-        logger.info(
-            "gRPC model loaded from %s, input_name=%s, inputs=%s",
+        self._model = ONNXModel(
             model_path,
-            self._input_name,
-            [inp.name for inp in self._session.get_inputs()],
+            bundle_uri=bundle_uri,
+            role=role,
+            unsafe=unsafe,
+            storage_profile=storage_profile,
         )
+        self._input_names = self._model._input_names
+        self._input_dtypes = self._model._input_dtypes
+        self._input_shapes = self._model._input_shapes
+        self._bundle_id = self._model._bundle_id
+        self._model_version = self._model._model_version
 
     def _run(self, inputs: dict[str, np.ndarray] | np.ndarray) -> list[np.ndarray]:
-        """Run the model and return outputs as a list of arrays.
-
-        The legacy session path accepts both named inputs (versioned
-        protocol) and the flat legacy matrix (mapped to the first input).
-        """
-        if self._runtime is not None:
-            assert isinstance(inputs, dict)
-            result = self._runtime.predict(inputs)
-            return [np.asarray(result[name]) for name in self._output_names]
-        assert self._session is not None
-        if isinstance(inputs, dict):
-            feed = inputs
-        else:
-            feed = {self._input_name: inputs}
-        return [np.asarray(o) for o in self._session.run(None, feed)]
+        """Return the primary model output used by the gRPC contract."""
+        if isinstance(inputs, np.ndarray):
+            # The existing bundle path accepts only named, versioned inputs.
+            assert self._model._runtime is None
+            inputs = {self._model.input_name: inputs}
+        return [self._model.predict_numpy(inputs)]
 
     def _response(
         self,
@@ -362,6 +279,16 @@ class gRPCInferenceService:
                 }
             )
         return inference_pb2.PredictResponse(**values)
+
+    def _audit(self, context: InferenceContext, status: str, started: float) -> None:
+        log_inference_audit(
+            logger,
+            context,
+            bundle_id=self._bundle_id,
+            model_version=self._model_version,
+            status=status,
+            duration_ms=(time.perf_counter() - started) * 1000,
+        )
 
     async def Predict(
         self,
@@ -389,64 +316,8 @@ class gRPCInferenceService:
         grpc_context: RayServegRPCContext,
         context: InferenceContext,
     ) -> inference_pb2.PredictResponse:
-        started = time.perf_counter()
-        inputs = _prepare_inputs_or_invalid(
-            request,
-            grpc_context,
-            self._input_names,
-            self._input_dtypes or None,
-            self._input_shapes or None,
-        )
-        if inputs is None:
-            log_inference_audit(
-                logger,
-                context,
-                bundle_id=self._bundle_id,
-                model_version=self._model_version,
-                status="invalid_argument",
-                duration_ms=(time.perf_counter() - started) * 1000,
-            )
-            return self._response(context=context)
-
-        start = time.perf_counter()
-        try:
-            outputs = _run_or_invalid(self._run, inputs, grpc_context)
-        except Exception:
-            log_inference_audit(
-                logger,
-                context,
-                bundle_id=self._bundle_id,
-                model_version=self._model_version,
-                status="error",
-                duration_ms=(time.perf_counter() - started) * 1000,
-            )
-            raise
-        if outputs is None:
-            log_inference_audit(
-                logger,
-                context,
-                bundle_id=self._bundle_id,
-                model_version=self._model_version,
-                status="invalid_argument",
-                duration_ms=(time.perf_counter() - started) * 1000,
-            )
-            return self._response(context=context)
-        predictions = outputs[0].flatten().tolist()
-        elapsed_ms = (time.perf_counter() - start) * 1000
-
-        logger.debug(
-            "gRPC Predict: predictions_len=%d, time=%.2fms",
-            len(predictions),
-            elapsed_ms,
-        )
-
-        log_inference_audit(
-            logger,
-            context,
-            bundle_id=self._bundle_id,
-            model_version=self._model_version,
-            status="ok",
-            duration_ms=(time.perf_counter() - started) * 1000,
+        predictions = self._predict_values(
+            request, grpc_context, context, log_unary=True
         )
         return self._response(predictions, context=context)
 
@@ -472,7 +343,7 @@ class gRPCInferenceService:
             with reporting_context(
                 snapshot, request_id=context.request_id, trace_id=context.trace_id
             ):
-                predictions = self._stream_predictions(request, grpc_context, context)
+                predictions = self._predict_values(request, grpc_context, context)
             if predictions is None:
                 status = "invalid_argument"
                 return
@@ -503,11 +374,13 @@ class gRPCInferenceService:
                         },
                     )
 
-    def _stream_predictions(
+    def _predict_values(
         self,
         request: inference_pb2.PredictRequest,
         grpc_context: RayServegRPCContext,
         context: InferenceContext,
+        *,
+        log_unary: bool = False,
     ) -> list[Any] | None:
         started = time.perf_counter()
         inputs = _prepare_inputs_or_invalid(
@@ -518,47 +391,26 @@ class gRPCInferenceService:
             self._input_shapes or None,
         )
         if inputs is None:
-            log_inference_audit(
-                logger,
-                context,
-                bundle_id=self._bundle_id,
-                model_version=self._model_version,
-                status="invalid_argument",
-                duration_ms=(time.perf_counter() - started) * 1000,
-            )
+            self._audit(context, "invalid_argument", started)
             return
 
+        start = time.perf_counter()
         try:
             outputs = _run_or_invalid(self._run, inputs, grpc_context)
         except Exception:
-            log_inference_audit(
-                logger,
-                context,
-                bundle_id=self._bundle_id,
-                model_version=self._model_version,
-                status="error",
-                duration_ms=(time.perf_counter() - started) * 1000,
-            )
+            self._audit(context, "error", started)
             raise
         if outputs is None:
-            log_inference_audit(
-                logger,
-                context,
-                bundle_id=self._bundle_id,
-                model_version=self._model_version,
-                status="invalid_argument",
-                duration_ms=(time.perf_counter() - started) * 1000,
-            )
+            self._audit(context, "invalid_argument", started)
             return
         predictions = outputs[0].flatten().tolist()
-        log_inference_audit(
-            logger,
-            context,
-            bundle_id=self._bundle_id,
-            model_version=self._model_version,
-            status="ok",
-            duration_ms=(time.perf_counter() - started) * 1000,
-        )
+        if log_unary:
+            logger.debug(
+                "gRPC Predict: predictions_len=%d, time=%.2fms",
+                len(predictions),
+                (time.perf_counter() - start) * 1000,
+            )
+        self._audit(context, "ok", started)
 
         return predictions
 
@@ -601,27 +453,13 @@ class gRPCInferenceService:
                 self._input_shapes or None,
             )
             if inputs is None:
-                log_inference_audit(
-                    logger,
-                    context,
-                    bundle_id=self._bundle_id,
-                    model_version=self._model_version,
-                    status="invalid_argument",
-                    duration_ms=(time.perf_counter() - started) * 1000,
-                )
+                self._audit(context, "invalid_argument", started)
                 return self._response(context=context)
             inputs_list.append(inputs)
 
         if not inputs_list:
             _set_invalid_argument(grpc_context, "request stream cannot be empty")
-            log_inference_audit(
-                logger,
-                context,
-                bundle_id=self._bundle_id,
-                model_version=self._model_version,
-                status="invalid_argument",
-                duration_ms=(time.perf_counter() - started) * 1000,
-            )
+            self._audit(context, "invalid_argument", started)
             return self._response(context=context)
 
         if isinstance(inputs_list[0], dict):
@@ -635,14 +473,7 @@ class gRPCInferenceService:
                         "Mixed input modes across batch requests: versioned "
                         "inputs and legacy features cannot be combined",
                     )
-                    log_inference_audit(
-                        logger,
-                        context,
-                        bundle_id=self._bundle_id,
-                        model_version=self._model_version,
-                        status="invalid_argument",
-                        duration_ms=(time.perf_counter() - started) * 1000,
-                    )
+                    self._audit(context, "invalid_argument", started)
                     return self._response(context=context)
             expected_names = set(inputs_list[0])
             for item in inputs_list[1:]:
@@ -653,14 +484,7 @@ class gRPCInferenceService:
                         "Inconsistent input names across batch requests: "
                         f"expected {sorted(expected_names)}, got {sorted(item)}",
                     )
-                    log_inference_audit(
-                        logger,
-                        context,
-                        bundle_id=self._bundle_id,
-                        model_version=self._model_version,
-                        status="invalid_argument",
-                        duration_ms=(time.perf_counter() - started) * 1000,
-                    )
+                    self._audit(context, "invalid_argument", started)
                     return self._response(context=context)
             first = inputs_list[0]
             for item in inputs_list[1:]:
@@ -674,14 +498,7 @@ class gRPCInferenceService:
                             "— non-batch dimensions must match across "
                             "batch requests",
                         )
-                        log_inference_audit(
-                            logger,
-                            context,
-                            bundle_id=self._bundle_id,
-                            model_version=self._model_version,
-                            status="invalid_argument",
-                            duration_ms=(time.perf_counter() - started) * 1000,
-                        )
+                        self._audit(context, "invalid_argument", started)
                         return self._response(context=context)
             named: dict[str, list[np.ndarray]] = {}
             for item in inputs_list:
@@ -691,18 +508,6 @@ class gRPCInferenceService:
             batch = {
                 name: np.concatenate(parts, axis=0) for name, parts in named.items()
             }
-            try:
-                outputs = _run_or_invalid(self._run, batch, grpc_context)
-            except Exception:
-                log_inference_audit(
-                    logger,
-                    context,
-                    bundle_id=self._bundle_id,
-                    model_version=self._model_version,
-                    status="error",
-                    duration_ms=(time.perf_counter() - started) * 1000,
-                )
-                raise
         else:
             for item in inputs_list[1:]:
                 if not isinstance(item, np.ndarray):
@@ -711,14 +516,7 @@ class gRPCInferenceService:
                         "Mixed input modes across batch requests: legacy "
                         "features and versioned inputs cannot be combined",
                     )
-                    log_inference_audit(
-                        logger,
-                        context,
-                        bundle_id=self._bundle_id,
-                        model_version=self._model_version,
-                        status="invalid_argument",
-                        duration_ms=(time.perf_counter() - started) * 1000,
-                    )
+                    self._audit(context, "invalid_argument", started)
                     return self._response(context=context)
                 if item.shape[1:] != inputs_list[0].shape[1:]:
                     _set_invalid_argument(
@@ -728,49 +526,22 @@ class gRPCInferenceService:
                         "— non-batch dimensions must match across batch "
                         "requests",
                     )
-                    log_inference_audit(
-                        logger,
-                        context,
-                        bundle_id=self._bundle_id,
-                        model_version=self._model_version,
-                        status="invalid_argument",
-                        duration_ms=(time.perf_counter() - started) * 1000,
-                    )
+                    self._audit(context, "invalid_argument", started)
                     return self._response(context=context)
             batch = np.concatenate([np.asarray(i) for i in inputs_list], axis=0)
-            try:
-                outputs = _run_or_invalid(self._run, batch, grpc_context)
-            except Exception:
-                log_inference_audit(
-                    logger,
-                    context,
-                    bundle_id=self._bundle_id,
-                    model_version=self._model_version,
-                    status="error",
-                    duration_ms=(time.perf_counter() - started) * 1000,
-                )
-                raise
+
+        try:
+            outputs = _run_or_invalid(self._run, batch, grpc_context)
+        except Exception:
+            self._audit(context, "error", started)
+            raise
 
         if outputs is None:
-            log_inference_audit(
-                logger,
-                context,
-                bundle_id=self._bundle_id,
-                model_version=self._model_version,
-                status="invalid_argument",
-                duration_ms=(time.perf_counter() - started) * 1000,
-            )
+            self._audit(context, "invalid_argument", started)
             return self._response(context=context)
 
         all_predictions = outputs[0].flatten().tolist()
-        log_inference_audit(
-            logger,
-            context,
-            bundle_id=self._bundle_id,
-            model_version=self._model_version,
-            status="ok",
-            duration_ms=(time.perf_counter() - started) * 1000,
-        )
+        self._audit(context, "ok", started)
         return self._response(all_predictions, context=context)
 
     def close(self) -> None:
@@ -780,8 +551,7 @@ class gRPCInferenceService:
         working after close (in-memory model contract).  No-op on the
         legacy session path.
         """
-        if self._runtime is not None:
-            self._runtime.close()
+        self._model.close()
 
     async def health(self) -> dict[str, Any]:
         """Health check.
@@ -791,7 +561,8 @@ class gRPCInferenceService:
         """
         return {
             "status": "healthy",
-            "model_loaded": self._runtime is not None or self._session is not None,
+            "model_loaded": self._model._runtime is not None
+            or self._model._session is not None,
             "input_names": list(self._input_names),
             "bundle_id": self._bundle_id,
             "model_version": self._model_version,

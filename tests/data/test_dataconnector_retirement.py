@@ -43,7 +43,7 @@ def test_package_metadata_keeps_non_connector_entry_point_groups() -> None:
 
     assert "tributo.connectors" not in groups
     assert "tributo.write_bindings" in groups
-    assert "tributo.trainers" in groups
+    assert "tributo.trainers" not in groups
     assert "tributo.algorithms" in groups
     assert "tributo.source_providers" in groups
 

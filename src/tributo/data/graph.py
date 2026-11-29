@@ -3,7 +3,7 @@
 ``GraphSchema`` defines the correctness contract for a graph (node/edge
 column names, directionality, size limits).  ``GraphDataBundle`` wraps
 node features, edge lists, and labels as ``ray.data.Dataset`` instances
-so that existing S3 / Parquet / Lance pipelines are reused without
+so that existing S3 / Parquet pipelines are reused without
 introducing PyG or DGL into the framework core.
 
 MVP scope: homogeneous static graphs with local full-graph materialisation.
@@ -67,7 +67,7 @@ class GraphDataBundle:
     from the edge-index dataset.
 
     Attributes:
-        node_features: Node feature table (Parquet / Lance).
+        node_features: Node feature table.
         edge_index: Edge list ``(src_id, dst_id)``.
         edge_features: Optional edge feature table.
         node_labels: Optional node label table.
@@ -90,7 +90,7 @@ class GraphDataBundle:
         and optionally ``edge_features_path`` / ``node_labels_path``.
         Each source is opened through the Ray Data ingestion Binding. Existing
         ``*_path`` fields remain Parquet shorthand; ``*_source`` accepts the
-        canonical source model and therefore supports Lance and Iceberg too.
+        canonical source model.
 
         Example::
 

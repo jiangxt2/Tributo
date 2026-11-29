@@ -137,9 +137,6 @@ class AlgorithmOperation(str, Enum):
 class ExecutionMode(str, Enum):
     """How an implementation is loaded inside a managed Ray Worker."""
 
-    MANAGED_ESTIMATOR = "managed_estimator"
-    CUSTOM_RAY_FUNCTION = "custom_ray_function"
-    LEGACY_TRAINER = "legacy_trainer"
     COLLECTIVE = "collective"
     MAP_REDUCE = "map_reduce"
     FRAMEWORK_NATIVE = "framework_native"
@@ -153,9 +150,6 @@ class ExecutionMode(str, Enum):
 class RuntimeTopology(str, Enum):
     """How one bounded invocation occupies Ray execution resources."""
 
-    SINGLE_WORKER = "single_worker"
-    FRAMEWORK_MANAGED = "framework_managed"
-    DATA_PARALLEL = "data_parallel"
     RAY_TRAIN_COLLECTIVE = "ray_train_collective"
     FRAMEWORK_NATIVE = "framework_native"
     RAY_MAP_REDUCE = "ray_map_reduce"
@@ -677,17 +671,15 @@ class RuntimeBinding:
 
     runtime_id: str
     worker_input_adapter_ref: QualifiedReference
-    topology: RuntimeTopology = RuntimeTopology.SINGLE_WORKER
+    topology: RuntimeTopology
+    execution_profile: ExecutionProfile
+    strategy: DistributionStrategy
+    distribution_digest: str
     worker_count: int = 1
-    framework_parallelism: int = 1
-    result_reducer_ref: QualifiedReference | None = None
     num_cpus: float = 1.0
     num_gpus: float = 0.0
     custom_resources: Mapping[str, float] = field(default_factory=dict)
     max_retries: int = 0
-    execution_profile: ExecutionProfile | None = None
-    strategy: DistributionStrategy | None = None
-    distribution_digest: str | None = None
     resume_from: str | None = None
     memory_bytes: int | None = None
 
@@ -703,42 +695,10 @@ class RuntimeBinding:
         if (
             not isinstance(self.worker_count, int)
             or isinstance(self.worker_count, bool)
-            or not isinstance(self.framework_parallelism, int)
-            or isinstance(self.framework_parallelism, bool)
+            or self.worker_count < 1
         ):
             raise AlgorithmConfigurationError(
-                "runtime Worker count and framework parallelism must be integers"
-            )
-        if self.worker_count < 1 or self.framework_parallelism < 1:
-            raise AlgorithmConfigurationError(
-                "runtime Worker count and framework parallelism must be positive"
-            )
-        if topology is RuntimeTopology.SINGLE_WORKER and (
-            self.worker_count != 1
-            or self.framework_parallelism != 1
-            or self.result_reducer_ref is not None
-        ):
-            raise AlgorithmConfigurationError(
-                "single_worker requires one Worker, framework_parallelism=1, "
-                "and no result reducer"
-            )
-        if topology is RuntimeTopology.FRAMEWORK_MANAGED and (
-            self.worker_count != 1
-            or self.framework_parallelism < 2
-            or self.result_reducer_ref is not None
-        ):
-            raise AlgorithmConfigurationError(
-                "framework_managed requires one outer Worker, framework_parallelism "
-                "of at least two, and no result reducer"
-            )
-        if topology is RuntimeTopology.DATA_PARALLEL and (
-            self.worker_count < 2
-            or self.framework_parallelism != 1
-            or self.result_reducer_ref is None
-        ):
-            raise AlgorithmConfigurationError(
-                "data_parallel requires at least two Workers, "
-                "framework_parallelism=1, and a result reducer"
+                "runtime Worker count must be a positive integer"
             )
         if (
             not isinstance(self.num_cpus, (int, float))
@@ -789,65 +749,32 @@ class RuntimeBinding:
             raise AlgorithmConfigurationError("max_retries must be an integer")
         if self.max_retries < 0:
             raise AlgorithmConfigurationError("max_retries must be non-negative")
-        if topology is RuntimeTopology.DATA_PARALLEL and self.max_retries != 0:
+        try:
+            profile = ExecutionProfile(self.execution_profile)
+            strategy = DistributionStrategy(self.strategy)
+        except (TypeError, ValueError) as exc:
             raise AlgorithmConfigurationError(
-                "the first data_parallel slice requires max_retries=0"
+                f"invalid resolved execution profile or strategy: {exc}"
+            ) from exc
+        object.__setattr__(self, "execution_profile", profile)
+        object.__setattr__(self, "strategy", strategy)
+        expected_topology = FORMAL_DISTRIBUTED_STRATEGY_CONTRACTS[strategy].topology
+        if topology is not expected_topology:
+            raise AlgorithmConfigurationError(
+                "resolved RuntimeBinding topology conflicts with strategy"
             )
-        formal_topologies = {
-            RuntimeTopology.RAY_TRAIN_COLLECTIVE,
-            RuntimeTopology.FRAMEWORK_NATIVE,
-            RuntimeTopology.RAY_MAP_REDUCE,
-            RuntimeTopology.RAY_JOBLIB_ESTIMATOR,
-            RuntimeTopology.RAY_PARALLEL_ENSEMBLE,
-            RuntimeTopology.RAY_ITERATIVE_OPTIMIZATION,
-            RuntimeTopology.RAY_TRAIN_TORCH,
-        }
-        if topology in formal_topologies and (
-            self.framework_parallelism != 1 or self.result_reducer_ref is not None
+        if (
+            not isinstance(self.distribution_digest, str)
+            or _DIGEST.fullmatch(self.distribution_digest) is None
         ):
             raise AlgorithmConfigurationError(
-                "formal distributed runtimes use explicit worker groups and may not "
-                "use the legacy result reducer"
-            )
-        if (self.execution_profile is None) != (self.strategy is None):
-            raise AlgorithmConfigurationError(
-                "execution_profile and strategy must be resolved together"
-            )
-        if self.execution_profile is not None:
-            try:
-                profile = ExecutionProfile(self.execution_profile)
-                strategy = DistributionStrategy(self.strategy)
-            except (TypeError, ValueError) as exc:
-                raise AlgorithmConfigurationError(
-                    f"invalid resolved execution profile or strategy: {exc}"
-                ) from exc
-            object.__setattr__(self, "execution_profile", profile)
-            object.__setattr__(self, "strategy", strategy)
-            expected_topology = FORMAL_DISTRIBUTED_STRATEGY_CONTRACTS[strategy].topology
-            if topology is not expected_topology:
-                raise AlgorithmConfigurationError(
-                    "resolved RuntimeBinding topology conflicts with strategy"
-                )
-            if (
-                not isinstance(self.distribution_digest, str)
-                or _DIGEST.fullmatch(self.distribution_digest) is None
-            ):
-                raise AlgorithmConfigurationError(
-                    "formal RuntimeBinding requires a DistributionSpec digest"
-                )
-        elif self.distribution_digest is not None:
-            raise AlgorithmConfigurationError(
-                "legacy RuntimeBinding must not carry a DistributionSpec digest"
+                "formal RuntimeBinding requires a DistributionSpec digest"
             )
         if self.resume_from is not None and (
             not isinstance(self.resume_from, str) or not self.resume_from
         ):
             raise AlgorithmConfigurationError(
                 "runtime resume_from must be a non-empty string when provided"
-            )
-        if self.execution_profile is None and self.resume_from is not None:
-            raise AlgorithmConfigurationError(
-                "legacy RuntimeBinding must not carry formal resume state"
             )
 
 
@@ -859,7 +786,6 @@ class AlgorithmRegistration:
     spec: AlgorithmSpec
     implementation: ImplementationDescriptor
     environment: EnvironmentSpec
-    runtime: RuntimeBinding | None = None
     distribution_spec: DistributionSpec | None = None
     contract_bindings: ContractBindingSet | None = None
     is_default: bool = False
@@ -939,82 +865,31 @@ class AlgorithmRegistration:
             raise AlgorithmConfigurationError(
                 "implementation execution mode is not allowed by AlgorithmSpec"
             )
-        if self.runtime is not None and self.distribution_spec is not None:
+        if not isinstance(self.distribution_spec, DistributionSpec):
             raise AlgorithmConfigurationError(
-                "registration must bind either a legacy runtime or a "
-                "DistributionSpec, not both"
+                "registration requires a DistributionSpec"
             )
-        if self.runtime is None and self.distribution_spec is None:
+        expected_mode = FORMAL_DISTRIBUTED_STRATEGY_CONTRACTS[
+            self.distribution_spec.strategy
+        ].execution_mode
+        if self.implementation.execution_mode is not expected_mode:
             raise AlgorithmConfigurationError(
-                "registration requires a legacy runtime or a DistributionSpec"
+                "implementation execution mode conflicts with DistributionSpec"
             )
-        if self.runtime is not None and (
-            self.runtime.topology is RuntimeTopology.FRAMEWORK_MANAGED
-            and self.implementation.execution_mode
-            not in {ExecutionMode.MANAGED_ESTIMATOR, ExecutionMode.LEGACY_TRAINER}
-        ):
+        has_exporter = self.implementation.exporter_ref is not None
+        has_flavor = self.implementation.flavor_id is not None
+        if has_exporter != has_flavor:
             raise AlgorithmConfigurationError(
-                "framework_managed topology is supported only for managed estimators "
-                "and the bounded legacy Trainer adapter"
-            )
-        if (
-            self.runtime is not None
-            and self.runtime.topology is RuntimeTopology.DATA_PARALLEL
-            and self.implementation.execution_mode
-            is not ExecutionMode.CUSTOM_RAY_FUNCTION
-        ):
-            raise AlgorithmConfigurationError(
-                "the first data_parallel topology supports only Custom Ray Function"
+                "formal distributed exporter_ref and flavor_id must be declared together"
             )
         if (
-            self.runtime is not None
-            and self.runtime.topology
-            not in self.implementation.input_compatibility.distribution_policy
+            AlgorithmOperation.FIT in self.implementation.operations
+            and self.distribution_spec.result_policy is ResultPolicy.BUNDLE_REQUIRED
+            and not has_exporter
         ):
             raise AlgorithmConfigurationError(
-                "runtime topology is not accepted by the implementation's "
-                "distribution_policy"
+                "bundle_required formal fit must declare exporter_ref and flavor_id"
             )
-        if (
-            self.runtime is not None
-            and self.runtime.topology is RuntimeTopology.DATA_PARALLEL
-        ):
-            reducer_ref = self.runtime.result_reducer_ref
-            if (
-                reducer_ref is None
-                or reducer_ref.module != self.implementation.implementation_ref.module
-            ):
-                raise AlgorithmConfigurationError(
-                    "a data_parallel user reducer must be declared in the same module "
-                    "as the user function"
-                )
-        if self.distribution_spec is not None:
-            if not isinstance(self.distribution_spec, DistributionSpec):
-                raise AlgorithmConfigurationError(
-                    "distribution_spec must be a DistributionSpec"
-                )
-            expected_mode = FORMAL_DISTRIBUTED_STRATEGY_CONTRACTS[
-                self.distribution_spec.strategy
-            ].execution_mode
-            if self.implementation.execution_mode is not expected_mode:
-                raise AlgorithmConfigurationError(
-                    "implementation execution mode conflicts with DistributionSpec"
-                )
-            has_exporter = self.implementation.exporter_ref is not None
-            has_flavor = self.implementation.flavor_id is not None
-            if has_exporter != has_flavor:
-                raise AlgorithmConfigurationError(
-                    "formal distributed exporter_ref and flavor_id must be declared "
-                    "together"
-                )
-            if (
-                AlgorithmOperation.FIT in self.implementation.operations
-                and self.distribution_spec.result_policy is ResultPolicy.BUNDLE_REQUIRED
-                and not has_exporter
-            ):
-                raise AlgorithmConfigurationError(
-                    "bundle_required formal fit must declare exporter_ref and flavor_id"
-                )
         unknown_defaults = sorted(
             set(self.spec.default_config) - set(self.implementation.allowed_config_keys)
         )
@@ -1750,12 +1625,6 @@ class ResolvedAlgorithmPlan:
             "worker_input_adapter_ref": str(self.runtime.worker_input_adapter_ref),
             "topology": self.runtime.topology.value,
             "worker_count": self.runtime.worker_count,
-            "framework_parallelism": self.runtime.framework_parallelism,
-            "result_reducer_ref": (
-                str(self.runtime.result_reducer_ref)
-                if self.runtime.result_reducer_ref is not None
-                else None
-            ),
             "num_cpus": self.runtime.num_cpus,
             "num_gpus": self.runtime.num_gpus,
             "custom_resources": dict(sorted(self.runtime.custom_resources.items())),

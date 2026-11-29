@@ -3,20 +3,18 @@
 Run inside ``ray-head`` with ``TRIBUTO_DOCKER_RAY_TEST=1``. The test path is
 under the cluster's shared writable work mount so Ray workers see the
 same files, while every node imports from one read-only source snapshot. The
-MinIO case also exercises native Parquet, CSV, Iceberg, and Lance writes over S3.
+MinIO case also exercises native Parquet, CSV, and Iceberg writes over S3.
 """
 
 from __future__ import annotations
 
 import os
-import tempfile
 import time
 import uuid
 from contextlib import ExitStack
 from pathlib import Path
 from typing import Any
 
-import numpy as np
 import pyarrow as pa
 import pyarrow.fs as pafs
 import pyarrow.parquet as pq
@@ -47,7 +45,6 @@ from tributo.data import (
     IngestionRuntimeContext,
     Limit,
     ParquetSourceConfig,
-    ProviderSourceConfig,
     RayDataHandle,
     RenameColumns,
     S3Config,
@@ -59,8 +56,17 @@ from tributo.data import (
     open_ingestion,
     ray_worker_distribution_probe,
 )
-from tributo.inference.base import BasePredictor
-from tributo.inference.pipeline import InferenceConfig, run_batch_inference
+from tributo.inference import (
+    InferenceRequest,
+    InputBindingSpec,
+    OutputBindingSpec,
+    ParquetResultSinkRequest,
+    PredictorReference,
+    RayExecutionPolicy,
+    TensorInputBinding,
+    TensorOutputBinding,
+    run_inference,
+)
 from tributo.integrations.algorithm_runtimes.ray_data_config import (
     ExactCoverageDataConfig,
 )
@@ -291,20 +297,6 @@ def _assert_native_write_conformance() -> None:
             assert receipt.committed is True
             assert list(target.rglob("*." + target_kind))
 
-        lance_target = output_root / f"{engine}-lance"
-        handle = RayDataHandle(ray.data.from_items(rows))
-        receipt = gateway.execute(
-            WriteRequest(
-                engine=engine,
-                target_kind="lance",
-                target=str(lance_target),
-                mode=WriteMode.OVERWRITE,
-            ),
-            handle,
-        )
-        assert receipt.committed is True
-        assert lance_target.exists()
-
         print(f"{engine} Iceberg native write")
         catalog_name = f"{engine}-write-catalog"
         catalog_uri = f"sqlite:///{output_root / f'{engine}-iceberg.db'}"
@@ -341,7 +333,7 @@ def _assert_native_write_conformance() -> None:
 
 
 def _assert_native_s3_write_conformance(s3: S3Config) -> None:
-    """Exercise native Ray Parquet, CSV, Iceberg, and Lance on MinIO."""
+    """Exercise native Ray Parquet, CSV, and Iceberg on MinIO."""
     from pyiceberg.catalog import load_catalog
 
     from tributo.data._s3 import merge_iceberg_properties
@@ -389,21 +381,6 @@ def _assert_native_s3_write_conformance(s3: S3Config) -> None:
                 )
                 assert receipt.committed is True
                 assert_files(prefix)
-
-            lance_prefix = f"{bucket}/{engine}-lance"
-            handle = RayDataHandle(ray.data.from_items(rows))
-            receipt = gateway.execute(
-                WriteRequest(
-                    engine=engine,
-                    target_kind="lance",
-                    target=f"s3://{lance_prefix}",
-                    mode=WriteMode.OVERWRITE,
-                    runtime_options={"s3": s3},
-                ),
-                handle,
-            )
-            assert receipt.committed is True
-            assert_files(lance_prefix)
 
             print(f"{engine} Iceberg native S3 write")
             catalog_name = f"{engine}-s3-write-catalog"
@@ -547,120 +524,6 @@ def test_s3_parquet_conformance_on_ray_cluster_and_minio() -> None:
         filesystem.delete_dir(bucket)
 
 
-def test_lance_scanner_options_preserve_binary_image_reads_on_ray_cluster() -> None:
-    """Ray scanner tuning must preserve every selected image byte."""
-    import lance
-
-    _configure_cluster()
-    shared_dir = Path("/workspace/tributo-work")
-    shared_dir.mkdir(parents=True, exist_ok=True)
-    payloads = [bytes([index + 1]) * (1024 * 1024 + index) for index in range(3)]
-    expected_rows = [{"id": index, "image_bytes": payloads[index]} for index in (1, 2)]
-    scanner_options = {
-        "batch_size": 1,
-        "batch_readahead": 1,
-        "fragment_readahead": 0,
-        "io_buffer_size": 32 * 1024 * 1024,
-        "late_materialization": ["image_bytes"],
-    }
-
-    with tempfile.TemporaryDirectory(
-        prefix="tributo-lance-scanner-", dir=shared_dir
-    ) as temporary_dir:
-        dataset_uri = str(Path(temporary_dir) / "images.lance")
-        lance.write_dataset(
-            pa.table(
-                {
-                    "id": [0, 1, 2],
-                    "image_bytes": pa.array(payloads, type=pa.binary()),
-                }
-            ),
-            dataset_uri,
-        )
-
-        def read_images(
-            configured_scanner_options: dict[str, Any] | None,
-        ) -> list[dict[str, Any]]:
-            source_options: dict[str, Any] = {
-                "columns": ["id", "image_bytes"],
-                "filter": "id > 0",
-            }
-            if configured_scanner_options is not None:
-                source_options["scanner_options"] = configured_scanner_options
-            source = ProviderSourceConfig(
-                provider="tributo.lance",
-                uri=dataset_uri,
-                options=source_options,
-            )
-            with open_ingestion(
-                IngestionRequest(source=source, engine="ray"),
-                IngestionRuntimeContext(),
-            ) as result:
-                assert isinstance(result.handle, RayDataHandle)
-                return result.handle.dataset.take_all()
-
-        baseline = sorted(read_images(None), key=lambda row: row["id"])
-        tuned = sorted(read_images(scanner_options), key=lambda row: row["id"])
-
-    assert baseline == expected_rows
-    assert tuned == expected_rows
-
-
-def test_hive_server2_projection_on_worker() -> None:
-    _configure_cluster()
-    current_node_id = ray.get_runtime_context().get_node_id()
-    current_node = next(
-        node for node in ray.nodes() if str(node.get("NodeID")) == current_node_id
-    )
-    assert float((current_node.get("Resources") or {}).get("CPU", 0)) == 0
-
-    source = ProviderSourceConfig(
-        provider="tributo.hive",
-        uri=(
-            f"hive://{os.environ['TRIBUTO_HIVE_HOST']}:"
-            f"{os.environ['TRIBUTO_HIVE_PORT']}/tributo_it/events"
-        ),
-        options={
-            "columns": ["id", "category"],
-            "auth": "NOSASL",
-            "transport": "binary",
-            "fetch_rows": 1,
-            "session_options": {
-                "hive.local.time.zone": "UTC",
-                "hive.resultset.use.unique.column.names": "false",
-            },
-        },
-    )
-    context = IngestionRuntimeContext(
-        distribution_probe=ray_worker_distribution_probe,
-        require_worker_validation=True,
-    )
-    with open_ingestion(
-        IngestionRequest(source=source, engine="tributo.ray_data"),
-        context,
-    ) as result:
-        assert isinstance(result.handle, RayDataHandle)
-        schema = result.handle.dataset.schema()
-        assert schema is not None
-        assert schema.names == ["id", "category"]
-        assert schema.types == [pa.int32(), pa.string()]
-        rows = sorted(result.handle.dataset.take_all(), key=lambda row: row["id"])
-        assert rows == [
-            {"id": 1, "category": "drop"},
-            {"id": 2, "category": "keep"},
-            {"id": 3, "category": "keep"},
-        ]
-        assert result.receipt.binding_id == "tributo.ray.hive"
-        assert result.receipt.reader_api == "ray_hive.read_hive"
-        assert result.receipt.transport_id == "hiveserver2.binary"
-        evidence = {
-            item.distribution_name: item for item in result.receipt.component_versions
-        }
-        assert evidence["ray-hive"].driver_version == "1.2"
-        assert evidence["ray-hive"].worker_validation_complete is True
-        assert set(evidence["ray-hive"].worker_versions) == {"1.2"}
-
-
 def test_clickhouse_append_round_trip_and_native_receipt() -> None:
     """Append through Tributo in Docker Ray, then read the real ClickHouse table."""
     import clickhouse_connect
@@ -728,16 +591,6 @@ def _consume_exact_shard(iterator: Any) -> list[int]:
     return [int(row["id"]) for row in iterator.iter_rows()]
 
 
-class _CompatibilityPredictor(BasePredictor):
-    """Exercise the public caller-owned predictor path without a model download."""
-
-    def _load_model(self) -> None:
-        assert self.model_uri == "memory://compatibility-test"
-
-    def __call__(self, batch: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
-        return {"id": batch["id"], "prediction": batch["id"] + 1}
-
-
 def test_exact_coverage_and_batch_inference_on_audited_ray() -> None:
     """Preserve a remainder row across Train shards and execute the SDK actor path."""
     _configure_cluster()
@@ -758,18 +611,36 @@ def test_exact_coverage_and_batch_inference_on_audited_ray() -> None:
     source = root / "input.parquet"
     destination = root / "predictions"
     pq.write_table(pa.table({"id": list(range(7))}), source)
-    result = run_batch_inference(
-        InferenceConfig(
-            source=ParquetSourceConfig(path=str(source), columns=("id",)),
-            output_uri=str(destination),
-            model_uri="memory://compatibility-test",
-            batch_size=2,
-            concurrency=1,
-            num_cpus_per_actor=0.5,
-        ),
-        predictor_cls=_CompatibilityPredictor,
+    result = run_inference(
+        InferenceRequest(
+            model=PredictorReference(
+                factory="tests.support.inference_predictors:IncrementPredictor"
+            ),
+            input=IngestionRequest(
+                source=ParquetSourceConfig(path=str(source)), engine="ray"
+            ),
+            input_binding=InputBindingSpec(
+                tensors=(
+                    TensorInputBinding(
+                        tensor_name="id", columns=("id",), single_column_mode="scalar"
+                    ),
+                ),
+                passthrough_columns=("id",),
+            ),
+            output_binding=OutputBindingSpec(
+                tensors=(
+                    TensorOutputBinding(
+                        tensor_name="prediction", column="prediction", semantic="score"
+                    ),
+                )
+            ),
+            result_sink=ParquetResultSinkRequest(uri=str(destination)),
+            execution=RayExecutionPolicy(
+                batch_size=2, concurrency=1, num_cpus_per_actor=0.5
+            ),
+        )
     )
-    assert result["status"] == "completed"
+    assert result.status == "succeeded"
     output = pq.read_table(destination).to_pylist()
     assert sorted(output, key=lambda row: row["id"]) == [
         {"id": i, "prediction": i + 1} for i in range(7)
@@ -779,8 +650,6 @@ def test_exact_coverage_and_batch_inference_on_audited_ray() -> None:
 if __name__ == "__main__":
     test_local_parquet_conformance_on_ray_cluster()
     test_s3_parquet_conformance_on_ray_cluster_and_minio()
-    test_lance_scanner_options_preserve_binary_image_reads_on_ray_cluster()
-    test_hive_server2_projection_on_worker()
     test_clickhouse_append_round_trip_and_native_receipt()
     test_exact_coverage_and_batch_inference_on_audited_ray()
     print("Ray ingestion conformance passed")

@@ -12,12 +12,12 @@ from tributo.algorithms.api import (
     AlgorithmOperation,
     AlgorithmRegistration,
     AlgorithmResolutionError,
-    BackendInputCompatibility,
+    ExecutionProfile,
+    ExecutionRequest,
     InputBinding,
     InputBindingSet,
     QualifiedReference,
     ResolvedInputDescriptor,
-    RuntimeTopology,
     canonical_digest,
 )
 from tributo.algorithms.core import (
@@ -28,11 +28,44 @@ from tributo.algorithms.input import FakeInputResolver
 from tributo.algorithms.spi import InputResolutionContext
 from tributo.training.algorithm_spec import AlgorithmStatus
 
-from .conftest import (
-    function_registration,
-    request_for,
-    sklearn_registration,
-)
+from .conftest import map_reduce_registration
+from .conftest import request_for as algorithm_request_for
+
+
+def _primary_registration(implementation: str | None = None) -> AlgorithmRegistration:
+    registration = map_reduce_registration()
+    return replace(
+        registration,
+        spec=replace(registration.spec, name="primary_algorithm"),
+        implementation=replace(
+            registration.implementation,
+            implementation_id="tests.primary",
+            implementation_ref=(
+                QualifiedReference.parse(implementation)
+                if implementation is not None
+                else registration.implementation.implementation_ref
+            ),
+        ),
+    )
+
+
+def _secondary_registration() -> AlgorithmRegistration:
+    registration = map_reduce_registration()
+    return replace(
+        registration,
+        spec=replace(registration.spec, name="secondary_algorithm"),
+        implementation=replace(
+            registration.implementation, implementation_id="tests.secondary"
+        ),
+    )
+
+
+def request_for(*args, **kwargs) -> ExecutionRequest:
+    return ExecutionRequest(
+        algorithm_request=algorithm_request_for(*args, **kwargs),
+        profile=ExecutionProfile.LOCAL,
+        worker_count=1,
+    )
 
 
 def test_planner_is_deterministic_and_does_not_import_implementation() -> None:
@@ -40,13 +73,13 @@ def test_planner_is_deterministic_and_does_not_import_implementation() -> None:
     sys.modules.pop(module, None)
     modules_before = frozenset(sys.modules)
     registry = AlgorithmRegistrationRegistry()
-    registry.register(sklearn_registration())
+    registry.register(_secondary_registration())
     resolver = FakeInputResolver()
     planner = AlgorithmPlanner(registry, {resolver.resolver_id: resolver})
     request = request_for(
-        "external_sklearn",
+        "secondary_algorithm",
         AlgorithmOperation.FIT,
-        config={"C": 1.0, "max_iter": 100},
+        config={"alpha": 1.0},
     )
 
     first = planner.plan(request)
@@ -65,10 +98,10 @@ def test_planner_is_deterministic_and_does_not_import_implementation() -> None:
 
 def test_plan_integrity_detects_tampering() -> None:
     registry = AlgorithmRegistrationRegistry()
-    registry.register(function_registration())
+    registry.register(_primary_registration())
     resolver = FakeInputResolver()
     plan = AlgorithmPlanner(registry, {resolver.resolver_id: resolver}).plan(
-        request_for("external_function", AlgorithmOperation.FIT)
+        request_for("primary_algorithm", AlgorithmOperation.FIT)
     )
 
     plan.validate_integrity()
@@ -78,11 +111,11 @@ def test_plan_integrity_detects_tampering() -> None:
 
 def test_plan_records_backend_and_resolver_input_compatibility_facts() -> None:
     registry = AlgorithmRegistrationRegistry()
-    registry.register(sklearn_registration())
+    registry.register(_secondary_registration())
     resolver = FakeInputResolver()
 
     plan = AlgorithmPlanner(registry, {resolver.resolver_id: resolver}).plan(
-        request_for("external_sklearn", AlgorithmOperation.FIT)
+        request_for("secondary_algorithm", AlgorithmOperation.FIT)
     )
     payload = plan.to_dict()
 
@@ -101,7 +134,7 @@ def test_plan_records_backend_and_resolver_input_compatibility_facts() -> None:
             "tributo.integrations.algorithm_inputs.ingestion:prepare_ingestion_input",
             "tributo.integrations.algorithm_inputs.ingestion:prepare_ray_data_input",
         ],
-        "distribution_policy": ["framework_managed", "single_worker"],
+        "distribution_policy": ["ray_map_reduce"],
     }
     assert payload["input_descriptor"]["engine_id"] == "tributo.fake_tabular"
     assert payload["input_descriptor"]["input_capabilities"] == [
@@ -124,7 +157,7 @@ def test_planner_fails_closed_for_each_input_compatibility_dimension(
     dimension: str,
     message: str,
 ) -> None:
-    registration = sklearn_registration()
+    registration = _secondary_registration()
     compatibility = registration.implementation.input_compatibility
     if dimension == "view":
         compatibility = replace(
@@ -176,32 +209,12 @@ def test_planner_fails_closed_for_each_input_compatibility_dimension(
 
     with pytest.raises(AlgorithmConfigurationError, match=message):
         AlgorithmPlanner(registry, {resolver.resolver_id: resolver}).plan(
-            request_for("external_sklearn", AlgorithmOperation.FIT)
-        )
-
-
-def test_registration_rejects_topology_outside_backend_distribution_policy() -> None:
-    registration = function_registration(data_parallel=True)
-    compatibility = BackendInputCompatibility(
-        accepted_input_views=("materialized_tabular",),
-        accepted_ingestion_engines=("tributo.fake_tabular",),
-        required_input_capabilities=("materializable",),
-        supported_explicit_adapters=(registration.runtime.worker_input_adapter_ref,),
-        distribution_policy=(RuntimeTopology.SINGLE_WORKER,),
-    )
-
-    with pytest.raises(AlgorithmConfigurationError, match="distribution_policy"):
-        replace(
-            registration,
-            implementation=replace(
-                registration.implementation,
-                input_compatibility=compatibility,
-            ),
+            request_for("secondary_algorithm", AlgorithmOperation.FIT)
         )
 
 
 def test_new_input_engine_and_view_require_only_declared_contract_facts() -> None:
-    registration = sklearn_registration()
+    registration = _secondary_registration()
     registration = replace(
         registration,
         implementation=replace(
@@ -231,7 +244,7 @@ def test_new_input_engine_and_view_require_only_declared_contract_facts() -> Non
     resolver = VendorResolver()
 
     plan = AlgorithmPlanner(registry, {resolver.resolver_id: resolver}).plan(
-        request_for("external_sklearn", AlgorithmOperation.FIT)
+        request_for("secondary_algorithm", AlgorithmOperation.FIT)
     )
 
     assert plan.input_descriptor.engine_id == "vendor.engine"
@@ -240,21 +253,25 @@ def test_new_input_engine_and_view_require_only_declared_contract_facts() -> Non
 
 def test_planner_resolves_multiple_named_input_roles_without_domain_branches() -> None:
     registry = AlgorithmRegistrationRegistry()
-    registry.register(function_registration())
+    registry.register(_primary_registration())
     resolver = FakeInputResolver()
-    train = request_for("external_function", AlgorithmOperation.FIT).input_binding
+    train = request_for(
+        "primary_algorithm", AlgorithmOperation.FIT
+    ).algorithm_request.input_binding
     assert isinstance(train, InputBinding)
     validation = replace(
         train,
         name="validation",
         reference="validation-fixture",
     )
-    request = request_for("external_function", AlgorithmOperation.FIT)
+    request = request_for("primary_algorithm", AlgorithmOperation.FIT)
     request = replace(
         request,
-        input_binding=InputBindingSet(
-            bindings=(train, validation),
-            primary_role="train",
+        algorithm_request=replace(
+            request.algorithm_request,
+            input_binding=InputBindingSet(
+                bindings=(train, validation), primary_role="train"
+            ),
         ),
     )
 
@@ -271,54 +288,27 @@ def test_planner_resolves_multiple_named_input_roles_without_domain_branches() -
 
 
 def test_input_binding_set_rejects_duplicate_roles() -> None:
-    binding = request_for("external_function", AlgorithmOperation.FIT).input_binding
+    binding = request_for(
+        "primary_algorithm", AlgorithmOperation.FIT
+    ).algorithm_request.input_binding
     assert isinstance(binding, InputBinding)
 
     with pytest.raises(AlgorithmConfigurationError, match="roles must be unique"):
         InputBindingSet(bindings=(binding, binding), primary_role="train")
 
 
-@pytest.mark.parametrize(
-    ("registration", "topology", "worker_count", "framework_parallelism"),
-    [
-        (
-            sklearn_registration(framework_managed=True),
-            RuntimeTopology.FRAMEWORK_MANAGED,
-            1,
-            2,
-        ),
-        (
-            function_registration(data_parallel=True),
-            RuntimeTopology.DATA_PARALLEL,
-            2,
-            1,
-        ),
-    ],
-)
-def test_plan_digest_includes_explicit_runtime_topology(
-    registration: AlgorithmRegistration,
-    topology: RuntimeTopology,
-    worker_count: int,
-    framework_parallelism: int,
-) -> None:
+def test_plan_digest_includes_explicit_worker_count() -> None:
     registry = AlgorithmRegistrationRegistry()
-    registry.register(registration)
+    registry.register(_primary_registration())
     resolver = FakeInputResolver()
-    algorithm = (
-        "external_sklearn"
-        if topology is RuntimeTopology.FRAMEWORK_MANAGED
-        else "external_function"
-    )
-
-    plan = AlgorithmPlanner(registry, {resolver.resolver_id: resolver}).plan(
-        request_for(algorithm, AlgorithmOperation.FIT)
-    )
-    runtime = plan.to_dict()["runtime"]
-
-    assert runtime["topology"] == topology.value
-    assert runtime["worker_count"] == worker_count
-    assert runtime["framework_parallelism"] == framework_parallelism
-    assert plan.plan_id == canonical_digest(plan.to_dict(include_plan_id=False))
+    planner = AlgorithmPlanner(registry, {resolver.resolver_id: resolver})
+    request = request_for("primary_algorithm", AlgorithmOperation.FIT)
+    first = planner.plan(request)
+    second = planner.plan(replace(request, worker_count=2))
+    assert first.runtime.worker_count == 1
+    assert second.runtime.worker_count == 2
+    assert first.plan_id != second.plan_id
+    assert second.plan_id == canonical_digest(second.to_dict(include_plan_id=False))
 
 
 def test_unknown_configuration_fails_before_input_description() -> None:
@@ -332,7 +322,7 @@ def test_unknown_configuration_fails_before_input_description() -> None:
             raise AssertionError("input resolver must not be called")
 
     registry = AlgorithmRegistrationRegistry()
-    registry.register(sklearn_registration())
+    registry.register(_secondary_registration())
     resolver = ExplodingResolver()
     planner = AlgorithmPlanner(registry, {resolver.resolver_id: resolver})
 
@@ -342,7 +332,7 @@ def test_unknown_configuration_fails_before_input_description() -> None:
     ):
         planner.plan(
             request_for(
-                "external_sklearn",
+                "secondary_algorithm",
                 AlgorithmOperation.FIT,
                 config={"unknown": 1},
             )
@@ -350,8 +340,8 @@ def test_unknown_configuration_fails_before_input_description() -> None:
 
 
 def test_ambiguous_implementations_fail_independently_of_order() -> None:
-    first = replace(function_registration(), is_default=False)
-    original_second = function_registration(
+    first = replace(_primary_registration(), is_default=False)
+    original_second = _primary_registration(
         "tests.support.portable_algorithms:failing_training_fragment",
     )
     second = replace(
@@ -369,15 +359,15 @@ def test_ambiguous_implementations_fail_independently_of_order() -> None:
             registry.register(registration)
         with pytest.raises(AlgorithmResolutionError, match="ambiguous"):
             registry.resolve(
-                algorithm="external_function",
+                algorithm="primary_algorithm",
                 operation=AlgorithmOperation.FIT,
                 implementation_id=None,
             )
 
 
 def test_registry_rejects_conflicting_algorithm_facts() -> None:
-    first = function_registration()
-    original_second = function_registration(
+    first = _primary_registration()
+    original_second = _primary_registration(
         "tests.support.portable_algorithms:failing_training_fragment"
     )
     second = replace(
@@ -396,13 +386,13 @@ def test_registry_rejects_conflicting_algorithm_facts() -> None:
 
 
 def test_batch_registration_rolls_back_every_entry_on_conflict() -> None:
-    first = function_registration()
+    first = _primary_registration()
     conflicting = replace(
-        function_registration(
+        _primary_registration(
             "tests.support.portable_algorithms:failing_training_fragment"
         ),
         implementation=replace(
-            function_registration().implementation,
+            _primary_registration().implementation,
             implementation_id="tests.conflicting",
         ),
         spec=replace(first.spec, version="2.0.0"),
@@ -417,13 +407,13 @@ def test_batch_registration_rolls_back_every_entry_on_conflict() -> None:
 
 
 def test_batch_registration_rejects_ambiguous_defaults_atomically() -> None:
-    first = replace(function_registration(), is_default=False)
+    first = replace(_primary_registration(), is_default=False)
     second = replace(
-        function_registration(
+        _primary_registration(
             "tests.support.portable_algorithms:failing_training_fragment"
         ),
         implementation=replace(
-            function_registration().implementation,
+            _primary_registration().implementation,
             implementation_id="tests.second",
         ),
         is_default=False,
@@ -437,52 +427,39 @@ def test_batch_registration_rejects_ambiguous_defaults_atomically() -> None:
 
 
 def test_batch_registration_publishes_one_deterministic_snapshot() -> None:
-    first = function_registration()
-    second = sklearn_registration()
+    first = _primary_registration()
+    second = _secondary_registration()
     registry = AlgorithmRegistrationRegistry()
 
     registry.register_many((second, first))
 
     assert [item.spec.name for item in registry.snapshot()] == [
-        "external_function",
-        "external_sklearn",
+        "primary_algorithm",
+        "secondary_algorithm",
     ]
     assert list(registry.spec_snapshot()) == [
-        "external_function",
-        "external_sklearn",
+        "primary_algorithm",
+        "secondary_algorithm",
     ]
-
-
-def test_executable_and_compatibility_facts_share_one_conflict_boundary() -> None:
-    registration = function_registration()
-    registry = AlgorithmRegistrationRegistry()
-    registry.register_compatibility(registration.spec)
-
-    with pytest.raises(AlgorithmResolutionError, match="compatibility-only"):
-        registry.register_many((registration,))
-
-    registrations, compatibility = registry.catalog_snapshot()
-    assert registrations == ()
-    assert compatibility == {registration.spec.name: registration.spec}
 
 
 def test_deprecated_registration_warns_but_remains_resolvable() -> None:
-    registration = function_registration()
+    registration = _primary_registration()
     deprecated = replace(
         registration,
         spec=replace(
             registration.spec,
             status=AlgorithmStatus.DEPRECATED,
             deprecated_since="1.0.0",
-            replacement="external_function_v2",
+            replacement="primary_algorithm_v2",
         ),
     )
     registry = AlgorithmRegistrationRegistry()
     registry.register(deprecated)
 
-    with pytest.warns(FutureWarning, match="external_function_v2"):
+    with pytest.warns(FutureWarning, match="primary_algorithm_v2"):
         selected = registry.resolve(
-            algorithm="external_function",
+            algorithm="primary_algorithm",
             operation=AlgorithmOperation.FIT,
             implementation_id=None,
         )

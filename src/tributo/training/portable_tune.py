@@ -9,11 +9,21 @@ from pathlib import Path
 from typing import Any
 
 import ray
-from ray.tune import ResultGrid, RunConfig, Tuner
+from ray.tune import ResultGrid, RunConfig, TuneConfig, Tuner
 from ray.tune.integration.ray_train import TuneReportCallback
-from ray.tune.schedulers import ASHAScheduler
+from ray.tune.schedulers import (
+    ASHAScheduler,
+    HyperBandScheduler,
+    PopulationBasedTraining,
+    PopulationBasedTrainingReplay,
+)
 
 from tributo._common.immutable import deep_thaw
+from tributo._common.reporting.session import (
+    current_policy,
+    producer_scope,
+    reporting_context,
+)
 from tributo.algorithms.api import (
     DistributedAlgorithmDescriptor,
     DistributionStrategy,
@@ -25,17 +35,16 @@ from tributo.algorithms.api import (
 )
 from tributo.algorithms.spi import InputExecutionContext, InputResolutionContext
 from tributo.exceptions import JobConfigurationError, JobExecutionError
+from tributo.training._tune_common import (
+    _DISTRIBUTION_SEARCH_PATHS,
+    _extract_target_metric,
+)
 from tributo.training.algorithm_spec import Capability
 from tributo.training.config import apply_dot_overrides
-from tributo.training.tune_config import TuneSearchConfig
-from tributo.training.tune_runner import (
-    _DISTRIBUTION_SEARCH_PATHS,
-    _SCHEDULER_MAP,
-    _SEARCH_ALG_MAP,
-    _extract_target_metric,
-    _join_storage_path,
+from tributo.training.tune_space import (
+    _check_search_prefix_conflict,
+    _validate_search_param_path,
 )
-from tributo.training.tune_space import SearchSpaceSpec, to_ray_param_space
 from tributo.util.annotations import PublicAPI
 
 _trial_reporter: ContextVar[TuneReportCallback | None] = ContextVar(
@@ -142,18 +151,57 @@ def _trial_checkpoint_enabled(plan: ResolvedAlgorithmPlan) -> bool:
     )
 
 
+def _validate_tune_config(tune_config: TuneConfig, progress_attr: str | None) -> str:
+    metric = tune_config.metric
+    if not isinstance(metric, str) or not metric:
+        raise JobConfigurationError("portable Tune requires a target metric")
+    if progress_attr is not None and (not progress_attr or progress_attr == metric):
+        raise JobConfigurationError(
+            "progress_attr must be non-empty and differ from the metric"
+        )
+    scheduler = tune_config.scheduler
+    if isinstance(scheduler, str):
+        raise JobConfigurationError("portable Tune requires a scheduler object")
+    if progress_attr and isinstance(scheduler, HyperBandScheduler):
+        raise JobConfigurationError(
+            "portable Tune intermediate metrics do not support HyperBand "
+            "pause and resume; use ASHA or FIFO"
+        )
+    if isinstance(scheduler, (PopulationBasedTraining, PopulationBasedTrainingReplay)):
+        raise JobConfigurationError(
+            "portable Tune does not support PopulationBasedTraining"
+        )
+    if (
+        progress_attr
+        and isinstance(scheduler, ASHAScheduler)
+        and scheduler._time_attr != progress_attr
+    ):
+        raise JobConfigurationError(
+            "ASHA time_attr must match portable Tune progress_attr"
+        )
+    return metric
+
+
 @PublicAPI(stability="alpha")
 class PortableTuneRunner:
-    """Tune one Wheel algorithm through its normal distributed Core Runtime."""
+    """Tune one Wheel algorithm through its normal distributed Core Runtime.
+
+    Pass Ray's ``TuneConfig`` and a flat dot-path ``param_space`` dictionary
+    for native Tune configuration. Supply a Ray ``RunConfig`` to ``run``.
+    Pass scheduler objects rather than strings. For XGBoost intermediate
+    reports, set ``progress_attr`` and configure ASHA's ``time_attr`` to match.
+    """
 
     def __init__(
         self,
         descriptor: DistributedAlgorithmDescriptor,
         request: ExecutionRequest,
-        tune_config: TuneSearchConfig,
-        search_space: SearchSpaceSpec,
+        tune_config: TuneConfig,
+        search_space: dict[str, Any],
         input_context: InputExecutionContext,
         resolution_context: InputResolutionContext,
+        *,
+        progress_attr: str | None = None,
     ) -> None:
         if descriptor.name != request.algorithm_request.algorithm:
             raise JobConfigurationError(
@@ -167,14 +215,48 @@ class PortableTuneRunner:
             raise JobConfigurationError(
                 "portable Tune trials must attach to an initialized Ray cluster"
             )
-        if forbidden := sorted(
-            parameter.path
-            for parameter in search_space.parameters
-            if parameter.path in _DISTRIBUTION_SEARCH_PATHS
+        if request.resume_from is not None:
+            raise JobConfigurationError(
+                "portable Tune does not support resuming from a training checkpoint"
+            )
+        if not isinstance(tune_config, TuneConfig) or not isinstance(
+            search_space, dict
         ):
             raise JobConfigurationError(
-                f"distributed topology is not a Tune hyperparameter: {forbidden}"
+                "portable Tune requires Ray TuneConfig and a dict param_space"
             )
+        seen: set[str] = set()
+        effective_config = deep_thaw(descriptor.registration.spec.default_config)
+        effective_config.update(deep_thaw(request.algorithm_request.algorithm_config))
+        for path, value in search_space.items():
+            _validate_search_param_path(path)
+            _check_search_prefix_conflict(path, seen)
+            seen.add(path)
+            if any(
+                path == restricted
+                or path.startswith(restricted + ".")
+                or restricted.startswith(path + ".")
+                for restricted in _DISTRIBUTION_SEARCH_PATHS
+            ):
+                raise JobConfigurationError(
+                    f"distributed topology is not a Tune hyperparameter: {path}"
+                )
+            if isinstance(value, Mapping) and set(value) != {"grid_search"}:
+                raise JobConfigurationError(
+                    "portable Tune param_space must use flat dot-path keys"
+                )
+            parent = effective_config
+            for key in path.split(".")[:-1]:
+                child = parent.setdefault(key, {})
+                if not isinstance(child, dict):
+                    raise JobConfigurationError(
+                        f"Search path {path!r}: non-mapping parent"
+                    )
+                parent = child
+            if isinstance(parent.get(path.split(".")[-1]), Mapping):
+                raise JobConfigurationError(
+                    f"Search path {path!r}: target is a mapping"
+                )
         distribution = descriptor.registration.distribution_spec
         if distribution is None:
             raise JobConfigurationError("portable Tune descriptor is not distributed")
@@ -182,56 +264,52 @@ class PortableTuneRunner:
             raise JobConfigurationError(
                 "portable Tune worker count is outside the descriptor range"
             )
+        request = replace(
+            request,
+            algorithm_request=replace(
+                request.algorithm_request,
+                algorithm_config=effective_config,
+            ),
+        )
+        metric = _validate_tune_config(tune_config, progress_attr)
         self._descriptor = descriptor
         self._request = request
-        self._tune_config = tune_config
-        self._search_space = search_space
         self._input_context = input_context
         self._resolution_context = resolution_context
-        try:
-            search_factory = _SEARCH_ALG_MAP[tune_config.search_alg]
-            scheduler_factory = _SCHEDULER_MAP[tune_config.scheduler]
-        except KeyError as exc:
-            raise JobConfigurationError("unsupported portable Tune strategy") from exc
-        self._search_alg = (
-            search_factory(tune_config.metric, tune_config.mode)
-            if search_factory is not None
-            else None
-        )
-        if tune_config.progress_attr and tune_config.scheduler == "hyperband":
-            raise JobConfigurationError(
-                "portable Tune intermediate metrics do not support HyperBand "
-                "pause and resume; use ASHA or FIFO"
-            )
-        if (
-            tune_config.scheduler == "asha"
-            and tune_config.progress_attr
-            and tune_config.scheduler_max_t is None
-        ):
-            raise JobConfigurationError(
-                "portable Tune ASHA requires scheduler_max_t with progress_attr"
-            )
-        if tune_config.scheduler == "asha" and (
-            tune_config.progress_attr or tune_config.scheduler_max_t is not None
-        ):
-            options: dict[str, Any] = {}
-            if tune_config.progress_attr:
-                options["time_attr"] = tune_config.progress_attr
-            if tune_config.scheduler_max_t is not None:
-                options["max_t"] = tune_config.scheduler_max_t
-            self._scheduler = ASHAScheduler(**options)
-        else:
-            self._scheduler = scheduler_factory(None, None)
+        self._metric_name = metric
+        self._progress_attr = progress_attr
+        self._ray_tune_config = tune_config
+        self._ray_param_space = search_space
+        self._search_keys = frozenset(search_space)
 
     def _trainable(self) -> Any:
         request = self._request
         input_context = self._input_context
         resolution_context = self._resolution_context
-        metric_name = self._tune_config.metric
-        progress_attr = self._tune_config.progress_attr
+        metric_name = self._metric_name
+        progress_attr = self._progress_attr
+        search_keys = self._search_keys
+        reporting_policy = current_policy()
 
         def trainable(sampled_values: dict[str, Any]) -> None:
+            unexpected = sampled_values.keys() - search_keys
+            if unexpected:
+                raise JobConfigurationError(
+                    f"portable Tune received undeclared parameters: {sorted(map(str, unexpected))}"
+                )
             from ray import tune as ray_tune
+
+            with producer_scope(reporting_policy, ray_worker=True) as session:
+                identity: dict[str, str] = {}
+                if session is not None:
+                    try:
+                        identity["trial_id"] = ray_tune.get_context().get_trial_id()
+                    except Exception:
+                        session.diagnose("sender.trial_id_unavailable")
+                with reporting_context(**identity):
+                    execute_trial(sampled_values, ray_tune)
+
+        def execute_trial(sampled_values: dict[str, Any], ray_tune: Any) -> None:
             from ray.train import Checkpoint
 
             from tributo.algorithms import build_algorithm_dispatcher
@@ -285,25 +363,29 @@ class PortableTuneRunner:
     def run(
         self,
         *,
-        output_path: str,
-        experiment_name: str = "tributo-portable-tune",
+        run_config: RunConfig,
     ) -> ResultGrid:
         """Run fit-only trials and return Ray Tune's immutable ResultGrid."""
         if not ray.is_initialized():
             raise JobExecutionError(
                 "portable Tune requires an initialized Ray cluster connection"
             )
-        from ray.tune import FailureConfig, TuneConfig
+        tune_config = replace(self._ray_tune_config)
+        self._metric_name = _validate_tune_config(tune_config, self._progress_attr)
         from ray.tune.execution.placement_groups import PlacementGroupFactory
 
         distribution = self._descriptor.registration.distribution_spec
         assert distribution is not None
-        resources = distribution.resources_per_worker
+        resources = (
+            self._request.resources_per_worker or distribution.resources_per_worker
+        )
         worker_bundle = {
             "CPU": resources.num_cpus,
             "GPU": resources.num_gpus,
             **dict(resources.custom),
         }
+        if resources.memory_bytes is not None:
+            worker_bundle["memory"] = resources.memory_bytes
         placement = PlacementGroupFactory(
             [
                 {"CPU": 1},
@@ -316,25 +398,44 @@ class PortableTuneRunner:
         trainable = ray_tune.with_resources(self._trainable(), placement)
         tuner = Tuner(
             trainable=trainable,
-            param_space=to_ray_param_space(self._search_space),
-            tune_config=TuneConfig(
-                metric=self._tune_config.metric,
-                mode=self._tune_config.mode,
-                num_samples=self._tune_config.num_samples,
-                max_concurrent_trials=self._tune_config.max_concurrent_trials,
-                time_budget_s=self._tune_config.time_budget_s,
-                search_alg=self._search_alg,
-                scheduler=self._scheduler,
-            ),
-            run_config=RunConfig(
-                name=experiment_name,
-                storage_path=_join_storage_path(output_path, "trials"),
-                failure_config=FailureConfig(
-                    fail_fast=self._tune_config.fail_fast,
-                ),
-            ),
+            param_space=self._ray_param_space,
+            tune_config=tune_config,
+            run_config=run_config,
         )
         return tuner.fit()
 
 
-__all__ = ["PortableTuneRunner"]
+@PublicAPI(stability="beta")
+def extract_best_params(
+    result_grid: ResultGrid,
+    metric: str = "loss",
+    mode: str = "min",
+) -> dict[str, Any]:
+    """Extract the best trial's hyperparameters from a ResultGrid.
+
+    Args:
+        result_grid: Return value of PortableTuneRunner.run().
+        metric: Optimization metric name.
+        mode: Optimization direction (min/max).
+
+    Returns:
+        Hyperparameter dictionary of the best trial.
+
+    Raises:
+        JobExecutionError: When the best trial has no available configuration.
+    """
+    try:
+        best_result = result_grid.get_best_result(metric=metric, mode=mode)
+    except RuntimeError as exc:
+        raise JobExecutionError(
+            f"No best result found for metric='{metric}', mode='{mode}'. "
+            "This usually means all trials failed or no trial reported the metric."
+        ) from exc
+    if best_result.config is None:
+        raise JobExecutionError(
+            f"No valid config found in best result for metric={metric}, mode={mode}"
+        )
+    return best_result.config
+
+
+__all__ = ["PortableTuneRunner", "extract_best_params"]

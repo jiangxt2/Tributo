@@ -20,7 +20,7 @@ planning evidence.
 `WriteRequest` identifies an engine, target kind, destination, write mode, and
 bounded options. `WriteGateway` selects a matching native binding and returns a
 credential-free `WriteReceipt`. The binding delegates to an engine API such as
-`ray.data.Dataset.write_parquet` or `lance_ray.write_lance`.
+`ray.data.Dataset.write_parquet`.
 
 Tributo does not implement file, fragment, transaction, manifest, or commit
 writers.

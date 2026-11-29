@@ -1,9 +1,8 @@
 # Algorithms and training
 
-Tributo provides a formal, framework-neutral algorithm execution contract and
-a compatibility Trainer lifecycle. First-party formal implementations cover
-distributed XGBoost, X-Learner causal uplift, DNN, positive-unlabeled learning,
-and Multinomial Naive Bayes.
+Tributo provides a formal, framework-neutral algorithm execution contract.
+First-party formal implementations cover
+distributed XGBoost, X-Learner causal uplift, DNN, and positive-unlabeled learning.
 
 ## Start with a task
 
@@ -19,9 +18,8 @@ key-concepts
 ../training/index
 ```
 
-Use the formal `tributo algo run` path for algorithm integrations. Use
-legacy Trainer APIs only when maintaining an existing integration. Ray Tune
-trials perform setup and fit; they do not publish the production Bundle.
+Use the formal `tributo algo run` path for algorithm integrations. Ray Tune
+trials perform fit without publishing a production Bundle.
 
 See the [generated algorithm matrix](../reference/support-matrix.md#registered-algorithms)
 for implementation, topology, profile, and validation evidence.

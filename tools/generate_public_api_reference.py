@@ -49,7 +49,6 @@ COMPONENTS: Final[tuple[Component, ...]] = (
     Component("algorithms-training", "Algorithms and training API"),
     Component("model-lifecycle", "Model lifecycle API"),
     Component("inference-serving", "Inference and serving API"),
-    Component("vector-index", "Vector-index API"),
     Component("extensions", "Extension API"),
 )
 
@@ -198,12 +197,10 @@ def component_for(symbol: PublicSymbol) -> str:
         return "data"
     if package in {"algorithms", "training"}:
         return "algorithms-training"
-    if package in {"exporting", "registry"}:
+    if package == "exporting":
         return "model-lifecycle"
     if package in {"inference", "serving", "explainability"}:
         return "inference-serving"
-    if package == "vector_index":
-        return "vector-index"
     if package == "integrations" and len(parts) > 2:
         integration = parts[2]
         if integration in {"algorithm_inputs", "algorithm_runtimes"}:

@@ -8,10 +8,10 @@ each `RayTorchAdapter` worker a typed `GraphReadHandle`. The worker requests a
 bounded local batch from its seed IDs and receives `GraphBatch` values with
 local edge IDs and seed rows first.
 
-This Core path does not add PyG or DGL dependencies or model code. The existing
-GraphSAGE and R-GCN Wheel still uses the full-batch route until it adopts the
-Core graph input contract in a separate change. A passing Core graph gate does
-not change their support status.
+This Core path does not add PyG or DGL dependencies or model code. The former
+official GraphSAGE and R-GCN implementations used a full-batch route and are
+absent from the `0.3.0.dev0` algorithm source. A passing Core graph gate does
+not establish support for a particular external algorithm.
 
 ## Input and execution path
 

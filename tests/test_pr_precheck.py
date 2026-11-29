@@ -3,9 +3,8 @@
 from __future__ import annotations
 
 import importlib.util
-import re
 import subprocess
-import tomllib
+import sys
 from pathlib import Path
 from types import ModuleType
 
@@ -30,21 +29,6 @@ def _write_component_contract(root: Path, content: str) -> None:
     destination = root / COMPONENT_VERSIONS_RELATIVE
     destination.parent.mkdir(parents=True)
     destination.write_text(content)
-
-
-def _excluded_markers(expression: str) -> set[str]:
-    return set(re.findall(r"\bnot\s+(\w+)", expression))
-
-
-def test_changed_test_filter_matches_the_default_ci_suite() -> None:
-    precheck = _load_precheck()
-    project = tomllib.loads((ROOT / "pyproject.toml").read_text())
-    addopts = project["tool"]["pytest"]["ini_options"]["addopts"]
-    unit_filter = precheck.ci_unit_marker_filter(str(ROOT))
-
-    # The manifest-owned unit suite must never select tests excluded by the
-    # repository default; the unit expression is the superset of exclusions.
-    assert _excluded_markers(addopts) <= _excluded_markers(unit_filter)
 
 
 def test_public_component_version_contract_is_allowed(tmp_path: Path) -> None:
@@ -74,156 +58,6 @@ def test_unrelated_env_file_remains_rejected(tmp_path: Path) -> None:
     issues = precheck.check_hygiene(str(tmp_path), [relative_path])
 
     assert any("Suspicious file" in issue for issue in issues)
-
-
-@pytest.mark.parametrize(
-    "path",
-    [
-        "docs/index.md",
-        "README.md",
-        ".github/workflows/pr-test-suite.yml",
-        "src/tributo/training/dnn_trainer.py",
-        "tests/docs/test_public_api.py",
-        "requirements-doc.lock",
-        "tools/generate_algorithm_support_matrix.py",
-    ],
-)
-def test_docs_ci_affected_matches_workflow_paths(path: str) -> None:
-    precheck = _load_precheck()
-
-    assert precheck.docs_ci_affected([path]) is True
-
-
-def test_docs_ci_ignores_unrelated_paths() -> None:
-    precheck = _load_precheck()
-
-    assert precheck.docs_ci_affected(["tests/test_cli.py"]) is False
-
-
-def test_changed_test_filter_excludes_every_non_ci_tier() -> None:
-    precheck = _load_precheck()
-    marker_filter = precheck.ci_unit_marker_filter(str(ROOT))
-
-    for expression in (
-        "not distributed",
-        "not ci_safe",
-        "not s3_contract",
-        "not manual_it",
-        "not quarantine",
-    ):
-        assert expression in marker_filter
-
-
-def test_ci_unit_pytest_args_come_entirely_from_manifest() -> None:
-    precheck = _load_precheck()
-
-    args = precheck.ci_unit_pytest_args(str(ROOT))
-
-    assert args[0] == "tests/"
-    assert args.count("--ignore=tests/test_ci_test_plan.py") == 1
-    marker_index = args.index("-m")
-    assert args[marker_index + 1] == precheck.ci_unit_marker_filter(str(ROOT))
-
-
-def test_ci_parity_no_collection_is_a_failure(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    precheck = _load_precheck()
-    commands: list[list[str]] = []
-    sync_environments: list[dict[str, str]] = []
-
-    def no_tests(
-        command: list[str], **kwargs: object
-    ) -> subprocess.CompletedProcess[str]:
-        commands.append(command)
-        if command[:2] == ["uv", "sync"]:
-            environment = kwargs.get("env")
-            assert isinstance(environment, dict)
-            sync_environments.append(
-                {str(key): str(value) for key, value in environment.items()}
-            )
-        returncode = 0 if command[:2] in (["uv", "venv"], ["uv", "sync"]) else 5
-        return subprocess.CompletedProcess(
-            command,
-            returncode,
-            stdout="no tests collected",
-            stderr="",
-        )
-
-    monkeypatch.setattr(precheck.subprocess, "run", no_tests)
-
-    issues = precheck.check_ci_parity_suite(str(ROOT))
-
-    versions = precheck._parse_python_versions_from_ci(str(ROOT))
-    assert issues == [
-        f"FAIL: CI-parity Python {version} suite collected no tests; the manifest "
-        "unit selection is not valid evidence"
-        for version in versions
-    ]
-    assert len(commands) == len(versions) * 3
-
-    venv_commands = [command for command in commands if command[:2] == ["uv", "venv"]]
-    sync_commands = [command for command in commands if command[:2] == ["uv", "sync"]]
-    pytest_commands = [
-        command for command in commands if command[1:3] == ["-m", "pytest"]
-    ]
-    assert (
-        len(venv_commands)
-        == len(sync_commands)
-        == len(pytest_commands)
-        == len(versions)
-    )
-    assert len(sync_environments) == len(versions)
-    for version in versions:
-        assert any(
-            command[command.index("--python") + 1] == version and "--offline" in command
-            for command in venv_commands
-        )
-    assert all("--offline" in command for command in sync_commands)
-    for command, environment in zip(sync_commands, sync_environments, strict=True):
-        assert environment["UV_PROJECT_ENVIRONMENT"] == str(
-            Path(command[3]).parent.parent
-        )
-    assert tuple(pytest_commands[0][3:]) == precheck.ci_unit_pytest_args(str(ROOT))
-
-
-def test_ci_parity_environment_sync_failure_is_fail_closed(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    precheck = _load_precheck()
-    commands: list[list[str]] = []
-
-    def fail_sync(command: list[str], **_: object) -> subprocess.CompletedProcess[str]:
-        commands.append(command)
-        if command[:2] == ["uv", "venv"]:
-            return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
-        return subprocess.CompletedProcess(
-            command,
-            1,
-            stdout="",
-            stderr="locked wheel unavailable",
-        )
-
-    monkeypatch.setattr(precheck.subprocess, "run", fail_sync)
-
-    issues = precheck.check_ci_parity_suite(str(ROOT))
-
-    versions = precheck._parse_python_versions_from_ci(str(ROOT))
-    assert len(issues) == len(versions)
-    assert all("dependency sync failed" in issue for issue in issues)
-    assert not any(command[1:3] == ["-m", "pytest"] for command in commands)
-
-
-def test_ci_parity_requires_declared_python_matrix(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    precheck = _load_precheck()
-    monkeypatch.setattr(precheck, "_parse_python_versions_from_ci", lambda _: [])
-
-    assert precheck.check_ci_parity_suite(str(ROOT)) == [
-        "FAIL: CI-parity suite cannot determine Python versions from "
-        ".github/workflows/pr-test-suite.yml"
-    ]
 
 
 def test_ci_test_policy_audit_is_fail_closed(
@@ -260,89 +94,97 @@ def test_ci_test_policy_audit_is_fail_closed(
     ]
 
 
-def test_docs_environment_failure_is_fail_closed(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    precheck = _load_precheck()
-    commands: list[list[str]] = []
-
-    def fail_create(
-        command: list[str], **_: object
-    ) -> subprocess.CompletedProcess[str]:
-        commands.append(command)
-        return subprocess.CompletedProcess(
-            command,
-            1,
-            stdout="",
-            stderr="Python 3.12 is not available in the offline cache",
-        )
-
-    monkeypatch.setattr(precheck.subprocess, "run", fail_create)
-
-    issues = precheck.prepare_docs_environment(str(tmp_path), allow_network=False)
-
-    assert issues[0].startswith("FAIL: docs environment creation failed")
-    assert "--allow-network" in issues[0]
-    assert commands == [
-        [
-            "uv",
-            "venv",
-            ".docs-venv",
-            "--python",
-            "3.12",
-            "--offline",
-        ]
-    ]
-
-
-def test_docs_ci_runs_ci_commands_and_reports_spelling_failure(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    precheck = _load_precheck()
-    bin_dir = tmp_path / ".docs-venv" / "bin"
-    bin_dir.mkdir(parents=True)
-    docs_python = bin_dir / "python"
-    sphinx_build = bin_dir / "sphinx-build"
-    docs_python.touch()
-    sphinx_build.touch()
-    commands: list[list[str]] = []
-
-    def run_command(
-        command: list[str], **_: object
-    ) -> subprocess.CompletedProcess[str]:
-        commands.append(command)
-        if command[:2] == ["make", "spelling"]:
-            return subprocess.CompletedProcess(
-                command,
-                2,
-                stdout="Spell check: MapReduce\nFound 1 misspelled words",
-                stderr="make: spelling failed",
-            )
-        return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
-
-    monkeypatch.setattr(precheck.subprocess, "run", run_command)
-
-    issues = precheck.check_docs_ci(
-        str(tmp_path),
-        ["docs/index.md"],
-        allow_network=False,
+@pytest.mark.parametrize("flag", ["--skip-tests", "--allow-network"])
+def test_removed_options_are_rejected(flag: str) -> None:
+    result = subprocess.run(
+        [sys.executable, str(PRECHECK_PATH), flag], capture_output=True, text=True
     )
+    assert result.returncode == 2
+    assert "unrecognized arguments" in result.stderr
 
-    assert issues[0].startswith("FAIL: documentation spelling failed")
-    assert "MapReduce" in issues[0]
-    assert "make: spelling failed" in issues[0]
-    assert commands == [
-        [
-            "uv",
-            "pip",
-            "install",
-            "--python",
-            str(docs_python),
-            "--requirement",
-            "requirements-doc.lock",
-            "--offline",
-        ],
-        [str(docs_python), "tools/check_docs.py", "--static-only"],
-        ["make", "strict", f"SPHINXBUILD={sphinx_build}"],
-        ["make", "spelling", f"SPHINXBUILD={sphinx_build}"],
-    ]
+
+def test_sensitive_warning_does_not_repeat_value() -> None:
+    precheck = _load_precheck()
+    sample = "example-sensitive-value"
+    issues = precheck._check_hardcoded_sensitive(
+        "src/example.py", ["token" + f' = "{sample}"']
+    )
+    assert issues == ["WARN: src/example.py:1: potential credential detected"]
+    assert sample not in "".join(issues)
+
+
+def test_missing_merge_base_fails(tmp_path: Path) -> None:
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    precheck = _load_precheck()
+    with pytest.raises(RuntimeError, match="cannot determine a Git merge base"):
+        precheck.get_changed_files(str(tmp_path))
+
+
+def test_untracked_source_is_checked_for_suppressions(tmp_path: Path) -> None:
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    precheck = _load_precheck()
+    path = tmp_path / "src" / "new.py"
+    path.parent.mkdir()
+    path.write_text("value = 1  # type:" + " ignore\n")
+    issues = precheck.check_suppressions(str(tmp_path), ["src/new.py"])
+    assert len(issues) == 1
+    assert issues[0].startswith("FAIL: src/new.py:1:")
+
+
+def test_static_tool_unavailable_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    precheck = _load_precheck()
+
+    def unavailable(*args: object, **kwargs: object) -> None:
+        raise FileNotFoundError("uv unavailable")
+
+    monkeypatch.setattr(precheck, "run_project_command", unavailable)
+    issues = precheck.check_format_lint(str(ROOT), ["src/tributo/cli.py"])
+    assert len(issues) == 3
+    assert all(issue.startswith("FAIL:") for issue in issues)
+
+
+def test_main_reports_static_checks_and_returns_failure(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    precheck = _load_precheck()
+    monkeypatch.setattr(precheck.sys, "argv", ["precheck", "--worktree", str(ROOT)])
+    monkeypatch.setattr(precheck, "get_changed_files", lambda root: ["src/example.py"])
+    for name in (
+        "check_format_lint",
+        "check_dependency_resolution",
+        "check_ci_test_policy",
+        "check_api_stability",
+        "check_python_safety",
+        "check_suppressions",
+        "check_commit_messages",
+        "check_hygiene",
+    ):
+        monkeypatch.setattr(precheck, name, lambda *args: [])
+    monkeypatch.setattr(precheck, "check_ci_test_policy", lambda root: ["FAIL: audit"])
+    with pytest.raises(SystemExit) as exit_info:
+        precheck.main()
+    assert exit_info.value.code == 1
+    output = capsys.readouterr().out
+    assert "FAIL: audit" in output
+    assert "tests not run" in output
+
+
+def test_main_succeeds_when_static_checks_pass(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    precheck = _load_precheck()
+    monkeypatch.setattr(precheck.sys, "argv", ["precheck", "--worktree", str(ROOT)])
+    monkeypatch.setattr(precheck, "get_changed_files", lambda root: ["docs/example.md"])
+    for name in (
+        "check_format_lint",
+        "check_dependency_resolution",
+        "check_ci_test_policy",
+        "check_api_stability",
+        "check_python_safety",
+        "check_suppressions",
+        "check_commit_messages",
+        "check_hygiene",
+    ):
+        monkeypatch.setattr(precheck, name, lambda *args: [])
+    precheck.main()
+    assert "RESULT: 0 error(s), 0 warning(s); tests not run" in capsys.readouterr().out

@@ -3,8 +3,8 @@
 ## Registration and selection
 
 `AlgorithmRegistration` combines an `AlgorithmSpec`, implementation descriptor,
-environment contract, runtime binding, and default-selection flag. Selection is
-deterministic. Duplicate or incompatible candidates fail closed.
+environment contract, `DistributionSpec`, and default-selection flag. Selection
+is deterministic. Duplicate or incompatible candidates fail closed.
 
 ## Distribution strategies
 
@@ -28,8 +28,7 @@ Fit produces a checkpoint or bounded artifact draft. A formal production run
 publishes a validated Bundle once. Ray Tune trials are fit-only selection runs;
 the caller starts a separate formal run with the chosen parameters.
 
-## Compatibility Trainer lifecycle
+## Training entry
 
-`BaseTrainer` remains Beta for existing integrations. Formal first-party training
-uses `BundleExportService`; `export_artifacts()` and `export_model()` are
-compatibility hooks rather than extension points.
+Training enters through a portable `ExecutionRequest` and a registered
+`DistributionSpec`. The former `BaseTrainer` lifecycle has been removed.

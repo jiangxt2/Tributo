@@ -33,9 +33,7 @@ unified runtime supports `onnx-runtime-v1` and `xgboost-native-v1`. Other
 exported formats remain readable but fail closed in batch or serving until a
 matching loader passes its compatibility gate.
 
-## MLflow boundaries
+## External integrations
 
-Training tracking, Bundle provenance, and Model Registry governance are three
-different concerns. MLflow is an optional event consumer and external model
-source. The Bundle manifest remains the source of truth for artifact
-readability.
+Publication events and model importers use explicit plugin contracts. The
+Bundle manifest remains the source of truth for artifact readability.

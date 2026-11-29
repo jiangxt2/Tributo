@@ -45,7 +45,7 @@ separate reader backend or invokes a legacy execution adapter.
 **Shared control-plane entry**: `data.writing.WriteGateway`
 
 ```
-ParquetResultSink / LanceResultSink / bounded-write caller
+ParquetResultSink / bounded-write caller
   └─ explicit WriteRequest
 
 Any entry above
@@ -66,7 +66,7 @@ credential-free receipts, and error redaction. Ray Data owns the
 distributed data plane and native file/table commit. Iceberg catalog loading or
 table creation in a binding is control-plane preflight only. No Tributo
 consumer may bypass the Gateway with `to_arrow()`, a PyIceberg data mutation,
-or a Lance fragment/commit helper.
+or a custom file commit helper.
 
 **Canonical ingestion implementation**:
 - `data/transform_ir.py` — versioned engine-neutral ETL contract.
@@ -186,18 +186,17 @@ RegistryModelReference / ArtifactModelReference
   → BundleRef + internal ResolvedModelSelection
 ```
 
-The first-party importers support MLflow numeric versions and Aliases, explicit
-ONNX artifacts, and canonical native XGBoost `ubj`/`xgboost-json` artifacts.
+The first-party importer supports explicit ONNX artifacts and canonical native
+XGBoost `ubj`/`xgboost-json` artifacts.
 Both XGBoost formats route through the shared `xgboost-native-v1` flavor;
 legacy first-party format-plus-variant references normalize at the contract
-boundary. Alias resolution is frozen to a numeric version before Ray Job
-submission. No registry SDK object or framework model object crosses into
-`ResolvedInference`.
+boundary. Third-party registry importers resolve external references to a
+verified Bundle before Ray Job submission. No registry SDK object or framework
+model object crosses into `ResolvedInference`.
 
-**Compatibility entry**: `inference/pipeline.py` retains `InferenceConfig`, raw
-ONNX, and strict JSON parsing. Its read path now uses
-`IngestionGatewayInputResolver`, and its output path uses `ParquetResultSink`.
-The flat `s3_config` field warns and remains only inside this adapter.
+**User Predictor**: `PredictorReference` identifies a trusted importable factory.
+The Ray worker creates its kernel through the same `KernelBatchPredictor` and
+ResultSink path. Predictor results do not claim Bundle identity.
 
 **Post-training entry**: a published `BundleRef` plus parent run ID is bound by
 `PostTrainingInferenceAction`. Inline and detached modes both create an
@@ -233,28 +232,6 @@ enabled model-agnostic SHAP are batch operations; model loading and dynamic
 instance-capability checks remain inside the model-runtime adapter. Result
 materialization, inspection, receipt bytes, and attempt cleanup are owned by
 the injected data-persistence adapter rather than the Explainability executor.
-
-### Vector-index operations
-
-**Primary entries**: `vector_index/index_job.py`, `search.py`, and
-`maintenance.py`
-
-```
-tributo vector <build|search|optimize|compact>
-  → submit_vector_job() → Ray Job driver → run_job_request()
-  → one validated operation request
-       ├─ build_vector_index() → LanceRayAdapter.create_index()
-       ├─ search_vectors() → fixed Lance version → global Top-K
-       ├─ optimize_vector_indices() → index appended fragments
-       └─ compact_vector_dataset() → compact files and recheck indices
-  → coverage, runtime, search, or maintenance receipt
-```
-
-Direct Python calls use the active Ray context. CLI requests cross the Ray Jobs
-control plane as a size-bounded, validated payload and import Lance dependencies
-inside the job. Search opens one requested dataset version and returns bounded
-inline rows or a Parquet result. Build and maintenance re-open the active
-dataset after mutation and derive coverage evidence from Lance metadata.
 
 ### CLI data entry
 
@@ -311,70 +288,23 @@ claims until database infrastructure gates pass. Ray routes remain explicit.
 
 ## Model export entry points
 
-### First-party trainer Bundle path
+### Portable training Bundle path
 
-**Entry**: `training/base.py::BaseTrainer.run`
+**Entry**: `ExecutionRequest` through the algorithm Planner and Dispatcher.
 
 ```
-XGBoostTrainerImpl / DNNTrainerImpl / PUTrainerImpl
-  ↓
-BaseTrainer.run(bundle_config=BundleOutputConfig(bundle_uri=...))
-  ↓
-TrainingLifecycle
-  ├── preflight explicit Bundle URI before setup
-  ├── fill trainer-owned default targets and inference role
-  ├── setup → training_loop → ExportCheckpointV1
-  ├── ExportSourceProvider.open_source(checkpoint)
-  │     └── Ray Checkpoint conversion stays inside as_directory()
-  └── BundleExportService.export_bundle(source, config)
-        ├── Hook preflight before planning or staging
-        ├── Planner.plan(source, targets)
-        ├── ExportManager.execute(plan)
-     ├── ModelExporter.export(context, source, upstream, target)
-     │     └── integrations/exporters/
-     │           ├── xgboost_onnx.py        ← XGBoost → ONNX
-     │           ├── xgboost_native.py      ← UBJ/JSON exporters, shared native flavor
-     │           ├── torch_onnx.py          ← torch → ONNX
-     │           ├── torch_export.py        ← torch.export
-     │           ├── torch_safetensors.py   ← torch → safetensors
-     │           ├── hf_onnx.py             ← HuggingFace → ONNX
-     │           └── onnx_quantizer.py      ← ONNX FP32 → quantized
-     │
-     └── ExportValidator.validate(artifact)
-           └── integrations/validators/
-                 └── onnx_runtime.py        ← ONNX Runtime inference check
-        ├── Publisher → BundleRepository commit
-        │     └── PublishedBundle(BundleResult + exact manifest bytes)
-        ├── OperationEvent(bundle.published)
-        │     └── derived from the exact bytes that won the commit
-        └── InlineHookDispatcher
-              ├── OperationStore claim/complete
-              ├── BundleArtifactAccessor (committed Bundle only)
-              └── MLflowPostPublishHook when explicitly configured
-  ↓
-TrainingResult projection
-  (model_uri, bundle_uri, metrics, legacy_artifact_uri,
-   training_status, bundle_status, hook_status, execution_id)
+ExecutionRequest → Planner → selected Ray Runtime
+  → algorithm exporter → BundleExportService
+  → ExportPlanner → ExportManager → Publisher
+  → BundleRepository commit → OperationEvent(bundle.published)
+  → explicitly configured InlineHookDispatcher
 ```
 
-XGBoost defaults to ONNX opset 12 plus UBJ in the same Bundle. Its canonical
-UBJ and JSON exporters both declare the executable `xgboost-native-v1`
-flavor. DNN and PU
-default to ONNX opset 18. All three bind the `inference` role to
-`onnx-model`. An omitted destination fails before trainer setup; there is no
-implicit current-directory or temporary output.
-
-Hook execution is synchronous. `OperationEvent` is an in-process delivery
-contract derived from the exact committed manifest bytes; the service does not
-perform a second repository GET. `ExecutionRecord` and delivery records remain
-the persisted operation facts. Outbox and asynchronous Hook workers are not
-part of this call chain.
-
-Hook plugins are resolved only when listed in `BundleOutputConfig.hooks`.
-Plugin resolution and option validation happen before planning or staging. A
-required Hook failure raises `PostPublishCallbackError` with the committed
-`BundleResult` and receipts; it never rolls back the Bundle commit. The same
-error exposes the terminal `TrainingResult` as `error.training_result`.
+Exporter selection follows the algorithm descriptor. Required Bundle failure
+fails the operation; an explicitly required Hook failure reports the committed
+Bundle and does not roll back the commit. Hook delivery is synchronous in the
+current implementation. External Hook implementations own their tracking
+behavior.
 
 ### Bundle consumption path
 
@@ -408,24 +338,6 @@ different internally consistent Manifest without an independently retained
 digest. Consumers that require replacement detection must retain a
 `BundleRef` or publication event rather than reconstructing a raw URI.
 
-### Deprecated raw-artifact path
-
-**Entry**: `training/exporters/` (re-exports from `exporting`)
-
-```
-BaseTrainer.run(output_path=..., legacy_export=True)
-  ↓
-export_artifacts() / export_model()
-  ├── torch_onnx_exporter.py   ← old torch→ONNX (uses exporting internally)
-  ├── safetensors.py           ← old safetensors export
-  ├── torchscript.py           ← TorchScript export
-  └── causal_report.py         ← Causal inference report
-```
-
-The compatibility path is never selected by missing targets or an environment
-flag. It requires an explicit per-call switch and emits `DeprecationWarning`.
-New code must consume Bundle URI and role rather than `legacy_artifact_uri`.
-
 ### Plugin exporters
 
 **Discovery**: `plugin.py::discover_exporter_plugins()`
@@ -450,13 +362,12 @@ Plugin groups also discovered:
 
 | Issue | Location | Impact |
 |-------|----------|--------|
-| Existing downstream consumers still expect Ray Dataset values | Training / local runner / inference | Their compatibility functions explicitly select Ray and delegate the same Gateway |
-| External model importers use explicit IDs and normalize to BundleRef | `inference/importers.py`, `integrations/model_importers/` | MLflow and typed ONNX/XGBoost artifacts pass Conformance and real-service IT |
-| Raw-artifact compatibility still exists | `BaseTrainer.run(..., legacy_export=True)` | Removal waits for the documented compatibility window and a separate E4 change |
+| Portable training and batch inference use Ray Data | Algorithm and inference entry points | Both delegate bounded reads and writes to the data Gateway |
+| External model importers use explicit IDs and normalize to BundleRef | `inference/importers.py`, `integrations/model_importers/` | Typed ONNX/XGBoost artifacts pass importer conformance |
 | ExportSourceProvider ≠ DataSourceProvider | `exporting/protocols.py` vs `data/provider.py` | The distinct names and ownership prevent model-checkpoint conversion from leaking into data ingestion |
 | ONNX Runtime and native XGBoost have first-party runtime flavors | `exporting/runtime.py` | Safetensors and PT2 are readable Bundle artifacts without executable loaders; raw UBJ/JSON load only through the explicit `xgboost-native-v1` flavor |
 | Hook delivery is in-process | `exporting/dispatch.py` | A committed Bundle survives Hook failure, but cross-process retry/recovery needs the separately scoped Outbox design |
 | Transform pushdown optimization has no benchmark evidence; alpha Bindings classify current ETL as residual | `data/transform_compiler.py` | D4 remains NO-GO for pushdown claims |
-| HDFS, ClickHouse, and Doris have incomplete delivery evidence | Bindings and external packages | Keep them at adapted/unsupported status until their real-infrastructure gates pass; Hive is limited to the separately verified Ray HiveServer2 table route |
+| HDFS, ClickHouse, and Doris have incomplete delivery evidence | Bindings and external packages | Keep them at adapted/unsupported status until their real-infrastructure gates pass; built-in Hive reads are unsupported |
 
 <!-- END -->

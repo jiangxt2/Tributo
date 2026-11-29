@@ -1,7 +1,7 @@
 # Support matrix
 
 The preceding Ray 2.59.0 source revision passed installation, targeted
-contracts, focused local/S3 and Hive checks, exact-row coverage, SDK batch
+contracts, focused local/S3 checks, exact-row coverage, SDK batch
 prediction and the full CPU runtime image gate on Linux arm64. Connector
 requirements declare minimum stable versions; the lock selects exact PyPI
 versions and hashes.
@@ -24,14 +24,13 @@ automation eligibility.
 | Ray ClickHouse/Doris filter pushdown | Leading supported structured filters forwarded through the native connectors | Owned `database-filter` suite and `database-filter-gate`; verified single-node CI on Linux `amd64` with real ClickHouse and Doris | Local single-node Docker Ray proof: ClickHouse single/partition/range; Doris MySQL/Flight |
 | Model export and Bundle publication | Export planner, exporters, validators, publisher, and storage profiles | `unit`, `unit-integration-contracts`, and `s3-contract` | `model-export-cluster` |
 | Batch and online inference | Inference plans, model flavors, sinks, and serving configuration | `unit` and `unit-integration-contracts` | `inference-cluster` |
-| Lance vector index | Vector-index API, storage profiles, and Ray Jobs request contract | `unit` contracts | `lance-vector-cluster` |
 | Tune and explainability | Capability declarations and typed job configuration | `unit` contracts | `tune-cluster` and `explainability-cluster` |
 | Lifecycle log reporting (Alpha) | Explicit reporting session or switch, managed/external OTLP HTTP logs pipeline and Doris probe readback | `unit` reporting configuration, real SDK protocol, environment and lifecycle contracts | `log-reporting-cluster`; see [ownership and boundaries](../operations/log-reporting.md) |
 | Distributed algorithms | Core descriptors, execution profiles, and portable receipts | `unit` and `unit-integration-contracts` | Official algorithm package CI; no Core-owned Wheel Gate |
 | Full runtime image for CPU validation | Pinned Ray base, host uv export, locked first-party extras, Alpha import closure, and `ImageProfile` attestation | `unit` contracts | `runtime-image` |
 
 External suite names describe required evidence, not GitHub Actions jobs.
-Quarantined MLflow, serving, streaming, and legacy standalone tests do not
+Quarantined serving, streaming, and legacy standalone tests do not
 count as capability evidence until their lifecycle and reliability conditions
 are repaired.
 
@@ -52,8 +51,6 @@ platform, not a Tributo profile or control plane.
 | Canonical source configuration and DatasetRef identity | Stable | Existing JSON shapes, fields, defaults, projection, and identity version 1; Provider/Gateway/Binding execution and provider-private options keep their own contracts |
 | Local/S3 Parquet and CSV reads | Verified | Native Ray Data handle through one Gateway |
 | Local/S3 Iceberg reads | Verified | Built-in bindings use PyIceberg `>=0.11.1,<0.12.0` with `PyArrowFileIO`; Ray may push `row_filter` into the scan, and empty-table schema is preserved from Iceberg metadata; broader Catalog/delete-file matrix remains gated |
-| Local/S3 Lance reads | Verified | Native Ray Data table reader; numeric versions and tags are supported, and Iceberg snapshot references fail closed |
-| Ray Lance scanner options | Verified | Ray Data accepts the validated `batch_size`, positive `batch_readahead`, non-negative `fragment_readahead`, `io_buffer_size`, and `late_materialization` subset as execution options; cluster binary-image conformance passed. They are not a hard memory limit |
 | PostgreSQL structured table reads | Verified | Ray uses a single public SQL read and fails closed on parallel shard requirements |
 | ClickHouse query reads | Ray adapter | Trusted single read-only SELECT/WITH query via `SqlSourceConfig.sql` and `ray-clickhouse`; query transforms remain in Ray |
 | Doris SQL query reads | Ray adapter | Trusted single read-only SQL via `SqlSourceConfig.sql` and `ray-doris>=2.0`; query transforms remain in Ray. JOIN, empty schema, and error cases passed against Doris 4.0.6 with `ray-doris==2.0` |
@@ -61,11 +58,10 @@ platform, not a Tributo profile or control plane.
 | ClickHouse reads | Ray filter path verified on one node | Locked `ray-clickhouse==1.2` owns single, physical-partition, integer-range reads and bounded Arrow blocks. ClickHouse 26.8.1.2041 single-node tests verify actual filtered SQL and native output; broader read and multi-node Conformance remain separate |
 | Doris reads | Ray filter path verified on one node | Locked `ray-doris==2.0` MySQL/Flight reads passed Doris 4.0.6 single-node filter tests. Tablet planning remains connector-owned |
 | Ray ClickHouse/Doris filter transforms | Restricted exact pushdown verified | Only the supported leading filter prefix is forwarded; original ordinals remain in receipts and unsupported steps retain ordered Ray execution. Integer, boolean, finite Float64 scalar and text equality/IN support is detailed in the [read guide](../data/user-guides/read-data.md); Decimal, Float32, temporal and string ordering comparisons remain residual. Ray 2.59.0 can fail on Unicode residual filters; see the read guide for the known limitation |
-| HiveServer2 structured table reads | Alpha, verified | `ProviderSourceConfig(provider="tributo.hive", uri="hive://host:port/database/table")` routes only to the Ray `tributo.ray.hive` Binding and locked `ray-hive==1.2`; Hive 4.2.0 Conformance verifies projection, schema, worker execution, and binary NOSASL transport. Raw SQL, HTTP, TLS, Kerberos, and Hive writes are outside this contract |
-| Native ORC file reads | Unsupported | Tributo does not implement an ORC reader. The verified Hive fixture is ORC-backed, but HiveServer2 and `ray-hive` own its SQL execution and decoding; this is not HDFS or file-level ORC support |
+| HiveServer2 structured table reads | Unsupported | The built-in Hive Provider and Binding have been removed. Future Ray Data Hive integration requires a separate compatibility assessment. |
+| Native ORC file reads | Unsupported | Tributo does not implement an ORC reader. |
 | Third-party ingestion Provider/Binding SPI | Implemented | Installed packages use `tributo.ingestion_providers` plus `tributo.ingestion_bindings`; bad plugins are isolated, duplicate routes never replace built-ins, and Binding selection can constrain filesystem, catalog, and storage format |
-| Lance output | Implemented as a generic ResultSink path | Declared fixed-shape Ray/Arrow tensor columns are strictly validated and normalized to Lance `FixedSizeList`; the user Predictor still owns vector semantics, and the sink does not pool, mathematically normalize embedding values, change dtype, or automatically invoke the separate vector-index workflow |
-| Native bounded writes | Basic local/S3 native round-trips are implemented through `WriteGateway` for Ray Parquet, CSV, Iceberg, and Lance. The optional Ray ClickHouse binding delegates append-only writes and native row/byte receipts to `ray-clickhouse==1.2`; real-database Tributo Conformance remains required. The Ray Doris binding delegates existing-table `load`, `upsert` and `partial_update` to `ray-doris==2.0`; supported operations depend on the target table model. Ray Lance delegates to locked `lance-ray==0.5.0`/PyLance 9. Mode support comes from the selected native Binding capability. Existing-target `CREATE`, missing-target `APPEND`, schema evolution, and empty writes remain provider-owned, are not general Tributo guarantees | Tributo owns control-plane validation only; Ray Data or a native integration owns data-plane writes |
+| Native bounded writes | Basic local/S3 native round-trips are implemented through `WriteGateway` for Ray Parquet, CSV, and Iceberg. The optional Ray ClickHouse binding delegates append-only writes and native row/byte receipts to `ray-clickhouse==1.2`; real-database Tributo Conformance remains required. The Ray Doris binding delegates existing-table `load`, `upsert` and `partial_update` to `ray-doris==2.0`; supported operations depend on the target table model. Mode support comes from the selected native Binding capability. Existing-target `CREATE`, missing-target `APPEND`, schema evolution, and empty writes remain provider-owned, are not general Tributo guarantees | Tributo owns control-plane validation only; Ray Data or a native integration owns data-plane writes |
 | Custom Hugging Face Predictor | User-provided Ray Data/Jobs extension point | Tokenization, task semantics, output interpretation, pooling, normalization, and metadata remain user-owned |
 | Database inference sinks | Adapter only | `DataWriteResultSink` routes generic targets through `WriteGateway`, including the ClickHouse and Doris bindings when installed. End-to-end inference to Doris remains unverified. Tributo does not implement a database-specific ResultSink, Distributed-table routing, or exactly-once semantics |
 | Ray transform contract | Stable API | Portable bounded ETL subset with Ray Conformance; execution follows the documented Ray and connector limitations |
@@ -94,22 +90,18 @@ the aggregate distribution.
 
 | Capability | Status | Boundary |
 | --- | --- | --- |
-| Ray Tune | Beta | Capability-gated algorithms only |
-| Low-code PyTorch recipe | Alpha | Trusted dense-tabular packages define model/loss/optimizer/metric factories; Tributo lowers them to Ray Train and the existing ONNX Bundle path |
-| Legacy managed sklearn and Custom Ray Function | Alpha compatibility | Joblib and legacy `data_parallel` remain compatibility mechanisms and do not prove distributed model training |
+| Ray Tune | Alpha | Portable, capability-gated algorithms only |
 | Portable distributed execution | Alpha | Explicit collective, framework-native, and bounded tree-MapReduce strategies; owned local and attached cluster profiles share one contract |
 | Constrained algorithm descriptor SPI | Alpha | Trusted packages from the selected image or a validated Job artifact; no arbitrary dependency resolution, isolation, hot reload, or PluginManager lifecycle |
 | Algorithm Wheel distribution | Alpha | Image Profiles plus code-only `py_modules` Wheels by default; opt-in offline Wheelhouse installs use `--no-index`, an attested manifest, and the existing entry-point registry. No online dependency resolution or untrusted-code sandbox is provided |
-| Graph training | Alpha Core data path | Core provides partitioned Ray graph reads and seed mini-batches for static homogeneous node tasks; no built-in PyG/DGL trainer, and the external GraphSAGE/R-GCN Wheel remains full-batch until separately migrated |
+| Graph training | Alpha Core data path | Core provides partitioned Ray graph reads and seed mini-batches for static homogeneous node tasks; no built-in PyG/DGL trainer |
 | X-Learner causal estimation | Alpha, conformance-tested | Binary treatment/outcome, numeric tabular features, deterministic 5-fold cross-fitting over five native Ray Train XGBoost stages, causal report, and batch CATE inference; the previously recorded priority multi-node result is version-specific, and Core does not maintain the aggregate Wheel Gate |
 
-The tabular DNN, PU, and XGBoost legacy Trainer implementations remain
-available to Beta compatibility APIs while their native distributed
-registrations are the default formal implementations. `multinomial_nb` is a
-first-party sklearn-backed MapReduce example; it is not a claim of complete
-sklearn support. Graph neural networks, Transformers, and `RLlib`
-policies do not yet have built-in trainers. The CLI algorithm catalog and this
-matrix are generated from the same Registry projection.
+The tabular DNN, PU, and XGBoost implementations use formal distributed
+registrations from the separate algorithm distribution, whose available entries
+depend on its version. Graph neural networks, Transformers, and `RLlib` policies
+do not yet have built-in trainers. The CLI algorithm catalog and this matrix are
+generated from the same Registry projection.
 
 ## Bundle and inference
 
@@ -169,17 +161,6 @@ tensors; it does not apply DNN/PU preprocessing implicitly.
 | --- | --- | --- |
 | ONNX HTTP serving | Beta | Ray Serve |
 | gRPC serving | Beta | Install the `grpc` extra |
-| LLM SSE serving | Alpha | Streaming service contract |
-
-## Vector indexing
-
-| Capability | Status | Boundary |
-| --- | --- | --- |
-| Lance vector-index build | Alpha, verified | IVF_FLAT and IVF_PQ through Lance-Ray with l2, cosine, or dot distance |
-| Lance vector search | Alpha, verified | Fixed-version global Top-K with bounded inline or explicit Parquet delivery |
-| Lance index optimization | Alpha, verified | Active dataset version only; indexes appended fragments |
-| Lance file compaction | Alpha, verified | Active dataset version only; Lance-Ray owns file compaction |
-| Vector-index namespace mode | Alpha | Namespace properties resolve from a named worker environment variable; no inline credentials |
 
 ## Configuration and compatibility
 
@@ -202,7 +183,6 @@ tensors; it does not apply DNN/PU preprocessing implicitly.
 | Runtime image attestation | Alpha | `manifest.json`, `image-profile.json`, normalized distribution inventory, and sealed `org.tributo.manifest-sha256` label |
 | Runtime image Ray Jobs gate | Alpha, validation gate | Requires a unique two-node Docker Ray cluster on a native host architecture; verifies driver/worker imports, Ray Data, Jobs API submission, and the source connector package presence. `linux/amd64` requires a matching native host |
 | GPU runtime image | Not implemented | The Linux dependency closure may contain transitive CUDA/NVIDIA distributions from PyTorch, but no GPU driver, scheduling, NCCL, or GPU compatibility contract has been validated |
-| HiveServer2 Runtime | Alpha, validation gate | `ray-hive==1.2` is locked into the full image and selected by the built-in Ray Hive Binding; the Data Ingestion Gate verifies Hive 4.2.0 on a worker. HDFS and native ORC readers remain outside this runtime contract |
 
 For symbol-level compatibility promises, consult the
 [API stability inventory](../STABILITY.md).
