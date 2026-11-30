@@ -331,6 +331,27 @@ ResultSinkRequest = Annotated[
 
 
 @PublicAPI(stability="alpha")
+class PreprocessingInput(_FrozenContract):
+    """Declare whether input is raw or already transformed for the model."""
+
+    mode: Literal["raw", "prepared"]
+    raw_columns: tuple[str, ...] = ()
+    state_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+
+    @model_validator(mode="after")
+    def _validate_mode(self) -> "PreprocessingInput":
+        if any(not name for name in self.raw_columns) or len(self.raw_columns) != len(
+            set(self.raw_columns)
+        ):
+            raise ValueError("raw feature columns must be non-empty and unique")
+        if self.mode == "raw" and not self.raw_columns:
+            raise ValueError("raw preprocessing requires raw_columns")
+        if self.mode == "prepared" and (self.raw_columns or self.state_sha256 is None):
+            raise ValueError("prepared input requires state_sha256 and no raw_columns")
+        return self
+
+
+@PublicAPI(stability="alpha")
 class InferenceRequest(_FrozenContract):
     """User intent for one bounded batch-inference run."""
 
@@ -340,6 +361,7 @@ class InferenceRequest(_FrozenContract):
     input_binding: InputBindingSpec
     output_binding: OutputBindingSpec
     result_sink: ResultSinkRequest
+    preprocessing: PreprocessingInput | None = None
     execution: RayExecutionPolicy = Field(default_factory=RayExecutionPolicy)
     run_id: str | None = Field(default=None, min_length=1)
     parent_run_id: str | None = Field(default=None, min_length=1)
@@ -355,11 +377,14 @@ class InferenceRequest(_FrozenContract):
             )
         retained = set(self.input_binding.passthrough_columns)
         if self.output_binding.preserve_features:
-            retained.update(
-                column
-                for binding in self.input_binding.tensors
-                for column in binding.columns
-            )
+            if self.preprocessing is not None and self.preprocessing.mode == "raw":
+                retained.update(self.preprocessing.raw_columns)
+            else:
+                retained.update(
+                    column
+                    for binding in self.input_binding.tensors
+                    for column in binding.columns
+                )
         collisions = sorted(
             retained.intersection(
                 binding.column for binding in self.output_binding.tensors
@@ -395,6 +420,7 @@ class ResolvedModelSelection(_FrozenContract):
     storage_profile: str | None = None
     source_provenance: str
     unsafe: bool = False
+    preprocessing_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
 
 
 @PublicAPI(stability="alpha")
@@ -439,6 +465,7 @@ class ResolvedInference(_FrozenContract):
     input_signature: ManifestSignature
     output_signature: ManifestSignature
     input_binding: InputBindingSpec
+    preprocessing: PreprocessingInput | None = None
     output_binding: OutputBindingSpec
     result_sink: ResultSinkRequest
     execution: RayExecutionPolicy
@@ -487,6 +514,7 @@ class PreparedInferencePlan(_FrozenContract):
     source_ref_id: str = Field(min_length=1)
     output_port_id: str = Field(min_length=1)
     input_binding: InputBindingSpec
+    preprocessing: PreprocessingInput | None = None
     output_binding: OutputBindingSpec
     execution: RayExecutionPolicy
     run_id: str
@@ -696,6 +724,7 @@ __all__ = [
     "InputBindingSpec",
     "OutputBindingSpec",
     "ParquetResultSinkRequest",
+    "PreprocessingInput",
     "PreparedInferencePlan",
     "PreparedModelProvenance",
     "PredictorReference",

@@ -76,6 +76,7 @@ from the legacy setup-only propagation rule.
 | `tributo.training.registry` | `developer` | Portable registry and Catalog composition |
 | `tributo.training.job_submitter` | `beta` | Job submission helpers |
 | `tributo.training.features` | `beta` | Feature declarations and transformations |
+| `tributo.training.features.fitted` | `alpha` | Fitted feature preprocessing |
 | `tributo.training.losses` | `beta` | Training loss implementations |
 | `tributo.training.models` | `beta` | First-party model definitions |
 | `tributo.training.exporters.artifact_protocol` | `deprecated` | Legacy artifact protocol compatibility |

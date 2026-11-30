@@ -72,6 +72,14 @@ class AlgorithmRunCoordinator:
     ) -> AlgorithmRunResult:
         """Open input, invoke the selected Runtime, and close in reverse order."""
         plan.validate_integrity()
+        if plan.preprocessing is not None and (
+            plan.distribution_spec is None
+            or plan.distribution_spec.strategy
+            is not DistributionStrategy.RAY_TRAIN_TORCH
+        ):
+            raise AlgorithmConfigurationError(
+                "fitted preprocessing is not yet connected to this algorithm runtime"
+            )
         run_id = run_id or uuid.uuid4().hex
         try:
             runtime = self._runtimes[plan.runtime.runtime_id]
@@ -79,6 +87,12 @@ class AlgorithmRunCoordinator:
             raise AlgorithmConfigurationError(
                 f"missing execution component for {exc.args[0]!r}"
             ) from exc
+        if plan.preprocessing is not None and not getattr(
+            runtime, "supports_fitted_preprocessing", False
+        ):
+            raise AlgorithmConfigurationError(
+                "selected runtime does not support fitted preprocessing"
+            )
 
         leases: list[tuple[str, ResolvedInputLease]] = []
         role_bindings: list[RuntimeInputBinding] = []
@@ -528,13 +542,21 @@ class AlgorithmDispatcher:
             raise AlgorithmConfigurationError(
                 "execution requires a portable DistributionSpec and profile"
             )
+        if (
+            plan.preprocessing is not None
+            and plan.distribution_spec.strategy
+            is not DistributionStrategy.RAY_TRAIN_TORCH
+        ):
+            raise AlgorithmConfigurationError(
+                "fitted preprocessing is not yet connected to this algorithm runtime"
+            )
         is_torch = (
             plan.distribution_spec.strategy is DistributionStrategy.RAY_TRAIN_TORCH
         )
         if is_torch and cancelled:
             raise AlgorithmExecutionError("Torch execution was cancelled")
         run_id = uuid.uuid4().hex if is_torch else None
-        if is_torch:
+        if is_torch and plan.preprocessing is None:
             torch_run_id = cast(str, run_id)
             self._coordinator.torch_preflight(plan, run_id=torch_run_id)
         resources = WorkerResources(

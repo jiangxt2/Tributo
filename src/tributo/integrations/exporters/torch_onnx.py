@@ -153,7 +153,7 @@ class TorchONNXExporter:
         # Resolve input names and shapes.
         input_names = _resolve_input_names(source)
         sample_inputs = _resolve_sample_inputs(source, input_names)
-        output_names = ["output"]
+        output_names = _resolve_output_names(source)
         feature_map_json: str | None = None
         if opts.get("include_feature_map", False):
             if source.source_kind not in ("dnn_result", "pu_result"):
@@ -426,6 +426,16 @@ def _resolve_input_names(source: ExportSource) -> list[str]:
         if "input_names" in feature_schema:
             return list(feature_schema["input_names"])
     return ["input"]
+
+
+def _resolve_output_names(source: ExportSource) -> list[str]:
+    """Use the declared tensor names for fitted-preprocessing Bundles."""
+    if (
+        source.fitted_preprocessing is not None
+        and source.checkpoint_contract is not None
+    ):
+        return [field.name for field in source.checkpoint_contract.output_schema]
+    return ["output"]
 
 
 def _resolve_sample_inputs(

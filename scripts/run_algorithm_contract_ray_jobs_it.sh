@@ -424,6 +424,7 @@ if [[ "${suite}" == "train-tune" ]]; then
 else
   test_targets=(
     tests/training/test_dnn_pu_training.py
+    tests/integration/test_fitted_preprocessing_ray.py
     tests/training/test_graph_core_gate.py
     tests/training/test_framework_native_input_coverage.py
   )

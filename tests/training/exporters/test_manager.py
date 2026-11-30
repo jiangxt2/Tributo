@@ -8,11 +8,13 @@ from typing import Any, ClassVar, Mapping
 import pytest
 from pydantic import BaseModel
 
-from tributo.exporting.executor import ExportManager
+from tributo.exporting.executor import FITTED_PREPROCESSING_FILE, ExportManager
 from tributo.exporting.models import (
     ArtifactDraft,
     BundleOutputConfig,
+    CheckpointField,
     DraftFile,
+    ExportCheckpointV1,
     ExportContext,
     ExportSource,
     ExportTarget,
@@ -178,6 +180,22 @@ def _make_source() -> ExportSource:
     return ExportSource(source_kind="pytorch_result")
 
 
+def _checkpoint() -> ExportCheckpointV1:
+    return ExportCheckpointV1(
+        trainer_type="test",
+        architecture_id="test",
+        input_schema=(
+            CheckpointField(name="amount", dtype="float32", shape=("batch",)),
+        ),
+        output_schema=(
+            CheckpointField(name="output", dtype="float32", shape=("batch",)),
+        ),
+        task_type="test",
+        framework="test",
+        framework_version="1",
+    )
+
+
 def _make_plan(cfg: BundleOutputConfig) -> tuple[Any, Any, Any]:
     er = ExportRegistry()
     _reg_defaults(er)
@@ -199,6 +217,96 @@ def _reg_defaults(er: ExportRegistry) -> None:
 
 
 class TestSuccessfulExport:
+    def test_fitted_bundle_uses_declared_output_tensor_name(self) -> None:
+        from tributo.integrations.exporters.torch_onnx import _resolve_output_names
+
+        checkpoint = _checkpoint().model_copy(
+            update={
+                "output_schema": (
+                    CheckpointField(
+                        name="prediction", dtype="float32", shape=("batch",)
+                    ),
+                )
+            }
+        )
+        source = ExportSource(
+            source_kind="torch_module",
+            checkpoint_contract=checkpoint,
+            fitted_preprocessing={},
+        )
+        assert _resolve_output_names(source) == ["prediction"]
+        assert _resolve_output_names(
+            source.model_copy(update={"fitted_preprocessing": None})
+        ) == ["output"]
+
+    def test_fitted_feature_names_do_not_replace_model_tensor_name(self) -> None:
+        from tributo.integrations.exporters.torch_onnx import _resolve_input_names
+
+        source = ExportSource(
+            source_kind="torch_module",
+            feature_schema={
+                "input_names": ["features"],
+                "fitted_feature_names": ["f0", "f1"],
+            },
+        )
+        assert _resolve_input_names(source) == ["features"]
+
+    def test_fitted_preprocessing_is_hashed_with_model_artifact(
+        self, tmp_path: Path
+    ) -> None:
+        from tributo.training.features.fitted import FittedPreprocessing, NumericState
+
+        state = FittedPreprocessing(
+            features=(NumericState(name="amount", fill_value=4, mean=4, scale=2),)
+        )
+        source = _make_source().model_copy(
+            update={
+                "feature_schema": {"feature_names": ["amount"]},
+                "fitted_preprocessing": state.model_dump(mode="json"),
+                "checkpoint_contract": _checkpoint(),
+            }
+        )
+        cfg = BundleOutputConfig(
+            bundle_uri="/tmp/bundle",
+            targets=[ExportTarget(name="fp32", format="onnx")],
+        )
+        plan, er, vr = _make_plan(cfg)
+        staging = tmp_path / "staging"
+        result = ExportManager(er, vr).execute(plan, source, staging, "exec-1")
+        assert result.status == "succeeded"
+        artifact = result.staged_artifacts["fp32"]
+        fitted_file = next(
+            item
+            for item in artifact.files
+            if item.relative_path == FITTED_PREPROCESSING_FILE
+        )
+        assert fitted_file.role == "aux"
+        assert fitted_file.sha256 == state.digest
+        assert (
+            staging / "nodes" / "fp32" / "artifact" / FITTED_PREPROCESSING_FILE
+        ).read_bytes() == state.canonical_bytes()
+
+    def test_mismatched_model_features_fail_bundle_export(self, tmp_path: Path) -> None:
+        from tributo.training.features.fitted import FittedPreprocessing, NumericState
+
+        state = FittedPreprocessing(
+            features=(NumericState(name="amount", fill_value=0),)
+        )
+        source = _make_source().model_copy(
+            update={
+                "feature_schema": {"feature_names": ["different"]},
+                "fitted_preprocessing": state.model_dump(mode="json"),
+            }
+        )
+        cfg = BundleOutputConfig(
+            bundle_uri="/tmp/bundle",
+            targets=[ExportTarget(name="fp32", format="onnx")],
+        )
+        plan, er, vr = _make_plan(cfg)
+        result = ExportManager(er, vr).execute(plan, source, tmp_path, "exec-1")
+        assert result.status == "failed"
+        assert "feature order" in result.node_results[0].failure.message
+
     def test_single_success(self, tmp_path: Path) -> None:
         cfg = BundleOutputConfig(
             bundle_uri="/tmp/bundle",

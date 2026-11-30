@@ -94,6 +94,15 @@ model tensors declared by `input_binding`; it does not execute DNN/PU
 bind already-preprocessed columns. Raw-feature preprocessing for these Bundles
 is provided by `IdentityPredictor` in the v1.0.0 online-serving path.
 
+For a Bundle containing the newer fitted preprocessing state, set
+`InferenceRequest.preprocessing` to `PreprocessingInput(mode="raw",
+raw_columns=(...))` for raw records. For already-transformed records, use
+`PreprocessingInput(mode="prepared", state_sha256=...)` with the fitted
+state file's SHA-256 from the Bundle manifest. Bind the model columns in their fitted
+order in both modes. The Bundle and input declaration must agree; a missing
+mode or mismatched state is rejected. This fitted-state path is currently for
+batch inference; online serving rejects it.
+
 Source profile resolution and source-local S3 precedence are owned by the Data
 Gateway. Inference does not merge provider options or copy source credentials
 into its model and sink adapters.

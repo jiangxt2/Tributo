@@ -23,6 +23,7 @@ from tributo.inference.contracts import (
     OutputBindingSpec,
     ParquetResultSinkRequest,
     PredictorReference,
+    PreprocessingInput,
     ResolvedInputSelection,
     TensorInputBinding,
     TensorOutputBinding,
@@ -138,6 +139,72 @@ def _request(
 
 
 class TestInferenceResolver:
+    def test_predictor_rejects_fitted_preprocessing(self, tmp_path: Path) -> None:
+        request = _request(tmp_path).model_copy(
+            update={
+                "model": PredictorReference(factory="example:Predictor"),
+                "preprocessing": PreprocessingInput(mode="raw", raw_columns=("x",)),
+            }
+        )
+        with pytest.raises(JobConfigurationError, match="requires a Bundle model"):
+            InferenceResolver().resolve(request)
+
+    def test_fitted_bundle_requires_mode_and_projects_raw_columns(
+        self, tmp_path: Path
+    ) -> None:
+        from tributo.exporting.executor import FITTED_PREPROCESSING_FILE
+        from tributo.training.features.fitted import FittedPreprocessing, NumericState
+
+        state = FittedPreprocessing(
+            features=(
+                NumericState(name="raw_a", fill_value=1),
+                NumericState(name="raw_b", fill_value=2),
+            )
+        )
+        bundle = build_test_bundle(
+            tmp_path,
+            extra_files={FITTED_PREPROCESSING_FILE: ("aux", state.canonical_bytes())},
+        )
+        request = _request(bundle)
+        with pytest.raises(JobConfigurationError, match="preprocessing mode"):
+            InferenceResolver().resolve(request)
+        binding = request.input_binding.model_copy(
+            update={
+                "tensors": (
+                    TensorInputBinding(
+                        tensor_name="float_input",
+                        columns=state.output_columns,
+                        dtype="float32",
+                    ),
+                )
+            }
+        )
+        raw_request = request.model_copy(
+            update={
+                "input_binding": binding,
+                "preprocessing": PreprocessingInput(
+                    mode="raw", raw_columns=("raw_a", "raw_b")
+                ),
+            }
+        )
+        resolved = InferenceResolver().resolve(raw_request)
+        assert resolved.model.preprocessing_sha256 == state.digest
+        assert resolved.input.request.transforms.steps[-1].columns == (
+            "raw_a",
+            "raw_b",
+            "entity_id",
+        )
+        assert state.canonical_bytes().decode() not in resolved.model_dump_json()
+        wrong = raw_request.model_copy(
+            update={
+                "preprocessing": PreprocessingInput(
+                    mode="prepared", state_sha256="a" * 64
+                )
+            }
+        )
+        with pytest.raises(JobConfigurationError, match="digest"):
+            InferenceResolver().resolve(wrong)
+
     def test_resolves_pinned_bundle_projection_and_identity(
         self, tmp_path: Path
     ) -> None:

@@ -132,7 +132,8 @@ class RayMapBatchesExecutor:
             import ray.data
 
             constructor_options: dict[str, Any] = {
-                "_logging_policy": active_logging_policy().serialize()
+                "_logging_policy": active_logging_policy().serialize(),
+                "preprocessing": plan.preprocessing,
             }
             policy = current_policy()
             if policy:
@@ -349,6 +350,7 @@ def prepared_inference_plan(plan: ResolvedInference) -> PreparedInferencePlan:
         source_ref_id=plan.input.descriptor.source_ref,
         output_port_id=plan.result_sink.sink_id,
         input_binding=plan.input_binding,
+        preprocessing=plan.preprocessing,
         output_binding=plan.output_binding,
         execution=plan.execution,
         run_id=plan.run_id,

@@ -11,6 +11,7 @@ from tributo.exporting.capabilities import (
     CapabilityRegistry,
     get_default_capability_registry,
 )
+from tributo.exporting.executor import FITTED_PREPROCESSING_FILE
 from tributo.exporting.manifest import ExportManifest
 from tributo.exporting.models import BundleRef, LogicalArtifact
 from tributo.inference.contracts import (
@@ -69,6 +70,15 @@ class BundleModelReferenceResolver:
             unsafe=model_reference.unsafe,
             capabilities=self._capabilities,
         )
+        fitted_files = tuple(
+            file
+            for file in artifact.files
+            if file.role == "aux" and file.relative_path == FITTED_PREPROCESSING_FILE
+        )
+        if len(fitted_files) > 1:
+            raise JobConfigurationError(
+                "Bundle has duplicate fitted preprocessing files"
+            )
         if isinstance(reference, ArtifactModelReference):
             if artifact.flavor_id != reference.flavor_id:
                 raise UnsupportedArtifactFormat(
@@ -93,6 +103,7 @@ class BundleModelReferenceResolver:
                 storage_profile=model_reference.storage_profile,
                 source_provenance=source_provenance,
                 unsafe=model_reference.unsafe,
+                preprocessing_sha256=fitted_files[0].sha256 if fitted_files else None,
             ),
             input_signature=manifest.input_signature,
             output_signature=manifest.output_signature,
