@@ -123,6 +123,9 @@ def _fit_estimator(
     run_id: str,
     artifacts: tuple[ArtifactDraft, ...],
 ) -> _JoblibFitResult:
+    versions = (
+        actual_versions(plan) if plan.environment.dependency_alternatives else None
+    )
     from joblib import parallel_backend
     from ray.util.joblib import register_ray
 
@@ -193,7 +196,7 @@ def _fit_estimator(
         )
         return _JoblibFitResult(
             execution=execution,
-            actual_versions=actual_versions(plan),
+            actual_versions=versions if versions is not None else actual_versions(plan),
             model_digest=model_digest,
             row_count=rows,
             task_id=identity["task_id"],

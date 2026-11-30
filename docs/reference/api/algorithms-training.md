@@ -474,6 +474,12 @@ documentation for every public stability tier.
 ```
 
 
+## `tributo.algorithms.core.worker`
+
+```{autofunction} tributo.algorithms.core.worker.validate_worker_environment
+```
+
+
 ## `tributo.algorithms.spi.contracts`
 
 ```{autoclass} tributo.algorithms.spi.contracts.AlgorithmContractValidator

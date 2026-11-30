@@ -36,6 +36,7 @@ from tributo.algorithms.api.artifacts import (
     ArtifactDistributionMode,
     ImageProfile,
 )
+from tributo.algorithms.api.models import EnvironmentSpec
 from tributo.exceptions import JobConfigurationError
 from tributo.util.annotations import DeveloperAPI
 
@@ -413,6 +414,7 @@ def _validate_declared_requirement(
     local_wheels: dict[str, _WheelMetadata],
     profile: ImageProfile,
     context: str,
+    prefer_installed: bool = False,
 ) -> _WheelMetadata | None:
     try:
         requirement = Requirement(dependency)
@@ -427,6 +429,12 @@ def _validate_declared_requirement(
     ):
         return None
     name = canonicalize_name(requirement.name)
+    if prefer_installed:
+        installed = profile.installed_distributions.get(name)
+        if installed is not None and requirement.specifier.contains(
+            installed, prereleases=True
+        ):
+            return None
     local = local_wheels.get(name)
     if local is not None:
         if not _requirement_version_matches(requirement, local.package_version):
@@ -576,15 +584,63 @@ def _validate_dependency_closure(
     wheel_entries: tuple[_WheelMetadata, ...],
     declared_dependencies: tuple[str, ...],
     profile: ImageProfile,
+    dependency_alternatives: tuple[tuple[str, ...], ...],
 ) -> None:
     """Validate every dependency reachable from the algorithm and lock file."""
     requested_names: set[str] = set()
+    explicit_wheel_names = {wheel.package_name for wheel in wheel_entries}
+    replaced_names = set(explicit_wheel_names)
+    alternative_names = {
+        canonicalize_name(Requirement(item).name)
+        for group in dependency_alternatives
+        for item in group
+    }
+    alternative_install_requirements: list[Requirement] = []
+    guaranteed_wheels = {
+        wheel.package_name
+        for wheel in wheel_entries
+        if alternative_names
+        and (
+            (installed := profile.installed_distributions.get(wheel.package_name))
+            is None
+            or Version(installed) != Version(wheel.package_version)
+        )
+    }
+    retainable_alternatives = alternative_names - explicit_wheel_names
     for wheel in wheel_entries:
         requested_names.add(wheel.package_name)
 
     for dependency in requirements:
         try:
-            requested_names.add(canonicalize_name(Requirement(dependency).name))
+            requirement = Requirement(dependency)
+            if requirement.marker is None or requirement.marker.evaluate(
+                _profile_marker_environment(profile)
+            ):
+                if alternative_names and requirement.extras:
+                    raise _configuration_error(
+                        "offline dependency alternatives do not support extras; "
+                        "expand extras into ordinary installation requirements"
+                    )
+                name = canonicalize_name(requirement.name)
+                requested_names.add(name)
+                if name in alternative_names:
+                    alternative_install_requirements.append(requirement)
+                if alternative_names:
+                    installed = profile.installed_distributions.get(name)
+                    needs_wheel = (
+                        installed is None
+                        or not requirement.specifier.contains(
+                            installed, prereleases=True
+                        )
+                    )
+                    if needs_wheel and name in local_wheels:
+                        guaranteed_wheels.add(name)
+                    if (
+                        name in alternative_names
+                        and installed is not None
+                        and needs_wheel
+                    ):
+                        replaced_names.add(name)
         except (InvalidRequirement, TypeError) as exc:
             raise _configuration_error(
                 f"invalid requirements.lock entry: {dependency!r}"
@@ -612,6 +668,10 @@ def _validate_dependency_closure(
             local_wheels=local_wheels,
             profile=profile,
             context="requirements.lock",
+            prefer_installed=(
+                canonicalize_name(Requirement(dependency).name)
+                in retainable_alternatives
+            ),
         )
         if selected is not None:
             queue.append((selected.package_name, "requirements.lock"))
@@ -636,9 +696,125 @@ def _validate_dependency_closure(
                 local_wheels=local_wheels,
                 profile=profile,
                 context=f"{context} dependency",
+                prefer_installed=canonicalize_name(requirement.name)
+                in retainable_alternatives,
             )
             if selected is not None:
                 queue.append((selected.package_name, context))
+    guaranteed_queue = deque(guaranteed_wheels)
+    guaranteed_visited: set[str] = set()
+    while guaranteed_queue:
+        guaranteed_name = guaranteed_queue.popleft()
+        if guaranteed_name in guaranteed_visited:
+            continue
+        guaranteed_visited.add(guaranteed_name)
+        guaranteed_wheel = local_wheels.get(guaranteed_name)
+        if guaranteed_wheel is None:
+            continue
+        for dependency in guaranteed_wheel.requires_dist:
+            requirement = Requirement(dependency)
+            if requirement.marker is not None and not requirement.marker.evaluate(
+                _profile_marker_environment(profile)
+            ):
+                continue
+            name = canonicalize_name(requirement.name)
+            if name in alternative_names:
+                alternative_install_requirements.append(requirement)
+            installed = profile.installed_distributions.get(name)
+            if installed is None or not requirement.specifier.contains(
+                installed, prereleases=True
+            ):
+                if name in local_wheels:
+                    guaranteed_queue.append(name)
+                if name in alternative_names and installed is not None:
+                    replaced_names.add(name)
+    extras_wheels = (
+        explicit_wheel_names | guaranteed_visited if alternative_names else set()
+    )
+    for extras_name in extras_wheels:
+        extras_wheel = local_wheels.get(extras_name)
+        if extras_wheel is None:
+            continue
+        for dependency in extras_wheel.requires_dist:
+            requirement = Requirement(dependency)
+            if requirement.marker is not None and not requirement.marker.evaluate(
+                _profile_marker_environment(profile)
+            ):
+                continue
+            if requirement.extras:
+                raise _configuration_error(
+                    "offline dependency alternatives do not support extras; "
+                    "expand extras into ordinary installation requirements"
+                )
+    _validate_dependency_alternatives(
+        dependency_alternatives,
+        local_wheels=local_wheels,
+        selected_names=requested_names | guaranteed_visited,
+        replaced_names=replaced_names,
+        profile=profile,
+        install_requirements=tuple(alternative_install_requirements),
+    )
+
+
+def _validate_dependency_alternatives(
+    groups: tuple[tuple[str, ...], ...],
+    *,
+    local_wheels: dict[str, _WheelMetadata],
+    selected_names: set[str],
+    replaced_names: set[str],
+    profile: ImageProfile,
+    install_requirements: tuple[Requirement, ...] = (),
+) -> None:
+    """Check alternatives against installed image and selected Wheelhouse entries."""
+    for group in groups:
+        requirements = [Requirement(raw) for raw in group]
+        active = [
+            requirement
+            for requirement in requirements
+            if requirement.marker is None
+            or requirement.marker.evaluate(_profile_marker_environment(profile))
+        ]
+        if not active:
+            continue
+        present: list[tuple[Requirement, str]] = []
+        for requirement in requirements:
+            name = canonicalize_name(requirement.name)
+            local = local_wheels.get(name) if name in selected_names else None
+            installed = profile.installed_distributions.get(name)
+            version = (
+                local.package_version
+                if local is not None and (installed is None or name in replaced_names)
+                else installed
+            )
+            if version is not None:
+                present.append((requirement, version))
+        if len(present) > 1:
+            raise _configuration_error(
+                "EnvironmentSpec dependency alternatives conflict: "
+                + ", ".join(requirement.name for requirement, _ in present)
+            )
+        if not present or present[0][0] not in active:
+            raise _configuration_error(
+                "EnvironmentSpec dependency alternative is absent from the image "
+                "Profile and selected Wheelhouse entries: "
+                + ", ".join(requirement.name for requirement in active)
+            )
+        requirement, version = present[0]
+        if requirement.specifier and not _requirement_version_matches(
+            requirement, version
+        ):
+            raise _configuration_error(
+                f"EnvironmentSpec dependency {requirement.name}=={version} "
+                f"does not satisfy {requirement.specifier}"
+            )
+        for install_requirement in install_requirements:
+            if canonicalize_name(install_requirement.name) == canonicalize_name(
+                requirement.name
+            ) and not install_requirement.specifier.contains(version, prereleases=True):
+                raise _configuration_error(
+                    f"selected dependency {requirement.name}=={version} does not "
+                    f"satisfy install requirement {str(install_requirement)!r}"
+                )
 
 
 def _load_manifest(
@@ -904,6 +1080,7 @@ def _validate_remote_offline_bundle(
     artifact: AlgorithmArtifact,
     profile: ImageProfile,
     declared_dependencies: tuple[str, ...],
+    dependency_alternatives: tuple[tuple[str, ...], ...],
 ) -> tuple[_WheelMetadata, str, tuple[str, ...], str, str]:
     manifest = _remote_manifest(artifact)
     _validate_bundle_compatibility(manifest, profile)
@@ -1034,6 +1211,7 @@ def _validate_remote_offline_bundle(
         wheel_entries,
         declared_dependencies,
         profile,
+        dependency_alternatives,
     )
     if artifact.sha256 is None:
         raise _configuration_error("remote offline Bundle requires sha256")
@@ -1050,6 +1228,7 @@ def _validate_offline_bundle(
     artifact: AlgorithmArtifact,
     profile: ImageProfile,
     declared_dependencies: tuple[str, ...],
+    dependency_alternatives: tuple[tuple[str, ...], ...],
 ) -> tuple[_WheelMetadata, str, tuple[str, ...], str, str]:
     root = _local_source_path(artifact)
     if root is None or not root.is_dir():
@@ -1135,6 +1314,7 @@ def _validate_offline_bundle(
         wheel_entries,
         declared_dependencies,
         profile,
+        dependency_alternatives,
     )
     plugin_names = tuple(manifest.plugin_names or metadata.entry_points)
     _validate_plugin_selection(
@@ -1215,6 +1395,7 @@ def prepare_algorithm_distribution(
     image_profile: ImageProfile,
     *,
     declared_dependencies: tuple[str, ...] = (),
+    dependency_alternatives: tuple[tuple[str, ...], ...] = (),
 ) -> PreparedAlgorithmDistribution:
     """Validate an artifact against one selected image Profile.
 
@@ -1229,6 +1410,26 @@ def prepare_algorithm_distribution(
         raise TypeError("artifact must be an AlgorithmArtifact")
     if not isinstance(image_profile, ImageProfile):
         raise TypeError("image_profile must be an ImageProfile")
+    dependency_alternatives = EnvironmentSpec(
+        environment_id="tributo.artifact_preflight",
+        dependency_alternatives=dependency_alternatives,
+    ).dependency_alternatives
+    alternative_names = {
+        canonicalize_name(Requirement(item).name)
+        for group in dependency_alternatives
+        for item in group
+    }
+    for dependency in declared_dependencies:
+        try:
+            name = canonicalize_name(Requirement(dependency).name)
+        except (InvalidRequirement, TypeError) as exc:
+            raise _configuration_error(
+                f"invalid EnvironmentSpec requirement: {dependency!r}"
+            ) from exc
+        if name in alternative_names:
+            raise _configuration_error(
+                f"EnvironmentSpec dependency is declared more than once: {name}"
+            )
     _profile_version_check(image_profile)
     if artifact.mode is ArtifactDistributionMode.OFFLINE_WHEELHOUSE:
         if not image_profile.allow_offline_pip:
@@ -1246,6 +1447,7 @@ def prepare_algorithm_distribution(
                     artifact,
                     image_profile,
                     declared_dependencies,
+                    dependency_alternatives,
                 )
             )
         else:
@@ -1254,6 +1456,7 @@ def prepare_algorithm_distribution(
                     artifact,
                     image_profile,
                     declared_dependencies,
+                    dependency_alternatives,
                 )
             )
     else:
@@ -1269,6 +1472,13 @@ def prepare_algorithm_distribution(
                 profile=image_profile,
                 context="EnvironmentSpec",
             )
+        _validate_dependency_alternatives(
+            dependency_alternatives,
+            local_wheels={metadata.package_name: metadata},
+            selected_names={metadata.package_name},
+            replaced_names={metadata.package_name},
+            profile=image_profile,
+        )
     warnings = tuple(
         f"approved image pip-check baseline: {item}"
         for item in image_profile.pip_check_baseline
@@ -1317,7 +1527,11 @@ def prepare_algorithm_distribution(
         wheelhouse_name=wheelhouse_name,
         pip_check=pip_check,
         dependency_names=tuple(
-            canonicalize_name(Requirement(item).name) for item in declared_dependencies
+            canonicalize_name(Requirement(item).name)
+            for item in (
+                *declared_dependencies,
+                *(item for group in dependency_alternatives for item in group),
+            )
         ),
     )
 

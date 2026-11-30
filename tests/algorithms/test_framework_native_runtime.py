@@ -76,6 +76,30 @@ def test_framework_evidence_is_normalized_before_export() -> None:
     assert state["global_model_digest"] == "a" * 64
 
 
+def test_framework_evidence_preserves_each_worker_environment() -> None:
+    evidence = _evidence()
+    evidence["workers"] = [
+        {
+            **_worker(1),
+            "environment_versions": {"python": "3.12.9", "xgboost-cpu": "3.3.0"},
+        },
+        {
+            **_worker(0),
+            "environment_versions": {"python": "3.12.9", "xgboost-cpu": "3.3.0"},
+        },
+    ]
+    workers, _ = _validated_framework_evidence(
+        evidence,
+        worker_count=2,
+        resources_per_worker=WorkerResources(),
+        expected_training_rows=8,
+    )
+    assert [worker["environment_versions"]["xgboost-cpu"] for worker in workers] == [
+        "3.3.0",
+        "3.3.0",
+    ]
+
+
 def test_framework_evidence_validates_partitioned_and_replicated_input_roles() -> None:
     evidence = _evidence()
     evidence["workers"] = [
@@ -450,7 +474,11 @@ def test_framework_native_runtime_counts_routes_before_trainer_and_fit(
             custom_resources={},
         ),
         algorithm_config={},
-        environment=SimpleNamespace(python="3.12", dependencies=()),
+        environment=SimpleNamespace(
+            python="3.12",
+            dependencies=(),
+            dependency_alternatives=(("xgboost>=3", "xgboost-cpu>=3"),),
+        ),
         implementation=SimpleNamespace(exporter_ref=None),
     )
     envelope = SimpleNamespace(
@@ -469,8 +497,13 @@ def test_framework_native_runtime_counts_routes_before_trainer_and_fit(
         "_load_reference",
         lambda _reference: lambda _payload: prepared,
     )
+
+    def environment_versions(python, dependencies, alternatives):
+        assert alternatives == (("xgboost>=3", "xgboost-cpu>=3"),)
+        return {}
+
     monkeypatch.setattr(
-        framework_native_module, "_actual_environment_versions", lambda *_args: {}
+        framework_native_module, "_actual_environment_versions", environment_versions
     )
 
     token = _trial_reporter.set(reporter)

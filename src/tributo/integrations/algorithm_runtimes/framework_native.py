@@ -605,6 +605,13 @@ class FrameworkNativeRuntime:
             )
         if envelope.cancelled:
             raise AlgorithmExecutionError("framework-native execution was cancelled")
+        environment = envelope.plan.environment
+        if environment.dependency_alternatives:
+            _actual_environment_versions(
+                environment.python,
+                environment.dependencies,
+                environment.dependency_alternatives,
+            )
         algorithm = _algorithm(envelope)
         algorithm.validate_environment()
         input_adapter = _load_reference(envelope.plan.runtime.worker_input_adapter_ref)
@@ -714,6 +721,7 @@ class FrameworkNativeRuntime:
             versions = _actual_environment_versions(
                 envelope.plan.environment.python,
                 envelope.plan.environment.dependencies,
+                envelope.plan.environment.dependency_alternatives,
             )
             return WorkerExecutionResult(
                 execution=execution,

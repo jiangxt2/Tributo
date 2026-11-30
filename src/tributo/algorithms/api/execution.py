@@ -131,6 +131,7 @@ class WorkerExecutionEvidence:
     batch_count: int | None = None
     collective_steps: int | None = None
     graph: GraphWorkerEvidence | None = None
+    environment_versions: Mapping[str, str] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         _non_empty(self.worker_id, "worker_id")
@@ -204,6 +205,17 @@ class WorkerExecutionEvidence:
             )
         if self.graph is not None and not isinstance(self.graph, GraphWorkerEvidence):
             raise AlgorithmConfigurationError("worker graph evidence is invalid")
+        if not isinstance(self.environment_versions, Mapping):
+            raise AlgorithmConfigurationError(
+                "worker environment_versions must be a mapping"
+            )
+        versions = {
+            _non_empty(name, "environment distribution name"): _non_empty(
+                version, "environment distribution version"
+            )
+            for name, version in self.environment_versions.items()
+        }
+        object.__setattr__(self, "environment_versions", FrozenDict(versions))
 
     def to_dict(self) -> dict[str, Any]:
         """Return portable evidence metadata."""
@@ -222,6 +234,10 @@ class WorkerExecutionEvidence:
         }
         if self.graph is not None:
             payload["graph"] = self.graph.to_dict()
+        if self.environment_versions:
+            payload["environment_versions"] = dict(
+                sorted(self.environment_versions.items())
+            )
         return payload
 
     @classmethod
@@ -236,6 +252,9 @@ class WorkerExecutionEvidence:
             batch_count = value.get("batch_count")
             collective_steps = value.get("collective_steps")
             graph_value = value.get("graph")
+            environment_versions = _mapping(
+                value.get("environment_versions", {}), "environment_versions"
+            )
             if graph_value is not None and not isinstance(graph_value, Mapping):
                 raise AlgorithmConfigurationError("Worker graph evidence is malformed")
             return cls(
@@ -292,6 +311,12 @@ class WorkerExecutionEvidence:
                     if isinstance(graph_value, Mapping)
                     else None
                 ),
+                environment_versions={
+                    _non_empty(name, "environment distribution name"): _non_empty(
+                        version, "environment distribution version"
+                    )
+                    for name, version in environment_versions.items()
+                },
             )
         except KeyError as exc:
             raise AlgorithmConfigurationError(

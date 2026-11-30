@@ -617,11 +617,12 @@ class ImplementationDescriptor:
 @PublicAPI(stability="alpha")
 @dataclass(frozen=True)
 class EnvironmentSpec:
-    """Declarative Worker environment constraints."""
+    """Declarative Worker constraints, including mutually exclusive alternatives."""
 
     environment_id: str
     python: str = ">=3.12,<3.14"
     dependencies: tuple[str, ...] = ()
+    dependency_alternatives: tuple[tuple[str, ...], ...] = ()
 
     def __post_init__(self) -> None:
         _require_namespaced_id(self.environment_id, "environment_id")
@@ -635,9 +636,9 @@ class EnvironmentSpec:
             raise AlgorithmConfigurationError(
                 f"invalid Python version constraint: {self.python!r}"
             ) from exc
-        normalized: list[str] = []
         distributions: set[str] = set()
-        for dependency in self.dependencies:
+
+        def normalize(dependency: str) -> str:
             try:
                 requirement = Requirement(dependency)
             except (InvalidRequirement, TypeError) as exc:
@@ -655,8 +656,23 @@ class EnvironmentSpec:
                 )
             distributions.add(distribution)
             rendered = str(requirement)
-            normalized.append(distribution + rendered[len(requirement.name) :])
-        object.__setattr__(self, "dependencies", tuple(sorted(normalized)))
+            return distribution + rendered[len(requirement.name) :]
+
+        object.__setattr__(
+            self, "dependencies", tuple(sorted(map(normalize, self.dependencies)))
+        )
+        if not isinstance(self.dependency_alternatives, tuple):
+            raise AlgorithmConfigurationError(
+                "environment dependency alternatives must be a tuple of groups"
+            )
+        groups: list[tuple[str, ...]] = []
+        for group in self.dependency_alternatives:
+            if not isinstance(group, tuple) or len(group) < 2:
+                raise AlgorithmConfigurationError(
+                    "each dependency alternative group must contain at least two requirements"
+                )
+            groups.append(tuple(sorted(map(normalize, group))))
+        object.__setattr__(self, "dependency_alternatives", tuple(sorted(groups)))
 
     @property
     def current_python_version(self) -> str:
@@ -1726,6 +1742,10 @@ class ResolvedAlgorithmPlan:
         }
         if self.contract_bindings is not None:
             payload["contract_bindings"] = self.contract_bindings.to_dict()
+        if self.environment.dependency_alternatives:
+            payload["environment"]["dependency_alternatives"] = [
+                list(group) for group in self.environment.dependency_alternatives
+            ]
         if self.format_version >= 3:
             payload["input_descriptors"] = self.input_descriptors.to_dict()
             payload["input_bindings"] = self.input_bindings.descriptor_payload()

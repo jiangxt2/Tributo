@@ -52,7 +52,11 @@ not change. It also runs `pip check`, imports every declared runtime/Alpha
 module for the selected architecture, and checks `tributo --help`.
 
 The Python 3.12 `linux/arm64` CPU image uses the official Torch CPU Wheel from
-the generated profile in `docker/tributo-runtime/cpu`. This avoids the
+the generated profile in `docker/tributo-runtime/cpu`. Its `test-integration`
+extra selects `xgboost-cpu` at the SDK lock's XGBoost version instead of the
+standard `xgboost` distribution. Select only one of these two distributions in
+an environment: both provide the `xgboost` module. The SDK's normal lock keeps
+the standard distribution for the existing installation path. This avoids the
 upstream `nvidia-cusparselt-cu13` platform-tag defect in the CUDA dependency
 closure. Every `pip check` failure stops the build; no metadata exception is
 accepted. Other platforms and the SDK's original lock retain their sources.
@@ -65,8 +69,9 @@ the direct official Torch CPU URL or the dependency lock.
 The CPU profile is derived from the SDK metadata and seeded lock. Its manifest
 checks both inputs and the generated files before export. Regenerate it with
 `python tools/generate_cpu_profile.py` when dependency inputs change; review the
-resulting lock and official Torch hash. Non-Torch versions must remain in the
-original lock. This does not alter upstream Wheel bytes or repair GPU packages.
+resulting lock and official Torch hash. The CPU XGBoost version must match the
+standard XGBoost version in the SDK lock; other non-Torch versions must remain
+in the original lock. This does not alter upstream Wheel bytes or repair GPU packages.
 
 For a separate image builder, export the same CPU dependencies with:
 
