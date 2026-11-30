@@ -214,12 +214,13 @@ def test_submit_create_and_status_are_associated_with_ray_identities() -> None:
         },
     }
     api.get_namespaced_custom_object.return_value = {
+        "metadata": {"uid": "uid-1"},
         "status": {
             "jobStatus": "SUCCEEDED",
             "jobDeploymentStatus": "Complete",
             "jobId": "ray-job-1",
             "rayClusterName": "ray-cluster-1",
-        }
+        },
     }
 
     request = _request()
@@ -251,6 +252,44 @@ def test_wait_raises_typed_timeout_for_non_terminal_status() -> None:
         )
 
 
+def test_validation_failure_is_observable_without_waiting_for_timeout() -> None:
+    api = MagicMock()
+    api.create_namespaced_custom_object.return_value = {"metadata": {}}
+    api.get_namespaced_custom_object.return_value = {
+        "status": {"jobDeploymentStatus": "ValidationFailed", "message": "invalid job"}
+    }
+    submitter = KubeRayJobSubmitter(custom_objects_api=api)
+    status = submitter.wait(submitter.submit(_request()), timeout=1, poll_interval=0.01)
+    assert status.terminal
+    assert status.message == "invalid job"
+
+
+@pytest.mark.parametrize("deployment_status", ["Running", "Retrying"])
+def test_ray_failure_is_not_terminal_while_kuberay_can_retry(
+    deployment_status: str,
+) -> None:
+    status = KubeRayJobStatus(
+        namespace="ns",
+        name="job",
+        job_status="FAILED",
+        job_deployment_status=deployment_status,
+    )
+    assert not status.terminal
+
+
+def test_wait_continues_through_kuberay_retry(monkeypatch: pytest.MonkeyPatch) -> None:
+    api = MagicMock()
+    api.create_namespaced_custom_object.return_value = {"metadata": {}}
+    api.get_namespaced_custom_object.side_effect = [
+        {"status": {"jobStatus": "FAILED", "jobDeploymentStatus": "Retrying"}},
+        {"status": {"jobStatus": "SUCCEEDED", "jobDeploymentStatus": "Complete"}},
+    ]
+    monkeypatch.setattr("tributo.kuberay_submission.time.sleep", lambda _: None)
+    submitter = KubeRayJobSubmitter(custom_objects_api=api)
+    status = submitter.wait(submitter.submit(_request()), timeout=1, poll_interval=0.01)
+    assert status.job_status == "SUCCEEDED"
+
+
 def test_submit_reconciles_same_profile_after_conflict() -> None:
     class ConflictError(Exception):
         status = 409
@@ -263,6 +302,7 @@ def test_submit_reconciles_same_profile_after_conflict() -> None:
         "metadata": {
             "name": manifest["metadata"]["name"],
             "labels": manifest["metadata"]["labels"],
+            "annotations": manifest["metadata"]["annotations"],
         }
     }
 
@@ -270,6 +310,78 @@ def test_submit_reconciles_same_profile_after_conflict() -> None:
 
     assert submission.submission_id == manifest["spec"]["jobId"]
     api.get_namespaced_custom_object.assert_called_once()
+
+
+def test_submit_rejects_existing_rayjob_being_deleted() -> None:
+    class ConflictError(Exception):
+        status = 409
+
+    api = MagicMock()
+    api.create_namespaced_custom_object.side_effect = ConflictError()
+    existing = build_kuberay_rayjob_manifest(_request())
+    existing["metadata"]["deletionTimestamp"] = "2026-01-01T00:00:00Z"
+    api.get_namespaced_custom_object.return_value = existing
+
+    with pytest.raises(JobSubmissionError, match="being deleted"):
+        KubeRayJobSubmitter(custom_objects_api=api).submit(_request())
+
+
+@pytest.mark.parametrize("first_explicit", [False, True])
+def test_submit_reconciles_auto_and_matching_explicit_digest(
+    first_explicit: bool,
+) -> None:
+    class ConflictError(Exception):
+        status = 409
+
+    automatic = _request()
+    digest = build_kuberay_rayjob_manifest(automatic)["spec"]["metadata"][
+        "tributo.request_digest"
+    ]
+    explicit = automatic.model_copy(update={"request_digest": digest})
+    first, retry = (explicit, automatic) if first_explicit else (automatic, explicit)
+    existing = build_kuberay_rayjob_manifest(first)
+    assert (
+        build_kuberay_rayjob_manifest(retry)["metadata"]["name"]
+        == existing["metadata"]["name"]
+    )
+    api = MagicMock()
+    api.create_namespaced_custom_object.side_effect = ConflictError()
+    api.get_namespaced_custom_object.return_value = existing
+
+    result = KubeRayJobSubmitter(custom_objects_api=api).submit(retry)
+
+    assert result.name == existing["metadata"]["name"]
+
+
+def test_submit_reconciles_legacy_rayjob_without_content_annotation() -> None:
+    class ConflictError(Exception):
+        status = 409
+
+    request = _request()
+    existing = build_kuberay_rayjob_manifest(request)
+    existing["metadata"].pop("annotations")
+    api = MagicMock()
+    api.create_namespaced_custom_object.side_effect = ConflictError()
+    api.get_namespaced_custom_object.return_value = existing
+
+    result = KubeRayJobSubmitter(custom_objects_api=api).submit(request)
+
+    assert result.name == existing["metadata"]["name"]
+
+
+def test_submit_rejects_legacy_rayjob_with_different_request_digest() -> None:
+    class ConflictError(Exception):
+        status = 409
+
+    existing = build_kuberay_rayjob_manifest(_request())
+    existing["metadata"].pop("annotations")
+    existing["spec"]["metadata"]["tributo.request_digest"] = "different"
+    api = MagicMock()
+    api.create_namespaced_custom_object.side_effect = ConflictError()
+    api.get_namespaced_custom_object.return_value = existing
+
+    with pytest.raises(JobSubmissionError, match="different request"):
+        KubeRayJobSubmitter(custom_objects_api=api).submit(_request())
 
 
 def test_submit_rejects_conflict_with_different_resource_profile() -> None:
@@ -351,17 +463,93 @@ def test_wait_deleted_confirms_rayjob_disappearance() -> None:
     submitter.wait_deleted(submission, timeout=1, poll_interval=0.01)
 
 
-def test_get_logs_reads_only_submitter_pods_for_the_rayjob() -> None:
+def test_old_submission_cannot_observe_replacement_rayjob() -> None:
+    api = MagicMock()
+    core = MagicMock()
+    api.create_namespaced_custom_object.return_value = {"metadata": {"uid": "old"}}
+    api.get_namespaced_custom_object.return_value = {
+        "metadata": {"uid": "new"},
+        "status": {"jobStatus": "SUCCEEDED"},
+    }
+    submitter = KubeRayJobSubmitter(custom_objects_api=api, core_api=core)
+    submission = submitter.submit(_request()).model_copy(
+        update={"ray_cluster_name": "old-cluster"}
+    )
+
+    with pytest.raises(JobExecutionError, match="no longer exists"):
+        submitter.wait(submission, timeout=1, poll_interval=0.01)
+    with pytest.raises(JobExecutionError, match="no longer exists"):
+        submitter.get_logs(submission)
+    core.list_namespaced_pod.assert_not_called()
+    with pytest.raises(JobExecutionError, match="no longer exists"):
+        submitter.get_ray_cluster(submission)
+    assert all(
+        call.args[3] == "rayjobs"
+        for call in api.get_namespaced_custom_object.call_args_list
+    )
+    submitter.wait_deleted(submission, timeout=1, poll_interval=0.01)
+
+
+@pytest.mark.parametrize("observed_uid", ["old", None])
+def test_submission_uid_status_and_deletion_observation(
+    observed_uid: str | None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class NotFoundError(Exception):
+        status = 404
+
+    api = MagicMock()
+    api.create_namespaced_custom_object.return_value = {"metadata": {"uid": "old"}}
+    obj = {"metadata": {"uid": observed_uid}, "status": {"jobStatus": "SUCCEEDED"}}
+    api.get_namespaced_custom_object.return_value = obj
+    submitter = KubeRayJobSubmitter(custom_objects_api=api)
+    submission = submitter.submit(_request())
+    if observed_uid is None:
+        with pytest.raises(JobExecutionError, match="no observed UID"):
+            submitter.get_status(submission)
+        with pytest.raises(JobExecutionError, match="no observed UID"):
+            submitter.wait_deleted(submission, timeout=1, poll_interval=0.01)
+    else:
+        assert submitter.get_status(submission).job_status == "SUCCEEDED"
+        api.get_namespaced_custom_object.side_effect = [obj, NotFoundError()]
+        monkeypatch.setattr("tributo.kuberay_submission.time.sleep", lambda _: None)
+        submitter.wait_deleted(submission, timeout=1, poll_interval=0.01)
+        assert api.get_namespaced_custom_object.call_count == 3
+
+
+def test_submission_without_uid_preserves_name_based_observation() -> None:
+    api = MagicMock()
+    api.create_namespaced_custom_object.return_value = {"metadata": {}}
+    api.get_namespaced_custom_object.return_value = {
+        "metadata": {"uid": "new"},
+        "status": {"jobStatus": "SUCCEEDED"},
+    }
+    submitter = KubeRayJobSubmitter(custom_objects_api=api)
+    submission = submitter.submit(_request())
+    assert submitter.get_status(submission).job_status == "SUCCEEDED"
+    with pytest.raises(JobTimeoutError):
+        submitter.wait_deleted(submission, timeout=0.001, poll_interval=0.001)
+
+
+@pytest.mark.parametrize("uid", [None, "uid-1"])
+@pytest.mark.parametrize("has_pod", [False, True])
+def test_get_logs_reads_only_submitter_pods_for_the_rayjob(
+    uid: str | None, has_pod: bool
+) -> None:
     custom_api = MagicMock()
-    custom_api.create_namespaced_custom_object.return_value = {"metadata": {}}
+    custom_api.create_namespaced_custom_object.return_value = {"metadata": {"uid": uid}}
+    custom_api.get_namespaced_custom_object.return_value = {"metadata": {"uid": uid}}
     core_api = MagicMock()
-    core_api.list_namespaced_pod.return_value.items = [
-        type(
-            "Pod",
-            (),
-            {"metadata": type("Metadata", (), {"name": "submitter-pod"})()},
-        )()
-    ]
+    core_api.list_namespaced_pod.return_value.items = (
+        [
+            type(
+                "Pod",
+                (),
+                {"metadata": type("Metadata", (), {"name": "submitter-pod"})()},
+            )()
+        ]
+        if has_pod
+        else []
+    )
     core_api.read_namespaced_pod_log.return_value = 'RESULT: {"status": "succeeded"}'
     request = _request()
     submitter = KubeRayJobSubmitter(
@@ -370,8 +558,242 @@ def test_get_logs_reads_only_submitter_pods_for_the_rayjob() -> None:
     )
     submission = submitter.submit(request)
 
-    assert "RESULT:" in submitter.get_logs(submission)
+    assert submitter.get_logs(submission) == (
+        'RESULT: {"status": "succeeded"}' if has_pod else ""
+    )
+    assert custom_api.get_namespaced_custom_object.call_count == (2 if uid else 0)
     core_api.list_namespaced_pod.assert_called_once_with(
         "tributo-it",
         label_selector=f"job-name={submission.name}",
     )
+
+
+@pytest.mark.parametrize("has_pod", [False, True])
+def test_get_logs_rejects_replacement_during_read(has_pod: bool) -> None:
+    api = MagicMock()
+    api.create_namespaced_custom_object.return_value = {"metadata": {"uid": "old"}}
+    api.get_namespaced_custom_object.side_effect = [
+        {"metadata": {"uid": "old"}},
+        {"metadata": {"uid": "new"}},
+    ]
+    core = MagicMock()
+    core.list_namespaced_pod.return_value.items = (
+        [{"metadata": {"name": "replacement-pod"}}] if has_pod else []
+    )
+    core.read_namespaced_pod_log.return_value = "replacement output"
+    submitter = KubeRayJobSubmitter(custom_objects_api=api, core_api=core)
+    submission = submitter.submit(_request())
+
+    with pytest.raises(JobExecutionError, match="no longer exists"):
+        submitter.get_logs(submission)
+    assert api.get_namespaced_custom_object.call_count == 2
+    core.list_namespaced_pod.assert_called_once()
+    assert core.read_namespaced_pod_log.call_count == (1 if has_pod else 0)
+
+
+def test_get_logs_rejects_deletion_during_read() -> None:
+    class NotFoundError(Exception):
+        status = 404
+
+    api = MagicMock()
+    api.create_namespaced_custom_object.return_value = {"metadata": {"uid": "old"}}
+    api.get_namespaced_custom_object.side_effect = [
+        {"metadata": {"uid": "old"}},
+        NotFoundError(),
+    ]
+    core = MagicMock()
+    core.list_namespaced_pod.return_value.items = [{"metadata": {"name": "pod"}}]
+    core.read_namespaced_pod_log.return_value = "job output"
+    submitter = KubeRayJobSubmitter(custom_objects_api=api, core_api=core)
+    submission = submitter.submit(_request())
+
+    with pytest.raises(JobExecutionError, match="failed to read KubeRay object"):
+        submitter.get_logs(submission)
+
+
+@pytest.mark.parametrize("cached", [False, True])
+def test_get_ray_cluster_checks_submission_uid(cached: bool) -> None:
+    api = MagicMock()
+    api.create_namespaced_custom_object.return_value = {"metadata": {"uid": "uid-1"}}
+    api.get_namespaced_custom_object.side_effect = [
+        {"metadata": {"uid": "uid-1"}, "status": {"rayClusterName": "cluster-1"}},
+        {"metadata": {"name": "cluster-1"}},
+    ]
+    submitter = KubeRayJobSubmitter(custom_objects_api=api)
+    submission = submitter.submit(_request())
+    if cached:
+        submission = submission.model_copy(update={"ray_cluster_name": "old-cluster"})
+
+    assert submitter.get_ray_cluster(submission)["metadata"]["name"] == "cluster-1"
+    assert [
+        call.args[3] for call in api.get_namespaced_custom_object.call_args_list
+    ] == [
+        "rayjobs",
+        "rayclusters",
+    ]
+    assert api.get_namespaced_custom_object.call_args.args[4] == "cluster-1"
+
+
+def test_get_ray_cluster_does_not_reuse_stale_name_when_status_is_empty() -> None:
+    api = MagicMock()
+    api.create_namespaced_custom_object.return_value = {
+        "metadata": {"uid": "uid-1"},
+        "status": {"rayClusterName": "old-cluster"},
+    }
+    api.get_namespaced_custom_object.return_value = {"metadata": {"uid": "uid-1"}}
+    submitter = KubeRayJobSubmitter(custom_objects_api=api)
+    submission = submitter.submit(_request())
+
+    with pytest.raises(JobExecutionError, match="no RayCluster identity"):
+        submitter.get_ray_cluster(submission)
+    assert api.get_namespaced_custom_object.call_count == 1
+    assert api.get_namespaced_custom_object.call_args.args[3] == "rayjobs"
+
+
+def test_native_manifest_preserves_kuberay_fields_and_input() -> None:
+    manifest = {
+        "apiVersion": "ray.io/v1",
+        "kind": "RayJob",
+        "metadata": {"name": "native-job", "namespace": "tributo-it"},
+        "spec": {
+            "entrypoint": "python train.py",
+            "rayClusterSpec": {
+                "enableInTreeAutoscaling": True,
+                "workerGroupSpecs": [
+                    {"groupName": "cpu", "minReplicas": 0, "maxReplicas": 4},
+                    {"groupName": "gpu", "minReplicas": 0, "maxReplicas": 2},
+                ],
+            },
+        },
+    }
+    original = json.loads(json.dumps(manifest))
+    api = MagicMock()
+    api.create_namespaced_custom_object.return_value = {"metadata": {"uid": "uid-1"}}
+    submitter = KubeRayJobSubmitter(custom_objects_api=api)
+
+    submission = submitter.submit_manifest(manifest, run_id="run-1")
+
+    submitted = api.create_namespaced_custom_object.call_args.args[4]
+    assert manifest == original
+    assert submitted["spec"] == original["spec"]
+    assert submitted["metadata"]["annotations"]["tributo.io/native-request-sha256"]
+    assert submission.uid == "uid-1"
+    assert submission.submission_id is None
+    assert submission.resource_profile_digest is None
+    assert submission.request_digest
+
+
+def test_native_manifest_conflict_requires_same_request() -> None:
+    class ConflictError(Exception):
+        status = 409
+
+    api = MagicMock()
+    api.create_namespaced_custom_object.return_value = {"metadata": {}}
+    request = {
+        "apiVersion": "ray.io/v1",
+        "kind": "RayJob",
+        "metadata": {"name": "native-job", "namespace": "tributo-it"},
+        "spec": {"entrypoint": "python train.py"},
+    }
+    submitter = KubeRayJobSubmitter(custom_objects_api=api)
+    submitter.submit_manifest(request, run_id="run-1")
+    created = api.create_namespaced_custom_object.call_args.args[4]
+    api.create_namespaced_custom_object.side_effect = ConflictError()
+    api.get_namespaced_custom_object.return_value = created
+    submitter.submit_manifest(request, run_id="run-1")
+    changed = json.loads(json.dumps(request))
+    changed["spec"]["entrypoint"] = "python other.py"
+    with pytest.raises(JobSubmissionError, match="different request"):
+        submitter.submit_manifest(changed, run_id="run-1")
+
+
+def test_native_manifest_rejects_existing_rayjob_being_deleted() -> None:
+    class ConflictError(Exception):
+        status = 409
+
+    api = MagicMock()
+    api.create_namespaced_custom_object.return_value = {"metadata": {}}
+    manifest = {
+        "apiVersion": "ray.io/v1",
+        "kind": "RayJob",
+        "metadata": {"name": "native-job", "namespace": "tributo-it"},
+        "spec": {"entrypoint": "python train.py"},
+    }
+    submitter = KubeRayJobSubmitter(custom_objects_api=api)
+    submitter.submit_manifest(manifest, run_id="run-1")
+    existing = api.create_namespaced_custom_object.call_args.args[4]
+    existing["metadata"]["deletionTimestamp"] = "2026-01-01T00:00:00Z"
+    api.create_namespaced_custom_object.side_effect = ConflictError()
+    api.get_namespaced_custom_object.return_value = existing
+
+    with pytest.raises(JobSubmissionError, match="being deleted"):
+        submitter.submit_manifest(manifest, run_id="run-1")
+
+
+def test_native_submission_preserves_explicit_job_id() -> None:
+    api = MagicMock()
+    api.create_namespaced_custom_object.return_value = {"metadata": {}}
+    manifest = {
+        "apiVersion": "ray.io/v1",
+        "kind": "RayJob",
+        "metadata": {"name": "native-job", "namespace": "tributo-it"},
+        "spec": {"entrypoint": "python train.py", "jobId": "ray-job-id"},
+    }
+    submission = KubeRayJobSubmitter(custom_objects_api=api).submit_manifest(
+        manifest, run_id="run-1"
+    )
+    assert submission.submission_id == "ray-job-id"
+    assert (
+        api.create_namespaced_custom_object.call_args.args[4]["spec"]
+        == manifest["spec"]
+    )
+
+
+def test_cleanup_uses_object_uid_when_available() -> None:
+    api = MagicMock()
+    api.create_namespaced_custom_object.return_value = {"metadata": {"uid": "uid-1"}}
+    submitter = KubeRayJobSubmitter(custom_objects_api=api)
+    submission = submitter.submit(_request())
+    submitter.cleanup(submission)
+    assert api.delete_namespaced_custom_object.call_args.kwargs["body"][
+        "preconditions"
+    ] == {"uid": "uid-1"}
+
+
+def test_conflict_rejects_changed_request_with_explicit_digest() -> None:
+    class ConflictError(Exception):
+        status = 409
+
+    first = _request().model_copy(update={"request_digest": "a" * 64})
+    changed = first.model_copy(update={"entrypoint": "python other.py"})
+    api = MagicMock()
+    api.create_namespaced_custom_object.side_effect = ConflictError()
+    api.get_namespaced_custom_object.return_value = build_kuberay_rayjob_manifest(first)
+    with pytest.raises(JobSubmissionError, match="different request"):
+        KubeRayJobSubmitter(custom_objects_api=api).submit(changed)
+
+
+@pytest.mark.parametrize(
+    "manifest",
+    [
+        {"apiVersion": "ray.io/v1", "kind": "RayCluster", "metadata": {}, "spec": {}},
+        {"apiVersion": "ray.io/v1", "kind": "RayJob", "metadata": {}, "spec": {}},
+        {
+            "apiVersion": "ray.io/v1",
+            "kind": "RayJob",
+            "metadata": {
+                "name": "job",
+                "namespace": "ns",
+                "annotations": {"tributo.io/native-request-sha256": "pretend"},
+            },
+            "spec": {},
+        },
+    ],
+)
+def test_native_manifest_rejects_invalid_identity(manifest: dict) -> None:
+    api = MagicMock()
+    with pytest.raises(JobConfigurationError):
+        KubeRayJobSubmitter(custom_objects_api=api).submit_manifest(
+            manifest, run_id="run"
+        )
+    api.create_namespaced_custom_object.assert_not_called()

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -17,6 +18,14 @@ def test_checked_in_cpu_profile_matches_repository_inputs() -> None:
         _cpu_export_root(generator.ROOT, generator.PROFILE, "linux/arm64")
         == generator.PROFILE.resolve()
     )
+    packages = tomllib.loads((generator.PROFILE / "uv.lock").read_text())["package"]
+    names = {package["name"]: package["version"] for package in packages}
+    baseline = tomllib.loads((generator.ROOT / "uv.lock").read_text())["package"]
+    assert names["xgboost-cpu"] == next(
+        package["version"] for package in baseline if package["name"] == "xgboost"
+    )
+    assert "xgboost" not in names
+    assert not any(name.startswith("nvidia-nccl") for name in names)
 
 
 @pytest.mark.parametrize("failure", [None, "hash", "version"])
@@ -27,11 +36,14 @@ def test_cpu_profile_preserves_sdk_inputs_and_rejects_artifact_drift(
 ) -> None:
     project = (
         '[project]\nname="tributo"\nversion="1.3.0.dev0"\n'
-        'requires-python = ">=3.12,<3.14"\n[tool.uv.sources]\n'
+        'requires-python = ">=3.12,<3.14"\n'
+        '[project.optional-dependencies]\ntest-integration=["xgboost>=2.1,<4"]\n'
+        "[tool.uv.sources]\n"
     )
     original_lock = (
         '[[package]]\nname="torch"\nversion="2.13.0"\n'
         '[[package]]\nname="filelock"\nversion="3.20.0"\n'
+        '[[package]]\nname="xgboost"\nversion="3.3.0"\n'
     )
     (tmp_path / "pyproject.toml").write_text(project)
     (tmp_path / "uv.lock").write_text(original_lock)
@@ -48,6 +60,7 @@ def test_cpu_profile_preserves_sdk_inputs_and_rejects_artifact_drift(
             '[[package]]\nname="torch"\nversion="2.13.0+cpu"\n'
             'wheels=[{hash="sha256:' + digest + '"}]\n'
             f'[[package]]\nname="filelock"\nversion="{version}"\n'
+            '[[package]]\nname="xgboost-cpu"\nversion="3.3.0"\n'
         )
 
     monkeypatch.setattr(subprocess, "run", resolve)
@@ -61,5 +74,6 @@ def test_cpu_profile_preserves_sdk_inputs_and_rejects_artifact_drift(
         assert manifest["platform"] == "linux/arm64"
         assert manifest["torch_sha256"] == generator.TORCH_SHA256
         assert "package = false" in (profile / "pyproject.toml").read_text()
+        assert '"xgboost-cpu==3.3.0"' in (profile / "pyproject.toml").read_text()
     assert (tmp_path / "pyproject.toml").read_text() == project
     assert (tmp_path / "uv.lock").read_text() == original_lock

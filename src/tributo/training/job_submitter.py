@@ -265,6 +265,9 @@ def submit_training_job_with_identity(
             declared_dependencies,
             environment,
         ),
+        dependency_alternatives=(
+            environment.dependency_alternatives if environment is not None else ()
+        ),
     )
 
     client = _get_submission_client(dashboard_url)
@@ -371,6 +374,9 @@ def submit_training_job_with_retry(
             declared_dependencies=_resolve_algorithm_dependencies(
                 declared_dependencies,
                 environment,
+            ),
+            dependency_alternatives=(
+                environment.dependency_alternatives if environment is not None else ()
             ),
         )
         submission = _submit_training_job_attempt(

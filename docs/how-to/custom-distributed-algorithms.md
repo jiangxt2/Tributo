@@ -62,6 +62,31 @@ Ray Job is submitted. A local Wheel may instead be an immutable HTTPS/S3 URI
 with its SHA-256, package identity, entry-point names, and Wheel tags declared
 explicitly.
 
+An `EnvironmentSpec` can also declare `dependency_alternatives` as groups of
+PEP 508 requirements. Each group needs at least two distinct distribution
+names; exactly one active alternative must be installed and satisfy its own
+version constraint. Markers are evaluated against the target image at
+preflight and in the process running the algorithm runtime. For Ray Train
+strategies that process is the orchestration process; this check does not
+attest each underlying training worker. The execution receipt records the
+distribution and version observed by that process. A framework-owned training
+worker can call the alpha API `tributo.algorithms.validate_worker_environment`
+with its `EnvironmentSpec` before accessing data. The returned mapping can be
+included in that worker's `WorkerExecutionEvidence.environment_versions`;
+the caller is responsible for gathering it from each worker. Alternative groups
+do not install packages: the image or selected offline requirements must supply them.
+
+For an offline Wheelhouse, pip may retain a compatible image distribution even
+when a different version is available in the Wheelhouse. Preflight checks the
+image version unless the installation input requires it to be replaced, such as
+an explicit Wheel path or an active requirement that excludes that version.
+When alternatives are declared, offline preflight rejects extras activated by
+active lock entries or dependencies of explicitly selected or required Wheels.
+Expand those extras into ordinary installation requirements before building the
+Bundle. Image Profiles record installed distribution versions, not their
+dependency metadata, so preflight cannot inspect the actual dependencies of
+retained image distributions.
+
 The Wheel's `tributo.algorithms` entry point is automatically selected through
 the existing plugin discovery path. Tributo sets `TRIBUTO_PLUGINS` for the
 entry point recorded by the artifact, so the Driver's normal descriptor

@@ -259,6 +259,13 @@ class RayTrainCollectiveRuntime:
             )
         if envelope.cancelled:
             raise AlgorithmExecutionError("collective execution was cancelled")
+        environment = envelope.plan.environment
+        if environment.dependency_alternatives:
+            _actual_environment_versions(
+                environment.python,
+                environment.dependencies,
+                environment.dependency_alternatives,
+            )
         algorithm = _load_algorithm(envelope)
         prepared = _prepare_datasets(envelope)
         try:
@@ -389,6 +396,7 @@ class RayTrainCollectiveRuntime:
             versions = _actual_environment_versions(
                 plan.environment.python,
                 plan.environment.dependencies,
+                plan.environment.dependency_alternatives,
             )
             return WorkerExecutionResult(
                 execution=execution,

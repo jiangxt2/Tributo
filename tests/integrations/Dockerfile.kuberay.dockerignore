@@ -1,0 +1,10 @@
+*
+!src/
+!src/**
+!tests/
+!tests/__init__.py
+!tests/integrations/
+!tests/integrations/jobs/
+!tests/integrations/jobs/kuberay_workload.py
+**/__pycache__
+**/*.pyc

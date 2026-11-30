@@ -53,6 +53,7 @@ STABILITY_MAP: dict[str, str] = {
     "tributo.algorithms.composition": "alpha",
     "tributo.algorithms.core.builder": "alpha",
     "tributo.algorithms.core.runtime": "alpha",
+    "tributo.algorithms.core.worker": "alpha",
     "tributo.algorithms.spi.execution": "alpha",
     "tributo.algorithms.spi.contracts": "alpha",
     "tributo.algorithms.spi.input": "alpha",

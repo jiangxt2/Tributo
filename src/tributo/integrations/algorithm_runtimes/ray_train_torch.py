@@ -1986,6 +1986,13 @@ class RayTrainTorchRuntime:
         base = envelope
         if base.cancelled:
             raise AlgorithmExecutionError("Torch execution was cancelled")
+        environment = base.plan.environment
+        if environment.dependency_alternatives:
+            _actual_environment_versions(
+                environment.python,
+                environment.dependencies,
+                environment.dependency_alternatives,
+            )
         invocation_id = base.run_id
         implementation = _load_torch_implementation(base.plan)
         policy = _policy(base.plan)
@@ -2626,6 +2633,7 @@ class RayTrainTorchRuntime:
                 actual_versions=_actual_environment_versions(
                     base.plan.environment.python,
                     base.plan.environment.dependencies,
+                    base.plan.environment.dependency_alternatives,
                 ),
                 worker_metadata={
                     "topology": "ray_train_torch",

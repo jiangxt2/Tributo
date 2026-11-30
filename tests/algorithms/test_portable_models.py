@@ -290,6 +290,40 @@ def test_environment_normalizes_dependency_order() -> None:
         )
 
 
+def test_environment_normalizes_and_validates_alternatives() -> None:
+    environment = EnvironmentSpec(
+        environment_id="tests.alternatives",
+        dependency_alternatives=(("XGBoost-CPU>=3", "xgboost>=3"),),
+    )
+    assert environment.dependency_alternatives == (("xgboost-cpu>=3", "xgboost>=3"),)
+    marked = EnvironmentSpec(
+        environment_id="tests.marked",
+        dependencies=('Example_Lib>=1; python_version >= "3.12"',),
+        dependency_alternatives=(
+            ('XGBoost-CPU>=3; sys_platform == "linux"', "xgboost>=3"),
+        ),
+    )
+    assert marked.dependencies == ('example-lib>=1; python_version >= "3.12"',)
+    assert marked.dependency_alternatives == (
+        ('xgboost-cpu>=3; sys_platform == "linux"', "xgboost>=3"),
+    )
+    for dependencies, groups, message in (
+        ((), None, "tuple of groups"),
+        ((), (("xgboost>=3",),), "at least two"),
+        (("xgboost>=3",), (("xgboost>=3", "xgboost-cpu>=3"),), "more than once"),
+        ((), (("a", "A"),), "more than once"),
+        ((), (("a", "b"), ("B", "c")), "more than once"),
+        ((), (("xgboost >= ???", "xgboost-cpu"),), "invalid dependency"),
+        ((), (("a @ https://example.test/a.whl", "b"),), "not URLs"),
+    ):
+        with pytest.raises(AlgorithmConfigurationError, match=message):
+            EnvironmentSpec(
+                environment_id="tests.invalid",
+                dependencies=dependencies,
+                dependency_alternatives=groups,
+            )
+
+
 @pytest.mark.parametrize(
     (
         "strategy",
@@ -500,6 +534,20 @@ def test_distributed_builder_registration_produces_deterministic_plans() -> None
     assert second.distribution_spec is not None
     assert first.distribution_spec.digest == second.distribution_spec.digest
     assert first.to_dict() == second.to_dict()
+    assert "dependency_alternatives" not in first.to_dict()["environment"]
+    with_alternatives = replace(
+        first,
+        environment=replace(
+            first.environment,
+            dependency_alternatives=(("xgboost>=3", "xgboost-cpu>=3"),),
+        ),
+    )
+    assert with_alternatives.to_dict()["environment"]["dependency_alternatives"] == [
+        ["xgboost-cpu>=3", "xgboost>=3"]
+    ]
+    assert canonical_digest(with_alternatives.to_dict(include_plan_id=False)) != (
+        canonical_digest(first.to_dict(include_plan_id=False))
+    )
 
 
 def test_distributed_builder_matches_manual_reference_contracts() -> None:

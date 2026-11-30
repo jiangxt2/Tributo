@@ -101,6 +101,7 @@ from tributo.algorithms.conformance import (
     validate_installed_algorithm_package,
 )
 from tributo.algorithms.core.builder import AlgorithmBuilder
+from tributo.algorithms.core.worker import validate_worker_environment
 from tributo.algorithms.spi import (
     EnsembleUnitSpec,
     IterativeOptimizationAlgorithm,
@@ -125,6 +126,7 @@ from tributo.algorithms.spi import (
 )
 
 __all__ = [
+    "validate_worker_environment",
     "AlgorithmExecutionResult",
     "AlgorithmArtifact",
     "AlgorithmBundleManifest",

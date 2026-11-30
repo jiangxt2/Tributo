@@ -96,6 +96,7 @@ def actual_versions(plan: ResolvedAlgorithmPlan) -> Mapping[str, str]:
     return _actual_environment_versions(
         plan.environment.python,
         plan.environment.dependencies,
+        plan.environment.dependency_alternatives,
     )
 
 

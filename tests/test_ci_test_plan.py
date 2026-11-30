@@ -161,6 +161,19 @@ def test_dot_github_path_keeps_leading_dot_and_uses_first_rule(
     assert plan["unknown_paths"] == []
 
 
+def test_kuberay_validation_is_manual(manifest: ci_test_plan.Manifest) -> None:
+    suite = manifest.suite("kuberay-integration")
+    assert suite.tier == "manual_external"
+    assert not suite.ci_allowed
+    plan = ci_test_plan.build_plan(
+        manifest,
+        event="pull_request",
+        mode="pr",
+        changed_paths=["src/tributo/kuberay_submission.py"],
+    )
+    assert "kuberay-integration" in plan["selected"]["manual_external"]
+
+
 def test_documentation_only_change_avoids_unit_and_storage_suites(
     manifest: ci_test_plan.Manifest,
 ) -> None:

@@ -186,6 +186,9 @@ def _compute_update(
     rank: int,
     artifacts: tuple[ArtifactDraft, ...],
 ) -> _UpdateResult:
+    versions = (
+        actual_versions(plan) if plan.environment.dependency_alternatives else None
+    )
     policy = _policy(plan)
     algorithm = load_algorithm(plan, IterativeOptimizationAlgorithm, artifacts)
     if policy.max_retries > 0 and not algorithm.retry_safe:
@@ -248,7 +251,7 @@ def _compute_update(
             digest=update_digest,
             size_bytes=len(payload_bytes),
             workers=(evidence,),
-            actual_versions=actual_versions(plan),
+            actual_versions=versions if versions is not None else actual_versions(plan),
             expected_total_rows=payload.expected_total_rows,
             observed_rows=tracked.rows,
         )
