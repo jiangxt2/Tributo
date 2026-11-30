@@ -384,6 +384,135 @@ def test_offline_alternative_rejects_conflicting_install_constraints(
         )
 
 
+@pytest.mark.parametrize("with_alternatives", [False, True])
+def test_offline_alternative_rejects_active_lock_extra(
+    tmp_path: Path, with_alternatives: bool
+) -> None:
+    prefix = "${RAY_RUNTIME_ENV_CREATE_WORKING_DIR}/wheelhouse"
+    root = _bundle(
+        tmp_path,
+        algorithm_requires=('xgboost>=3; extra == "accelerated"',),
+        requirements=(
+            f"--no-index\n--find-links {prefix}\ndemo-algorithm[accelerated]==1.0.0\n"
+        ),
+        include_dependency=False,
+        extra_wheels=(("xgboost", "3.3.0"),),
+    )
+    artifact = AlgorithmArtifact(source=str(root), mode="offline_wheelhouse")
+    profile = _profile({"pip": "24.3.1", "xgboost-cpu": "3.3.0"})
+    if with_alternatives:
+        with pytest.raises(JobConfigurationError, match="do not support extras"):
+            prepare_algorithm_distribution(
+                artifact,
+                profile,
+                dependency_alternatives=(("xgboost-cpu>=3", "xgboost>=3"),),
+            )
+    else:
+        prepare_algorithm_distribution(artifact, profile)
+
+
+@pytest.mark.parametrize("with_alternatives", [False, True])
+def test_offline_alternative_rejects_wheel_dependency_extra(
+    tmp_path: Path, with_alternatives: bool
+) -> None:
+    root = _bundle(
+        tmp_path,
+        algorithm_requires=("dep-a[accelerated]>=1",),
+        include_dependency=False,
+        extra_wheels=(("dep-a", "1.0.0"),),
+        extra_requires={"dep-a": ('xgboost>=3; extra == "accelerated"',)},
+    )
+    artifact = AlgorithmArtifact(source=str(root), mode="offline_wheelhouse")
+    profile = _profile({"pip": "24.3.1", "xgboost-cpu": "3.3.0"})
+    if with_alternatives:
+        with pytest.raises(JobConfigurationError, match="do not support extras"):
+            prepare_algorithm_distribution(
+                artifact,
+                profile,
+                dependency_alternatives=(("xgboost-cpu>=3", "xgboost>=3"),),
+            )
+    else:
+        prepare_algorithm_distribution(artifact, profile)
+
+
+@pytest.mark.parametrize("minimum", ["1", "2"])
+def test_offline_alternative_checks_only_required_wheel_extras(
+    tmp_path: Path, minimum: str
+) -> None:
+    root = _bundle(
+        tmp_path,
+        algorithm_requires=(f"dep-a>={minimum}",),
+        include_dependency=False,
+        extra_wheels=(("dep-a", "2.0.0"), ("dep-c", "1.0.0")),
+        extra_requires={"dep-a": ("dep-c[accelerated]>=1",)},
+    )
+    artifact = AlgorithmArtifact(source=str(root), mode="offline_wheelhouse")
+    profile = _profile({"pip": "24.3.1", "dep-a": "1.0.0", "xgboost-cpu": "3.3.0"})
+    alternatives = (("xgboost-cpu>=3", "xgboost>=3"),)
+    if minimum == "2":
+        with pytest.raises(JobConfigurationError, match="do not support extras"):
+            prepare_algorithm_distribution(
+                artifact, profile, dependency_alternatives=alternatives
+            )
+    else:
+        prepare_algorithm_distribution(
+            artifact, profile, dependency_alternatives=alternatives
+        )
+
+
+def test_offline_alternative_rejects_extra_from_explicit_wheel(tmp_path: Path) -> None:
+    prefix = "${RAY_RUNTIME_ENV_CREATE_WORKING_DIR}/wheelhouse"
+    root = _bundle(
+        tmp_path,
+        requirements=(
+            f"--no-index\n--find-links {prefix}\n"
+            f"{prefix}/demo_algorithm-1.0.0-py3-none-any.whl\n"
+            f"{prefix}/dep_a-1.0.0-py3-none-any.whl\n"
+        ),
+        extra_wheels=(("dep-a", "1.0.0"),),
+        extra_requires={"dep-a": ("dep-b[accelerated]>=1",)},
+    )
+    with pytest.raises(JobConfigurationError, match="do not support extras"):
+        prepare_algorithm_distribution(
+            AlgorithmArtifact(source=str(root), mode="offline_wheelhouse"),
+            _profile({"pip": "24.3.1", "xgboost-cpu": "3.3.0"}),
+            dependency_alternatives=(("xgboost-cpu>=3", "xgboost>=3"),),
+        )
+
+
+def test_offline_alternative_does_not_treat_declared_dependency_as_install(
+    tmp_path: Path,
+) -> None:
+    root = _bundle(
+        tmp_path,
+        extra_wheels=(("dep-a", "1.0.0"), ("dep-c", "1.0.0")),
+        extra_requires={"dep-a": ("dep-c[accelerated]>=1",)},
+    )
+    prepare_algorithm_distribution(
+        AlgorithmArtifact(source=str(root), mode="offline_wheelhouse"),
+        _profile({"pip": "24.3.1", "xgboost-cpu": "3.3.0"}),
+        declared_dependencies=("dep-a>=1",),
+        dependency_alternatives=(("xgboost-cpu>=3", "xgboost>=3"),),
+    )
+
+
+def test_offline_alternative_ignores_inactive_extra_requirement(tmp_path: Path) -> None:
+    prefix = "${RAY_RUNTIME_ENV_CREATE_WORKING_DIR}/wheelhouse"
+    root = _bundle(
+        tmp_path,
+        requirements=(
+            f"--no-index\n--find-links {prefix}\n"
+            f"{prefix}/demo_algorithm-1.0.0-py3-none-any.whl\n"
+            'unused[accelerated]; python_version < "0"\n'
+        ),
+    )
+    prepare_algorithm_distribution(
+        AlgorithmArtifact(source=str(root), mode="offline_wheelhouse"),
+        _profile({"pip": "24.3.1", "xgboost-cpu": "3.3.0"}),
+        dependency_alternatives=(("xgboost-cpu>=3", "xgboost>=3"),),
+    )
+
+
 def test_artifact_preflight_checks_selected_wheel_against_image(tmp_path: Path) -> None:
     prefix = "${RAY_RUNTIME_ENV_CREATE_WORKING_DIR}/wheelhouse"
     requirements = (
@@ -557,6 +686,33 @@ def test_remote_offline_alternatives_follow_pip_selection(
                 _profile({"pip": "24.3.1", "xgboost-cpu": image_version}),
                 dependency_alternatives=(("xgboost-cpu>=3", "xgboost>=3"),),
             )
+
+
+@pytest.mark.parametrize("source", ["lock", "wheel"])
+def test_remote_offline_alternative_rejects_extra(source: str) -> None:
+    manifest = _remote_manifest()
+    if source == "lock":
+        entries = cast(list[str], manifest["requirements_entries"])
+        entries[-1] = "demo-algorithm[accelerated]==1.0.0"
+    else:
+        wheel_requires = cast(dict[str, list[str]], manifest["wheel_requires"])
+        wheel_requires["demo-algorithm"] = ["dep-a[accelerated]==1.0.0"]
+    artifact = AlgorithmArtifact(
+        source="s3://internal-artifacts/demo-bundle-1.0.0.zip",
+        mode="offline_wheelhouse",
+        sha256="d" * 64,
+        package_name="demo-algorithm",
+        package_version="1.0.0",
+        plugin_names=("demo_algorithm",),
+        wheel_tags=("py3-none-any",),
+        manifest=manifest,
+    )
+    with pytest.raises(JobConfigurationError, match="do not support extras"):
+        prepare_algorithm_distribution(
+            artifact,
+            _profile({"pip": "24.3.1", "xgboost-cpu": "3.3.0"}),
+            dependency_alternatives=(("xgboost-cpu>=3", "xgboost>=3"),),
+        )
 
 
 def test_py_modules_rejects_requires_dist(tmp_path: Path) -> None:

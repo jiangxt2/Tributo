@@ -616,6 +616,11 @@ def _validate_dependency_closure(
             if requirement.marker is None or requirement.marker.evaluate(
                 _profile_marker_environment(profile)
             ):
+                if alternative_names and requirement.extras:
+                    raise _configuration_error(
+                        "offline dependency alternatives do not support extras; "
+                        "expand extras into ordinary installation requirements"
+                    )
                 name = canonicalize_name(requirement.name)
                 requested_names.add(name)
                 if name in alternative_names:
@@ -723,6 +728,24 @@ def _validate_dependency_closure(
                     guaranteed_queue.append(name)
                 if name in alternative_names and installed is not None:
                     replaced_names.add(name)
+    extras_wheels = (
+        explicit_wheel_names | guaranteed_visited if alternative_names else set()
+    )
+    for extras_name in extras_wheels:
+        extras_wheel = local_wheels.get(extras_name)
+        if extras_wheel is None:
+            continue
+        for dependency in extras_wheel.requires_dist:
+            requirement = Requirement(dependency)
+            if requirement.marker is not None and not requirement.marker.evaluate(
+                _profile_marker_environment(profile)
+            ):
+                continue
+            if requirement.extras:
+                raise _configuration_error(
+                    "offline dependency alternatives do not support extras; "
+                    "expand extras into ordinary installation requirements"
+                )
     _validate_dependency_alternatives(
         dependency_alternatives,
         local_wheels=local_wheels,

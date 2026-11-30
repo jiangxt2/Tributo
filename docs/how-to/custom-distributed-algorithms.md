@@ -80,6 +80,12 @@ For an offline Wheelhouse, pip may retain a compatible image distribution even
 when a different version is available in the Wheelhouse. Preflight checks the
 image version unless the installation input requires it to be replaced, such as
 an explicit Wheel path or an active requirement that excludes that version.
+When alternatives are declared, offline preflight rejects extras activated by
+active lock entries or dependencies of explicitly selected or required Wheels.
+Expand those extras into ordinary installation requirements before building the
+Bundle. Image Profiles record installed distribution versions, not their
+dependency metadata, so preflight cannot inspect the actual dependencies of
+retained image distributions.
 
 The Wheel's `tributo.algorithms` entry point is automatically selected through
 the existing plugin discovery path. Tributo sets `TRIBUTO_PLUGINS` for the
