@@ -696,14 +696,14 @@ def _validate_dependency_closure(
     guaranteed_queue = deque(guaranteed_wheels)
     guaranteed_visited: set[str] = set()
     while guaranteed_queue:
-        name = guaranteed_queue.popleft()
-        if name in guaranteed_visited:
+        guaranteed_name = guaranteed_queue.popleft()
+        if guaranteed_name in guaranteed_visited:
             continue
-        guaranteed_visited.add(name)
-        wheel = local_wheels.get(name)
-        if wheel is None:
+        guaranteed_visited.add(guaranteed_name)
+        guaranteed_wheel = local_wheels.get(guaranteed_name)
+        if guaranteed_wheel is None:
             continue
-        for dependency in wheel.requires_dist:
+        for dependency in guaranteed_wheel.requires_dist:
             requirement = Requirement(dependency)
             if requirement.marker is not None and not requirement.marker.evaluate(
                 _profile_marker_environment(profile)
