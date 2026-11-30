@@ -595,6 +595,7 @@ def _validate_dependency_closure(
         for group in dependency_alternatives
         for item in group
     }
+    alternative_install_requirements: list[Requirement] = []
     guaranteed_wheels = {
         wheel.package_name
         for wheel in wheel_entries
@@ -617,6 +618,8 @@ def _validate_dependency_closure(
             ):
                 name = canonicalize_name(requirement.name)
                 requested_names.add(name)
+                if name in alternative_names:
+                    alternative_install_requirements.append(requirement)
                 if alternative_names:
                     installed = profile.installed_distributions.get(name)
                     needs_wheel = (
@@ -710,6 +713,8 @@ def _validate_dependency_closure(
             ):
                 continue
             name = canonicalize_name(requirement.name)
+            if name in alternative_names:
+                alternative_install_requirements.append(requirement)
             installed = profile.installed_distributions.get(name)
             if installed is None or not requirement.specifier.contains(
                 installed, prereleases=True
@@ -724,6 +729,7 @@ def _validate_dependency_closure(
         selected_names=requested_names | guaranteed_visited,
         replaced_names=replaced_names,
         profile=profile,
+        install_requirements=tuple(alternative_install_requirements),
     )
 
 
@@ -734,6 +740,7 @@ def _validate_dependency_alternatives(
     selected_names: set[str],
     replaced_names: set[str],
     profile: ImageProfile,
+    install_requirements: tuple[Requirement, ...] = (),
 ) -> None:
     """Check alternatives against installed image and selected Wheelhouse entries."""
     for group in groups:
@@ -777,6 +784,14 @@ def _validate_dependency_alternatives(
                 f"EnvironmentSpec dependency {requirement.name}=={version} "
                 f"does not satisfy {requirement.specifier}"
             )
+        for install_requirement in install_requirements:
+            if canonicalize_name(install_requirement.name) == canonicalize_name(
+                requirement.name
+            ) and not install_requirement.specifier.contains(version, prereleases=True):
+                raise _configuration_error(
+                    f"selected dependency {requirement.name}=={version} does not "
+                    f"satisfy install requirement {str(install_requirement)!r}"
+                )
 
 
 def _load_manifest(

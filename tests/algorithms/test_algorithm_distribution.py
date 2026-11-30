@@ -358,6 +358,32 @@ def test_offline_alternative_upgrade_required_by_algorithm_wheel(
     )
 
 
+def test_offline_alternative_rejects_conflicting_install_constraints(
+    tmp_path: Path,
+) -> None:
+    prefix = "${RAY_RUNTIME_ENV_CREATE_WORKING_DIR}/wheelhouse"
+    root = _bundle(
+        tmp_path,
+        algorithm_requires=("xgboost-cpu>=3",),
+        requirements=(
+            "--no-index\n"
+            f"--find-links {prefix}\n"
+            f"{prefix}/demo_algorithm-1.0.0-py3-none-any.whl\n"
+            "xgboost-cpu<3\n"
+        ),
+        include_dependency=False,
+        extra_wheels=(("xgboost-cpu", "3.3.0"),),
+    )
+    with pytest.raises(
+        JobConfigurationError, match="does not satisfy install requirement"
+    ):
+        prepare_algorithm_distribution(
+            AlgorithmArtifact(source=str(root), mode="offline_wheelhouse"),
+            _profile({"pip": "24.3.1", "xgboost-cpu": "2.0"}),
+            dependency_alternatives=(("xgboost-cpu>=3", "xgboost>=3"),),
+        )
+
+
 def test_artifact_preflight_checks_selected_wheel_against_image(tmp_path: Path) -> None:
     prefix = "${RAY_RUNTIME_ENV_CREATE_WORKING_DIR}/wheelhouse"
     requirements = (
