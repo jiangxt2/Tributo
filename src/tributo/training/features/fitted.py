@@ -102,6 +102,13 @@ class CategoricalState(_Contract):
 FeatureState = Annotated[NumericState | CategoricalState, Field(discriminator="kind")]
 
 
+def _categorical_values(values: pd.Series) -> pd.Series:
+    """Unwrap categorical values without converting them to strings."""
+    if isinstance(values.dtype, pd.CategoricalDtype):
+        return values.astype(object)
+    return values
+
+
 @PublicAPI(stability="alpha")
 class FittedPreprocessing(_Contract):
     """Frozen operations and model-feature order, containing no executable code."""
@@ -171,7 +178,7 @@ class FittedPreprocessing(_Contract):
                     raise ValueError(f"feature {feature.name!r} overflows float32")
                 result[feature.name] = output
             else:
-                values = values.fillna(feature.fill_value)
+                values = _categorical_values(values).fillna(feature.fill_value)
                 if not values.map(lambda value: isinstance(value, str)).all():
                     raise ValueError(f"feature {feature.name!r} must contain strings")
                 indices = pd.Index(feature.categories).get_indexer(values)
@@ -197,7 +204,7 @@ def _numeric_batch(batch: pd.DataFrame, *, name: str) -> pd.DataFrame:
 
 
 def _categorical_batch(batch: pd.DataFrame, *, name: str) -> pd.DataFrame:
-    values = batch[name]
+    values = _categorical_values(batch[name])
     nonnull = values[values.notna()]
     if not nonnull.map(lambda value: isinstance(value, str)).all():
         raise ValueError(f"feature {name!r} must contain strings")
@@ -209,7 +216,7 @@ def _fill_numeric(batch: pd.DataFrame, *, name: str, fill: float) -> pd.DataFram
 
 
 def _fill_categorical(batch: pd.DataFrame, *, name: str, fill: str) -> pd.DataFrame:
-    return pd.DataFrame({name: batch[name].fillna(fill)})
+    return pd.DataFrame({name: _categorical_values(batch[name]).fillna(fill)})
 
 
 def _drop_missing(batch: pd.DataFrame, *, name: str) -> pd.DataFrame:

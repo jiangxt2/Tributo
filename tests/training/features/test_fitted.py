@@ -2,6 +2,7 @@
 
 import numpy as np
 import pandas as pd
+import pyarrow as pa
 import pytest
 from pydantic import ValidationError
 
@@ -13,6 +14,8 @@ from tributo.training.features.fitted import (
     NumericFeature,
     NumericState,
     PreprocessingSpec,
+    _categorical_batch,
+    _fill_categorical,
     fit_and_apply_roles,
     model_input_binding,
 )
@@ -59,6 +62,42 @@ def test_unknown_category_is_rejected_when_requested() -> None:
         _state("error").transform_batch(
             pd.DataFrame({"city": ["other"], "amount": [1]})
         )
+
+
+@pytest.mark.parametrize(
+    ("encoding", "expected"),
+    [("one_hot", [[1.0, 0.0], [0.0, 1.0]]), ("ordinal", [[0], [1]])],
+)
+def test_dictionary_encoded_strings_preserve_fill_and_type_checks(
+    encoding: str, expected: list[list[float]]
+) -> None:
+    batch = pa.table(
+        {"city": pa.array(["a", None], type=pa.dictionary(pa.int8(), pa.string()))}
+    ).to_pandas()
+    assert isinstance(batch["city"].dtype, pd.CategoricalDtype)
+    cleaned = _categorical_batch(batch, name="city")
+    assert cleaned["city"].tolist() == ["a", None]
+    assert _fill_categorical(batch, name="city", fill="missing")["city"].tolist() == [
+        "a",
+        "missing",
+    ]
+    state = FittedPreprocessing(
+        features=(
+            CategoricalState(
+                name="city",
+                fill_value="missing",
+                categories=("a", "missing"),
+                encoding=encoding,
+                unknown="error",
+            ),
+        )
+    )
+    np.testing.assert_array_equal(state.transform_batch(batch).to_numpy(), expected)
+    invalid = pd.DataFrame({"city": pd.Categorical([7, None])})
+    with pytest.raises(ValueError, match="must contain strings"):
+        _categorical_batch(invalid, name="city")
+    with pytest.raises(ValueError, match="must contain strings"):
+        state.transform_batch(invalid)
 
 
 def test_invalid_states_and_colliding_columns_are_rejected() -> None:
