@@ -296,11 +296,24 @@ def test_environment_normalizes_and_validates_alternatives() -> None:
         dependency_alternatives=(("XGBoost-CPU>=3", "xgboost>=3"),),
     )
     assert environment.dependency_alternatives == (("xgboost-cpu>=3", "xgboost>=3"),)
+    marked = EnvironmentSpec(
+        environment_id="tests.marked",
+        dependencies=('Example_Lib>=1; python_version >= "3.12"',),
+        dependency_alternatives=(
+            ('XGBoost-CPU>=3; sys_platform == "linux"', "xgboost>=3"),
+        ),
+    )
+    assert marked.dependencies == ('example-lib>=1; python_version >= "3.12"',)
+    assert marked.dependency_alternatives == (
+        ('xgboost-cpu>=3; sys_platform == "linux"', "xgboost>=3"),
+    )
     for dependencies, groups, message in (
         ((), None, "tuple of groups"),
         ((), (("xgboost>=3",),), "at least two"),
         (("xgboost>=3",), (("xgboost>=3", "xgboost-cpu>=3"),), "more than once"),
         ((), (("a", "A"),), "more than once"),
+        ((), (("a", "b"), ("B", "c")), "more than once"),
+        ((), (("xgboost >= ???", "xgboost-cpu"),), "invalid dependency"),
         ((), (("a @ https://example.test/a.whl", "b"),), "not URLs"),
     ):
         with pytest.raises(AlgorithmConfigurationError, match=message):

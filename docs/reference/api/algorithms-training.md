@@ -279,9 +279,6 @@ documentation for every public stability tier.
 :no-members:
 ```
 
-```{autofunction} tributo.algorithms.validate_worker_environment
-```
-
 ```{autoclass} tributo.algorithms.api.models.ExecutionMode
 :no-members:
 ```
@@ -474,6 +471,12 @@ documentation for every public stability tier.
 
 ```{autoclass} tributo.algorithms.core.runtime.RayRuntimeSession
 :no-members:
+```
+
+
+## `tributo.algorithms.core.worker`
+
+```{autofunction} tributo.algorithms.core.worker.validate_worker_environment
 ```
 
 

@@ -98,6 +98,7 @@ from the legacy setup-only propagation rule.
 | `tributo.algorithms.builtin.*` | `deprecated` | Production algorithms moved to the official `tributo-algorithms` Wheels; Core retains only public SPI and Ray runtimes |
 | `tributo.algorithms.core.builder` — `AlgorithmBuilder` | `alpha` | Provisional sklearn and Custom Ray Function registration builders |
 | `tributo.algorithms.core.runtime` | `alpha` | Owned local Ray lifecycle and deployment-neutral attached-cluster connection |
+| `tributo.algorithms.core.worker` | `alpha` | Worker environment dependency validation |
 | `tributo.algorithms.composition` | `alpha` | Default formal Dispatcher composition root |
 | `tributo.algorithms.spi.execution` | `alpha` | Provisional operation and Runtime execution protocols |
 | `tributo.algorithms.spi.contracts` | `alpha` | Executable algorithm contract validator protocol |

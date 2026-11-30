@@ -636,9 +636,9 @@ class EnvironmentSpec:
             raise AlgorithmConfigurationError(
                 f"invalid Python version constraint: {self.python!r}"
             ) from exc
-        normalized: list[str] = []
         distributions: set[str] = set()
-        for dependency in self.dependencies:
+
+        def normalize(dependency: str) -> str:
             try:
                 requirement = Requirement(dependency)
             except (InvalidRequirement, TypeError) as exc:
@@ -656,8 +656,11 @@ class EnvironmentSpec:
                 )
             distributions.add(distribution)
             rendered = str(requirement)
-            normalized.append(distribution + rendered[len(requirement.name) :])
-        object.__setattr__(self, "dependencies", tuple(sorted(normalized)))
+            return distribution + rendered[len(requirement.name) :]
+
+        object.__setattr__(
+            self, "dependencies", tuple(sorted(map(normalize, self.dependencies)))
+        )
         if not isinstance(self.dependency_alternatives, tuple):
             raise AlgorithmConfigurationError(
                 "environment dependency alternatives must be a tuple of groups"
@@ -668,27 +671,7 @@ class EnvironmentSpec:
                 raise AlgorithmConfigurationError(
                     "each dependency alternative group must contain at least two requirements"
                 )
-            alternatives: list[str] = []
-            for dependency in group:
-                try:
-                    requirement = Requirement(dependency)
-                except (InvalidRequirement, TypeError) as exc:
-                    raise AlgorithmConfigurationError(
-                        f"invalid dependency requirement: {dependency!r}"
-                    ) from exc
-                if requirement.url is not None:
-                    raise AlgorithmConfigurationError(
-                        "environment dependencies must use version constraints, not URLs"
-                    )
-                distribution = canonicalize_name(requirement.name)
-                if distribution in distributions:
-                    raise AlgorithmConfigurationError(
-                        f"environment dependency is declared more than once: {distribution}"
-                    )
-                distributions.add(distribution)
-                rendered = str(requirement)
-                alternatives.append(distribution + rendered[len(requirement.name) :])
-            groups.append(tuple(sorted(alternatives)))
+            groups.append(tuple(sorted(map(normalize, group))))
         object.__setattr__(self, "dependency_alternatives", tuple(sorted(groups)))
 
     @property
