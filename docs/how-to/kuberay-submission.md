@@ -20,10 +20,12 @@ reconciliation uses the existing request digest. A caller-provided digest must
 identify the same request whenever it is reused.
 
 Use `get_status`, `wait`, and `get_logs` to inspect a submitted RayJob. Logs
-returned by `get_logs` are from KubeRay's Kubernetes submitter Pods; worker logs
-remain available through Kubernetes or Ray's logging facilities. `cleanup`
-deletes the RayJob and uses its UID when available. `wait_deleted` observes
-only RayJob deletion; cluster and Pod deletion must be observed separately.
+returned by `get_logs` are from the Kubernetes submitter Pods used in
+`K8sJobMode`. `HTTPMode` and `SidecarMode` have no standalone submitter Pod,
+so an empty result does not mean the job produced no logs. Use Kubernetes or
+Ray's logging facilities for other logs. `cleanup` deletes the RayJob and uses
+its UID when available. `wait_deleted` observes only RayJob deletion; cluster
+and Pod deletion must be observed separately.
 
 The native configuration is a KubeRay API object and is separate from the
 Tributo CLI's JSON configuration. Choose images, storage and credentials that

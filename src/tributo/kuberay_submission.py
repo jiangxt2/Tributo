@@ -891,8 +891,7 @@ class KubeRayJobSubmitter:
         """Return the RayCluster linked to one submitted RayJob."""
         cluster_name = submission.ray_cluster_name
         if submission.uid is not None or not cluster_name:
-            status = self.get_status(submission)
-            cluster_name = cluster_name or status.ray_cluster_name
+            cluster_name = self.get_status(submission).ray_cluster_name
         if not cluster_name:
             raise JobExecutionError(
                 f"KubeRay RayJob {submission.name!r} has no RayCluster identity"

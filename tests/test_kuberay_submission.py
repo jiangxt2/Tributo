@@ -622,7 +622,7 @@ def test_get_ray_cluster_checks_submission_uid(cached: bool) -> None:
     submitter = KubeRayJobSubmitter(custom_objects_api=api)
     submission = submitter.submit(_request())
     if cached:
-        submission = submission.model_copy(update={"ray_cluster_name": "cluster-1"})
+        submission = submission.model_copy(update={"ray_cluster_name": "old-cluster"})
 
     assert submitter.get_ray_cluster(submission)["metadata"]["name"] == "cluster-1"
     assert [
@@ -631,6 +631,23 @@ def test_get_ray_cluster_checks_submission_uid(cached: bool) -> None:
         "rayjobs",
         "rayclusters",
     ]
+    assert api.get_namespaced_custom_object.call_args.args[4] == "cluster-1"
+
+
+def test_get_ray_cluster_does_not_reuse_stale_name_when_status_is_empty() -> None:
+    api = MagicMock()
+    api.create_namespaced_custom_object.return_value = {
+        "metadata": {"uid": "uid-1"},
+        "status": {"rayClusterName": "old-cluster"},
+    }
+    api.get_namespaced_custom_object.return_value = {"metadata": {"uid": "uid-1"}}
+    submitter = KubeRayJobSubmitter(custom_objects_api=api)
+    submission = submitter.submit(_request())
+
+    with pytest.raises(JobExecutionError, match="no RayCluster identity"):
+        submitter.get_ray_cluster(submission)
+    assert api.get_namespaced_custom_object.call_count == 1
+    assert api.get_namespaced_custom_object.call_args.args[3] == "rayjobs"
 
 
 def test_native_manifest_preserves_kuberay_fields_and_input() -> None:
