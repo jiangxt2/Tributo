@@ -111,6 +111,20 @@ def test_worker_and_state_evidence_reject_truthy_string_coercion() -> None:
         StateCoordinationEvidence.from_dict(state)
 
 
+def test_worker_environment_versions_round_trip_without_changing_old_evidence() -> None:
+    old_worker = _worker(0)
+    assert "environment_versions" not in old_worker.to_dict()
+    worker = replace(
+        old_worker,
+        environment_versions={"python": "3.12.9", "xgboost-cpu": "3.3.0"},
+    )
+    assert WorkerExecutionEvidence.from_dict(worker.to_dict()) == worker
+    with pytest.raises(AlgorithmConfigurationError, match="environment"):
+        WorkerExecutionEvidence.from_dict(
+            {**worker.to_dict(), "environment_versions": {"xgboost": 3}}
+        )
+
+
 @pytest.mark.parametrize("worker_digest", [None, "c" * 64])
 def test_component_stage_rejects_unbound_worker_state_digest(
     worker_digest: str | None,

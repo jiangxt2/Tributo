@@ -312,6 +312,7 @@ class TestRetryClassification:
                 environment=EnvironmentSpec(
                     environment_id="tests.sklearn",
                     dependencies=("scikit-learn>=1.6,<2",),
+                    dependency_alternatives=(("xgboost-cpu>=3", "xgboost>=3"),),
                 ),
             )
 
@@ -320,6 +321,9 @@ class TestRetryClassification:
         assert build_runtime_env.call_args.kwargs["image_profile"] is profile
         assert build_runtime_env.call_args.kwargs["declared_dependencies"] == (
             "scikit-learn<2,>=1.6",
+        )
+        assert build_runtime_env.call_args.kwargs["dependency_alternatives"] == (
+            ("xgboost-cpu>=3", "xgboost>=3"),
         )
 
     def test_metadata_cannot_override_submission_identity(self) -> None:

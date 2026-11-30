@@ -617,11 +617,12 @@ class ImplementationDescriptor:
 @PublicAPI(stability="alpha")
 @dataclass(frozen=True)
 class EnvironmentSpec:
-    """Declarative Worker environment constraints."""
+    """Declarative Worker constraints, including mutually exclusive alternatives."""
 
     environment_id: str
     python: str = ">=3.12,<3.14"
     dependencies: tuple[str, ...] = ()
+    dependency_alternatives: tuple[tuple[str, ...], ...] = ()
 
     def __post_init__(self) -> None:
         _require_namespaced_id(self.environment_id, "environment_id")
@@ -657,6 +658,38 @@ class EnvironmentSpec:
             rendered = str(requirement)
             normalized.append(distribution + rendered[len(requirement.name) :])
         object.__setattr__(self, "dependencies", tuple(sorted(normalized)))
+        if not isinstance(self.dependency_alternatives, tuple):
+            raise AlgorithmConfigurationError(
+                "environment dependency alternatives must be a tuple of groups"
+            )
+        groups: list[tuple[str, ...]] = []
+        for group in self.dependency_alternatives:
+            if not isinstance(group, tuple) or len(group) < 2:
+                raise AlgorithmConfigurationError(
+                    "each dependency alternative group must contain at least two requirements"
+                )
+            alternatives: list[str] = []
+            for dependency in group:
+                try:
+                    requirement = Requirement(dependency)
+                except (InvalidRequirement, TypeError) as exc:
+                    raise AlgorithmConfigurationError(
+                        f"invalid dependency requirement: {dependency!r}"
+                    ) from exc
+                if requirement.url is not None:
+                    raise AlgorithmConfigurationError(
+                        "environment dependencies must use version constraints, not URLs"
+                    )
+                distribution = canonicalize_name(requirement.name)
+                if distribution in distributions:
+                    raise AlgorithmConfigurationError(
+                        f"environment dependency is declared more than once: {distribution}"
+                    )
+                distributions.add(distribution)
+                rendered = str(requirement)
+                alternatives.append(distribution + rendered[len(requirement.name) :])
+            groups.append(tuple(sorted(alternatives)))
+        object.__setattr__(self, "dependency_alternatives", tuple(sorted(groups)))
 
     @property
     def current_python_version(self) -> str:
@@ -1726,6 +1759,10 @@ class ResolvedAlgorithmPlan:
         }
         if self.contract_bindings is not None:
             payload["contract_bindings"] = self.contract_bindings.to_dict()
+        if self.environment.dependency_alternatives:
+            payload["environment"]["dependency_alternatives"] = [
+                list(group) for group in self.environment.dependency_alternatives
+            ]
         if self.format_version >= 3:
             payload["input_descriptors"] = self.input_descriptors.to_dict()
             payload["input_bindings"] = self.input_bindings.descriptor_payload()

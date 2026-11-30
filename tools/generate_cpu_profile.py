@@ -22,12 +22,25 @@ TORCH_URL = (
 def main() -> None:
     project = (ROOT / "pyproject.toml").read_text()
     original = tomllib.loads(project)
+    baseline = tomllib.loads((ROOT / "uv.lock").read_text())["package"]
+    xgboost_versions = {
+        item["version"] for item in baseline if item["name"] == "xgboost"
+    }
+    if len(xgboost_versions) != 1:
+        raise ValueError("Review the SDK XGBoost baseline before regenerating")
+    xgboost_version = next(iter(xgboost_versions))
     if original["project"]["requires-python"] != ">=3.12,<3.14":
         raise ValueError("Review the CPU Python baseline before regenerating")
     if "torch" in original.get("tool", {}).get("uv", {}).get("sources", {}):
         raise ValueError("Review the existing Torch source before regenerating")
     if "[tool.uv]" in project:
         raise ValueError("Review uv environment settings before regenerating")
+    original_xgboost = '"xgboost>=2.1,<4"'
+    if project.count(original_xgboost) != 1:
+        raise ValueError(
+            "Review the integration XGBoost requirement before regenerating"
+        )
+    project = project.replace(original_xgboost, f'"xgboost-cpu=={xgboost_version}"')
     project = project.replace(
         'requires-python = ">=3.12,<3.14"',
         'requires-python = ">=3.12,<3.13"',
@@ -56,7 +69,6 @@ def main() -> None:
         cwd=ROOT,
         check=True,
     )
-    baseline = tomllib.loads((ROOT / "uv.lock").read_text())["package"]
     resolved = tomllib.loads((PROFILE / "uv.lock").read_text())["package"]
     baseline_versions: dict[str, set[str]] = {}
     for item in baseline:
@@ -69,8 +81,15 @@ def main() -> None:
                 f"sha256:{TORCH_SHA256}"
             }:
                 raise ValueError("CPU Wheel hash differs from the official artifact")
+        elif item["name"] == "xgboost-cpu":
+            if item["version"] != xgboost_version:
+                raise ValueError("CPU XGBoost version differs from the SDK baseline")
         elif item["version"] not in baseline_versions.get(item["name"], set()):
             raise ValueError(f"Unexpected dependency version drift: {item['name']}")
+    if not any(item["name"] == "xgboost-cpu" for item in resolved) or any(
+        item["name"] == "xgboost" for item in resolved
+    ):
+        raise ValueError("CPU profile must select only the CPU XGBoost distribution")
 
     def digest(path: Path) -> str:
         return hashlib.sha256(path.read_bytes()).hexdigest()

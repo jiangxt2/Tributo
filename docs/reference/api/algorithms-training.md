@@ -279,6 +279,9 @@ documentation for every public stability tier.
 :no-members:
 ```
 
+```{autofunction} tributo.algorithms.validate_worker_environment
+```
+
 ```{autoclass} tributo.algorithms.api.models.ExecutionMode
 :no-members:
 ```

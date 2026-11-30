@@ -144,7 +144,7 @@ test-integration = [
     "requests>=2.25.0",
     "scikit-learn>=1.4,<2",
     "skl2onnx>=1.17.0",
-    "xgboost>=2.1,<4",
+    "xgboost-cpu==3.3.0",
 ]
 
 [project.scripts]

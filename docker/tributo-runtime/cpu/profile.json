@@ -10,8 +10,8 @@
     "uv.lock": "a0eaccdaf60e993636d92b11a279e8751ceecb8e9fc491afd50c7be3db9c5490"
   },
   "files": {
-    "pyproject.toml": "fed4aa8080c3fa42528d4be23774cb5cf255226d333342385ba0bcbea06d00c4",
-    "uv.lock": "9929bb493b3a049ad252910b4c72d0f3e1c1e95eff6825f5a65ca0102c4703ef",
+    "pyproject.toml": "333eb2796d55fd57e6ab4651df310e393dd728f3e692320304dffe8f71c68979",
+    "uv.lock": "41e5a65669c639c42e6fbb3fbfb272cf271c7751e9293ad385f95fdec442982a",
     "README.md": "a4db7f16c81e6ee91676e10d069d56d29643bdcc256b3026684d3d896cc145f5"
   }
 }

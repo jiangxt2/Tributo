@@ -77,6 +77,7 @@ def build_runtime_env(
     algorithm_artifact: AlgorithmArtifact | None = None,
     image_profile: ImageProfile | None = None,
     declared_dependencies: tuple[str, ...] = (),
+    dependency_alternatives: tuple[tuple[str, ...], ...] = (),
 ) -> dict[str, Any]:
     """Build a runtime_env dict suitable for the Ray Jobs API.
 
@@ -117,6 +118,8 @@ def build_runtime_env(
             algorithm artifact is supplied.
         declared_dependencies: Additional PEP 508 constraints checked against
             the selected image or offline Wheelhouse.
+        dependency_alternatives: Groups of alternative distribution constraints
+            checked against the selected image or offline requirements.
 
     Returns:
         A dict that can be passed directly to
@@ -191,10 +194,10 @@ def build_runtime_env(
         runtime_env["pip"] = list(runtime_pip_packages)
 
     if algorithm_artifact is None and (
-        image_profile is not None or declared_dependencies
+        image_profile is not None or declared_dependencies or dependency_alternatives
     ):
         raise ValueError(
-            "image_profile and declared_dependencies require algorithm_artifact"
+            "image_profile and dependency constraints require algorithm_artifact"
         )
 
     if algorithm_artifact is not None:
@@ -211,6 +214,7 @@ def build_runtime_env(
             algorithm_artifact,
             image_profile,
             declared_dependencies=declared_dependencies,
+            dependency_alternatives=dependency_alternatives,
         )
         artifact_patch = algorithm_runtime_env_patch(
             prepared,

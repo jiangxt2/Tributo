@@ -320,6 +320,7 @@ def _map_partition(
     versions = _actual_environment_versions(
         plan.environment.python,
         plan.environment.dependencies,
+        plan.environment.dependency_alternatives,
     )
     input_factory = _load_reference(plan.runtime.worker_input_adapter_ref)
     if not callable(input_factory):

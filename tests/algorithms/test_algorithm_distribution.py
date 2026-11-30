@@ -242,6 +242,102 @@ def test_code_only_wheel_is_validated_and_wired_to_py_modules(tmp_path: Path) ->
     assert prepared.receipt.python_version == _profile().python_version
 
 
+@pytest.mark.parametrize(
+    ("installed", "error"),
+    [
+        ({"xgboost-cpu": "3.3.0"}, None),
+        ({"xgboost": "3.3.0"}, None),
+        ({}, "alternative is absent"),
+        ({"xgboost-cpu": "2.0"}, "does not satisfy"),
+        ({"xgboost": "3.3.0", "xgboost-cpu": "3.3.0"}, "conflict"),
+    ],
+)
+def test_artifact_preflight_checks_dependency_alternatives(
+    tmp_path: Path, installed: dict[str, str], error: str | None
+) -> None:
+    wheel = _write_wheel(tmp_path, "demo-algorithm", plugin_name="demo_algorithm")
+    artifact = AlgorithmArtifact(source=str(wheel), plugin_names=("demo_algorithm",))
+    alternatives = (("xgboost-cpu>=3,<4", "xgboost>=3,<4"),)
+    if error:
+        with pytest.raises(JobConfigurationError, match=error):
+            prepare_algorithm_distribution(
+                artifact, _profile(installed), dependency_alternatives=alternatives
+            )
+    else:
+        prepared = prepare_algorithm_distribution(
+            artifact, _profile(installed), dependency_alternatives=alternatives
+        )
+        selectors = algorithm_runtime_env_patch(prepared)["env_vars"]["TRIBUTO_PLUGINS"]
+        assert "distribution:xgboost-cpu" in selectors
+        assert "distribution:xgboost" in selectors
+
+
+@pytest.mark.parametrize(
+    ("dependencies", "alternatives", "error"),
+    [
+        ((), (("xgboost>=3",),), "at least two"),
+        ((), (("xgboost @ https://example.test/a.whl", "xgboost-cpu"),), "not URLs"),
+        ((), (("xgboost>=3", "XGBoost<4"),), "more than once"),
+        ((), (("xgboost >= ???", "xgboost-cpu"),), "invalid dependency"),
+        (("xgboost>=3",), (("xgboost-cpu", "xgboost"),), "more than once"),
+    ],
+)
+def test_artifact_preflight_rejects_invalid_alternatives(
+    tmp_path: Path, dependencies: tuple[str, ...], alternatives: tuple, error: str
+) -> None:
+    wheel = _write_wheel(tmp_path, "demo-algorithm")
+    with pytest.raises(JobConfigurationError, match=error):
+        prepare_algorithm_distribution(
+            AlgorithmArtifact(source=str(wheel)),
+            _profile(),
+            declared_dependencies=dependencies,
+            dependency_alternatives=alternatives,
+        )
+
+
+def test_artifact_preflight_does_not_treat_unused_wheels_as_installed(
+    tmp_path: Path,
+) -> None:
+    root = _bundle(tmp_path, extra_wheels=(("xgboost-cpu", "3.3.0"),))
+    artifact = AlgorithmArtifact(
+        source=str(root), mode=ArtifactDistributionMode.OFFLINE_WHEELHOUSE
+    )
+    with pytest.raises(JobConfigurationError, match="alternative is absent"):
+        prepare_algorithm_distribution(
+            artifact,
+            _profile(),
+            dependency_alternatives=(("xgboost-cpu>=3", "xgboost>=3"),),
+        )
+
+
+def test_artifact_preflight_checks_selected_wheel_against_image(tmp_path: Path) -> None:
+    prefix = "${RAY_RUNTIME_ENV_CREATE_WORKING_DIR}/wheelhouse"
+    requirements = (
+        "--no-index\n"
+        f"--find-links {prefix}\n"
+        f"{prefix}/demo_algorithm-1.0.0-py3-none-any.whl\n"
+        f"{prefix}/xgboost_cpu-3.3.0-py3-none-any.whl\n"
+    )
+    root = _bundle(
+        tmp_path,
+        extra_wheels=(("xgboost-cpu", "3.3.0"),),
+        requirements=requirements,
+    )
+    artifact = AlgorithmArtifact(
+        source=str(root), mode=ArtifactDistributionMode.OFFLINE_WHEELHOUSE
+    )
+    alternatives = (("xgboost-cpu>=3", "xgboost>=3"),)
+    prepare_algorithm_distribution(
+        artifact, _profile(), dependency_alternatives=alternatives
+    )
+    with pytest.raises(JobConfigurationError, match="conflict"):
+        prepare_algorithm_distribution(
+            artifact,
+            _profile({"pip": "24.3.1", "xgboost": "3.3.0"}),
+            dependency_alternatives=alternatives,
+        )
+
+
 def test_py_modules_rejects_requires_dist(tmp_path: Path) -> None:
     wheel = _write_wheel(tmp_path, "demo-algorithm", requires=("numpy>=2",))
     artifact = AlgorithmArtifact(source=str(wheel))
