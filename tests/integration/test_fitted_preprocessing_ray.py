@@ -12,6 +12,7 @@ from tributo.training.features.fitted import (
     PreprocessingSpec,
     apply_preprocessing,
     fit_and_apply_roles,
+    fit_preprocessing,
 )
 
 
@@ -78,3 +79,32 @@ def test_fitted_state_reuses_training_statistics_for_new_data(ray_cluster) -> No
     assert pd.DataFrame(rows).sort_values("amount").to_numpy() == pytest.approx(
         expected
     )
+
+
+@pytest.mark.integration
+@pytest.mark.slow
+def test_constant_fill_is_in_vocabulary_without_training_nulls(ray_cluster) -> None:
+    train = ray.data.from_items([{"city": "a"}, {"city": "b"}])
+    feature = CategoricalFeature(
+        name="city",
+        impute="constant",
+        fill_value="missing",
+        encoding="one_hot",
+        unknown="error",
+    )
+    state = fit_preprocessing(train, PreprocessingSpec(features=(feature,)))
+    assert state.features[0].categories == ("a", "b", "missing")
+    result = state.transform_batch(pd.DataFrame({"city": [None]}))
+    np.testing.assert_array_equal(result.to_numpy(), [[0.0, 0.0, 1.0]])
+    ignored = state.model_copy(
+        update={
+            "features": (state.features[0].model_copy(update={"unknown": "ignore"}),)
+        }
+    )
+    result_ignored = ignored.transform_batch(pd.DataFrame({"city": [None]}))
+    np.testing.assert_array_equal(result_ignored.to_numpy(), [[0.0, 0.0, 1.0]])
+
+    with pytest.raises(ValueError, match="exceeds max_categories"):
+        fit_preprocessing(
+            train, PreprocessingSpec(features=(feature,), max_categories=2)
+        )

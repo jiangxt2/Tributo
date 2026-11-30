@@ -287,9 +287,9 @@ def fit_preprocessing(dataset: Any, spec: PreprocessingSpec) -> FittedPreprocess
                 fn_kwargs={"name": name, "fill": fill},
             )
             rows = filled.groupby(name).count().take(spec.max_categories + 1)
-            if len(rows) > spec.max_categories:
+            categories = tuple(sorted({row[name] for row in rows} | {fill}))
+            if len(categories) > spec.max_categories:
                 raise ValueError(f"feature {name!r} exceeds max_categories")
-            categories = tuple(sorted(row[name] for row in rows))
             states.append(
                 CategoricalState(
                     name=name,

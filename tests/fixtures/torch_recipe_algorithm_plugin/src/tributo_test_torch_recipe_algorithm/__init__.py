@@ -8,9 +8,11 @@ from importlib.resources import files
 
 from tributo.algorithms import (
     AlgorithmBuilder,
+    TorchArtifactContext,
     TorchArtifactPlan,
     TorchBatch,
     TorchBatchContext,
+    TorchBuildContext,
     TorchLossContribution,
     TorchMetricContribution,
     TorchMetricPlan,
@@ -44,8 +46,14 @@ class ThirdPartyBinaryLinearRecipe(TorchRecipe):
     def build_modules(self, context: object) -> TorchModuleSet:
         import torch
 
+        if not isinstance(context, TorchBuildContext):
+            raise TypeError("Torch build context is invalid")
+        input_features = context.runtime.algorithm_config["model"]["input_features"]
         return TorchModuleSet(
-            {"model": torch.nn.Linear(2, 1), "loss": torch.nn.BCEWithLogitsLoss()}
+            {
+                "model": torch.nn.Linear(input_features, 1),
+                "loss": torch.nn.BCEWithLogitsLoss(),
+            }
         )
 
     def adapt_batch(self, batch: object, context: object) -> TorchBatch:
@@ -112,14 +120,18 @@ class ThirdPartyBinaryLinearRecipe(TorchRecipe):
         return TorchMetricPlan({"accuracy": "sum_count", "train_loss": "sum_count"})
 
     def artifact_plan(self, context: object) -> TorchArtifactPlan:
-        del context
+        if not isinstance(context, TorchArtifactContext):
+            raise TypeError("Torch artifact context is invalid")
+        input_features = context.stage.runtime.algorithm_config["model"][
+            "input_features"
+        ]
         return TorchArtifactPlan(
             source_kind="torch_module",
             input_signature=(
                 {
                     "name": "features",
                     "dtype": "float32",
-                    "shape": ("batch", 2),
+                    "shape": ("batch", input_features),
                 },
             ),
             output_signature=(

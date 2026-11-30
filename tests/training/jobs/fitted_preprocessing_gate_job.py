@@ -47,7 +47,7 @@ def main() -> None:
     frame = pd.DataFrame(
         {
             "f0": np.arange(32, dtype=float),
-            "f1": np.arange(32, dtype=float) * 2,
+            "city": ["a" if index % 2 == 0 else "b" for index in range(32)],
             "label": np.arange(32) % 2,
             "entity_id": np.arange(32),
         }
@@ -66,11 +66,11 @@ def main() -> None:
                 name="train",
                 resolver_id=INGESTION_RESOLVER_ID,
                 reference="test.training",
-                feature_names=("f0", "f1"),
+                feature_names=("f0", "city"),
                 label_name="label",
             ),
             algorithm_config={
-                "model": {"input_features": 2},
+                "model": {"input_features": 4},
                 "loss": {},
                 "optimizer": {"learning_rate": 0.1},
                 "metrics": {},
@@ -88,10 +88,12 @@ def main() -> None:
                         "scale": "standard",
                     },
                     {
-                        "kind": "numeric",
-                        "name": "f1",
-                        "impute": "mean",
-                        "scale": "standard",
+                        "kind": "categorical",
+                        "name": "city",
+                        "impute": "constant",
+                        "fill_value": "missing",
+                        "encoding": "one_hot",
+                        "unknown": "error",
                     },
                 ],
             },
@@ -110,16 +112,19 @@ def main() -> None:
         state = FittedPreprocessing.model_validate_json(
             artifact.path_for(FITTED_PREPROCESSING_FILE).read_bytes()
         )
+    model_features = ("f0", "city__onehot_0", "city__onehot_1", "city__onehot_2")
+    assert state.output_columns == model_features
+    assert state.features[1].categories == ("a", "b", "missing")
+    inference_frame = frame[["f0", "city", "entity_id"]].copy()
+    inference_frame.loc[0, "city"] = None
     raw_path = root / "raw.parquet"
-    frame[["f0", "f1", "entity_id"]].to_parquet(raw_path, index=False)
+    inference_frame.to_parquet(raw_path, index=False)
     prepared_path = root / "prepared.parquet"
-    state.transform_batch(frame[["f0", "f1", "entity_id"]]).to_parquet(
-        prepared_path, index=False
-    )
+    state.transform_batch(inference_frame).to_parquet(prepared_path, index=False)
     outputs = []
     for mode, path in (("raw", raw_path), ("prepared", prepared_path)):
         preprocessing = (
-            PreprocessingInput(mode="raw", raw_columns=("f0", "f1"))
+            PreprocessingInput(mode="raw", raw_columns=("f0", "city"))
             if mode == "raw"
             else PreprocessingInput(mode="prepared", state_sha256=state.digest)
         )
@@ -133,7 +138,7 @@ def main() -> None:
                     tensors=(
                         TensorInputBinding(
                             tensor_name="features",
-                            columns=("f0", "f1"),
+                            columns=model_features,
                             dtype="float32",
                         ),
                     ),
@@ -142,7 +147,7 @@ def main() -> None:
                 output_binding=OutputBindingSpec(
                     tensors=(
                         TensorOutputBinding(
-                            tensor_name="prediction",
+                            tensor_name="output",
                             column="score",
                             semantic="score",
                             squeeze_singleton=True,
