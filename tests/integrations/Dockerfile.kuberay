@@ -1,0 +1,9 @@
+FROM cached-base
+
+USER root
+COPY --from=project-wheelhouse / /tmp/tributo-kuberay-wheels/
+RUN python -m pip install --no-index --no-deps /tmp/tributo-kuberay-wheels/*.whl
+COPY . /workspace/tributo-src/
+WORKDIR /workspace/tributo-src
+ENV PYTHONPATH=/workspace/tributo-src PYTHONDONTWRITEBYTECODE=1
+USER 1000:100

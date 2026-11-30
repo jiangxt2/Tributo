@@ -1,5 +1,69 @@
 # Tributo Integration Tests
 
+## KubeRay integration
+
+The manual submission checks cover local Ray, a Ray head with two workers,
+and a Ray head with three workers. Each submits a minimal job and checks its
+completion and output. The Kind scenarios also verify worker Pod readiness
+and remove the run-owned cluster and test image. They do not run training or
+inference. Logs and run identity are retained in the chosen log directory.
+
+The local scenario uses Tributo's owned local Ray Jobs provider, Ray's default
+local CPU and memory settings, and no Kubernetes cluster:
+
+```shell
+uv run --locked --no-sync python tools/kuberay_it.py \
+  --scenario local --log-dir /tmp/tributo-ray-local-evidence
+```
+
+The Kind scenarios require `kind`, `kubectl`, `helm`, `uv`, Docker, and the
+locked `dev` and `kuberay` extras. The `kubectl` client must be within one
+minor version of the Kind node's Kubernetes 1.33 baseline.
+
+For a local run, first provide the existing Docker images
+`kindest/node:v1.33.7@sha256:d26ef333bdb2cbe9862a0f7c3803ecc7b4303d8cea8e814b481b09949d353040`,
+`quay.io/kuberay/operator:v1.7.0`, and a compatible
+dependency image prepared with the `kuberay` runtime profile. The runner
+checks that each image exists before creating a cluster and blocks Kind's
+fallback Docker pulls.
+Tag the verified Kind node image as `kindest/node:v1.33.7`; its local
+`RepoDigests` must include the pinned digest, including when a mirror was used.
+Use verified local caches or the approved official image-download procedure.
+Supply the dependency image tag and a new log directory. The default `all`
+scenario runs the two- and three-worker cases sequentially on one Kind cluster:
+
+```shell
+uv run --locked --no-sync python tools/kuberay_it.py \
+  --base-image <existing-dependency-image> \
+  --scenario all --log-dir /tmp/tributo-kuberay-evidence
+```
+
+Use `--scenario workers-2` or `--scenario workers-3` to run one case. The
+head and worker resources can be adjusted independently with `--head-cpus`,
+`--head-memory`, `--worker-cpus`, and `--worker-memory`; CPU counts are
+positive integers and memory values use Kubernetes quantities such as `4Gi`.
+These are Ray Pods on one Kind node, not separate Kubernetes nodes.
+
+The process uses a private kubeconfig and a unique cluster name. It reuses the
+standard Docker `kind` bridge when present; otherwise it creates a labeled
+bridge for this run. It never removes a pre-existing bridge. Kind's native
+containerd registry configuration directs uncached image pulls to an unavailable
+node-local endpoint, while test Pods use `imagePullPolicy: Never`. The bridge
+allows ordinary application network access; it is not an air-gapped network.
+The runner does not modify an existing Kubernetes cluster. It checks the owned
+cluster, network, node volumes, and test image after cleanup. An uncatchable termination can
+interrupt cleanup; use the retained `identity.txt` to inspect and recover the
+specific run before removing anything. Before and after snapshots record
+dangling images, the base and test images, and Docker storage summaries; they
+do not trigger shared cache cleanup. Keep existing shared dependency images.
+
+If the standard `kind` network does not exist and Docker's default address
+pools are exhausted, set
+`TRIBUTO_KUBERAY_DOCKER_SUBNET` to a test-only CIDR that does not overlap
+existing Docker networks, host routes, or Kind's Pod and Service networks.
+This setting applies only when creating the owned bridge; an existing `kind`
+network is reused unchanged. It does not change Docker's global configuration.
+
 External integration tests run through lifecycle-owned entry points and, when
 required, submit work through the Ray Jobs API in an isolated Docker Compose
 project. They never reuse a host Ray runtime or a pre-existing container. `ci/test-suites.json` owns their impact rules and
