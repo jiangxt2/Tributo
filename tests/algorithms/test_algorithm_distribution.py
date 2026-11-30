@@ -8,6 +8,7 @@ import shutil
 import sys
 import zipfile
 from pathlib import Path
+from typing import cast
 
 import pytest
 from packaging.version import Version
@@ -101,6 +102,7 @@ def _bundle(
     requirements: str | None = None,
     include_dependency: bool = True,
     extra_wheels: tuple[tuple[str, str], ...] = (),
+    extra_requires: dict[str, tuple[str, ...]] | None = None,
 ) -> Path:
     wheelhouse = root / "wheelhouse"
     algorithm = _write_wheel(
@@ -114,7 +116,10 @@ def _bundle(
         dependency = _write_wheel(wheelhouse, "dep-a", requires=("dep-b==1.0.0",))
         _write_wheel(wheelhouse, "dep-b")
     extra_wheel_paths = tuple(
-        _write_wheel(wheelhouse, name, version) for name, version in extra_wheels
+        _write_wheel(
+            wheelhouse, name, version, requires=(extra_requires or {}).get(name, ())
+        )
+        for name, version in extra_wheels
     )
     requirements_path = root / "requirements.lock"
     requirements_path.parent.mkdir(parents=True, exist_ok=True)
@@ -310,6 +315,49 @@ def test_artifact_preflight_does_not_treat_unused_wheels_as_installed(
         )
 
 
+@pytest.mark.parametrize("installed_dep", [None, "1.0.0"])
+def test_offline_alternative_requires_selected_transitive_wheel(
+    tmp_path: Path, installed_dep: str | None
+) -> None:
+    root = _bundle(
+        tmp_path,
+        algorithm_requires=("dep-a>=1",),
+        include_dependency=False,
+        extra_wheels=(("dep-a", "2.0.0"), ("xgboost-cpu", "3.3.0")),
+        extra_requires={"dep-a": ("xgboost-cpu>=3",)},
+    )
+    artifact = AlgorithmArtifact(source=str(root), mode="offline_wheelhouse")
+    installed = {"pip": "24.3.1"}
+    if installed_dep is not None:
+        installed["dep-a"] = installed_dep
+    alternatives = (("xgboost-cpu>=3", "xgboost>=3"),)
+    if installed_dep is None:
+        prepare_algorithm_distribution(
+            artifact, _profile(installed), dependency_alternatives=alternatives
+        )
+    else:
+        with pytest.raises(JobConfigurationError, match="alternative is absent"):
+            prepare_algorithm_distribution(
+                artifact, _profile(installed), dependency_alternatives=alternatives
+            )
+
+
+def test_offline_alternative_upgrade_required_by_algorithm_wheel(
+    tmp_path: Path,
+) -> None:
+    root = _bundle(
+        tmp_path,
+        algorithm_requires=("xgboost-cpu>=3",),
+        include_dependency=False,
+        extra_wheels=(("xgboost-cpu", "3.3.0"),),
+    )
+    prepare_algorithm_distribution(
+        AlgorithmArtifact(source=str(root), mode="offline_wheelhouse"),
+        _profile({"pip": "24.3.1", "xgboost-cpu": "2.0"}),
+        dependency_alternatives=(("xgboost-cpu>=3", "xgboost>=3"),),
+    )
+
+
 def test_artifact_preflight_checks_selected_wheel_against_image(tmp_path: Path) -> None:
     prefix = "${RAY_RUNTIME_ENV_CREATE_WORKING_DIR}/wheelhouse"
     requirements = (
@@ -336,6 +384,153 @@ def test_artifact_preflight_checks_selected_wheel_against_image(tmp_path: Path) 
             _profile({"pip": "24.3.1", "xgboost": "3.3.0"}),
             dependency_alternatives=alternatives,
         )
+
+
+@pytest.mark.parametrize(
+    ("image_version", "wheel_version", "install_entries", "constraint", "error"),
+    [
+        pytest.param(
+            "2.0",
+            "3.3.0",
+            ("xgboost-cpu>=2",),
+            ">=3",
+            "xgboost-cpu==2.0",
+            id="image-may-remain",
+        ),
+        pytest.param(
+            "2.0", "3.3.0", ("xgboost-cpu>=3",), ">=3", None, id="upgrade-required"
+        ),
+        pytest.param(
+            "2.0", "3.3.0", ("xgboost-cpu==3.3.0",), ">=3", None, id="exact-version"
+        ),
+        pytest.param(
+            "3.3.0", "2.0", ("xgboost-cpu>=2",), ">=3", None, id="image-satisfies"
+        ),
+        pytest.param(
+            "3.3.0", "2.0", ("xgboost-cpu>=3",), ">=3", None, id="image-only-satisfies"
+        ),
+        pytest.param(None, "3.3.0", ("xgboost-cpu>=2",), ">=3", None, id="wheel-only"),
+        pytest.param(
+            "2.0",
+            "3.3.0",
+            ('xgboost-cpu>=3; sys_platform == "win32"',),
+            ">=3",
+            "xgboost-cpu==2.0",
+            id="inactive-requirement",
+        ),
+        pytest.param("2.0", "3.3.0", ("wheel",), ">=3", None, id="explicit-wheel"),
+        pytest.param(
+            "3.3.0rc1",
+            "2.0",
+            ("xgboost-cpu>=3",),
+            ">=3.0rc1",
+            None,
+            id="installed-prerelease",
+        ),
+        pytest.param(
+            "3.3.0",
+            "2.0",
+            ("wheel", "xgboost-cpu>=3"),
+            ">=1",
+            "local Wheel .* does not satisfy",
+            id="conflicting-explicit-wheel",
+        ),
+    ],
+)
+def test_offline_alternatives_follow_possible_pip_selection(
+    tmp_path: Path,
+    image_version: str | None,
+    wheel_version: str,
+    install_entries: tuple[str, ...],
+    constraint: str,
+    error: str | None,
+) -> None:
+    prefix = "${RAY_RUNTIME_ENV_CREATE_WORKING_DIR}/wheelhouse"
+    entries = [
+        f"{prefix}/xgboost_cpu-{wheel_version}-py3-none-any.whl"
+        if entry == "wheel"
+        else entry
+        for entry in install_entries
+    ]
+    requirements = (
+        f"--no-index\n--find-links {prefix}\n"
+        f"{prefix}/demo_algorithm-1.0.0-py3-none-any.whl\n" + "\n".join(entries) + "\n"
+    )
+    root = _bundle(
+        tmp_path,
+        extra_wheels=(("xgboost-cpu", wheel_version),),
+        requirements=requirements,
+    )
+    installed = {"pip": "24.3.1"}
+    if image_version is not None:
+        installed["xgboost-cpu"] = image_version
+    artifact = AlgorithmArtifact(source=str(root), mode="offline_wheelhouse")
+    alternatives = ((f"xgboost-cpu{constraint}", "xgboost>=1"),)
+    if error is None:
+        prepare_algorithm_distribution(
+            artifact, _profile(installed), dependency_alternatives=alternatives
+        )
+    else:
+        with pytest.raises(JobConfigurationError, match=error):
+            prepare_algorithm_distribution(
+                artifact, _profile(installed), dependency_alternatives=alternatives
+            )
+
+
+@pytest.mark.parametrize(
+    ("install_requirement", "image_version", "accepted"),
+    [
+        pytest.param("xgboost-cpu>=2", "2.0", False, id="image-may-remain"),
+        pytest.param("xgboost-cpu>=3", "2.0", True, id="upgrade-required"),
+        pytest.param("xgboost-cpu>=2", "3.3.0", True, id="image-satisfies"),
+        pytest.param(
+            "${RAY_RUNTIME_ENV_CREATE_WORKING_DIR}/wheelhouse/"
+            "xgboost_cpu-3.3.0-py3-none-any.whl",
+            "2.0",
+            True,
+            id="explicit-wheel",
+        ),
+    ],
+)
+def test_remote_offline_alternatives_follow_pip_selection(
+    install_requirement: str, image_version: str, accepted: bool
+) -> None:
+    manifest = _remote_manifest()
+    entries = cast(list[str], manifest["requirements_entries"])
+    entries.append(install_requirement)
+    files = cast(list[dict[str, object]], manifest["files"])
+    files.append(
+        {
+            "path": "wheelhouse/xgboost_cpu-3.3.0-py3-none-any.whl",
+            "size": 101,
+            "sha256": "e" * 64,
+        }
+    )
+    wheel_requires = cast(dict[str, list[str]], manifest["wheel_requires"])
+    wheel_requires["xgboost-cpu"] = []
+    artifact = AlgorithmArtifact(
+        source="s3://internal-artifacts/demo-bundle-1.0.0.zip",
+        mode="offline_wheelhouse",
+        sha256="d" * 64,
+        package_name="demo-algorithm",
+        package_version="1.0.0",
+        plugin_names=("demo_algorithm",),
+        wheel_tags=("py3-none-any",),
+        manifest=manifest,
+    )
+    if accepted:
+        prepare_algorithm_distribution(
+            artifact,
+            _profile({"pip": "24.3.1", "xgboost-cpu": image_version}),
+            dependency_alternatives=(("xgboost-cpu>=3", "xgboost>=3"),),
+        )
+    else:
+        with pytest.raises(JobConfigurationError, match="xgboost-cpu==2.0"):
+            prepare_algorithm_distribution(
+                artifact,
+                _profile({"pip": "24.3.1", "xgboost-cpu": image_version}),
+                dependency_alternatives=(("xgboost-cpu>=3", "xgboost>=3"),),
+            )
 
 
 def test_py_modules_rejects_requires_dist(tmp_path: Path) -> None:

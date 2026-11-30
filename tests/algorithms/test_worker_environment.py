@@ -190,6 +190,33 @@ def test_inactive_variant_still_conflicts_with_installed_active_variant(
 
 
 @pytest.mark.parametrize(
+    ("module_name", "worker_name", "args"),
+    [
+        ("iterative_optimization", "_compute_update", (None, None, "digest", 0, 0, ())),
+        ("parallel_ensemble", "_fit_units", (None, (), 0, ())),
+        ("joblib_estimator", "_fit_estimator", (None, "run", ())),
+    ],
+)
+def test_decomposition_workers_check_alternatives_before_loading_algorithm(
+    monkeypatch: pytest.MonkeyPatch, module_name: str, worker_name: str, args: tuple
+) -> None:
+    from importlib import import_module
+
+    module = import_module(f"tributo.integrations.algorithm_runtimes.{module_name}")
+    plan = SimpleNamespace(
+        environment=SimpleNamespace(dependency_alternatives=(("a", "b"),))
+    )
+
+    def fail(_plan: object) -> None:
+        raise AlgorithmDependencyError("dependency preflight failed")
+
+    monkeypatch.setattr(module, "actual_versions", fail)
+    worker = getattr(module, worker_name)
+    with pytest.raises(AlgorithmDependencyError, match="preflight failed"):
+        worker._function(plan, *args)
+
+
+@pytest.mark.parametrize(
     ("module_name", "runtime_name"),
     [
         ("collective", "RayTrainCollectiveRuntime"),

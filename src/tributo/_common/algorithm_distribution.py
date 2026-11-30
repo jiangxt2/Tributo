@@ -414,6 +414,7 @@ def _validate_declared_requirement(
     local_wheels: dict[str, _WheelMetadata],
     profile: ImageProfile,
     context: str,
+    prefer_installed: bool = False,
 ) -> _WheelMetadata | None:
     try:
         requirement = Requirement(dependency)
@@ -428,6 +429,12 @@ def _validate_declared_requirement(
     ):
         return None
     name = canonicalize_name(requirement.name)
+    if prefer_installed:
+        installed = profile.installed_distributions.get(name)
+        if installed is not None and requirement.specifier.contains(
+            installed, prereleases=True
+        ):
+            return None
     local = local_wheels.get(name)
     if local is not None:
         if not _requirement_version_matches(requirement, local.package_version):
@@ -581,6 +588,24 @@ def _validate_dependency_closure(
 ) -> None:
     """Validate every dependency reachable from the algorithm and lock file."""
     requested_names: set[str] = set()
+    explicit_wheel_names = {wheel.package_name for wheel in wheel_entries}
+    replaced_names = set(explicit_wheel_names)
+    alternative_names = {
+        canonicalize_name(Requirement(item).name)
+        for group in dependency_alternatives
+        for item in group
+    }
+    guaranteed_wheels = {
+        wheel.package_name
+        for wheel in wheel_entries
+        if alternative_names
+        and (
+            (installed := profile.installed_distributions.get(wheel.package_name))
+            is None
+            or Version(installed) != Version(wheel.package_version)
+        )
+    }
+    retainable_alternatives = alternative_names - explicit_wheel_names
     for wheel in wheel_entries:
         requested_names.add(wheel.package_name)
 
@@ -590,7 +615,24 @@ def _validate_dependency_closure(
             if requirement.marker is None or requirement.marker.evaluate(
                 _profile_marker_environment(profile)
             ):
-                requested_names.add(canonicalize_name(requirement.name))
+                name = canonicalize_name(requirement.name)
+                requested_names.add(name)
+                if alternative_names:
+                    installed = profile.installed_distributions.get(name)
+                    needs_wheel = (
+                        installed is None
+                        or not requirement.specifier.contains(
+                            installed, prereleases=True
+                        )
+                    )
+                    if needs_wheel and name in local_wheels:
+                        guaranteed_wheels.add(name)
+                    if (
+                        name in alternative_names
+                        and installed is not None
+                        and needs_wheel
+                    ):
+                        replaced_names.add(name)
         except (InvalidRequirement, TypeError) as exc:
             raise _configuration_error(
                 f"invalid requirements.lock entry: {dependency!r}"
@@ -618,6 +660,10 @@ def _validate_dependency_closure(
             local_wheels=local_wheels,
             profile=profile,
             context="requirements.lock",
+            prefer_installed=(
+                canonicalize_name(Requirement(dependency).name)
+                in retainable_alternatives
+            ),
         )
         if selected is not None:
             queue.append((selected.package_name, "requirements.lock"))
@@ -642,13 +688,41 @@ def _validate_dependency_closure(
                 local_wheels=local_wheels,
                 profile=profile,
                 context=f"{context} dependency",
+                prefer_installed=canonicalize_name(requirement.name)
+                in retainable_alternatives,
             )
             if selected is not None:
                 queue.append((selected.package_name, context))
+    guaranteed_queue = deque(guaranteed_wheels)
+    guaranteed_visited: set[str] = set()
+    while guaranteed_queue:
+        name = guaranteed_queue.popleft()
+        if name in guaranteed_visited:
+            continue
+        guaranteed_visited.add(name)
+        wheel = local_wheels.get(name)
+        if wheel is None:
+            continue
+        for dependency in wheel.requires_dist:
+            requirement = Requirement(dependency)
+            if requirement.marker is not None and not requirement.marker.evaluate(
+                _profile_marker_environment(profile)
+            ):
+                continue
+            name = canonicalize_name(requirement.name)
+            installed = profile.installed_distributions.get(name)
+            if installed is None or not requirement.specifier.contains(
+                installed, prereleases=True
+            ):
+                if name in local_wheels:
+                    guaranteed_queue.append(name)
+                if name in alternative_names and installed is not None:
+                    replaced_names.add(name)
     _validate_dependency_alternatives(
         dependency_alternatives,
         local_wheels=local_wheels,
-        selected_names=requested_names | visited,
+        selected_names=requested_names | guaranteed_visited,
+        replaced_names=replaced_names,
         profile=profile,
     )
 
@@ -658,6 +732,7 @@ def _validate_dependency_alternatives(
     *,
     local_wheels: dict[str, _WheelMetadata],
     selected_names: set[str],
+    replaced_names: set[str],
     profile: ImageProfile,
 ) -> None:
     """Check alternatives against installed image and selected Wheelhouse entries."""
@@ -675,10 +750,11 @@ def _validate_dependency_alternatives(
         for requirement in requirements:
             name = canonicalize_name(requirement.name)
             local = local_wheels.get(name) if name in selected_names else None
+            installed = profile.installed_distributions.get(name)
             version = (
                 local.package_version
-                if local is not None
-                else profile.installed_distributions.get(name)
+                if local is not None and (installed is None or name in replaced_names)
+                else installed
             )
             if version is not None:
                 present.append((requirement, version))
@@ -1362,6 +1438,7 @@ def prepare_algorithm_distribution(
             dependency_alternatives,
             local_wheels={metadata.package_name: metadata},
             selected_names={metadata.package_name},
+            replaced_names={metadata.package_name},
             profile=image_profile,
         )
     warnings = tuple(

@@ -76,6 +76,11 @@ included in that worker's `WorkerExecutionEvidence.environment_versions`;
 the caller is responsible for gathering it from each worker. Alternative groups
 do not install packages: the image or selected offline requirements must supply them.
 
+For an offline Wheelhouse, pip may retain a compatible image distribution even
+when a different version is available in the Wheelhouse. Preflight checks the
+image version unless the installation input requires it to be replaced, such as
+an explicit Wheel path or an active requirement that excludes that version.
+
 The Wheel's `tributo.algorithms` entry point is automatically selected through
 the existing plugin discovery path. Tributo sets `TRIBUTO_PLUGINS` for the
 entry point recorded by the artifact, so the Driver's normal descriptor

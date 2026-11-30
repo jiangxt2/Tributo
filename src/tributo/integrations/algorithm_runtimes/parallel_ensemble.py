@@ -284,6 +284,9 @@ def _fit_units(
     rank: int,
     artifacts: tuple[ArtifactDraft, ...],
 ) -> _EnsembleWorkerResult:
+    versions = (
+        actual_versions(plan) if plan.environment.dependency_alternatives else None
+    )
     policy = _policy(plan)
     algorithm = load_algorithm(plan, ParallelEnsembleAlgorithm, artifacts)
     if policy.max_retries > 0 and not algorithm.retry_safe:
@@ -337,7 +340,7 @@ def _fit_units(
         return _EnsembleWorkerResult(
             units=tuple(fitted),
             evidence=evidence,
-            actual_versions=actual_versions(plan),
+            actual_versions=versions if versions is not None else actual_versions(plan),
         )
     finally:
         prepared.close()
