@@ -38,6 +38,11 @@ class DataWriteResultSink:
             raise ResultWriteError(
                 f"Data write result sink cannot write {request.sink_id!r}"
             )
+        result_id = _result_id(
+            run_id=run_id,
+            plan_digest=plan_digest,
+            request=request,
+        )
         try:
             receipt = self._gateway.execute(
                 request.as_write_request(),
@@ -51,11 +56,6 @@ class DataWriteResultSink:
                 source_error_type or type(exc).__name__
             ) from None
 
-        result_id = _result_id(
-            run_id=run_id,
-            plan_digest=plan_digest,
-            request=request,
-        )
         return ResultSinkReceipt(
             sink_id=self.sink_id,
             result_id=result_id,
@@ -84,7 +84,7 @@ def _result_id(
             "target": request.target,
             "binding_id": request.binding_id,
             "mode": request.mode.value,
-            "options": request.options,
+            "options": dict(request.options),
         },
         sort_keys=True,
         separators=(",", ":"),
