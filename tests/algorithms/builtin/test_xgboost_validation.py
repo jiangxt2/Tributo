@@ -1141,3 +1141,57 @@ def test_training_config_rejects_unknown_explainability_options() -> None:
     config["output"]["explainability"] = {"enabled": True, "unexpected": True}
     with pytest.raises(ValueError, match="unexpected"):
         XGBoostConfigValidator().validate(config)
+
+
+@pytest.mark.parametrize("backend", ["auto", "tree"])
+@pytest.mark.parametrize("target", ["probability", "log_loss"])
+def test_training_config_rejects_unsupported_native_tree_output(
+    backend: str, target: str
+) -> None:
+    config = _config()
+    config["output"]["explainability"] = {
+        "enabled": True,
+        "backend": backend,
+        "output_target": target,
+        "reference": {"uri": "/data/reference.npy"},
+        "label_column": "label",
+    }
+    with pytest.raises(ValueError, match="native tree SHAP output_target"):
+        XGBoostConfigValidator().validate(config)
+
+
+@pytest.mark.parametrize("target", ["model_output", "raw", "raw_margin"])
+def test_training_config_accepts_supported_native_tree_output(target: str) -> None:
+    config = _config()
+    config["output"]["explainability"] = {
+        "enabled": True,
+        "backend": "tree",
+        "output_target": target,
+    }
+    assert XGBoostConfigValidator().validate(config) == config
+
+
+def test_training_config_preserves_non_native_and_disabled_explainability() -> None:
+    config = _config()
+    config["output"]["explainability"] = {
+        "enabled": True,
+        "backend": "model_agnostic",
+        "output_target": "probability",
+        "allow_approximate": True,
+        "reference": {"uri": "/data/reference.npy"},
+    }
+    assert XGBoostConfigValidator().validate(config) == config
+    config["output"]["explainability"] = {
+        "enabled": False,
+        "backend": "tree",
+        "output_target": "probability",
+    }
+    assert XGBoostConfigValidator().validate(config) == config
+    config["output"]["explainability"] = {
+        "enabled": True,
+        "explainer": "custom",
+        "backend": "tree",
+        "output_target": "probability",
+        "reference": {"uri": "/data/reference.npy"},
+    }
+    assert XGBoostConfigValidator().validate(config) == config

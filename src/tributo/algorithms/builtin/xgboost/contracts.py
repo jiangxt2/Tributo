@@ -170,7 +170,20 @@ class XGBoostConfigValidator:
         if "explainability" in output:
             from tributo.explainability.contracts import ExplainabilityConfig
 
-            ExplainabilityConfig.model_validate(output["explainability"])
+            explainability = ExplainabilityConfig.model_validate(
+                output["explainability"]
+            )
+            if (
+                explainability.enabled
+                and explainability.explainer == "shap"
+                and explainability.backend in {"auto", "tree"}
+                and explainability.output_target
+                not in {"model_output", "raw", "raw_margin"}
+            ):
+                raise ValueError(
+                    "XGBoost native tree SHAP output_target must be one of "
+                    "model_output, raw, or raw_margin"
+                )
         ray = value.get("ray")
         if not isinstance(ray, Mapping) or not ray.get("storage_path"):
             raise ValueError("ray.storage_path is required")
