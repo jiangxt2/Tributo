@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from tools.build_algorithm_bundle import BundleBuildError, build_bundle
+from tools.build_algorithm_bundle import BundleBuildError, _parser, build_bundle
 from tributo._common.algorithm_distribution import prepare_algorithm_distribution
 from tributo.algorithms import AlgorithmArtifact, ArtifactDistributionMode, ImageProfile
 
@@ -88,6 +88,7 @@ def test_builder_creates_a_bundle_accepted_by_preflight(tmp_path: Path) -> None:
 
     manifest = json.loads((bundle / "manifest.json").read_text(encoding="utf-8"))
     assert manifest["network"] is False
+    assert manifest["tributo_version_spec"] == ">=2,<3"
     assert manifest["wheel"] == f"wheelhouse/{algorithm.name}"
     assert manifest["wheel_requires"]["demo-algorithm"] == ["demo-dependency==1.0.0"]
     assert manifest["wheel_entry_points"] == ["demo_algorithm"]
@@ -105,6 +106,33 @@ def test_builder_creates_a_bundle_accepted_by_preflight(tmp_path: Path) -> None:
     )
     assert prepared.package_name == "demo-algorithm"
     assert prepared.package_version == "1.0.0"
+
+
+def test_builder_preserves_explicit_tributo_version_range(tmp_path: Path) -> None:
+    algorithm = _write_wheel(tmp_path / "wheels", "demo-algorithm")
+    bundle = build_bundle(
+        algorithm_wheel=algorithm,
+        dependency_wheels=(),
+        output=tmp_path / "bundle",
+        algorithm_id="demo.algorithm",
+        tributo_version_spec=">=1,<2",
+    )
+    manifest = json.loads((bundle / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["tributo_version_spec"] == ">=1,<2"
+
+
+def test_cli_tributo_version_range_default_and_override() -> None:
+    args = [
+        "--algorithm-wheel",
+        "algorithm.whl",
+        "--output",
+        "bundle",
+        "--algorithm-id",
+        "demo.algorithm",
+    ]
+    assert _parser().parse_args(args).tributo_version_spec == ">=2,<3"
+    overridden = _parser().parse_args([*args, "--tributo-version-spec", ">=1,<2"])
+    assert overridden.tributo_version_spec == ">=1,<2"
 
 
 def test_builder_rejects_duplicate_distribution(tmp_path: Path) -> None:
