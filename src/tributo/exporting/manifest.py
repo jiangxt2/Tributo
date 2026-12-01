@@ -395,13 +395,7 @@ def _read_manifest_v2(raw: dict[str, Any], canonical_bytes: bytes) -> ExportMani
 
 
 def validate_explainability_descriptor(manifest: ExportManifest) -> None:
-    """Validate descriptor references and the minimum loader capability.
-
-    This check is intentionally independent of optional runtime imports.  It
-    prevents a Bundle from publishing a capability promise that its declared
-    artifact flavor cannot satisfy; dependency installation is checked later
-    by the adapter planner in the worker environment.
-    """
+    """Validate descriptor references without loading optional plugins."""
     descriptor = getattr(manifest, "explainability", None)
     if descriptor is None:
         return
@@ -428,14 +422,6 @@ def validate_explainability_descriptor(manifest: ExportManifest) -> None:
             raise ValueError(
                 f"Explainability role {role!r} references missing artifact "
                 f"{target_name!r}"
-            )
-        if descriptor.backend == "tree" and not (
-            artifact.flavor_id == "xgboost-native-v1"
-            and artifact.format in {"ubj", "xgboost-json"}
-        ):
-            raise ValueError(
-                f"Tree explainability role {role!r} must reference an "
-                "xgboost-native-v1 UBJ/JSON artifact"
             )
         if descriptor.backend == "model_agnostic" and not (
             artifact.flavor_id == "onnx-runtime-v1" and artifact.format == "onnx"

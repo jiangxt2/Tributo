@@ -252,6 +252,7 @@ class BundleOutputConfig(BaseModel):
             self.explainability.enabled
             and self.explainability.backend == "tree"
             and self.targets is not None
+            and "explainability_model" not in self.roles
         ):
             native_targets = [
                 target
@@ -259,7 +260,7 @@ class BundleOutputConfig(BaseModel):
                 if target.format in {"ubj", "xgboost-json"}
                 or target.exporter_id in {"xgboost-ubj-v1", "xgboost-json-v1"}
             ]
-            if native_targets and "explainability_model" not in self.roles:
+            if native_targets:
                 object.__setattr__(
                     self,
                     "roles",
@@ -268,7 +269,7 @@ class BundleOutputConfig(BaseModel):
                         "explainability_model": native_targets[0].name,
                     },
                 )
-            elif not native_targets:
+            else:
                 companion = ExportTarget(
                     name="explainability-model",
                     format="ubj",

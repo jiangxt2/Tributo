@@ -165,6 +165,29 @@ class BundleAssembler:
                     "succeeded artifacts"
                 )
 
+        if selected_backend == "tree" and native is not None:
+            from tributo.exporting.capabilities import get_default_capability_registry
+
+            try:
+                capability = get_default_capability_registry().for_flavor(
+                    native.flavor_id
+                )
+            except KeyError:
+                raise ValueError(
+                    f"Tree explainability flavor {native.flavor_id!r} is not registered"
+                ) from None
+            if (
+                capability.runtime_flavor_id is None
+                or not capability.batch
+                or native.artifact_kind != capability.artifact_kind
+                or native.format not in capability.format_ids
+                or "attribution.tree-shap" not in capability.conditional_operations
+            ):
+                raise ValueError(
+                    f"Flavor {native.flavor_id!r} does not declare tree "
+                    f"explainability for format {native.format!r}"
+                )
+
         required_explainability_artifacts: tuple[str, ...] = ()
         if explainability is not None and explainability.enabled:
             companion = effective_roles.get("explainability_model")

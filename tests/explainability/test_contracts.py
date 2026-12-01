@@ -15,6 +15,7 @@ from tributo.explainability.contracts import (
 )
 from tributo.explainability.planner import ExplainabilityPlanner
 from tributo.exporting.assembler import BundleAssembler
+from tributo.exporting.capabilities import ArtifactCapability, CapabilityRegistry
 from tributo.exporting.manifest import ManifestSourceInfo
 from tributo.exporting.models import (
     ArtifactFile,
@@ -238,7 +239,55 @@ def test_descriptor_can_bind_the_actual_companion_model_role() -> None:
     assert descriptor.model_roles == ("explainability_model",)
 
 
-def test_assembler_writes_companion_role_into_v2_descriptor(tmp_path) -> None:
+@pytest.mark.parametrize(
+    ("flavor_id", "formats", "operations", "batch", "expected_error"),
+    [
+        (
+            "official-xgboost-native-v1",
+            ("ubj",),
+            ("attribution.tree-shap",),
+            True,
+            None,
+        ),
+        ("other-tree-v1", ("custom-tree",), ("attribution.tree-shap",), True, None),
+        (
+            "other-tree-v1",
+            ("custom-tree",),
+            (),
+            True,
+            "does not declare tree explainability",
+        ),
+        (
+            "other-tree-v1",
+            ("custom-tree",),
+            ("attribution.tree-shap",),
+            False,
+            "does not declare tree explainability",
+        ),
+        (
+            "other-tree-v1",
+            ("other",),
+            ("attribution.tree-shap",),
+            True,
+            "does not declare tree explainability",
+        ),
+        ("unknown-v1", (), (), True, "is not registered"),
+    ],
+)
+def test_assembler_checks_tree_flavor_capability(
+    tmp_path, monkeypatch, flavor_id, formats, operations, batch, expected_error
+) -> None:
+    artifact_format = (
+        "ubj" if flavor_id == "official-xgboost-native-v1" else "custom-tree"
+    )
+    config = BundleOutputConfig(
+        bundle_uri=str(tmp_path / "bundles"),
+        targets=[ExportTarget(name="native", format=artifact_format)],
+        roles={"inference": "native", "explainability_model": "native"},
+        explainability=ExplainabilityConfig(enabled=True, backend="tree"),
+    )
+    assert [target.name for target in config.targets or []] == ["native"]
+    assert config.roles["explainability_model"] == "native"
     artifact_file = ArtifactFile(
         relative_path="model.ubj",
         sha256="a" * 64,
@@ -247,8 +296,8 @@ def test_assembler_writes_companion_role_into_v2_descriptor(tmp_path) -> None:
     )
     artifact = LogicalArtifact(
         name="native",
-        format="ubj",
-        flavor_id="xgboost-native-v1",
+        format=artifact_format,
+        flavor_id=flavor_id,
         files=(artifact_file,),
         entrypoint="model.ubj",
         tree_digest=LogicalArtifact.compute_tree_digest((artifact_file,)),
@@ -273,17 +322,43 @@ def test_assembler_writes_companion_role_into_v2_descriptor(tmp_path) -> None:
         ),
         staged_artifacts={"native": artifact},
     )
-    staged = BundleAssembler().assemble(
-        execution=execution,
-        staging_root=tmp_path,
-        bundle_uri=str(tmp_path / "bundles"),
-        bundle_id="bundle-1",
-        execution_id="execution-1",
-        tributo_version="1.0.0",
-        source_info=ManifestSourceInfo(source_kind="xgboost_result"),
-        roles={"inference": "native", "explainability_model": "native"},
-        explainability=ExplainabilityConfig(enabled=True, backend="tree"),
+    entries = (
+        ()
+        if flavor_id == "unknown-v1"
+        else (
+            ArtifactCapability(
+                flavor_id=flavor_id,
+                exporter_ids=(),
+                exportable=False,
+                readable=True,
+                batch=batch,
+                serveable=False,
+                runtime_flavor_id=flavor_id,
+                format_ids=formats,
+                conditional_operations=operations,
+            ),
+        )
     )
+    monkeypatch.setattr(
+        "tributo.exporting.capabilities.get_default_capability_registry",
+        lambda: CapabilityRegistry(entries),
+    )
+    kwargs = {
+        "execution": execution,
+        "staging_root": tmp_path,
+        "bundle_uri": config.bundle_uri,
+        "bundle_id": "bundle-1",
+        "execution_id": "execution-1",
+        "tributo_version": "1.0.0",
+        "source_info": ManifestSourceInfo(source_kind="xgboost_result"),
+        "roles": config.roles,
+        "explainability": config.explainability,
+    }
+    if expected_error:
+        with pytest.raises(ValueError, match=expected_error):
+            BundleAssembler().assemble(**kwargs)
+        return
+    staged = BundleAssembler().assemble(**kwargs)
     assert staged.manifest.schema_version == 2
     assert staged.manifest.explainability is not None
     assert staged.manifest.explainability.model_roles == ("explainability_model",)
