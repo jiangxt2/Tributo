@@ -186,7 +186,7 @@ DESCRIPTOR = AlgorithmBuilder.from_torch(
     resources_per_worker=WorkerResources(num_cpus=1, num_gpus=0),
     package_name="tributo-test-torch-recipe-algorithm",
     package_version="0.1.0",
-    tributo_version_spec=">=1,<2",
+    tributo_version_spec=">=2,<3",
     code_digest=CODE_DIGEST,
     descriptor_api_version=1,
     stability="alpha",

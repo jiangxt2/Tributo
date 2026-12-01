@@ -319,6 +319,62 @@ def test_publication_metadata_matches_project_documentation_url(
     )
 
 
+def test_publication_metadata_supports_matching_release_source_tag(
+    tmp_path: Path,
+) -> None:
+    docs_root = tmp_path / "docs"
+    static_root = docs_root / "_static"
+    static_root.mkdir(parents=True)
+    base = "https://github.com/jiangxt2/Tributo/blob/tributo-2.0.0/docs/"
+    project = tmp_path / "pyproject.toml"
+    project.write_text(
+        '[project]\nname="tributo"\nversion="2.0.0"\n[project.urls]\n'
+        'Repository="https://github.com/jiangxt2/tributo"\n'
+        f'Documentation="{base}index.md"\n',
+        encoding="utf-8",
+    )
+    readme = tmp_path / "README.md"
+    readme.write_text(
+        f"{base}index.md\n{base}getting-started/quickstart.md\n"
+        f"{base}reference/support-matrix.md\n",
+        encoding="utf-8",
+    )
+    versions = static_root / "versions.json"
+    versions.write_text(
+        json.dumps(
+            [{"version": "latest", "url": "https://tributo.readthedocs.io/en/latest/"}]
+        ),
+        encoding="utf-8",
+    )
+    assert validate_publication_metadata(docs_root) == []
+    project.write_text(
+        project.read_text().replace('version="2.0.0"', 'version="2.1.0"'),
+        encoding="utf-8",
+    )
+    assert any(
+        "tag does not match" in error
+        for error in validate_publication_metadata(docs_root)
+    )
+    project.write_text(
+        project.read_text()
+        .replace('version="2.1.0"', 'version="2.0.0"')
+        .replace('jiangxt2/tributo"', 'other/tributo"'),
+        encoding="utf-8",
+    )
+    assert any(
+        "repository does not match" in error
+        for error in validate_publication_metadata(docs_root)
+    )
+    versions.write_text(
+        json.dumps([{"version": "latest", "url": "https://stale.example.test/"}]),
+        encoding="utf-8",
+    )
+    assert any(
+        "latest URL must be" in error
+        for error in validate_publication_metadata(docs_root)
+    )
+
+
 def _load_docs_conf(
     monkeypatch: pytest.MonkeyPatch,
     environment: dict[str, str],
@@ -347,6 +403,7 @@ def test_docs_conf_uses_editable_branch_and_canonical_metadata(
     )
 
     documentation_url = config["documentation_url"]
+    assert documentation_url == "https://tributo.readthedocs.io/en/latest/"
     assert config["html_baseurl"] == documentation_url
     assert config["html_context"]["github_version"] == "docs/example"
     assert config["html_theme_options"]["use_edit_page_button"] is True

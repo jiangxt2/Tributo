@@ -182,7 +182,7 @@ def _descriptor(spec: _BuiltinBinding) -> BindingDescriptor:
     module = importlib.import_module(f"tributo.data.bindings.{spec.module}")
     factory = getattr(module, spec.class_name)
     if spec.distribution == "tributo":
-        version = _distribution_version("tributo") or "1.4.0.dev0"
+        version = _distribution_version("tributo") or "2.0.0"
     else:
         version = _require_distribution_version(spec.distribution)
     required_names = (

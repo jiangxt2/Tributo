@@ -7,7 +7,7 @@
 <p align="center">
   <a href="https://github.com/jiangxt2/Tributo/releases/latest"><img src="https://img.shields.io/github/v/release/jiangxt2/Tributo?display_name=tag&amp;sort=semver" alt="GitHub Release"></a>
   <a href="https://github.com/jiangxt2/tributo/actions/workflows/pr-test-suite.yml"><img src="https://github.com/jiangxt2/tributo/actions/workflows/pr-test-suite.yml/badge.svg" alt="CI"></a>
-  <a href="https://tributo.readthedocs.io/en/latest/"><img src="https://readthedocs.org/projects/tributo/badge/?version=latest" alt="Documentation"></a>
+  <a href="https://github.com/jiangxt2/Tributo/blob/tributo-2.0.0/docs/index.md"><img src="https://img.shields.io/badge/docs-2.0.0-blue" alt="Documentation"></a>
   <a href="pyproject.toml"><img src="https://img.shields.io/badge/python-3.12%20%7C%203.13-blue" alt="Python versions"></a>
   <a href="https://github.com/jiangxt2/tributo/blob/master/LICENSE"><img src="https://img.shields.io/github/license/jiangxt2/tributo" alt="License"></a>
 </p>
@@ -30,23 +30,28 @@ model bundles.
 - Produce batch explainability reports through registered adapters.
 
 Tributo is an SDK, not a multi-tenant platform or Kubernetes control plane.
-See the [documentation](https://tributo.readthedocs.io/en/latest/) and
-[support matrix](https://tributo.readthedocs.io/en/latest/reference/support-matrix/)
+See the [documentation](https://github.com/jiangxt2/Tributo/blob/tributo-2.0.0/docs/index.md) and
+[support matrix](https://github.com/jiangxt2/Tributo/blob/tributo-2.0.0/docs/reference/support-matrix.md)
 for verified paths and explicit boundaries.
 
 ---
 
 ## Quick start
 
-Tributo 1.3.0 is distributed through PyPI and GitHub Releases.
+Tributo 2.0.0 is distributed through PyPI and GitHub Releases.
 The source checkout below uses its committed lockfile.
 
 Development checkouts on `master` declare `1.4.0.dev0`. This development
 version does not determine the next published patch or minor version. Use a
 release tag for a fixed source snapshot and that snapshot's documentation.
 
+Tributo 2.0 removes legacy training and inference APIs and built-in Hive,
+Lance, MLflow, and LLM integrations. Review the migration guides before upgrading.
+Official algorithms are included in Tributo; follow the algorithm installation
+guide when migrating from the archived separate algorithm package.
+
 ```bash
-git clone --branch tributo-1.3.0 --depth 1 https://github.com/jiangxt2/Tributo.git
+git clone --branch tributo-2.0.0 --depth 1 https://github.com/jiangxt2/Tributo.git
 cd Tributo
 uv sync --locked --no-dev
 ```
@@ -62,10 +67,10 @@ job_id = client.submit(entrypoint="python my_script.py")
 print(client.get_status(job_id))
 ```
 
-[Read the full quickstart](https://tributo.readthedocs.io/en/latest/getting-started/quickstart/).
+[Read the full quickstart](https://github.com/jiangxt2/Tributo/blob/tributo-2.0.0/docs/getting-started/quickstart.md).
 
 For a sealed Ray runtime containing the first-party dependency closure, see
-the [runtime image guide](https://tributo.readthedocs.io/en/latest/how-to/runtime-images/).
+the [runtime image guide](https://github.com/jiangxt2/Tributo/blob/tributo-2.0.0/docs/how-to/runtime-images.md).
 
 ---
 
@@ -91,7 +96,7 @@ guarantees, see the [System Landscape](docs/architecture/system-landscape.md),
 ## Installation
 
 ```bash
-git clone --branch tributo-1.3.0 --depth 1 https://github.com/jiangxt2/Tributo.git
+git clone --branch tributo-2.0.0 --depth 1 https://github.com/jiangxt2/Tributo.git
 cd Tributo
 
 # Each runtime profile below is an alternative. Combine extras in one uv sync.
