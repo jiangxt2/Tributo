@@ -431,7 +431,22 @@ def validate_publication_metadata(docs_root: Path) -> list[str]:
         return [f"{pyproject_path}: project Documentation URL must be a string"]
     if not documentation_url.startswith("https://"):
         errors.append(f"{pyproject_path}: project Documentation URL must use HTTPS")
-    if not documentation_url.endswith("/"):
+    source_match = re.fullmatch(
+        r"https://github\.com/([^/]+)/([^/]+)/blob/tributo-(\d+\.\d+\.\d+)/docs/index\.md",
+        documentation_url,
+    )
+    if source_match:
+        repository_url = str(project_metadata.get("urls", {}).get("Repository", ""))
+        expected_repository = f"https://github.com/{source_match[1]}/{source_match[2]}"
+        if repository_url.rstrip("/").lower() != expected_repository.lower():
+            errors.append(
+                f"{pyproject_path}: documentation repository does not match project Repository URL"
+            )
+        if source_match[3] != project_metadata.get("version"):
+            errors.append(
+                f"{pyproject_path}: documentation tag does not match project version"
+            )
+    elif not documentation_url.endswith("/"):
         errors.append(f"{pyproject_path}: project Documentation URL must end with '/'")
 
     try:
@@ -439,11 +454,19 @@ def validate_publication_metadata(docs_root: Path) -> list[str]:
     except OSError as exc:
         errors.append(f"{readme_path}: cannot read README: {exc}")
     else:
-        required_readme_urls = (
-            documentation_url,
-            f"{documentation_url}getting-started/quickstart/",
-            f"{documentation_url}reference/support-matrix/",
-        )
+        if source_match:
+            source_root = documentation_url.removesuffix("index.md")
+            required_readme_urls = (
+                documentation_url,
+                f"{source_root}getting-started/quickstart.md",
+                f"{source_root}reference/support-matrix.md",
+            )
+        else:
+            required_readme_urls = (
+                documentation_url,
+                f"{documentation_url}getting-started/quickstart/",
+                f"{documentation_url}reference/support-matrix/",
+            )
         for required_url in required_readme_urls:
             if required_url not in readme:
                 errors.append(
@@ -468,11 +491,20 @@ def validate_publication_metadata(docs_root: Path) -> list[str]:
                 errors.append(
                     f"{versions_path}: expected exactly one latest version entry"
                 )
-            elif latest[0].get("url") != documentation_url:
-                errors.append(
-                    f"{versions_path}: latest URL {latest[0].get('url')!r} does "
-                    f"not match project Documentation URL {documentation_url!r}"
-                )
+            elif latest[0].get("url") != (
+                "https://tributo.readthedocs.io/en/latest/"
+                if source_match
+                else documentation_url
+            ):
+                if source_match:
+                    errors.append(
+                        f"{versions_path}: latest URL must be the Tributo documentation site"
+                    )
+                else:
+                    errors.append(
+                        f"{versions_path}: latest URL {latest[0].get('url')!r} does "
+                        f"not match project Documentation URL {documentation_url!r}"
+                    )
     return errors
 
 

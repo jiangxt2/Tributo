@@ -459,11 +459,15 @@ DESCRIPTOR = AlgorithmBuilder.from_distributed_algorithm(
     ),
     package_name="example-algorithms",
     package_version="1.0.0",
-    tributo_version_spec=">=1,<2",
+    tributo_version_spec=">=2,<3",
     result_policy=ResultPolicy.FIT_ONLY,
     tested=True,
 )
 ```
+
+For offline algorithm Bundles targeting Tributo 2.x, explicitly declare a tested
+`tributo_version_spec`, such as `>=2,<3`, in the Bundle manifest. Historical
+manifests that omit it retain their `>=1,<2` default and are rejected by 2.x.
 
 An explicitly supplied `BackendInputCompatibility` may broaden compatible input
 views, but it must retain the strategy topology and standard Worker adapter.

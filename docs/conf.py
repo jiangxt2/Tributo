@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib
+import json
 import os
 import sys
 import tomllib
@@ -26,7 +27,13 @@ copyright = "2026, Tributo Contributors"
 release = str(project_metadata["version"])
 version = release
 language = "en"
-documentation_url = str(project_metadata["urls"]["Documentation"]).rstrip("/") + "/"
+versions = json.loads(
+    (DOCS_DIR / "_static" / "versions.json").read_text(encoding="utf-8")
+)
+latest_versions = [entry for entry in versions if entry.get("version") == "latest"]
+if len(latest_versions) != 1:
+    raise ValueError("versions.json must contain exactly one latest entry")
+documentation_url = str(latest_versions[0]["url"]).rstrip("/") + "/"
 build_commit = (
     os.environ.get("READTHEDOCS_GIT_COMMIT_HASH")
     or os.environ.get("GITHUB_SHA")

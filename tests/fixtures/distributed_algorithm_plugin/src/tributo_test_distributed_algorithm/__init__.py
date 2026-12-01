@@ -244,7 +244,7 @@ DESCRIPTOR = AlgorithmBuilder.from_distributed_algorithm(
     ),
     package_name="tributo-test-distributed-algorithm",
     package_version="0.1.0",
-    tributo_version_spec=">=1,<2",
+    tributo_version_spec=">=2,<3",
     result_policy=ResultPolicy.FIT_ONLY,
     stability="alpha",
     tested=True,

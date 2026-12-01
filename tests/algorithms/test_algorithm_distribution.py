@@ -165,6 +165,7 @@ def _bundle(
         "wheel_entry_points": ["demo_algorithm"],
         "python_spec": _python_spec(),
         "profile_ids": ["cpu.test"],
+        "tributo_version_spec": ">=2,<3",
         "network": False,
     }
     (root / "manifest.json").write_text(
@@ -213,6 +214,7 @@ def _remote_manifest() -> dict[str, object]:
         "plugin_names": ["demo_algorithm"],
         "python_spec": _python_spec(),
         "profile_ids": ["cpu.test"],
+        "tributo_version_spec": ">=2,<3",
         "network": False,
         "requirements_entries": requirements_entries,
         "wheel_requires": wheel_requires,
@@ -1051,6 +1053,23 @@ def test_offline_bundle_core_development_version_range(
     else:
         with pytest.raises(JobConfigurationError, match="Bundle Tributo version"):
             prepare_algorithm_distribution(artifact, _profile())
+
+
+def test_legacy_bundle_without_tributo_range_rejects_core_2(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _bundle(tmp_path / "bundle")
+    manifest_path = root / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    del manifest["tributo_version_spec"]
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    monkeypatch.setattr(
+        distribution_module, "_current_tributo_version", lambda: Version("2.0.0")
+    )
+    with pytest.raises(JobConfigurationError, match="Bundle Tributo version"):
+        prepare_algorithm_distribution(
+            AlgorithmArtifact(source=str(root), mode="offline_wheelhouse"), _profile()
+        )
 
 
 @pytest.mark.parametrize("dependency_source", ["image", "local_wheel"])
