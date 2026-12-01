@@ -85,7 +85,7 @@ precheck pass does not imply that those jobs have run or passed. The former
 
 - Keep PRs focused — one issue per PR.
 - All new features must include tests.
-- Public API additions require `@PublicAPI(stability=...)`.
+- Document the stability of public API additions; `@PublicAPI(stability=...)` may be used to record it.
 - Follow the PR template (`.github/PULL_REQUEST_TEMPLATE.md`).
 - All checks (lint, tests) must pass before merge.
 

@@ -872,6 +872,20 @@ def _check_dependencies(flavor_id: str, dependencies: tuple[str, ...]) -> None:
         is not DependencyState.AVAILABLE
     ]
     if missing:
+        if "catboost" in missing and flavor_id == "catboost-native-v1":
+            raise ModelLoadError(
+                "Flavor 'catboost-native-v1' requires catboost; "
+                "install tributo[catboost-legacy]."
+            )
+        if "xgboost" in missing and flavor_id in {
+            "official-xgboost-native-v1",
+            "official-x-learner-v1",
+        }:
+            extra = "xlearner" if flavor_id == "official-x-learner-v1" else "xgboost"
+            raise ModelLoadError(
+                f"Flavor {flavor_id!r} requires XGBoost; install either "
+                f"tributo[{extra}] or tributo[{extra}-cpu]."
+            )
         raise ModelLoadError(
             f"Flavor {flavor_id!r} requires missing dependencies: {missing}. "
             "Install them first (e.g. 'uv sync') before serving this bundle."

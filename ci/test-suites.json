@@ -169,7 +169,7 @@
         "--tb=short",
         "--timeout=180"
       ],
-      "extras": ["dev"],
+      "extras": ["dev", "xgboost", "lightgbm", "dnn", "linear-regression"],
       "test_paths": [],
       "trigger_domains": ["code"],
       "trigger_paths": [],
@@ -782,6 +782,7 @@
       "entrypoint": ["python", "-m", "pytest"],
       "args": [
         "tests/algorithms/test_decomposition_runtimes.py",
+        "tests/algorithms/builtin/test_xgboost_stage_sharding.py",
         "-o",
         "addopts=",
         "-m",
@@ -789,9 +790,10 @@
         "-vv",
         "--tb=short"
       ],
-      "extras": ["dev"],
+      "extras": ["dev", "xgboost"],
       "test_paths": [
-        "tests/algorithms/test_decomposition_runtimes.py"
+        "tests/algorithms/test_decomposition_runtimes.py",
+        "tests/algorithms/builtin/test_xgboost_stage_sharding.py"
       ],
       "trigger_domains": [],
       "trigger_paths": [],
@@ -800,7 +802,7 @@
       "ci_allowed": false,
       "forbid_skips": true,
       "log_contract": "pytest output from an isolated local Ray runtime",
-      "rationale": "These tests validate Core-owned local Ray execution mechanics and do not load the official algorithm distribution."
+      "rationale": "These tests validate Core-owned local Ray mechanics and built-in XGBoost stage sharding in an isolated Linux container."
     },
     {
       "id": "distributed-algorithm-local",

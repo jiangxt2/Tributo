@@ -1,68 +1,48 @@
 # Install and inspect a formal algorithm
 
-Tributo Core provides the execution framework. The
-[official algorithm repository](https://github.com/jiangxt2/tributo-algorithms)
-publishes one independently versioned distribution, `tributo-algorithms`, with
-optional domain extras. Other trusted providers may publish their own Wheels.
-Registry discovery does not install packages.
-The Core `training` extra prepares framework dependencies; it does not
-install an algorithm implementation.
-
-Use the [Core data quickstart](../getting-started/quickstart.md) for local
-Parquet read/write, or follow the installation-only recipe below to prepare
-an algorithm package.
-
-## Install the aggregate distribution
-
-The `0.2.0` aggregate Wheel contains 37 official algorithm entry points. The
-`0.3.0.dev0` development source contains 10. Each Wheel includes lightweight
-descriptors for its own entries. The catalog groups implementations of the same
-algorithm under one logical name. Extras
-install the runtime dependencies needed for selected domains, for example
-`tributo-algorithms[boosting]` or `tributo-algorithms[causal-xlearner]`.
-Installing one extra does not remove the other descriptors from the catalog;
-executing an algorithm requires its matching extra. Both versions above require
-Core 1.2 or newer; choose Core within the selected Wheel's declared range.
-
-Use Python 3.12 or 3.13. Install a published aggregate version from PyPI with
-the domain extra; for example:
+Tributo includes official algorithm implementations in the `tributo` Wheel.
+The base install exposes lightweight algorithm descriptors; select the runtime
+dependencies for each algorithm with an extra. Third-party algorithm Wheels
+remain supported.
 
 ```bash
-python -m pip install "tributo-algorithms[boosting]==0.2.0"
-python -m pip check
+python -m pip install "tributo[xgboost-cpu]"
+tributo algo list --json
 ```
 
-Before publication, build a Wheel from a reviewed aggregate source checkout.
-Set `TRIBUTO_ALGORITHMS_ROOT` to its absolute path, and run the following in
-an empty directory outside the Core and algorithm checkouts:
+Use `xgboost` or `xgboost-cpu`, and `xlearner` or `xlearner-cpu`.
+The two XGBoost distributions share an import namespace and must not be
+installed together. The locked `xgboost-cpu` 3.4.1 release provides binary
+wheels for Linux and Windows; use the standard `xgboost` extra on macOS. Other extras are `lightgbm`, `dnn`, `pu`,
+`linear-regression`, `logistic-regression`, `random-forest`, and `kmeans`.
+Multiple compatible extras may be selected together. Base installation and
+catalog discovery do not establish a validated execution profile; check the
+[support matrix](../reference/support-matrix.md).
+
+## Upgrade an existing deployment
+
+Create a clean environment, uninstall the old `tributo-algorithms` distribution,
+and install the same Tributo version and selected dependencies on the Driver and
+all Workers. The old and new packages cannot register the same official IDs.
+Replace `TRIBUTO_PLUGINS=distribution:tributo-algorithms` with the precise
+`group:<group>:<id>` selectors required by the deployment. Include each
+algorithm and every exporter, validator, and model flavor it needs. For example,
+XGBoost with both ONNX and native Bundle roles requires:
 
 ```bash
-git -C "${TRIBUTO_ALGORITHMS_ROOT}" rev-parse HEAD
-uv build --no-sources --wheel --python 3.12 --out-dir artifacts \
-  --project "${TRIBUTO_ALGORITHMS_ROOT}"
-shasum -a 256 artifacts/*.whl
-uv venv --python 3.12 .venv
-uv pip install --python .venv/bin/python \
-  "artifacts/tributo_algorithms-0.3.0.dev0-py3-none-any.whl[boosting]"
-uv pip check --python .venv/bin/python
+export TRIBUTO_PLUGINS="group:tributo.algorithms:xgboost.framework_native,group:tributo.exporters:official-xgboost-onnx-v1,group:tributo.exporters:official-xgboost-ubj-v1,group:tributo.validators:official-xgboost-native-runtime-v1,group:tributo.model_flavors:official-xgboost-native-v1"
 ```
 
-This example uses development version `0.3.0.dev0`; match the Wheel filename and
-version to the selected checkout. Build from the repository root:
-`packages/boosting` contains a source domain, not an independent distribution.
-Keep the source revision, Wheel digest, and resolved environment with the
-deployment. Follow the algorithm repository's platform-specific dependency
-instructions when selecting other extras, including its SciPy Wheel guidance
-for macOS arm64/Python 3.12 with `classical` or `all`.
+Remove old official algorithm Wheel declarations from Ray Job configurations;
+retain them for third-party plugins. Prefer a fixed image or an offline
+Wheelhouse containing an already selected dependency closure. To load a legacy
+CatBoost native Bundle, install `tributo[catboost-legacy]`; this provides a
+loader for existing models rather than a CatBoost training implementation.
 
-The development source offers `boosting`, `classical`, `tabular-torch`, and
-`causal-xlearner` extras. Older versions may offer other extras. Core's `graph`
-and `causal` extras are separate Core integration profiles; they do not install
-the aggregate `tributo-algorithms` distribution.
-
-These commands install packages without starting Ray. Installation and
-descriptor discovery do not award a validated cluster profile; use the
-[support matrix](../reference/support-matrix.md) for execution scope.
+Old published Bundles retain their original producer metadata. Old training
+checkpoints are not promised to resume across this package migration: finish
+old tasks in their original environment and start a new plan after upgrading.
+Objects serialized with old Python class paths require case-by-case migration.
 
 ## Historical source snapshot
 
@@ -169,10 +149,9 @@ Use the isolated environment directly:
 .venv/bin/tributo algo info xgboost
 ```
 
-Before installing an algorithm Wheel, an empty catalog is expected. The
-aggregate distribution exposes entries for its selected version, including
-implementations of `xgboost` and `lightgbm`; the historical boosting snapshot
-exposes only its own entries.
+For the current Tributo Wheel, the catalog lists built-in algorithms without
+installing additional Wheels. The historical boosting snapshot exposes only
+its own entries.
 An available entry means discovery succeeded. The `tested`, `supported`, and validated
 profile fields depend on the separate execution evidence model; installing
 or inspecting a package does not update them.

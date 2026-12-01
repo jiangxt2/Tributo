@@ -787,3 +787,70 @@ def test_framework_native_fit_only_rejects_non_mapping_metrics() -> None:
             plan=plan,
             run_id="run-1",
         )
+
+
+@pytest.mark.parametrize(
+    ("environment_id", "hint"),
+    [
+        ("tributo.official.boosting.v1", "tributo[xgboost-cpu]"),
+        ("tributo.official.causal-xlearner.v1", "tributo[xlearner-cpu]"),
+    ],
+)
+def test_builtin_missing_dependencies_show_install_hint(
+    monkeypatch: pytest.MonkeyPatch, environment_id: str, hint: str
+) -> None:
+    from types import SimpleNamespace
+
+    import tributo.integrations.algorithm_runtimes.framework_native as runtime_module
+    from tributo.algorithms.api import AlgorithmDependencyError
+
+    monkeypatch.setattr(runtime_module.ray, "is_initialized", lambda: True)
+    monkeypatch.setattr(
+        runtime_module,
+        "_actual_environment_versions",
+        lambda *_args: (_ for _ in ()).throw(
+            AlgorithmDependencyError("Worker dependency is not installed: onnxmltools")
+        ),
+    )
+    environment = SimpleNamespace(
+        environment_id=environment_id,
+        python=">=3.12",
+        dependencies=("onnxmltools>=1.13",),
+        dependency_alternatives=(("xgboost>=2", "xgboost-cpu>=2"),),
+    )
+    envelope = SimpleNamespace(
+        cancelled=False, plan=SimpleNamespace(environment=environment)
+    )
+    with pytest.raises(AlgorithmDependencyError) as error:
+        FrameworkNativeRuntime().execute(envelope)
+    assert "onnxmltools" in str(error.value)
+    assert hint in str(error.value)
+
+
+def test_third_party_dependency_error_is_not_rewritten(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from types import SimpleNamespace
+
+    import tributo.integrations.algorithm_runtimes.framework_native as runtime_module
+    from tributo.algorithms.api import AlgorithmDependencyError
+
+    monkeypatch.setattr(runtime_module.ray, "is_initialized", lambda: True)
+    monkeypatch.setattr(
+        runtime_module,
+        "_actual_environment_versions",
+        lambda *_args: (_ for _ in ()).throw(
+            AlgorithmDependencyError("external failure")
+        ),
+    )
+    environment = SimpleNamespace(
+        environment_id="third.party.v1",
+        python=">=3.12",
+        dependencies=(),
+        dependency_alternatives=(("dep-a", "dep-b"),),
+    )
+    envelope = SimpleNamespace(
+        cancelled=False, plan=SimpleNamespace(environment=environment)
+    )
+    with pytest.raises(AlgorithmDependencyError, match="^external failure$"):
+        FrameworkNativeRuntime().execute(envelope)

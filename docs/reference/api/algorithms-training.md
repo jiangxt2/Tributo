@@ -437,6 +437,18 @@ documentation for every public stability tier.
 ```
 
 
+## `tributo.algorithms.builtin.classical.exporter`
+
+```{autofunction} tributo.algorithms.builtin.classical.exporter.export_sklearn_model
+```
+
+
+## `tributo.algorithms.builtin.tabular_torch.priors`
+
+```{autofunction} tributo.algorithms.builtin.tabular_torch.priors.estimate_class_prior
+```
+
+
 ## `tributo.algorithms.composition`
 
 ```{autofunction} tributo.algorithms.composition.build_algorithm_dispatcher

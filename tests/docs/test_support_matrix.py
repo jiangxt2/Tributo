@@ -86,7 +86,7 @@ def test_check_detects_manual_drift_without_writing(tmp_path: Path) -> None:
     assert path.read_text(encoding="utf-8") == stale
 
 
-def test_load_snapshot_excludes_migrated_algorithm_records(
+def test_load_snapshot_includes_official_and_excludes_external_algorithm_records(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from tributo.training import catalog, support_snapshot
@@ -99,7 +99,14 @@ def test_load_snapshot_excludes_migrated_algorithm_records(
                     "native_migration_complete": True,
                 }
             )
-            return (migrated, _record(name="owned"))
+            official = AlgorithmSupportRecord(
+                **{
+                    **_record(name="official").__dict__,
+                    "native_migration_complete": True,
+                    "implementation_ids": ("tributo.official.test",),
+                }
+            )
+            return (migrated, official, _record(name="owned"))
 
     monkeypatch.setattr(
         catalog,
@@ -112,7 +119,7 @@ def test_load_snapshot_excludes_migrated_algorithm_records(
         lambda records: tuple(records),
     )
     records = support_matrix_generator.load_support_snapshot()
-    assert tuple(item.name for item in records) == ("owned",)
+    assert tuple(item.name for item in records) == ("official", "owned")
 
 
 def test_check_rejects_missing_markers_before_loading_catalog(

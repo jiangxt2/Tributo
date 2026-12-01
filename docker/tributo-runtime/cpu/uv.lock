@@ -7,6 +7,19 @@ resolution-markers = [
 supported-markers = [
     "platform_machine == 'aarch64' and sys_platform == 'linux'",
 ]
+conflicts = [[
+    { package = "tributo", extra = "xgboost" },
+    { package = "tributo", extra = "xgboost-cpu" },
+], [
+    { package = "tributo", extra = "xgboost" },
+    { package = "tributo", extra = "xlearner-cpu" },
+], [
+    { package = "tributo", extra = "xgboost-cpu" },
+    { package = "tributo", extra = "xlearner" },
+], [
+    { package = "tributo", extra = "xlearner" },
+    { package = "tributo", extra = "xlearner-cpu" },
+]]
 
 [[package]]
 name = "adbc-driver-flightsql"
@@ -265,6 +278,24 @@ wheels = [
 ]
 
 [[package]]
+name = "catboost"
+version = "1.2.10"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "graphviz" },
+    { name = "matplotlib" },
+    { name = "numpy" },
+    { name = "pandas" },
+    { name = "plotly" },
+    { name = "scipy" },
+    { name = "six" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/e9/0e/09e8fa0858570fda88090bc3f441b69c18ea3d6f4a02fd41aa5426c157bf/catboost-1.2.10.tar.gz", hash = "sha256:26ae6d423acaf0e9d8160f2477a990431057ed04522d993c2f42dac62743b4f7", size = 39925863, upload-time = "2026-02-18T16:13:29.092Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/33/ae/d33a8feba68fa810b30d70c660e4a2c62299472c2e1aa34406ccce306d13/catboost-1.2.10-cp312-cp312-manylinux2014_aarch64.whl", hash = "sha256:39234b3692b6c9002b4a2ac529025fc210dd72feb9b621b27d17c65b7d3e9f92", size = 96704178, upload-time = "2026-02-18T16:12:11.229Z" },
+]
+
+[[package]]
 name = "causal-learn"
 version = "0.1.4.8"
 source = { registry = "https://pypi.org/simple" }
@@ -301,7 +332,7 @@ name = "cffi"
 version = "2.1.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "pycparser", marker = "implementation_name != 'PyPy'" },
+    { name = "pycparser", marker = "implementation_name != 'PyPy' or (extra == 'extra-7-tributo-xgboost' and extra == 'extra-7-tributo-xgboost-cpu') or (extra == 'extra-7-tributo-xgboost' and extra == 'extra-7-tributo-xlearner-cpu') or (extra == 'extra-7-tributo-xgboost-cpu' and extra == 'extra-7-tributo-xlearner') or (extra == 'extra-7-tributo-xlearner' and extra == 'extra-7-tributo-xlearner-cpu')" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/57/5f/ff100cae70ebe9d8df1c01a00e510e45d9adb5c1fdda84791b199141de97/cffi-2.1.0.tar.gz", hash = "sha256:efc1cdd798b1aaf39b4610bba7aad28c9bea9b910f25c784ccf9ec1fa719d1f9", size = 531036, upload-time = "2026-07-06T21:34:30.382Z" }
 wheels = [
@@ -439,7 +470,7 @@ name = "cryptography"
 version = "50.0.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "cffi", marker = "platform_python_implementation != 'PyPy'" },
+    { name = "cffi", marker = "platform_python_implementation != 'PyPy' or (extra == 'extra-7-tributo-xgboost' and extra == 'extra-7-tributo-xgboost-cpu') or (extra == 'extra-7-tributo-xgboost' and extra == 'extra-7-tributo-xlearner-cpu') or (extra == 'extra-7-tributo-xgboost-cpu' and extra == 'extra-7-tributo-xlearner') or (extra == 'extra-7-tributo-xlearner' and extra == 'extra-7-tributo-xlearner-cpu')" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/de/41/6cbdcf9142d00fe82836fbb51e503e58088575cf7a0fe1dbff6695bf0840/cryptography-50.0.0.tar.gz", hash = "sha256:eeac2acb5a20ed25e0ad6d1df9891a520b78b404266b6d11778f25d5d691a6c9", size = 880201, upload-time = "2026-07-31T14:25:10.11Z" }
 wheels = [
@@ -1231,7 +1262,7 @@ version = "2.3.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "ast-serialize" },
-    { name = "librt", marker = "platform_python_implementation != 'PyPy'" },
+    { name = "librt", marker = "platform_python_implementation != 'PyPy' or (extra == 'extra-7-tributo-xgboost' and extra == 'extra-7-tributo-xgboost-cpu') or (extra == 'extra-7-tributo-xgboost' and extra == 'extra-7-tributo-xlearner-cpu') or (extra == 'extra-7-tributo-xgboost-cpu' and extra == 'extra-7-tributo-xlearner') or (extra == 'extra-7-tributo-xlearner' and extra == 'extra-7-tributo-xlearner-cpu')" },
     { name = "mypy-extensions" },
     { name = "pathspec" },
     { name = "typing-extensions" },
@@ -1676,6 +1707,19 @@ wheels = [
 ]
 
 [[package]]
+name = "plotly"
+version = "7.1.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "narwhals" },
+    { name = "packaging" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/49/c3/72b369f5ed7701b04ab0ea3dcf83e9bbce71c0b3bc6f07f87568550d09ea/plotly-7.1.0.tar.gz", hash = "sha256:f860166a4a3d78c69cb1f4a15f28a5c8283eade98a282a698f3bb853a449ace5", size = 6689315, upload-time = "2026-09-15T19:21:21.75Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/e5/7d/905a3a3d51087515719058c94cfbda2ff0fc14417c20d557ae3e82d8b250/plotly-7.1.0-py3-none-any.whl", hash = "sha256:dbb7fa18afce40d0a8e80d1bf162eceb3faa0ce5a77fe741ad09a74cf78f53f3", size = 9692368, upload-time = "2026-09-15T19:21:18.331Z" },
+]
+
+[[package]]
 name = "pluggy"
 version = "1.6.0"
 source = { registry = "https://pypi.org/simple" }
@@ -1766,7 +1810,7 @@ wheels = [
 
 [package.optional-dependencies]
 binary = [
-    { name = "psycopg-binary", marker = "implementation_name != 'pypy'" },
+    { name = "psycopg-binary", marker = "implementation_name != 'pypy' or (extra == 'extra-7-tributo-xgboost' and extra == 'extra-7-tributo-xgboost-cpu') or (extra == 'extra-7-tributo-xgboost' and extra == 'extra-7-tributo-xlearner-cpu') or (extra == 'extra-7-tributo-xgboost-cpu' and extra == 'extra-7-tributo-xlearner') or (extra == 'extra-7-tributo-xlearner' and extra == 'extra-7-tributo-xlearner-cpu')" },
 ]
 
 [[package]]
@@ -2699,6 +2743,9 @@ dependencies = [
 ]
 
 [package.optional-dependencies]
+catboost-legacy = [
+    { name = "catboost" },
+]
 causal = [
     { name = "dowhy" },
     { name = "econml" },
@@ -2724,6 +2771,15 @@ dev = [
     { name = "pytest-timeout" },
     { name = "ruff" },
     { name = "types-pyyaml" },
+]
+dnn = [
+    { name = "boto3" },
+    { name = "ml-dtypes" },
+    { name = "onnx" },
+    { name = "onnxruntime" },
+    { name = "onnxscript" },
+    { name = "safetensors" },
+    { name = "torch" },
 ]
 doris-flight = [
     { name = "adbc-driver-flightsql" },
@@ -2760,13 +2816,43 @@ identity = [
     { name = "pyiceberg" },
     { name = "torch" },
 ]
+kmeans = [
+    { name = "numpy" },
+    { name = "onnx" },
+    { name = "scikit-learn" },
+    { name = "scipy" },
+    { name = "skl2onnx" },
+]
 kuberay = [
     { name = "kubernetes" },
+]
+lightgbm = [
+    { name = "boto3" },
+    { name = "lightgbm" },
+    { name = "ml-dtypes" },
+    { name = "onnx" },
+    { name = "onnxmltools" },
+    { name = "onnxruntime" },
+    { name = "scikit-learn" },
+]
+linear-regression = [
+    { name = "numpy" },
+    { name = "onnx" },
+    { name = "scikit-learn" },
+    { name = "scipy" },
+    { name = "skl2onnx" },
 ]
 log-reporting = [
     { name = "opentelemetry-exporter-otlp-proto-http" },
     { name = "opentelemetry-sdk" },
     { name = "pymysql" },
+]
+logistic-regression = [
+    { name = "numpy" },
+    { name = "onnx" },
+    { name = "scikit-learn" },
+    { name = "scipy" },
+    { name = "skl2onnx" },
 ]
 model-export = [
     { name = "boto3" },
@@ -2802,6 +2888,22 @@ postgresql = [
     { name = "psycopg", extra = ["binary"] },
     { name = "sqlalchemy" },
     { name = "sqlglot" },
+]
+pu = [
+    { name = "boto3" },
+    { name = "ml-dtypes" },
+    { name = "onnx" },
+    { name = "onnxruntime" },
+    { name = "onnxscript" },
+    { name = "safetensors" },
+    { name = "torch" },
+]
+random-forest = [
+    { name = "numpy" },
+    { name = "onnx" },
+    { name = "scikit-learn" },
+    { name = "scipy" },
+    { name = "skl2onnx" },
 ]
 s3 = [
     { name = "boto3" },
@@ -2845,6 +2947,44 @@ training = [
 tune = [
     { name = "bayesian-optimization" },
 ]
+xgboost = [
+    { name = "boto3" },
+    { name = "ml-dtypes" },
+    { name = "onnx" },
+    { name = "onnxmltools" },
+    { name = "onnxruntime" },
+    { name = "scikit-learn" },
+    { name = "xgboost-cpu" },
+]
+xgboost-cpu = [
+    { name = "boto3" },
+    { name = "ml-dtypes" },
+    { name = "onnx" },
+    { name = "onnxmltools" },
+    { name = "onnxruntime" },
+    { name = "scikit-learn" },
+    { name = "xgboost-cpu" },
+]
+xlearner = [
+    { name = "boto3", marker = "extra == 'extra-7-tributo-xgboost'" },
+    { name = "ml-dtypes", marker = "extra == 'extra-7-tributo-xgboost'" },
+    { name = "numpy" },
+    { name = "onnx", marker = "extra == 'extra-7-tributo-xgboost'" },
+    { name = "onnxmltools" },
+    { name = "onnxruntime", marker = "extra == 'extra-7-tributo-xgboost'" },
+    { name = "scikit-learn" },
+    { name = "xgboost-cpu" },
+]
+xlearner-cpu = [
+    { name = "boto3", marker = "extra == 'extra-7-tributo-xgboost-cpu'" },
+    { name = "ml-dtypes", marker = "extra == 'extra-7-tributo-xgboost-cpu'" },
+    { name = "numpy" },
+    { name = "onnx", marker = "extra == 'extra-7-tributo-xgboost-cpu'" },
+    { name = "onnxmltools" },
+    { name = "onnxruntime", marker = "extra == 'extra-7-tributo-xgboost-cpu'" },
+    { name = "scikit-learn" },
+    { name = "xgboost-cpu" },
+]
 
 [package.dev-dependencies]
 dev = [
@@ -2870,6 +3010,7 @@ requires-dist = [
     { name = "aiohttp", specifier = ">=3.13.4" },
     { name = "bayesian-optimization", marker = "extra == 'tune'", specifier = "==1.4.3" },
     { name = "boto3", marker = "extra == 's3'", specifier = ">=1.42.91" },
+    { name = "catboost", marker = "extra == 'catboost-legacy'", specifier = ">=1.2,<2" },
     { name = "click", specifier = ">=8.0.0" },
     { name = "clickhouse-connect", extras = ["arrow", "async"], marker = "extra == 'clickhouse'", specifier = ">=1.5,<1.6" },
     { name = "dowhy", marker = "extra == 'causal'", specifier = ">=0.11.0" },
@@ -2878,13 +3019,21 @@ requires-dist = [
     { name = "grpcio", marker = "extra == 'grpc'", specifier = ">=1.60.0" },
     { name = "httpx", marker = "extra == 'dev'", specifier = ">=0.25.0" },
     { name = "kubernetes", marker = "extra == 'kuberay'", specifier = ">=35.0.0,<37.0.0" },
+    { name = "lightgbm", marker = "extra == 'lightgbm'", specifier = ">=4.5,<5" },
     { name = "lightgbm", marker = "extra == 'test-integration'", specifier = ">=4.5,<5" },
     { name = "ml-dtypes", marker = "extra == 'model-export'", specifier = ">=0.5.0" },
     { name = "moto", extras = ["server"], marker = "extra == 'dev'", specifier = ">=5.1.0" },
     { name = "mypy", marker = "extra == 'dev'", specifier = ">=1.0.0" },
     { name = "numpy", marker = "extra == 'explainability'", specifier = ">=2.0.0,<3.0.0" },
+    { name = "numpy", marker = "extra == 'linear-regression'", specifier = ">=2,<3" },
+    { name = "numpy", marker = "extra == 'xlearner'", specifier = ">=2,<3" },
+    { name = "numpy", marker = "extra == 'xlearner-cpu'", specifier = ">=2,<3" },
+    { name = "onnx", marker = "extra == 'linear-regression'", specifier = ">=1.16" },
     { name = "onnx", marker = "extra == 'model-export'", specifier = ">=1.16.0" },
+    { name = "onnxmltools", marker = "extra == 'lightgbm'", specifier = ">=1.13" },
     { name = "onnxmltools", marker = "extra == 'test-integration'", specifier = ">=1.13.0" },
+    { name = "onnxmltools", marker = "extra == 'xgboost'", specifier = ">=1.13" },
+    { name = "onnxmltools", marker = "extra == 'xgboost-cpu'", specifier = ">=1.13" },
     { name = "onnxruntime", specifier = ">=1.20.0" },
     { name = "onnxruntime", marker = "extra == 'identity'", specifier = ">=1.20.0" },
     { name = "onnxruntime", marker = "extra == 'model-export'", specifier = ">=1.20.0" },
@@ -2916,8 +3065,15 @@ requires-dist = [
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.6.0,<1.0" },
     { name = "s3fs", specifier = ">=2026.2.0" },
     { name = "safetensors", marker = "extra == 'model-export-torch'", specifier = ">=0.4.3" },
+    { name = "scikit-learn", marker = "extra == 'lightgbm'", specifier = ">=1.4,<2" },
+    { name = "scikit-learn", marker = "extra == 'linear-regression'", specifier = ">=1.4,<2" },
     { name = "scikit-learn", marker = "extra == 'test-integration'", specifier = ">=1.4,<2" },
+    { name = "scikit-learn", marker = "extra == 'xgboost'", specifier = ">=1.4,<2" },
+    { name = "scikit-learn", marker = "extra == 'xgboost-cpu'", specifier = ">=1.4,<2" },
+    { name = "scipy", marker = "python_full_version == '3.12.*' and platform_machine == 'arm64' and sys_platform == 'darwin' and extra == 'linear-regression'", url = "https://files.pythonhosted.org/packages/7b/7e/f30be3d03de07f25dc0ec926d1681fed5c732d759ac8f51079708c79e680/scipy-1.15.3-cp312-cp312-macosx_12_0_arm64.whl" },
+    { name = "scipy", marker = "(python_full_version != '3.12.*' and extra == 'linear-regression') or (platform_machine != 'arm64' and extra == 'linear-regression') or (sys_platform != 'darwin' and extra == 'linear-regression')", specifier = ">=1.12,<2" },
     { name = "shap", marker = "extra == 'explainability'", specifier = ">=0.52.0,<0.53.0" },
+    { name = "skl2onnx", marker = "extra == 'linear-regression'", specifier = ">=1.17" },
     { name = "skl2onnx", marker = "extra == 'test-integration'", specifier = ">=1.17.0" },
     { name = "sqlalchemy", marker = "extra == 'postgresql'", specifier = ">=2.0,<3" },
     { name = "sqlglot", marker = "extra == 'postgresql'", specifier = "<30.9.0" },
@@ -2929,16 +3085,28 @@ requires-dist = [
     { name = "transformers", marker = "extra == 'model-export-hf'", specifier = ">=4.40.0,!=5.0.*,!=5.1.*,!=5.2.*,!=5.3.*,!=5.4.*,!=5.5.*,!=5.6.*,!=5.7.*,!=5.8.*,!=5.9.*,!=5.10.*,!=5.11.*,!=5.12.*,!=5.13.*,!=5.14.*,!=5.15.*,!=5.16.*,!=5.17.*,!=5.18.*,<5.23" },
     { name = "tributo", extras = ["clickhouse", "data", "model-export", "mysql", "postgresql", "s3"], marker = "extra == 'training'" },
     { name = "tributo", extras = ["data", "model-export"], marker = "extra == 'identity'" },
+    { name = "tributo", extras = ["linear-regression"], marker = "extra == 'kmeans'" },
+    { name = "tributo", extras = ["linear-regression"], marker = "extra == 'logistic-regression'" },
+    { name = "tributo", extras = ["linear-regression"], marker = "extra == 'random-forest'" },
     { name = "tributo", extras = ["log-reporting"], marker = "extra == 'dev'" },
+    { name = "tributo", extras = ["model-export"], marker = "extra == 'lightgbm'" },
     { name = "tributo", extras = ["model-export"], marker = "extra == 'model-export-torch'" },
+    { name = "tributo", extras = ["model-export"], marker = "extra == 'xgboost'" },
+    { name = "tributo", extras = ["model-export"], marker = "extra == 'xgboost-cpu'" },
+    { name = "tributo", extras = ["model-export-torch"], marker = "extra == 'dnn'" },
     { name = "tributo", extras = ["model-export-torch"], marker = "extra == 'graph'" },
+    { name = "tributo", extras = ["model-export-torch"], marker = "extra == 'pu'" },
     { name = "tributo", extras = ["model-export-torch", "hf"], marker = "extra == 'model-export-hf'" },
     { name = "tributo", extras = ["s3"], marker = "extra == 'model-export'" },
     { name = "tributo", extras = ["training"], marker = "extra == 'test-integration'" },
+    { name = "tributo", extras = ["xgboost"], marker = "extra == 'xlearner'" },
+    { name = "tributo", extras = ["xgboost-cpu"], marker = "extra == 'xlearner-cpu'" },
     { name = "types-pyyaml", marker = "extra == 'dev'", specifier = ">=6.0.12.20250516" },
     { name = "xgboost-cpu", marker = "extra == 'test-integration'", specifier = "==3.3.0" },
+    { name = "xgboost-cpu", marker = "extra == 'xgboost'", specifier = "==3.3.0" },
+    { name = "xgboost-cpu", marker = "extra == 'xgboost-cpu'", specifier = ">=2.1,<4" },
 ]
-provides-extras = ["log-reporting", "dev", "data", "kuberay", "postgresql", "clickhouse", "mysql", "doris-flight", "s3", "model-export", "model-export-torch", "hf", "model-export-hf", "training", "tune", "explainability", "identity", "grpc", "graph", "causal", "test-integration"]
+provides-extras = ["catboost-legacy", "xgboost", "xgboost-cpu", "lightgbm", "xlearner", "xlearner-cpu", "dnn", "pu", "linear-regression", "logistic-regression", "random-forest", "kmeans", "log-reporting", "dev", "data", "kuberay", "postgresql", "clickhouse", "mysql", "doris-flight", "s3", "model-export", "model-export-torch", "hf", "model-export-hf", "training", "tune", "explainability", "identity", "grpc", "graph", "causal", "test-integration"]
 
 [package.metadata.requires-dev]
 dev = [
@@ -3048,7 +3216,7 @@ standard = [
     { name = "httptools" },
     { name = "python-dotenv" },
     { name = "pyyaml" },
-    { name = "uvloop", marker = "platform_python_implementation != 'PyPy'" },
+    { name = "uvloop", marker = "platform_python_implementation != 'PyPy' or (extra == 'extra-7-tributo-xgboost' and extra == 'extra-7-tributo-xgboost-cpu') or (extra == 'extra-7-tributo-xgboost' and extra == 'extra-7-tributo-xlearner-cpu') or (extra == 'extra-7-tributo-xgboost-cpu' and extra == 'extra-7-tributo-xlearner') or (extra == 'extra-7-tributo-xlearner' and extra == 'extra-7-tributo-xlearner-cpu')" },
     { name = "watchfiles" },
     { name = "websockets" },
 ]

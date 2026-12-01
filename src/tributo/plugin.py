@@ -316,9 +316,40 @@ def _entry_point_distribution_name(entry_point: Any) -> str:
     return ""
 
 
+_MIGRATED_OFFICIAL_IDS = {
+    "tributo.algorithms": frozenset(
+        {
+            "dnn",
+            "pu",
+            "kmeans.iterative",
+            "lightgbm.framework_native",
+            "linear_regression.iterative",
+            "logistic_regression.iterative",
+            "random_forest.joblib",
+            "random_forest.native",
+            "x_learner.framework_native",
+            "xgboost.framework_native",
+        }
+    ),
+    "tributo.exporters": frozenset(
+        {
+            "official-x-learner-onnx-v1",
+            "official-x-learner-report-v1",
+            "official-x-learner-v1",
+            "official-xgboost-onnx-v1",
+            "official-xgboost-ubj-v1",
+        }
+    ),
+    "tributo.validators": frozenset({"official-xgboost-native-runtime-v1"}),
+    "tributo.model_flavors": frozenset(
+        {"catboost-native-v1", "official-x-learner-v1", "official-xgboost-native-v1"}
+    ),
+}
+
+
 def _iter_entry_points(group: str) -> Any:
     """Iterate over entry points using deterministic owner/name ordering."""
-    yield from sorted(
+    entries = sorted(
         entry_points(group=group),
         key=lambda ep: (
             _entry_point_distribution_name(ep),
@@ -326,6 +357,20 @@ def _iter_entry_points(group: str) -> Any:
             ep.value,
         ),
     )
+    # Check official migration collisions before filtering or loading plugins.
+    if group in _MIGRATED_OFFICIAL_IDS:
+        for name in _MIGRATED_OFFICIAL_IDS[group]:
+            owners = {
+                canonicalize_name(_entry_point_distribution_name(ep))
+                for ep in entries
+                if ep.name == name
+            }
+            if {"tributo", "tributo-algorithms"} <= owners:
+                raise JobConfigurationError(
+                    f"Duplicate official plugin {group}:{name}: uninstall "
+                    "tributo-algorithms when upgrading to the built-in algorithms"
+                )
+    yield from entries
 
 
 # ═══════════════════════════════════════════════════════════════════════════════

@@ -108,5 +108,5 @@ These `pu_*` metrics are provided by the official tabular algorithm package.
 
 ## See also
 
-- `tributo-algorithms` tabular-torch package: PU prior estimation, metrics,
+- Tributo built-in tabular-torch module: PU prior estimation, metrics,
   and the distributed algorithm recipe.

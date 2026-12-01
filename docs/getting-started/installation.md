@@ -41,10 +41,8 @@ minimums describe supported starting versions, not an automatic promise that
 every newer connector release has been validated. New releases do not
 automatically raise the minimums or update the lock.
 
-For an independently built algorithm package, use a reviewed Core/Wheel
-combination. The [fixed-source boosting recipe](../algorithms/getting-started.md#build-and-install-the-example-package)
-builds Core and the algorithm Wheel from explicit public revisions. It does
-not establish that the algorithm Wheel works with the historical release tag.
+Official algorithms are included in the same Wheel. Select their runtime
+extras as described in the [algorithm installation guide](../algorithms/getting-started.md).
 
 ## Install the core package
 
@@ -98,24 +96,11 @@ explicit Ray read/write route. `mysql`
 installs `ray-doris==2.0`, while `doris-flight` adds
 its Flight dependencies.
 
-The `training` extra aggregates Core's optional data, export, and storage
-dependencies for training workloads. It does not install XGBoost or any
-official algorithm implementation. Install a compatible, independently
-versioned algorithm Wheel before using `tributo algo run`, then confirm
-discovery with `uv run --locked --no-sync tributo algo list --json`.
-
-Complete all required `uv sync` steps before installing an external algorithm
-Wheel into the checkout environment. A later exact sync removes packages
-outside the project's selected dependency set. Use `uv run --locked --no-sync`
-for subsequent repository commands, or repeat the reviewed Wheel installation
-after changing extras. For a separate Wheel environment, use that environment's
-Python and CLI directly, as shown in the algorithm recipe.
-
-Core's `graph` and `causal` extras install dependencies for Core-level
-integration APIs. They do not install the separate `tributo-algorithms`
-distribution. To install official algorithms, choose the matching aggregate
-extra, such as `boosting` or `causal-xlearner`; see the
-[aggregate algorithm installation](../algorithms/getting-started.md#install-the-aggregate-distribution).
+The `training` extra aggregates Core data, export, and storage dependencies.
+Install the relevant algorithm extra separately, for example
+`tributo[xgboost-cpu]` or `tributo[pu]`. See the
+[algorithm installation guide](../algorithms/getting-started.md) for the full
+list and migration instructions. External algorithm Wheels remain supported.
 
 ## Add development dependencies
 

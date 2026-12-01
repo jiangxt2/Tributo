@@ -38,6 +38,9 @@ STABILITY_MAP: dict[str, str] = {
     "tributo.kuberay_submission": "alpha",
     # Core — beta
     "tributo.cli": "beta",
+    # Preserved annotations on the migrated algorithm surface.
+    "tributo.algorithms.builtin.classical.exporter": "alpha",
+    "tributo.algorithms.builtin.tabular_torch.priors": "beta",
     # Portable algorithm execution — alpha
     "tributo.algorithms.api.context": "alpha",
     "tributo.algorithms.api.artifacts": "alpha",
