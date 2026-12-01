@@ -65,3 +65,54 @@ def test_data_write_sink_rejects_non_generic_request() -> None:
             run_id="run-1",
             plan_digest="a" * 64,
         )
+
+
+@pytest.mark.parametrize("options", [{}, {"batch_size": 10}])
+def test_data_write_sink_serializes_explicit_options(options: dict[str, Any]) -> None:
+    request = DataWriteTargetRequest(
+        target_kind="test.table",
+        target="analytics.events",
+        binding_id="tributo.ray.test",
+        options=options,
+    )
+    round_tripped = DataWriteTargetRequest.model_validate(request.model_dump())
+    sink = DataWriteResultSink(_Gateway())
+
+    receipt = sink.write(object(), request, run_id="run-1", plan_digest="a" * 64)
+    round_trip_receipt = sink.write(
+        object(), round_tripped, run_id="run-1", plan_digest="a" * 64
+    )
+
+    assert receipt.metadata["committed"] == "true"
+    assert receipt.result_id == round_trip_receipt.result_id
+
+
+def test_data_write_sink_preserves_default_options_result_id_after_round_trip() -> None:
+    request = DataWriteTargetRequest(
+        target_kind="test.table", target="analytics.events"
+    )
+    round_tripped = DataWriteTargetRequest.model_validate(request.model_dump())
+    sink = DataWriteResultSink(_Gateway())
+
+    receipt = sink.write(object(), request, run_id="run-1", plan_digest="a" * 64)
+    round_trip_receipt = sink.write(
+        object(), round_tripped, run_id="run-1", plan_digest="a" * 64
+    )
+
+    assert receipt.result_id == round_trip_receipt.result_id
+
+
+def test_data_write_sink_generates_result_id_before_write() -> None:
+    gateway = _Gateway()
+    request = DataWriteTargetRequest(
+        target_kind="test.table",
+        target="analytics.events",
+        options={"invalid": object()},
+    )
+
+    with pytest.raises(TypeError):
+        DataWriteResultSink(gateway).write(
+            object(), request, run_id="run-1", plan_digest="a" * 64
+        )
+
+    assert gateway.request is None
