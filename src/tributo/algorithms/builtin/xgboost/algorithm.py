@@ -952,6 +952,14 @@ def export_result(
             source_fingerprint=source_fingerprint,
             checkpoint_contract=checkpoint_contract,
         )
+        from tributo.explainability.contracts import ExplainabilityConfig
+
+        explainability = ExplainabilityConfig.model_validate(
+            _evaluation_options(output.get("explainability", {}))
+        )
+        roles = {"inference": "onnx-model", "native": "native-model"}
+        if explainability.enabled and explainability.backend in {"auto", "tree"}:
+            roles["explainability_model"] = "native-model"
         bundle = BundleExportService().export_bundle(
             source,
             BundleOutputConfig(
@@ -970,7 +978,8 @@ def export_result(
                         exporter_id="official-xgboost-ubj-v1",
                     ),
                 ],
-                roles={"inference": "onnx-model", "native": "native-model"},
+                roles=roles,
+                explainability=explainability,
             ),
         )
     return AlgorithmExecutionResult(

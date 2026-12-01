@@ -31,6 +31,8 @@ from tributo.algorithms.builtin.xgboost.evaluation import (
 )
 from tributo.algorithms.spi import InputExecutionContext, InputResolutionContext
 from tributo.data import IngestionRequest, ParquetSourceConfig, ReadOptions
+from tributo.explainability.contracts import ExplainabilityRequest
+from tributo.explainability.executor import run_batch_explainability
 from tributo.exporting.bundle_reader import BundleReader
 from tributo.exporting.models import BundleRef
 from tributo.integrations.algorithm_inputs import (
@@ -144,6 +146,12 @@ def _run_training(root: Path, train_path: Path, row_count: int) -> dict[str, Any
                 "ray": {"storage_path": str(root / "checkpoints")},
                 "output": {
                     "bundle_uri": str(root / "bundle"),
+                    "explainability": {
+                        "enabled": True,
+                        "backend": "tree",
+                        "output_target": "raw_margin",
+                        "allow_approximate": True,
+                    },
                     "checkpoint_evaluation": {
                         "callback": "xgboost_single_node_smoke:evaluate_smoke_checkpoint"
                     },
@@ -189,7 +197,10 @@ def _run_training(root: Path, train_path: Path, row_count: int) -> dict[str, Any
     )
     reader = BundleReader()
     manifest = reader.read_manifest(bundle)
-    assert set(manifest.roles) == {"inference", "native"}
+    assert set(manifest.roles) == {"inference", "native", "explainability_model"}
+    assert manifest.roles["explainability_model"] == manifest.roles["native"]
+    assert manifest.explainability is not None
+    assert manifest.explainability.backend == "tree"
     return {
         "receipt": receipt,
         "bundle": bundle,
@@ -198,12 +209,14 @@ def _run_training(root: Path, train_path: Path, row_count: int) -> dict[str, Any
     }
 
 
-def _verify_bundle(bundle: BundleRef, frame: pd.DataFrame) -> None:
-    sample = frame[["f0", "f1"]].head(8).to_numpy(dtype=np.float32)
+def _verify_bundle(bundle: BundleRef, frame: pd.DataFrame, root: Path) -> None:
+    sample_frame = frame[["f0", "f1"]].head(8).copy()
+    sample_frame["row_id"] = [str(index) for index in range(len(sample_frame))]
+    sample = sample_frame[["f0", "f1"]].to_numpy(dtype=np.float32)
+    explain_input = root / "explain-input.parquet"
+    sample_frame.to_parquet(explain_input, index=False)
     reader = BundleReader()
     with reader.open_artifact(bundle, role="native") as artifact:
-        from types import SimpleNamespace
-
         from tributo.algorithms.builtin.xgboost.native import (
             OfficialXGBoostNativeFlavor,
         )
@@ -211,30 +224,71 @@ def _verify_bundle(bundle: BundleRef, frame: pd.DataFrame) -> None:
         model = OfficialXGBoostNativeFlavor().load(
             artifact, role="native", architecture_id="xgboost"
         )
-        expected = model.predict({"float_input": sample})["probabilities"][:, 1]
-        request = SimpleNamespace(output_target="raw", output_selection="all")
-        prepared = model.prepare_native_attribution(
-            request, feature_names=("f0", "f1"), reference_data=None
-        )
-        explanation = prepared.explain(sample)
-        np.testing.assert_allclose(
-            explanation.values.sum(axis=1) + explanation.base_values,
-            explanation.model_outputs,
-            rtol=1e-5,
-            atol=1e-6,
-        )
+        expected_predictions = model.predict({"float_input": sample})["probabilities"][
+            :, 1
+        ]
+        matrix = xgboost.DMatrix(sample, feature_names=["f0", "f1"])
+        expected_contributions = {
+            approximate: model.booster.predict(
+                matrix,
+                pred_contribs=True,
+                approx_contribs=approximate,
+                strict_shape=True,
+            )
+            for approximate in (False, True)
+        }
 
     with reader.open_artifact(bundle, role="inference") as artifact:
         session = onnxruntime.InferenceSession(
-            str(artifact.path_for("model.onnx")),
-            providers=["CPUExecutionProvider"],
+            str(artifact.path_for("model.onnx")), providers=["CPUExecutionProvider"]
         )
-        predictions = session.run(
-            None,
-            {session.get_inputs()[0].name: sample},
-        )
+        predictions = session.run(None, {session.get_inputs()[0].name: sample})
+    np.testing.assert_allclose(predictions[1][:, 1], expected_predictions, atol=1e-6)
 
-    np.testing.assert_allclose(predictions[1][:, 1], expected, atol=1e-6)
+    for approximate in (False, True):
+        mode = "approximate" if approximate else "exact"
+        request = ExplainabilityRequest(
+            bundle_uri=bundle.canonical_uri,
+            bundle_id=bundle.bundle_id,
+            expected_manifest_sha256=bundle.manifest_sha256,
+            input=IngestionRequest(
+                source=ParquetSourceConfig(path=str(explain_input)), engine="ray"
+            ),
+            feature_columns=("f0", "f1"),
+            input_id_column="row_id",
+            backend="tree",
+            output_target="raw_margin",
+            approximate=approximate,
+            allow_approximate=approximate,
+            result_uri=str(root / f"explain-{mode}"),
+            request_id=f"explain-{mode}",
+        )
+        receipt = run_batch_explainability(request)
+        assert receipt.status == "succeeded" and receipt.exactness == mode
+        assert (
+            receipt.input_rows == len(sample)
+            and receipt.explanation_rows == len(sample) * 2
+        )
+        parquet_files = sorted(Path(receipt.result_uri).rglob("*.parquet"))
+        assert parquet_files
+        rows = pd.concat(
+            [pd.read_parquet(path) for path in parquet_files], ignore_index=True
+        )
+        assert set(rows["exactness"]) == {mode}
+        expected = expected_contributions[approximate]
+        for row in rows.itertuples():
+            sample_index = int(row.input_id)
+            feature_index = ("f0", "f1").index(row.feature_name)
+            assert row.output_id == "output_0"
+            np.testing.assert_allclose(
+                row.contribution,
+                expected[sample_index, 0, feature_index],
+                rtol=1e-5,
+                atol=1e-6,
+            )
+            np.testing.assert_allclose(
+                row.base_value, expected[sample_index, 0, -1], rtol=1e-5, atol=1e-6
+            )
 
 
 def main() -> None:
@@ -265,7 +319,7 @@ def main() -> None:
     try:
         train_path, frame = _write_training_data(args.root)
         result = _run_training(args.root, train_path, len(frame))
-        _verify_bundle(result["bundle"], frame)
+        _verify_bundle(result["bundle"], frame, args.root)
 
         summary = {
             "versions": versions,
@@ -282,6 +336,7 @@ def main() -> None:
             "bundle": result["outputs"],
             "bundle_roles": result["manifest_roles"],
             "native_onnx_prediction_parity": True,
+            "standard_tree_attribution": ["exact", "approximate"],
         }
         (args.root / "result.json").write_text(
             json.dumps(summary, indent=2),

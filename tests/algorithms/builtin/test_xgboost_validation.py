@@ -1108,3 +1108,36 @@ def test_onnx_export_does_not_advertise_generated_feature_names(tmp_path: Path) 
         str(tmp_path / "model.onnx"), providers=["CPUExecutionProvider"]
     )
     assert "feature_names" not in session.get_modelmeta().custom_metadata_map
+
+
+@pytest.mark.parametrize("backend", ["auto", "tree"])
+def test_training_export_publishes_explainability_role(
+    evaluation_export: tuple[Any, Any, Path, Any], backend: str
+) -> None:
+    _, checkpoint, bundle, _ = evaluation_export
+    plan = _evaluation_plan(bundle, {"callback": f"{__name__}:_structured_evaluation"})
+    plan.algorithm_config["output"]["explainability"] = {
+        "enabled": True,
+        "backend": backend,
+        "output_target": "raw_margin",
+        "allow_approximate": True,
+    }
+    result = export_result(
+        result=SimpleNamespace(metrics={}),
+        checkpoint=checkpoint,
+        plan=cast(ResolvedAlgorithmPlan, plan),
+        run_id=f"explainability-{backend}",
+    )
+    manifest = BundleReader().read_manifest(result.outputs["bundle_uri"])
+    assert manifest.roles["explainability_model"] == manifest.roles["native"]
+    assert manifest.explainability is not None
+    assert manifest.explainability.backend == "tree"
+    assert manifest.explainability.exactness == "exact"
+    assert manifest.explainability.output_target == "raw_margin"
+
+
+def test_training_config_rejects_unknown_explainability_options() -> None:
+    config = _config()
+    config["output"]["explainability"] = {"enabled": True, "unexpected": True}
+    with pytest.raises(ValueError, match="unexpected"):
+        XGBoostConfigValidator().validate(config)

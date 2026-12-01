@@ -167,6 +167,10 @@ class XGBoostConfigValidator:
         if not isinstance(output, Mapping) or not output.get("bundle_uri"):
             raise ValueError("output.bundle_uri is required")
         _checkpoint_evaluation_config(output)
+        if "explainability" in output:
+            from tributo.explainability.contracts import ExplainabilityConfig
+
+            ExplainabilityConfig.model_validate(output["explainability"])
         ray = value.get("ray")
         if not isinstance(ray, Mapping) or not ray.get("storage_path"):
             raise ValueError("ray.storage_path is required")

@@ -216,3 +216,95 @@ np.testing.assert_allclose(
         timeout=30,
     )
     assert result.returncode == 0, result.stderr or result.stdout
+
+
+def test_xgboost_tree_attribution_uses_explicit_mode(tmp_path: Path) -> None:
+    from tributo.data import IngestionRequest
+    from tributo.data.source_config import ParquetSourceConfig
+    from tributo.explainability.contracts import ExplainabilityRequest
+    from tributo.explainability.protocols import ExplainableModelContext
+    from tributo.explainability.shap import ShapAdapter
+    from tributo.exporting.capabilities import CapabilityRegistry
+
+    rng = np.random.default_rng(42)
+    features = rng.normal(size=(96, 3)).astype(np.float32)
+    labels = (features[:, 0] * features[:, 1] + features[:, 2] > 0).astype(np.float32)
+    names = ["x0", "x1", "x2"]
+    matrix = xgboost.DMatrix(features, label=labels, feature_names=names)
+    booster = xgboost.train(
+        {
+            "objective": "binary:logistic",
+            "max_depth": 3,
+            "min_child_weight": 0,
+            "nthread": 1,
+            "seed": 42,
+        },
+        matrix,
+        num_boost_round=8,
+    )
+    artifact = _native_xgboost_artifact(tmp_path, booster, names)
+    model = OfficialXGBoostNativeFlavor().load(
+        artifact, role="explainability_model", architecture_id="xgboost"
+    )
+    capability = CapabilityRegistry.from_plugins(
+        (OfficialXGBoostUBJExporter,), (OfficialXGBoostNativeFlavor,)
+    ).for_flavor("official-xgboost-native-v1")
+    assert "attribution.tree-shap" in capability.conditional_operations
+    request = ExplainabilityRequest(
+        bundle_uri="/models/bundle",
+        input=IngestionRequest(
+            source=ParquetSourceConfig(path="/data/input.parquet"), engine="ray"
+        ),
+        feature_columns=tuple(names),
+        backend="tree",
+        output_target="raw_margin",
+        allow_approximate=True,
+        result_uri="/results/explanation",
+        request_id="attribution",
+    )
+    context = ExplainableModelContext(
+        bundle_uri=request.bundle_uri,
+        model_role="explainability_model",
+        artifact_name=artifact.descriptor.name,
+        artifact_format=artifact.descriptor.format,
+        flavor_id=artifact.descriptor.flavor_id,
+        artifact_path=artifact.entrypoint_path,
+        model_object=model,
+        feature_names=tuple(names),
+        native_attribution_id=model.native_attribution_id,
+    )
+    adapter = ShapAdapter()
+    observed = []
+    for approximate in (False, True):
+        selected = request.model_copy(update={"approximate": approximate})
+        prepared = adapter.prepare(context, selected)
+        expected_mode = "approximate" if approximate else "exact"
+        assert prepared.exactness == expected_mode
+        explanation = prepared.explain(features)
+        expected = booster.predict(
+            matrix, pred_contribs=True, approx_contribs=approximate, strict_shape=True
+        )
+        np.testing.assert_allclose(
+            explanation.values, expected[:, :, :-1].transpose(0, 2, 1)
+        )
+        np.testing.assert_allclose(explanation.base_values, expected[:, :, -1])
+        rows = adapter.explain_batch(
+            prepared,
+            features[:2],
+            input_ids=("0", "1"),
+            model_digest="a" * 64,
+            request=selected,
+        )
+        assert rows and {row.exactness for row in rows} == {expected_mode}
+        observed.append(explanation.values)
+    assert not np.allclose(observed[0], observed[1])
+    forbidden = request.model_copy(
+        update={"approximate": True, "allow_approximate": False}
+    )
+    assert not adapter.supports(context, forbidden).supported
+    with pytest.raises(ValueError, match="requires allow_approximate=true"):
+        adapter.prepare(context, forbidden)
+    with pytest.raises(ValueError, match="requires allow_approximate=true"):
+        ExplainabilityRequest.model_validate(
+            {**request.model_dump(), "approximate": True, "allow_approximate": False}
+        )

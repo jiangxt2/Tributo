@@ -6,7 +6,7 @@ import json
 import math
 import time
 from dataclasses import dataclass
-from typing import Any, ClassVar, Mapping, cast
+from typing import Any, ClassVar, Literal, Mapping, cast
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -78,9 +78,16 @@ class _NativeExplanation:
 
 
 class _NativeTreeExplainer:
-    def __init__(self, model: _XGBoostModel, feature_names: tuple[str, ...]) -> None:
+    def __init__(
+        self,
+        model: _XGBoostModel,
+        feature_names: tuple[str, ...],
+        *,
+        approximate: bool = False,
+    ) -> None:
         self.model = model
         self.feature_names = feature_names
+        self.approximate = approximate
 
     def __call__(
         self,
@@ -106,7 +113,7 @@ class _NativeTreeExplainer:
             self.model.booster.predict(
                 matrix,
                 pred_contribs=True,
-                approx_contribs=False,
+                approx_contribs=self.approximate,
                 strict_shape=True,
             )
         )
@@ -431,7 +438,7 @@ class OfficialXGBoostNativeFlavor:
         "prediction.batch",
         "prediction.online",
     )
-    conditional_operations: ClassVar[tuple[str, ...]] = ()
+    conditional_operations: ClassVar[tuple[str, ...]] = ("attribution.tree-shap",)
 
     def load(
         self,
@@ -559,28 +566,39 @@ class _XGBoostModel:
     def native_attribution_support(self, request: Any) -> Any:
         from tributo.explainability.protocols import SupportDecision
 
+        approximate = getattr(request, "approximate", False)
+        exactness: Literal["exact", "approximate"] = (
+            "approximate" if approximate else "exact"
+        )
         if self.native_attribution_id is None:
             return SupportDecision(
                 supported=False,
-                reason="XGBoost Booster does not support exact TreeSHAP",
+                reason="XGBoost Booster does not support tree attribution",
                 backend="tree",
-                exactness="exact",
+                exactness=exactness,
             )
         if request.output_target not in {"model_output", "raw", "raw_margin"}:
             return SupportDecision(
                 supported=False,
                 reason="official native XGBoost attribution supports raw outputs",
                 backend="tree",
-                exactness="exact",
+                exactness=exactness,
             )
         if request.output_selection == "predicted" and not self.classification:
             return SupportDecision(
                 supported=False,
                 reason="predicted output selection requires classification",
                 backend="tree",
-                exactness="exact",
+                exactness=exactness,
             )
-        return SupportDecision(supported=True, backend="tree", exactness="exact")
+        if approximate and not getattr(request, "allow_approximate", False):
+            return SupportDecision(
+                supported=False,
+                reason="approximate attribution requires allow_approximate=true",
+                backend="tree",
+                exactness=exactness,
+            )
+        return SupportDecision(supported=True, backend="tree", exactness=exactness)
 
     def prepare_native_attribution(
         self,
@@ -600,8 +618,10 @@ class _XGBoostModel:
             raise ValueError("XGBoost feature names do not match model width")
         return PreparedExplainer(
             backend="tree",
-            exactness="exact",
-            explain=_NativeTreeExplainer(self, names),
+            exactness=decision.exactness,
+            explain=_NativeTreeExplainer(
+                self, names, approximate=decision.exactness == "approximate"
+            ),
             feature_names=names,
         )
 

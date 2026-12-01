@@ -23,9 +23,8 @@ model bundles.
 
 - Submit and manage workloads through Ray Jobs.
 - Read bounded data through explicit Ray Data bindings.
-- Run distributed XGBoost, DNN, positive-unlabeled learning, and the formal
-  algorithm execution contract through separately installed official algorithm
-  Wheels.
+- Run distributed XGBoost, DNN, positive-unlabeled learning, and other built-in
+  algorithms with independently selected runtime dependencies.
 - Publish validated, multi-format model bundles to local storage or S3.
 - Run bundle-backed batch inference and Ray Serve HTTP or gRPC endpoints.
 - Produce batch explainability reports through registered adapters.
@@ -160,10 +159,10 @@ HDFS still requires its own infrastructure gate. Built-in Hive reads are not sup
 
 ### Formal distributed algorithms
 
-Production implementations, including XGBoost, DNN, and PU learning, are
-distributed as independently versioned official algorithm Wheels. Install a
-compatible Wheel, confirm it appears in `tributo algo list --json`, and follow
-the [formal algorithm guide](docs/algorithms/getting-started.md).
+Official implementations, including XGBoost, DNN, and PU learning, are included
+in the Tributo Wheel. Install the relevant algorithm extra, inspect the catalog
+with `tributo algo list --json`, and follow the
+[formal algorithm guide](docs/algorithms/getting-started.md).
 
 ### Positive-unlabeled learning
 

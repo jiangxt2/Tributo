@@ -1,8 +1,8 @@
 # Contributing to Tributo
 
 Thank you for contributing! Tributo is a Ray-native machine learning SDK.
-Core owns execution and model delivery; algorithm implementations are
-maintained as independently installable packages.
+Tributo owns execution, model delivery, and the included official algorithm
+implementations. Third-party algorithms may be distributed as plugins.
 
 ## Getting started
 
@@ -20,9 +20,9 @@ The first `uv sync` may need access to the configured package index. Once the
 environment is provisioned, repository checks use only the locked project
 environment and do not install tools implicitly.
 
-This prepares Core development dependencies. It does not install an official
-algorithm Wheel. Use the [algorithm installation guide](docs/algorithms/getting-started.md)
-when your change requires one. Follow the [installation guide](docs/getting-started/installation.md)
+This prepares development dependencies. Official algorithm implementations are
+included in the Tributo Wheel; select their runtime dependencies using the
+[algorithm installation guide](docs/algorithms/getting-started.md). Follow the [installation guide](docs/getting-started/installation.md)
 to select runtime extras, and retain all required extras when syncing an
 environment.
 
