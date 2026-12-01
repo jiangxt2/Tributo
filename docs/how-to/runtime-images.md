@@ -97,11 +97,9 @@ The output directory contains:
 - `capabilities.json`: the Alpha capability declaration;
 - `build.log`: the command/evidence log for this build.
 
-The builder never pushes an image. The Docker Hub workflow supports two release
-paths: manually dispatch it from `master` to publish the existing
-`tributo-1.2.0` release, or publish a later stable GitHub Release to trigger an
-automatic build from that release tag. Both paths run the selected release's
-builder dependency/import checks before publishing to
+The builder never pushes an image. Publishing a stable GitHub Release triggers
+the Docker Hub workflow to build from that release tag. The workflow runs the
+selected release's builder dependency/import checks before publishing to
 `tosche911/tributo-runtime`. It reuses a tag when it points to the same image
 and refuses to overwrite a tag that points to a different image. It writes
 `published-image-profile.json` with the registry manifest digest.
@@ -115,10 +113,9 @@ is recorded in the
 [support matrix](../reference/support-matrix.md).
 
 The workflow reads `DOCKERHUB_USERNAME` from a repository Actions variable and
-`DOCKERHUB_TOKEN` from a repository Actions secret. The manual path checks out
-the fixed 1.2.0 tag and commit; the automatic path checks out the published
-release tag and verifies its commit and package version. Both paths verify the
-configured Docker Hub username is `tosche911` and that
+`DOCKERHUB_TOKEN` from a repository Actions secret. It checks out the published
+release tag and verifies its commit and package version. The
+workflow verifies the configured Docker Hub username is `tosche911` and that
 `tosche911/tributo-runtime` exists and is publicly readable before pushing.
 Each release uses its committed lockfile to resolve the exact image inputs.
 
