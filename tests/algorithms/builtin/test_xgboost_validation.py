@@ -86,6 +86,8 @@ def _evaluation_callback(
     predictions = booster.predict(data)
     score = float(predictions.mean())
     data.set_label(np.array([1, 1]))
+    # Native checkpoints do not preserve this training-only parameter.
+    booster.set_param({"min_child_weight": 0, "nthread": 1})
     booster.update(data, iteration=booster.num_boosted_rounds())
     assert not np.allclose(booster.predict(data), predictions)
     options["nested"]["values"].append(3)

@@ -368,3 +368,5 @@ stdout
 boolean
 installable
 serializable
+kmeans
+lightgbm

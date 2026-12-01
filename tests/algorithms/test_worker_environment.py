@@ -238,7 +238,10 @@ def test_runtime_checks_alternatives_before_loading_or_training(
 
     monkeypatch.setattr(module, "_actual_environment_versions", fail)
     environment = SimpleNamespace(
-        python=">=3.12", dependencies=(), dependency_alternatives=(("a", "b"),)
+        environment_id="test.worker.v1",
+        python=">=3.12",
+        dependencies=(),
+        dependency_alternatives=(("a", "b"),),
     )
     envelope = SimpleNamespace(
         cancelled=False, plan=SimpleNamespace(environment=environment)
