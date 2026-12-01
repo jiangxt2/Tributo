@@ -104,19 +104,39 @@ def test_v2_reader_rejects_descriptor_references_to_missing_role() -> None:
         get_schema_registry().read(2, raw, b"manifest")
 
 
-def test_v2_reader_rejects_backend_and_artifact_flavor_mismatch() -> None:
+def test_v2_reader_rejects_missing_required_artifact() -> None:
+    descriptor = ExplainabilityDescriptor(
+        adapter_id="shap-v1",
+        backend="tree",
+        exactness="exact",
+        required_artifacts=("missing",),
+        feature_view="raw",
+        output_target="model_output",
+        reference_policy="optional",
+    )
+    raw = ExportManifestV2(**_manifest_kwargs(), explainability=descriptor).model_dump(
+        mode="json"
+    )
+    with pytest.raises(ValueError, match="missing artifacts"):
+        get_schema_registry().read(2, raw, b"manifest")
+
+
+@pytest.mark.parametrize(
+    "flavor_id", ["xgboost-native-v1", "official-xgboost-native-v1"]
+)
+def test_v2_reader_accepts_tree_flavors_without_plugins(flavor_id: str) -> None:
     file_entry = ArtifactFile(
-        relative_path="model.onnx",
+        relative_path="model.ubj",
         sha256="a" * 64,
         size_bytes=1,
         role="model",
     )
     artifact = LogicalArtifact(
         name="model",
-        format="onnx",
-        flavor_id="onnx-runtime-v1",
+        format="ubj",
+        flavor_id=flavor_id,
         files=(file_entry,),
-        entrypoint="model.onnx",
+        entrypoint="model.ubj",
         tree_digest=LogicalArtifact.compute_tree_digest((file_entry,)),
         producer=ProducerInfo(exporter_id="test"),
     )
@@ -136,5 +156,5 @@ def test_v2_reader_rejects_backend_and_artifact_flavor_mismatch() -> None:
         roles={"explainability_model": "model"},
         explainability=descriptor,
     ).model_dump(mode="json")
-    with pytest.raises(ValueError, match="xgboost-native-v1"):
-        get_schema_registry().read(2, raw, b"manifest")
+    parsed = get_schema_registry().read(2, raw, b"manifest")
+    assert parsed.artifacts[0].flavor_id == flavor_id
