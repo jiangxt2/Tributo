@@ -49,7 +49,7 @@ covered by the external `runtime-image` suite.
 | `tools/tributo-runtime-full.json` | `alpha` | Pinned Ray base and host uv export, native-platform default, selected runtime extras including locked stable Ray Doris and Ray ClickHouse packages. The selected extras exclude built-in algorithm extras; the Linux arm64 CPU export does not contain XGBoost. A preceding image passed the CPU image/Ray Jobs gate on Linux arm64; the current image and native `amd64` and GPU execution remain unverified |
 | `manifest.json` / `image-profile.json` | `alpha` | Build attestations consumed for immutable image selection and algorithm artifact compatibility; not a registry or deployment API |
 | `tools/publish_tributo_image.py` | `alpha` | Builds and publishes one platform image to Docker Hub; reuses a tag only when its registry manifest points to the same local image config, and emits a registry-backed `ImageProfile` |
-| `.github/workflows/publish-runtime-image.yml` | `alpha` | Manual `master` dispatch for Tributo 1.2.0 and automatic publication on stable GitHub Releases; checks out the release source, verifies its package version, then builds and publishes the arm64 CPU image; the Ray Jobs gate is separately recorded in the support matrix |
+| `.github/workflows/publish-runtime-image.yml` | `alpha` | Automatic publication on stable GitHub Releases; checks out the release source, verifies its package version, then builds and publishes the arm64 CPU image; the Ray Jobs gate is separately recorded in the support matrix |
 
 ### Training (tributo.training.*)
 
