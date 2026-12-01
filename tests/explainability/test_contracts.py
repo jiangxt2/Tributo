@@ -234,11 +234,17 @@ def test_descriptor_can_bind_the_actual_companion_model_role() -> None:
             True,
             None,
         ),
-        ("other-tree-v1", ("ubj",), ("attribution.tree-shap",), True, None),
-        ("other-tree-v1", ("ubj",), (), True, "does not declare tree explainability"),
+        ("other-tree-v1", ("custom-tree",), ("attribution.tree-shap",), True, None),
         (
             "other-tree-v1",
-            ("ubj",),
+            ("custom-tree",),
+            (),
+            True,
+            "does not declare tree explainability",
+        ),
+        (
+            "other-tree-v1",
+            ("custom-tree",),
             ("attribution.tree-shap",),
             False,
             "does not declare tree explainability",
@@ -256,6 +262,17 @@ def test_descriptor_can_bind_the_actual_companion_model_role() -> None:
 def test_assembler_checks_tree_flavor_capability(
     tmp_path, monkeypatch, flavor_id, formats, operations, batch, expected_error
 ) -> None:
+    artifact_format = (
+        "ubj" if flavor_id == "official-xgboost-native-v1" else "custom-tree"
+    )
+    config = BundleOutputConfig(
+        bundle_uri=str(tmp_path / "bundles"),
+        targets=[ExportTarget(name="native", format=artifact_format)],
+        roles={"inference": "native", "explainability_model": "native"},
+        explainability=ExplainabilityConfig(enabled=True, backend="tree"),
+    )
+    assert [target.name for target in config.targets or []] == ["native"]
+    assert config.roles["explainability_model"] == "native"
     artifact_file = ArtifactFile(
         relative_path="model.ubj",
         sha256="a" * 64,
@@ -264,7 +281,7 @@ def test_assembler_checks_tree_flavor_capability(
     )
     artifact = LogicalArtifact(
         name="native",
-        format="ubj",
+        format=artifact_format,
         flavor_id=flavor_id,
         files=(artifact_file,),
         entrypoint="model.ubj",
@@ -314,13 +331,13 @@ def test_assembler_checks_tree_flavor_capability(
     kwargs = {
         "execution": execution,
         "staging_root": tmp_path,
-        "bundle_uri": str(tmp_path / "bundles"),
+        "bundle_uri": config.bundle_uri,
         "bundle_id": "bundle-1",
         "execution_id": "execution-1",
         "tributo_version": "1.0.0",
         "source_info": ManifestSourceInfo(source_kind="xgboost_result"),
-        "roles": {"inference": "native", "explainability_model": "native"},
-        "explainability": ExplainabilityConfig(enabled=True, backend="tree"),
+        "roles": config.roles,
+        "explainability": config.explainability,
     }
     if expected_error:
         with pytest.raises(ValueError, match=expected_error):
