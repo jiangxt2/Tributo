@@ -49,8 +49,7 @@ duplicating the data plane owned by Ray Data.
 
 ## Continue to algorithms and clusters
 
-Tributo Core does not bundle production algorithms. Install a compatible,
-independently versioned algorithm Wheel before following the
+Install the appropriate algorithm extra before following the
 [formal algorithm guide](../algorithms/getting-started.md). Use the
 [Ray Jobs and cluster guide](../ray-jobs/index.md) when a cluster should own
 execution; do not replace that boundary with Ray Client.
