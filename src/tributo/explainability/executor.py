@@ -134,6 +134,10 @@ def run_batch_explainability(
     models = model_provider or _default_explainability_model_provider()
     results = result_store or _default_explainability_result_store()
     model_binding = models.resolve(request)
+    if request.approximate and (
+        model_binding.backend != "tree" or model_binding.exactness != "approximate"
+    ):
+        raise ValueError("approximate attribution requires an approximate tree binding")
     bundle_digest = model_binding.bundle_digest
     idempotency_key = _operation_idempotency_key(
         request,
@@ -463,6 +467,11 @@ class ExplainabilityBatchWorker:
         )
         self._plan = plan
         self._prepared = plan.adapter().prepare(self._context, request)
+        if request.approximate and (
+            self._prepared.backend != "tree"
+            or self._prepared.exactness != "approximate"
+        ):
+            raise ValueError("adapter did not prepare approximate tree attribution")
 
     def __call__(self, batch: Any) -> Any:
         import pandas as pd
@@ -626,16 +635,19 @@ def _operation_idempotency_key(
     bundle_digest: str,
     reference_provider: ReferenceProvider,
 ) -> str:
+    excluded_fields = {
+        "operation_id",
+        "operation_store_uri",
+        "operation_lease_seconds",
+        "force_resume",
+    }
+    if not request.approximate:
+        excluded_fields.add("approximate")
     payload = {
         "bundle_digest": bundle_digest,
         "request": request.model_dump(
             mode="json",
-            exclude={
-                "operation_id",
-                "operation_store_uri",
-                "operation_lease_seconds",
-                "force_resume",
-            },
+            exclude=excluded_fields,
         ),
         "reference_digest": _safe_reference_digest(request, reference_provider),
         "adapter_version": f"{request.explainer}-v1",

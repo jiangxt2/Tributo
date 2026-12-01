@@ -369,6 +369,8 @@ def selected_backend(
     )
     if descriptor is not None and descriptor.backend == backend:
         exactness = descriptor.exactness
+    if request.approximate and backend == "tree":
+        exactness = "approximate"
     return backend, exactness
 
 

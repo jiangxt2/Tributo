@@ -251,6 +251,7 @@ class ExplainabilityRequest(_FrozenContract):
     output_selection: Literal["all", "predicted"] = "all"
     label_column: str | None = Field(default=None, min_length=1)
     allow_approximate: bool = False
+    approximate: bool = False
     reference: ReferenceBinding | None = None
     limits: ExplainabilityLimits = Field(default_factory=ExplainabilityLimits)
     resource_policy: ResourcePolicy = Field(default_factory=ResourcePolicy)
@@ -275,6 +276,12 @@ class ExplainabilityRequest(_FrozenContract):
             )
         if self.backend == "model_agnostic" and not self.allow_approximate:
             raise ValueError("backend='model_agnostic' requires allow_approximate=true")
+        if self.approximate and not self.allow_approximate:
+            raise ValueError("approximate=true requires allow_approximate=true")
+        if self.approximate and (
+            self.explainer != "shap" or self.backend not in {"auto", "tree"}
+        ):
+            raise ValueError("approximate=true requires native tree SHAP")
         if self.explainer == "shap" and self.backend in {"deep", "gradient"}:
             raise ValueError(
                 f"SHAP backend {self.backend!r} is not available in this release"
