@@ -62,9 +62,11 @@ job_id = client.submit(entrypoint="python my_script.py")
 print(client.get_status(job_id))
 ```
 
-[Read the full quickstart](https://tributo.readthedocs.io/en/latest/getting-started/quickstart/).
+[Read the 2.0.0 quickstart](https://github.com/jiangxt2/Tributo/blob/tributo-2.0.0/docs/getting-started/quickstart.md).
+For the current development version, see the
+[development quickstart](https://tributo.readthedocs.io/en/latest/getting-started/quickstart/).
 
-For a sealed Ray runtime containing the first-party dependency closure, see
+For a sealed Ray runtime containing the selected first-party extras, see
 the [runtime image guide](https://tributo.readthedocs.io/en/latest/how-to/runtime-images/).
 
 ---
