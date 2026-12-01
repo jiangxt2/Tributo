@@ -33,14 +33,17 @@ def main() -> None:
         raise ValueError("Review the CPU Python baseline before regenerating")
     if "torch" in original.get("tool", {}).get("uv", {}).get("sources", {}):
         raise ValueError("Review the existing Torch source before regenerating")
-    if "[tool.uv]" in project:
-        raise ValueError("Review uv environment settings before regenerating")
     original_xgboost = '"xgboost>=2.1,<4"'
-    if project.count(original_xgboost) != 1:
+    if project.count(original_xgboost) < 1:
         raise ValueError(
             "Review the integration XGBoost requirement before regenerating"
         )
     project = project.replace(original_xgboost, f'"xgboost-cpu=={xgboost_version}"')
+    for cpu_extra in ("xgboost-cpu", "xlearner-cpu"):
+        project = project.replace(
+            f'  [{{ extra = "test-integration" }}, {{ extra = "{cpu_extra}" }}],\n',
+            "",
+        )
     project = project.replace(
         'requires-python = ">=3.12,<3.14"',
         'requires-python = ">=3.12,<3.13"',
@@ -50,11 +53,14 @@ def main() -> None:
         f'[tool.uv.sources]\ntorch = {{ url = "{TORCH_URL}" }}',
         1,
     )
-    project += (
-        "\n[tool.uv]\n"
+    settings = (
         "package = false\n"
         "environments = [\"sys_platform == 'linux' and platform_machine == 'aarch64'\"]\n"
     )
+    if "[tool.uv]\n" in project:
+        project = project.replace("[tool.uv]\n", "[tool.uv]\n" + settings, 1)
+    else:
+        project += "\n[tool.uv]\n" + settings
     PROFILE.mkdir(parents=True, exist_ok=True)
     (PROFILE / "pyproject.toml").write_text(project)
     (PROFILE / "README.md").write_text(

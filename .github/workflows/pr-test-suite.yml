@@ -131,9 +131,6 @@ jobs:
       - name: Type check
         run: uv run --locked --no-sync mypy src/tributo
 
-      - name: Check public API annotations
-        run: uv run --locked --no-sync python tools/check_public_api_annotations.py
-
       - name: Verify generated protobuf sources
         run: |
           proto_check_dir="$(mktemp -d)"

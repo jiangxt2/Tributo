@@ -12,6 +12,7 @@ import ray
 
 from tributo.algorithms.api import (
     AlgorithmConfigurationError,
+    AlgorithmDependencyError,
     AlgorithmExecutionError,
     AlgorithmExecutionResult,
     DistributionStrategy,
@@ -607,11 +608,24 @@ class FrameworkNativeRuntime:
             raise AlgorithmExecutionError("framework-native execution was cancelled")
         environment = envelope.plan.environment
         if environment.dependency_alternatives:
-            _actual_environment_versions(
-                environment.python,
-                environment.dependencies,
-                environment.dependency_alternatives,
-            )
+            try:
+                _actual_environment_versions(
+                    environment.python,
+                    environment.dependencies,
+                    environment.dependency_alternatives,
+                )
+            except AlgorithmDependencyError as exc:
+                # These built-in distributions have two mutually exclusive extras.
+                hints = {
+                    "tributo.official.boosting.v1": "xgboost",
+                    "tributo.official.causal-xlearner.v1": "xlearner",
+                }
+                extra = hints.get(environment.environment_id)
+                if extra is None:
+                    raise
+                raise AlgorithmDependencyError(
+                    f"{exc}; install either tributo[{extra}] or tributo[{extra}-cpu]"
+                ) from exc
         algorithm = _algorithm(envelope)
         algorithm.validate_environment()
         input_adapter = _load_reference(envelope.plan.runtime.worker_input_adapter_ref)

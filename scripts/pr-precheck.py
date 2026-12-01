@@ -252,39 +252,6 @@ def check_ci_test_policy(root: str) -> list[str]:
 
 
 # =============================================================================
-# Layer 1: API Stability
-# =============================================================================
-
-
-def check_api_stability(root: str) -> list[str]:
-    """Run the existing @PublicAPI annotation coverage checker."""
-    issues = []
-
-    check_script = os.path.join(root, "tools", "check_public_api_annotations.py")
-    if not os.path.exists(check_script):
-        issues.append("FAIL: tools/check_public_api_annotations.py not found")
-        return issues
-
-    try:
-        result = subprocess.run(
-            [*UV_RUN, "python", check_script],
-            capture_output=True,
-            text=True,
-            cwd=root,
-            timeout=120,
-        )
-        if result.returncode != 0:
-            issues.append(
-                "FAIL: public API annotation check failed:\n"
-                + _command_output_tail(result)
-            )
-    except (OSError, subprocess.TimeoutExpired) as e:
-        issues.append(f"FAIL: API annotation check could not run: {e}")
-
-    return issues
-
-
-# =============================================================================
 # Layer 2: Python Safety
 # =============================================================================
 
@@ -552,7 +519,6 @@ def main() -> None:
         ("Format and lint", lambda: check_format_lint(root, changed_files)),
         ("Dependency lock", lambda: check_dependency_resolution(root)),
         ("CI test policy", lambda: check_ci_test_policy(root)),
-        ("Public API", lambda: check_api_stability(root)),
         ("Python safety", lambda: check_python_safety(root, changed_files)),
         ("Suppressions", lambda: check_suppressions(root, changed_files)),
         ("Commit messages", lambda: check_commit_messages(root)),

@@ -41,6 +41,18 @@ Repository = "https://github.com/jiangxt2/tributo"
 Issues = "https://github.com/jiangxt2/tributo/issues"
 
 [project.optional-dependencies]
+catboost-legacy = ["catboost>=1.2,<2"]
+xgboost = ["tributo[model-export]", "onnxmltools>=1.13", "scikit-learn>=1.4,<2", "xgboost-cpu==3.3.0"]
+xgboost-cpu = ["tributo[model-export]", "onnxmltools>=1.13", "scikit-learn>=1.4,<2", "xgboost-cpu>=2.1,<4"]
+lightgbm = ["tributo[model-export]", "lightgbm>=4.5,<5", "onnxmltools>=1.13", "scikit-learn>=1.4,<2"]
+xlearner = ["tributo[xgboost]", "numpy>=2,<3"]
+xlearner-cpu = ["tributo[xgboost-cpu]", "numpy>=2,<3"]
+dnn = ["tributo[model-export-torch]"]
+pu = ["tributo[model-export-torch]"]
+linear-regression = ["numpy>=2,<3", "onnx>=1.16", "scikit-learn>=1.4,<2", "scipy>=1.12,<2", "skl2onnx>=1.17"]
+logistic-regression = ["tributo[linear-regression]"]
+random-forest = ["tributo[linear-regression]"]
+kmeans = ["tributo[linear-regression]"]
 log-reporting = [
     "opentelemetry-exporter-otlp-proto-http==1.45.1",
     "opentelemetry-sdk==1.45.1",
@@ -153,8 +165,23 @@ tributo = "tributo.cli:main"
 [project.entry-points."tributo.write_bindings"]
 
 [project.entry-points."tributo.algorithms"]
+"dnn" = "tributo.algorithms.builtin.tabular_torch.descriptor:DNN_DESCRIPTOR"
+"kmeans.iterative" = "tributo.algorithms.builtin.classical.kmeans_descriptor:KMEANS_DESCRIPTOR"
+"lightgbm.framework_native" = "tributo.algorithms.builtin.lightgbm.lightgbm_descriptor:LIGHTGBM_DESCRIPTOR"
+"linear_regression.iterative" = "tributo.algorithms.builtin.classical.descriptors:LINEAR_REGRESSION_DESCRIPTOR"
+"logistic_regression.iterative" = "tributo.algorithms.builtin.classical.descriptors:LOGISTIC_REGRESSION_DESCRIPTOR"
+"pu" = "tributo.algorithms.builtin.tabular_torch.descriptor:PU_DESCRIPTOR"
+"random_forest.joblib" = "tributo.algorithms.builtin.classical.descriptors:RANDOM_FOREST_JOBLIB_DESCRIPTOR"
+"random_forest.native" = "tributo.algorithms.builtin.classical.descriptors:RANDOM_FOREST_NATIVE_DESCRIPTOR"
+"x_learner.framework_native" = "tributo.algorithms.builtin.xlearner.descriptor:X_LEARNER_DESCRIPTOR"
+"xgboost.framework_native" = "tributo.algorithms.builtin.xgboost.descriptor:XGBOOST_DESCRIPTOR"
 
 [project.entry-points."tributo.exporters"]
+"official-x-learner-onnx-v1" = "tributo.algorithms.builtin.xlearner.exporter:XLearnerONNXExporter"
+"official-x-learner-report-v1" = "tributo.algorithms.builtin.xlearner.exporter:XLearnerReportExporter"
+"official-x-learner-v1" = "tributo.algorithms.builtin.xlearner.exporter:XLearnerExporter"
+"official-xgboost-onnx-v1" = "tributo.algorithms.builtin.xgboost.native:OfficialXGBoostONNXExporter"
+"official-xgboost-ubj-v1" = "tributo.algorithms.builtin.xgboost.native:OfficialXGBoostUBJExporter"
 torch-safetensors-v1 = "tributo.integrations.exporters.torch_safetensors:TorchSafetensorsExporter"
 torch-onnx-v1 = "tributo.integrations.exporters.torch_onnx:TorchONNXExporter"
 torch-export-v1 = "tributo.integrations.exporters.torch_export:TorchExportExporter"
@@ -166,9 +193,13 @@ ray-torch-v1 = "tributo.integrations.sources.ray_torch:RayTorchSourceProvider"
 hf-v1 = "tributo.integrations.sources.huggingface:HuggingFaceSourceProvider"
 
 [project.entry-points."tributo.validators"]
+"official-xgboost-native-runtime-v1" = "tributo.algorithms.builtin.xgboost.native:OfficialXGBoostNativeValidator"
 onnx-runtime-v1 = "tributo.integrations.validators.onnx_runtime:ONNXRuntimeValidator"
 
 [project.entry-points."tributo.model_flavors"]
+"catboost-native-v1" = "tributo.integrations.flavors.catboost_legacy:CatBoostNativeFlavor"
+"official-x-learner-v1" = "tributo.algorithms.builtin.xlearner.flavor:XLearnerFlavor"
+"official-xgboost-native-v1" = "tributo.algorithms.builtin.xgboost.native:OfficialXGBoostNativeFlavor"
 onnx-runtime-v1 = "tributo.integrations.flavors.onnx_runtime:ONNXRuntimeFlavor"
 
 [project.entry-points."tributo.model_factories"]
@@ -326,3 +357,9 @@ scipy = { url = "https://files.pythonhosted.org/packages/7b/7e/f30be3d03de07f25d
 [tool.uv]
 package = false
 environments = ["sys_platform == 'linux' and platform_machine == 'aarch64'"]
+conflicts = [
+  [{ extra = "xgboost" }, { extra = "xgboost-cpu" }],
+  [{ extra = "xgboost" }, { extra = "xlearner-cpu" }],
+  [{ extra = "xlearner" }, { extra = "xgboost-cpu" }],
+  [{ extra = "xlearner" }, { extra = "xlearner-cpu" }],
+]

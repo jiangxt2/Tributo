@@ -1,53 +1,77 @@
-"""Core boundary tests after first-party algorithm Wheel migration."""
+"""Registration and metadata boundaries for built-in algorithms."""
 
 from __future__ import annotations
 
-import importlib.util
+from unittest.mock import patch
 
-import tributo.algorithms.builtin as builtin
-from tributo._bootstrap import (
-    first_party_export_plugins,
-    first_party_model_flavors,
-    first_party_source_providers,
+import pytest
+
+from tributo.exceptions import JobConfigurationError
+from tributo.plugin import _iter_entry_points
+
+
+class _Distribution:
+    def __init__(self, name: str) -> None:
+        self.name = name
+
+
+class _EntryPoint:
+    def __init__(self, name: str, distribution: str) -> None:
+        self.name = name
+        self.value = "unused:descriptor"
+        self.dist = _Distribution(distribution)
+
+
+@pytest.mark.parametrize(
+    ("group", "name"),
+    [
+        ("tributo.algorithms", "xgboost.framework_native"),
+        ("tributo.exporters", "official-xgboost-ubj-v1"),
+        ("tributo.validators", "official-xgboost-native-runtime-v1"),
+        ("tributo.model_flavors", "official-xgboost-native-v1"),
+    ],
 )
-from tributo.training.registry import TrainingAlgorithmRegistry
+def test_duplicate_official_plugin_is_rejected_before_loading(
+    group: str, name: str
+) -> None:
+    entries = [_EntryPoint(name, "tributo"), _EntryPoint(name, "tributo-algorithms")]
+    with patch("tributo.plugin.entry_points", return_value=entries):
+        with pytest.raises(JobConfigurationError, match="uninstall tributo-algorithms"):
+            list(_iter_entry_points(group))
 
 
-def test_core_builtin_namespace_contains_no_production_algorithms() -> None:
-    assert builtin.__all__ == []
-    for module in (
-        "tributo.algorithms.builtin.multinomial_nb",
-        "tributo.algorithms.builtin.torch_collective",
-        "tributo.algorithms.builtin.x_learner",
-        "tributo.algorithms.builtin.xgboost_native",
-    ):
-        assert importlib.util.find_spec(module) is None
+def test_unrelated_third_party_duplicate_is_not_a_migration_collision() -> None:
+    entries = [_EntryPoint("custom", "tributo"), _EntryPoint("custom", "third-party")]
+    with patch("tributo.plugin.entry_points", return_value=entries):
+        assert len(list(_iter_entry_points("tributo.algorithms"))) == 2
 
 
-def test_core_composition_root_contains_only_algorithm_neutral_plugins() -> None:
-    exporters, validators = first_party_export_plugins()
-    assert {item.exporter_id for item in exporters} == {
-        "hf-onnx-v1",
-        "onnx-quantizer-v1",
-        "torch-export-v1",
-        "torch-onnx-v1",
-        "torch-safetensors-v1",
-    }
-    assert {item.validator_id for item in validators} == {"onnx-runtime-v1"}
-    assert {item.provider_id for item in first_party_source_providers()} == {
-        "ray-torch-v1"
-    }
-    assert {item.flavor_id for item in first_party_model_flavors()} == {
-        "onnx-runtime-v1"
-    }
+def test_documented_xgboost_filter_retains_all_required_plugins() -> None:
+    import os
+    from pathlib import Path
 
+    from tributo.plugin import _entry_point_enabled, _get_enabled_plugins
 
-def test_registry_has_no_core_owned_algorithm_descriptor_fallback() -> None:
-    records = TrainingAlgorithmRegistry().record_snapshot()
-    assert all(
-        not str(registration.implementation.implementation_ref).startswith(
-            "tributo.algorithms.builtin"
-        )
-        for record in records
-        for registration in record.registrations
+    docs = Path(__file__).resolve().parents[2] / "docs/algorithms/getting-started.md"
+    line = next(
+        line
+        for line in docs.read_text().splitlines()
+        if line.startswith("export TRIBUTO_PLUGINS=")
     )
+    value = line.split('"', 2)[1]
+    selected = (
+        ("tributo.algorithms", "xgboost.framework_native"),
+        ("tributo.exporters", "official-xgboost-onnx-v1"),
+        ("tributo.exporters", "official-xgboost-ubj-v1"),
+        ("tributo.validators", "official-xgboost-native-runtime-v1"),
+        ("tributo.model_flavors", "official-xgboost-native-v1"),
+    )
+    with patch.dict(os.environ, {"TRIBUTO_PLUGINS": value}):
+        selectors = _get_enabled_plugins()
+        assert all(
+            _entry_point_enabled(_EntryPoint(name, "tributo"), group, selectors)
+            for group, name in selected
+        )
+        assert not _entry_point_enabled(
+            _EntryPoint("external", "third-party"), "tributo.algorithms", selectors
+        )

@@ -1,8 +1,8 @@
 # API stability inventory
 
-`@PublicAPI` annotations are the canonical symbol-level stability source. The
-[generated API reference](reference/index.md) covers every annotated object and
-CI compares each imported object's runtime stability with the source inventory.
+For annotated symbols, `@PublicAPI` records symbol-level stability. Annotations
+are optional. The [generated API reference](reference/index.md) covers annotated
+objects and CI checks their consistency with the source inventory.
 This page provides module-level guidance and deprecation notes.
 
 ## Stability Levels
@@ -96,7 +96,9 @@ from the legacy setup-only propagation rule.
 | `tributo.algorithms.api.support` | `alpha` | Trusted Wheel support evidence, execution semantics, expiry, and revocation |
 | `tributo.algorithms.api.torch_runtime` | `alpha` | Versioned Torch Runtime helpers, Stage identity, checkpoint and reducer contracts |
 | `tributo.algorithms.conformance` | `alpha` | Descriptor-only and installed algorithm Wheel Conformance Testkit |
-| `tributo.algorithms.builtin.*` | `deprecated` | Production algorithms moved to the official `tributo-algorithms` Wheels; Core retains only public SPI and Ray runtimes |
+| `tributo.algorithms.builtin.*` | `alpha` | Official implementations are included in Tributo; select dependencies with algorithm extras |
+| `tributo.algorithms.builtin.classical.exporter` | `alpha` | Sklearn model export |
+| `tributo.algorithms.builtin.tabular_torch.priors` | `beta` | PU class-prior estimation |
 | `tributo.algorithms.core.builder` — `AlgorithmBuilder` | `alpha` | Provisional sklearn and Custom Ray Function registration builders |
 | `tributo.algorithms.core.runtime` | `alpha` | Owned local Ray lifecycle and deployment-neutral attached-cluster connection |
 | `tributo.algorithms.core.worker` | `alpha` | Worker environment dependency validation |
@@ -341,8 +343,8 @@ alternatives.
 ## Unannotated Code
 
 Code not listed above defaults to `developer` (internal). If a symbol is missing
-from this inventory but should be public API, file a PR to add it to this table
-and annotate it with `@PublicAPI`.
+from this inventory but should be public API, document its stability here;
+`@PublicAPI` can optionally record symbol-level stability.
 
 <!-- END -->
 

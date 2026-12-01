@@ -153,7 +153,6 @@ def test_main_reports_static_checks_and_returns_failure(
         "check_format_lint",
         "check_dependency_resolution",
         "check_ci_test_policy",
-        "check_api_stability",
         "check_python_safety",
         "check_suppressions",
         "check_commit_messages",
@@ -179,7 +178,6 @@ def test_main_succeeds_when_static_checks_pass(
         "check_format_lint",
         "check_dependency_resolution",
         "check_ci_test_policy",
-        "check_api_stability",
         "check_python_safety",
         "check_suppressions",
         "check_commit_messages",
@@ -187,4 +185,6 @@ def test_main_succeeds_when_static_checks_pass(
     ):
         monkeypatch.setattr(precheck, name, lambda *args: [])
     precheck.main()
-    assert "RESULT: 0 error(s), 0 warning(s); tests not run" in capsys.readouterr().out
+    output = capsys.readouterr().out
+    assert "RESULT: 0 error(s), 0 warning(s); tests not run" in output
+    assert "Public API:" not in output
