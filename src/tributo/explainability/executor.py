@@ -134,6 +134,10 @@ def run_batch_explainability(
     models = model_provider or _default_explainability_model_provider()
     results = result_store or _default_explainability_result_store()
     model_binding = models.resolve(request)
+    if request.approximate and (
+        model_binding.backend != "tree" or model_binding.exactness != "approximate"
+    ):
+        raise ValueError("approximate attribution requires an approximate tree binding")
     bundle_digest = model_binding.bundle_digest
     idempotency_key = _operation_idempotency_key(
         request,
@@ -259,7 +263,7 @@ def run_batch_explainability(
             )
         heartbeat.raise_if_failed()
         selected_backend = model_binding.backend
-        exactness = "approximate" if request.approximate else model_binding.exactness
+        exactness = model_binding.exactness
         receipt = _make_receipt(
             model_binding=model_binding,
             request=request,
@@ -463,6 +467,11 @@ class ExplainabilityBatchWorker:
         )
         self._plan = plan
         self._prepared = plan.adapter().prepare(self._context, request)
+        if request.approximate and (
+            self._prepared.backend != "tree"
+            or self._prepared.exactness != "approximate"
+        ):
+            raise ValueError("adapter did not prepare approximate tree attribution")
 
     def __call__(self, batch: Any) -> Any:
         import pandas as pd
