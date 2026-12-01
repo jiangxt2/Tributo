@@ -70,17 +70,5 @@ compatibility gate.
 
 ## Documentation fails only without mocks
 
-Run the real-import build in the project environment:
-
-```bash
-uv sync --extra dev --extra training --locked
-uv pip install --python .venv/bin/python -r requirements-doc.lock
-SPHINX_REAL_IMPORTS=1 make strict \
-  SPHINXBUILD=.venv/bin/sphinx-build \
-  BUILDDIR=docs/_build-real \
-  HTMLDIR=docs/_build-real/html
-```
-
-The lightweight build may mock third-party packages. It never mocks
-`tributo.*`; the real-import build is the guard against a mock hiding a package
-import regression.
+Follow [Build with real imports](../developer/documentation.md#build-with-real-imports)
+to reproduce the CI import environment and check the generated HTML.

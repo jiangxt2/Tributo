@@ -13,13 +13,10 @@ git clone --branch tributo-2.0.0 --depth 1 https://github.com/jiangxt2/Tributo.g
 cd Tributo
 ```
 
-The tag and a development checkout can declare the same package version while
-containing different APIs in historical snapshots. Current `master` declares
-`2.1.0.dev0`, while release branches use their selected formal version. Select
-the checkout before preparing dependencies, and use the documentation,
-metadata, and lock file from that revision. The development version does not
-determine which patch or minor release will be published next.
-The optional profiles below describe this documentation's source tree.
+Use the documentation and lock file from the same checkout. The profiles below
+describe this documentation's source tree. See the
+[version policy](../architecture/version-policy.md) for development and release
+versions.
 
 The development source requires Ray 2.59.0 or newer. Connector extras
 declare minimum stable versions: `ray-doris>=2.0` and `ray-clickhouse>=1.2`. These packages are available on
@@ -109,11 +106,11 @@ uv sync --locked --extra dev
 uv run --locked --no-sync tributo --help
 ```
 
-Use `uv.lock` for development and runtime tests. Documentation uses the
-separate `requirements-doc.lock` for the lightweight Read the Docs build.
-Follow [CONTRIBUTING](https://github.com/jiangxt2/Tributo/blob/master/CONTRIBUTING.md) for hooks, controlled test
-selection, and the repository PR check. Core's development environment does
-not install official algorithm implementations.
+Follow [CONTRIBUTING](https://github.com/jiangxt2/Tributo/blob/master/CONTRIBUTING.md)
+for hooks and test selection. Use the
+[documentation guide](../developer/documentation.md) for the separate build
+environment. Add the algorithm extras you need when syncing the development
+environment.
 
 ## Use JSON configuration
 
