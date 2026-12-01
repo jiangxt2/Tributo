@@ -3,12 +3,16 @@
 Tributo provides one full runtime image definition targeting CPU
 execution with the Ray baseline in the
 [installation requirements](../getting-started/installation.md): Linux,
-Python 3.12, and every first-party runtime
-extra, including the Alpha modules. By default the builder selects the host's
-native architecture. The image is dependency-closed and does not install
-development or test dependencies. On Linux, the locked PyTorch closure may
-include transitive CUDA/NVIDIA distributions; their presence does not make
-this a GPU image or a GPU support claim.
+Python 3.12, and the runtime extras listed in
+[`tools/tributo-runtime-full.json`](../../tools/tributo-runtime-full.json),
+including Alpha modules. By default the builder selects the host's native
+architecture. The image is dependency-closed for the selected extras and does
+not install development or test dependencies. The selected extras do not include
+the built-in algorithm extras: in particular, the Linux arm64 CPU dependency
+export does not contain XGBoost. Workloads using those algorithms must provide
+and validate their required dependencies in a suitable image. On Linux, the
+locked PyTorch closure may include transitive CUDA/NVIDIA distributions; their
+presence does not make this a GPU image or a GPU support claim.
 
 This development revision uses stable PyPI connector packages with versions
 and hashes selected by `uv.lock`. The standard CPU image gate targets Linux

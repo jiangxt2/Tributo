@@ -38,15 +38,15 @@ for verified paths and explicit boundaries.
 
 ## Quick start
 
-Tributo 1.3.0 is distributed through PyPI and GitHub Releases.
+Tributo 2.0.0 is distributed through PyPI and GitHub Releases.
 The source checkout below uses its committed lockfile.
 
-Development checkouts on `master` declare `1.4.0.dev0`. This development
+Development checkouts on `master` declare `2.1.0.dev0`. This development
 version does not determine the next published patch or minor version. Use a
 release tag for a fixed source snapshot and that snapshot's documentation.
 
 ```bash
-git clone --branch tributo-1.3.0 --depth 1 https://github.com/jiangxt2/Tributo.git
+git clone --branch tributo-2.0.0 --depth 1 https://github.com/jiangxt2/Tributo.git
 cd Tributo
 uv sync --locked --no-dev
 ```
@@ -62,9 +62,11 @@ job_id = client.submit(entrypoint="python my_script.py")
 print(client.get_status(job_id))
 ```
 
-[Read the full quickstart](https://tributo.readthedocs.io/en/latest/getting-started/quickstart/).
+[Read the 2.0.0 quickstart](https://github.com/jiangxt2/Tributo/blob/tributo-2.0.0/docs/getting-started/quickstart.md).
+For the current development version, see the
+[development quickstart](https://tributo.readthedocs.io/en/latest/getting-started/quickstart/).
 
-For a sealed Ray runtime containing the first-party dependency closure, see
+For a sealed Ray runtime containing the selected first-party extras, see
 the [runtime image guide](https://tributo.readthedocs.io/en/latest/how-to/runtime-images/).
 
 ---
@@ -91,7 +93,7 @@ guarantees, see the [System Landscape](docs/architecture/system-landscape.md),
 ## Installation
 
 ```bash
-git clone --branch tributo-1.3.0 --depth 1 https://github.com/jiangxt2/Tributo.git
+git clone --branch tributo-2.0.0 --depth 1 https://github.com/jiangxt2/Tributo.git
 cd Tributo
 
 # Each runtime profile below is an alternative. Combine extras in one uv sync.

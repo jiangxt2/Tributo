@@ -5,17 +5,17 @@ your workload.
 
 ## Choose a source revision
 
-Tributo 1.3.0 is distributed through PyPI and GitHub Releases. To install
+Tributo 2.0.0 is distributed through PyPI and GitHub Releases. To install
 the source release, clone its tag and use its committed lock file:
 
 ```bash
-git clone --branch tributo-1.3.0 --depth 1 https://github.com/jiangxt2/Tributo.git
+git clone --branch tributo-2.0.0 --depth 1 https://github.com/jiangxt2/Tributo.git
 cd Tributo
 ```
 
 The tag and a development checkout can declare the same package version while
 containing different APIs in historical snapshots. Current `master` declares
-`1.4.0.dev0`, while release branches use their selected formal version. Select
+`2.1.0.dev0`, while release branches use their selected formal version. Select
 the checkout before preparing dependencies, and use the documentation,
 metadata, and lock file from that revision. The development version does not
 determine which patch or minor release will be published next.
@@ -51,7 +51,7 @@ environment:
 
 ```bash
 python -m venv .venv
-.venv/bin/python -m pip install "tributo==1.3.0"
+.venv/bin/python -m pip install "tributo==2.0.0"
 .venv/bin/tributo --help
 ```
 

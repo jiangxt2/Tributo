@@ -26,6 +26,7 @@ RAY_VERSION = json.loads(
         / "src/tributo/_common/runtime_versions.json"
     ).read_text(encoding="utf-8")
 )["ray"]
+DEFAULT_TRIBUTO_VERSION_SPEC = ">=2,<3"
 
 
 class BundleBuildError(ValueError):
@@ -121,7 +122,7 @@ def build_bundle(
     profile_ids: tuple[str, ...] = (),
     python_spec: str = ">=3.12,<3.14",
     ray_version: str = RAY_VERSION,
-    tributo_version_spec: str = ">=1,<2",
+    tributo_version_spec: str = DEFAULT_TRIBUTO_VERSION_SPEC,
     max_bundle_size: int = 4 * 1024 * 1024 * 1024,
 ) -> Path:
     """Build one Bundle and return its output directory."""
@@ -233,7 +234,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--profile-id", action="append", default=[])
     parser.add_argument("--python-spec", default=">=3.12,<3.14")
     parser.add_argument("--ray-version", default=RAY_VERSION)
-    parser.add_argument("--tributo-version-spec", default=">=1,<2")
+    parser.add_argument("--tributo-version-spec", default=DEFAULT_TRIBUTO_VERSION_SPEC)
     parser.add_argument("--max-bundle-size", type=int, default=4 * 1024 * 1024 * 1024)
     return parser
 
