@@ -1,15 +1,14 @@
 # Tributo
 
-Tributo is a Ray-native machine learning SDK. Ray executes distributed work.
-Tributo validates requests, selects registered implementations, records
-credential-free evidence, and publishes verified model bundles.
+Use Tributo to prepare data, train models, publish bundles, and run inference
+on Ray.
 
 ## Choose a starting point
 
 - [Install Tributo](getting-started/installation.md) with only the extras your
   workload needs.
-- [Run the local quickstart](getting-started/quickstart.md) to train a formal
-  distributed algorithm and publish a Bundle.
+- [Run the local quickstart](getting-started/quickstart.md) to read a Parquet
+  dataset and write a copy through Tributo's data gateways.
 - [Submit work to a Ray cluster](ray-jobs/index.md) through Ray Jobs.
 - Check the [support matrix](reference/support-matrix.md) before selecting a
   production path.
@@ -22,16 +21,6 @@ credential-free evidence, and publishes verified model bundles.
 | Algorithms and training | Run distributed XGBoost, X-Learner causal uplift, DNN, PU, and Ray Tune workflows |
 | Model lifecycle | Export, validate, publish, read, and govern model Bundles |
 | Inference and serving | Run Bundle-backed batch inference, explainability jobs, and Ray Serve transports |
-
-Tributo is not a Kubernetes control plane or a multi-tenant machine learning
-platform. It does not provision clusters, manage RBAC, assign quotas, or run
-approval workflows.
-
-```{note}
-Tributo persists configuration as JSON. It rejects YAML configuration. YAML in
-a KubeRay manifest belongs to Kubernetes, not to the Tributo configuration
-contract.
-```
 
 ```{toctree}
 :hidden:
