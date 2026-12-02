@@ -90,13 +90,23 @@ autodoc_mock_imports = [] if use_real_imports else list(DOC_MOCK_IMPORTS)
 sphinx_click_mock_imports = autodoc_mock_imports
 
 skip_intersphinx = os.environ.get("TRIBUTO_DOCS_SKIP_INTERSPHINX") == "1"
+inventory_dir = os.environ.get("TRIBUTO_DOCS_INVENTORY_DIR")
+intersphinx_targets = {
+    "python": "https://docs.python.org/3",
+    "pydantic": "https://pydantic.dev/docs/validation/latest",
+    "ray": "https://docs.ray.io/en/latest",
+}
 intersphinx_mapping = (
     {}
     if skip_intersphinx
     else {
-        "python": ("https://docs.python.org/3", None),
-        "pydantic": ("https://docs.pydantic.dev/latest", None),
-        "ray": ("https://docs.ray.io/en/latest", None),
+        name: (
+            target,
+            str(REPOSITORY_ROOT / inventory_dir / f"{name}.inv")
+            if inventory_dir
+            else None,
+        )
+        for name, target in intersphinx_targets.items()
     }
 )
 intersphinx_timeout = 30
