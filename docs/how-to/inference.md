@@ -116,9 +116,9 @@ credential-free ingestion receipt alongside the sink receipt.
 Set `RayExecutionPolicy(materialization=InputMaterialization())` to prepare
 input on each inference worker's local disk before predicting. Import
 `InputMaterialization` from `tributo.data`. Its optional `path` selects an
-absolute local scratch parent or a dedicated `s3://bucket/prefix`. S3 scratch
-uses the worker environment or IAM credentials. The source, model and output
-continue to resolve their own storage configuration.
+absolute local scratch parent or a dedicated `s3://bucket/prefix`. For S3 scratch,
+install `tributo[s3]` on the workers and configure credentials in their environment
+or through IAM. The source, model and output resolve their own storage configuration.
 
 Ray supplies disjoint streaming shards. Each owning actor writes its shard,
 reports exact rows and written Parquet bytes, then reads that same shard for
@@ -162,8 +162,9 @@ failure after the output has committed is logged and counted in
 successful status. Missing input or an owner failure fails the current attempt.
 On preparation failure or Python interruption, pending preparations receive
 Ray's cooperative cancellation signal. The writer polls it while waiting for split
-batches, unwinds its temporary-storage scope, and finishes before the actor is
-terminated. An in-progress Arrow I/O call must return before it can unwind.
+batches and can unwind once any Arrow I/O call returns. All owners share one
+30-second deadline to acknowledge cleanup. The executor logs and counts any
+timeouts, then terminates the remaining actors.
 
 For process termination, use job-owned disk-backed ephemeral volumes and
 KubeRay job-cluster shutdown, as with temporary XGBoost input. A shared cluster

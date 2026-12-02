@@ -361,9 +361,16 @@ def test_cleanup_cancels_preparation_and_waits_for_owner_before_termination() ->
         assert task == "prepare-ref" and force is False
         events.append("cancel")
 
-    def get(task):
-        assert task == "close-ref"
+    def wait(tasks, *, num_returns, timeout):
+        assert tasks == ["close-ref"] and num_returns == 1 and timeout == 30
         assert events == ["cancel", "close"]
+        events.append("wait")
+        return tasks, []
+
+    def get(task, *, timeout):
+        assert task == "close-ref"
+        assert timeout == 0
+        assert events == ["cancel", "close", "wait"]
         events.append("closed")
 
     def kill(target, *, no_restart):
@@ -373,11 +380,42 @@ def test_cleanup_cancels_preparation_and_waits_for_owner_before_termination() ->
 
     with (
         patch("tributo.inference.materialization.ray.cancel", cancel),
+        patch("tributo.inference.materialization.ray.wait", wait),
         patch("tributo.inference.materialization.ray.get", get),
         patch("tributo.inference.materialization.ray.kill", kill),
     ):
         assert workers.close() == 0
-    assert events == ["cancel", "close", "closed", "kill"]
+    assert events == ["cancel", "close", "wait", "closed", "kill"]
+
+
+def test_cleanup_times_out_pending_actors_with_one_deadline(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    actors = [Mock(), Mock(), Mock()]
+    refs = ["ready", "slow", "stuck"]
+    for actor, ref in zip(actors, refs, strict=True):
+        actor.close.remote.return_value = ref
+    workers = PreparedInferenceWorkers()
+    workers.actors = actors.copy()
+    workers.preparation_tasks = []
+
+    with (
+        patch(
+            "tributo.inference.materialization.ray.wait",
+            return_value=(["ready"], ["slow", "stuck"]),
+        ) as wait,
+        patch("tributo.inference.materialization.ray.get") as get,
+        patch("tributo.inference.materialization.ray.kill") as kill,
+    ):
+        assert workers.close() == 2
+
+    wait.assert_called_once_with(refs, num_returns=3, timeout=30)
+    get.assert_called_once_with("ready", timeout=0)
+    assert kill.call_count == 3
+    for actor in actors:
+        kill.assert_any_call(actor, no_restart=True)
+    assert "timed out after 30 seconds for 2 worker(s)" in caplog.text
+    assert workers.actors == []
 
 
 def test_fractional_cpu_rounding_keeps_a_whole_reader_cpu_available() -> None:

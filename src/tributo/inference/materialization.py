@@ -21,6 +21,8 @@ from tributo.inference.kernel import KernelBatchPredictor, PredictionKernelFacto
 
 logger = logging.getLogger(__name__)
 
+_CLEANUP_TIMEOUT_S = 30.0
+
 
 class InsufficientReadCapacityError(ValueError):
     """Predictor actors leave too little CPU for a source read task."""
@@ -259,15 +261,11 @@ class PreparedInferenceWorkers:
         )
 
     def close(self) -> int:
-        """Ask live owners to clean their files, then terminate all owned actors."""
+        """Give owners a shared cleanup deadline, then terminate all owned actors."""
         if not self.actors:
             return 0
         failures = 0
         preparations = self.preparation_tasks
-        # Before any preparation is submitted, there are no files to clean.
-        # Killing these actors also cancels actors that are still scheduling.
-        owners = self.actors if preparations is not None else []
-        finished = [] if preparations is not None else self.actors.copy()
         try:
             for task in preparations or ():
                 try:
@@ -278,24 +276,37 @@ class PreparedInferenceWorkers:
                         "Prepared inference cancellation failed (%s)",
                         type(exc).__name__,
                     )
-            tasks = [(actor, actor.close.remote()) for actor in owners]
-            for actor, task in tasks:
-                try:
-                    ray.get(task)
-                    finished.append(actor)
-                except Exception as exc:
-                    failures += 1
-                    if isinstance(
-                        exc,
-                        (ray.exceptions.RayTaskError, ray.exceptions.ActorDiedError),
-                    ):
-                        finished.append(actor)
+            # Actors awaiting placement own no files, so skip their cleanup RPCs.
+            if preparations is not None:
+                tasks = [actor.close.remote() for actor in self.actors]
+                ready, pending = ray.wait(
+                    tasks, num_returns=len(tasks), timeout=_CLEANUP_TIMEOUT_S
+                )
+                if pending:
+                    failures += len(pending)
                     logger.warning(
-                        "Prepared inference input cleanup failed (%s)",
-                        type(exc).__name__,
+                        "Prepared inference input cleanup timed out after %g seconds "
+                        "for %d worker(s)",
+                        _CLEANUP_TIMEOUT_S,
+                        len(pending),
                     )
+                for task in ready:
+                    try:
+                        ray.get(task, timeout=0)
+                    except Exception as exc:
+                        failures += 1
+                        logger.warning(
+                            "Prepared inference input cleanup failed (%s)",
+                            type(exc).__name__,
+                        )
+        except Exception as exc:
+            failures += len(self.actors)
+            logger.warning(
+                "Could not collect prepared inference cleanup results (%s)",
+                type(exc).__name__,
+            )
         finally:
-            for actor in finished:
+            for actor in self.actors:
                 try:
                     ray.kill(actor, no_restart=True)
                 except Exception as exc:
@@ -304,11 +315,7 @@ class PreparedInferenceWorkers:
                         "Prepared inference worker termination failed (%s)",
                         type(exc).__name__,
                     )
-            self.actors = [
-                actor
-                for actor in self.actors
-                if all(actor is not done for done in finished)
-            ]
+            self.actors.clear()
             if preparations is not None:
                 preparations.clear()
         return failures
