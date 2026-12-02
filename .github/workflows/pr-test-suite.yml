@@ -219,6 +219,8 @@ jobs:
     timeout-minutes: 10
     needs: test-plan
     if: needs.test-plan.outputs.run_docs == 'true'
+    env:
+      TRIBUTO_DOCS_INVENTORY_DIR: docs/_build/intersphinx
     steps:
       - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a
 
@@ -244,11 +246,41 @@ jobs:
       - name: Check static documentation contracts
         run: .docs-venv/bin/python tools/check_docs.py --static-only
 
+      - name: Download external documentation inventories
+        run: |
+          .docs-venv/bin/python - <<'PY'
+          import runpy
+          import subprocess
+          from pathlib import Path
+
+          inventories = runpy.run_path("docs/conf.py")["intersphinx_mapping"]
+          for target, inventory in inventories.values():
+              path = Path(inventory)
+              path.parent.mkdir(parents=True, exist_ok=True)
+              url = f"{target.rstrip('/')}/objects.inv"
+              print(f"Downloading {url}", flush=True)
+              subprocess.run(
+                  ["curl", "--fail", "--location", "--silent", "--show-error",
+                   "--retry", "2", "--retry-max-time", "60", "--connect-timeout", "10",
+                   "--max-time", "30", "--output", str(path), url],
+                  check=True,
+              )
+          PY
+
       - name: Build strict documentation
         run: make strict SPHINXBUILD=.docs-venv/bin/sphinx-build
 
       - name: Check spelling
         run: make spelling SPHINXBUILD=.docs-venv/bin/sphinx-build
+
+      - name: Upload documentation inventories
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: documentation-inventories
+          path: ${{ env.TRIBUTO_DOCS_INVENTORY_DIR }}
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
 
       - name: Upload documentation preview
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
@@ -263,8 +295,16 @@ jobs:
     timeout-minutes: 20
     needs: [test-plan, docs-build]
     if: needs.test-plan.outputs.run_docs == 'true'
+    env:
+      TRIBUTO_DOCS_INVENTORY_DIR: docs/_build/intersphinx
     steps:
       - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a
+
+      - name: Download documentation inventories
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: documentation-inventories
+          path: ${{ env.TRIBUTO_DOCS_INVENTORY_DIR }}
 
       - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884
         with:
@@ -309,8 +349,16 @@ jobs:
     continue-on-error: true
     needs: [test-plan, docs-build]
     if: needs.test-plan.outputs.run_docs == 'true'
+    env:
+      TRIBUTO_DOCS_INVENTORY_DIR: docs/_build/intersphinx
     steps:
       - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a
+
+      - name: Download documentation inventories
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: documentation-inventories
+          path: ${{ env.TRIBUTO_DOCS_INVENTORY_DIR }}
 
       - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884
         with:
