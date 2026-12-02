@@ -60,19 +60,46 @@ behavior. For external infrastructure, state the prerequisite and identify the
 existing integration Gate. Do not hide executable code in an untested copied
 fence.
 
-## Run the documentation gates
+## Build the documentation
+
+Use Python 3.12, uv, and the Enchant system library for the spelling extension.
+The CI runner installs the Ubuntu package `enchant-2`.
+
+The lightweight build uses `requirements-doc.lock` and mocks third-party
+runtime imports. Read the Docs uses this environment for the static checks and
+strict HTML build.
 
 ```bash
-python tools/check_docs.py --static-only
+uv venv .docs-venv --python 3.12
+uv pip install --python .docs-venv/bin/python -r requirements-doc.lock
+make docs-check PYTHON=.docs-venv/bin/python
 make strict SPHINXBUILD=.docs-venv/bin/sphinx-build
 make spelling SPHINXBUILD=.docs-venv/bin/sphinx-build
+```
+
+### Build with real imports
+
+Use the same extras as the documentation API CI job. The suite imports the
+documented APIs and CLI, checks the support matrix, and inspects the generated
+HTML. Build the HTML before running it.
+
+```bash
+uv sync --extra dev --extra grpc --extra training --locked
+uv pip install --python .venv/bin/python -r requirements-doc.lock
 SPHINX_REAL_IMPORTS=1 make strict \
   SPHINXBUILD=.venv/bin/sphinx-build \
   BUILDDIR=docs/_build-real \
   HTMLDIR=docs/_build-real/html
-python tools/generate_public_api_reference.py --check
+.venv/bin/python tools/generate_algorithm_support_matrix.py --check
+.venv/bin/python tools/generate_public_api_reference.py --check
+python3 scripts/ci_test_plan.py run --suite documentation-api
 ```
 
-The lightweight Read the Docs build mocks third-party packages only. The
-real-import CI build installs the documented optional import profiles and
-imports every generated target.
+### Check external links
+
+The external link check runs separately in CI because it depends on remote
+sites.
+
+```bash
+make linkcheck SPHINXBUILD=.docs-venv/bin/sphinx-build
+```

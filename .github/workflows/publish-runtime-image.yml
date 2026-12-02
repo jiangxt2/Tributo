@@ -1,12 +1,11 @@
 name: Publish Tributo Runtime Image
 
 on:
-  workflow_dispatch:
   release:
     types: [published]
 
 concurrency:
-  group: publish-runtime-image-${{ github.event.release.tag_name || 'tributo-1.2.0' }}
+  group: publish-runtime-image-${{ github.event.release.tag_name }}
   cancel-in-progress: false
 
 permissions:
@@ -16,14 +15,13 @@ jobs:
   publish-arm64-release:
     name: Validate and publish Tributo release arm64 image
     if: >-
-      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master') ||
-      (github.event_name == 'release' && github.event.action == 'published' &&
+      github.event_name == 'release' && github.event.action == 'published' &&
       github.event.release.prerelease == false &&
-      startsWith(github.event.release.tag_name, 'tributo-'))
+      startsWith(github.event.release.tag_name, 'tributo-')
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 60
     env:
-      TRIBUTO_RELEASE_TAG: ${{ github.event_name == 'release' && github.event.release.tag_name || 'tributo-1.2.0' }}
+      TRIBUTO_RELEASE_TAG: ${{ github.event.release.tag_name }}
     steps:
       - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a
 
@@ -47,11 +45,7 @@ jobs:
           TRIBUTO_RELEASE_SHA: ${{ github.sha }}
         run: |
           source_sha="$(git -C source rev-parse HEAD)"
-          if [[ "${GITHUB_EVENT_NAME}" == "release" ]]; then
-            test "${source_sha}" = "${TRIBUTO_RELEASE_SHA}"
-          else
-            test "${source_sha}" = "55f303c66c20711fc80aa9d8bef87e37ebb405b8"
-          fi
+          test "${source_sha}" = "${TRIBUTO_RELEASE_SHA}"
           cp tools/publish_tributo_image.py source/tools/publish_tributo_image.py
 
       - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884

@@ -231,7 +231,12 @@ class PreparedExplainer:
 @PublicAPI(stability="alpha")
 @runtime_checkable
 class ExplainerAdapter(Protocol):
-    """Minimal plugin SPI; implementations must lazy-import dependencies."""
+    """Minimal plugin SPI; implementations must lazy-import dependencies.
+
+    Adapters may declare an `options_model` Pydantic class. The planner validates
+    caller-supplied options with that model and passes the resulting JSON mapping
+    as `request.explainer_options` to the adapter methods.
+    """
 
     api_version: ClassVar[int]
     adapter_id: ClassVar[str]

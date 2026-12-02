@@ -35,7 +35,7 @@ def _descriptor(provider_id: str) -> ProviderDescriptor:
         provider_class=_provider(provider_id),
         distribution_name="test-ingestion-provider",
         distribution_version="1.2.3",
-        tributo_version_spec=">=0.1.0,<2",
+        tributo_version_spec=">=0.1.0,<3",
     )
 
 
@@ -201,7 +201,7 @@ def test_registration_failure_does_not_log_untrusted_provider_id(
         provider_class=_provider("password=top-secret"),
         distribution_name="test-ingestion-provider",
         distribution_version="1.2.3",
-        tributo_version_spec=">=0.1.0,<2",
+        tributo_version_spec=">=0.1.0,<3",
     )
     registry = ProviderRegistry()
     monkeypatch.setattr(

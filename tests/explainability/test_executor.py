@@ -9,7 +9,10 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
+import pandas as pd
+import pyarrow as pa
 import pytest
+from pydantic import BaseModel, ConfigDict
 
 from tributo.data import IngestionRequest
 from tributo.data.source_config import ParquetSourceConfig
@@ -17,6 +20,7 @@ from tributo.explainability import executor as executor_module
 from tributo.explainability.contracts import (
     ExplainabilityDescriptor,
     ExplainabilityRequest,
+    FeatureAttribution,
     ReferenceBinding,
 )
 from tributo.explainability.executor import (
@@ -29,8 +33,13 @@ from tributo.explainability.executor import (
     _schema_signature,
     run_batch_explainability,
 )
-from tributo.explainability.protocols import ExplainabilityModelBinding, SupportDecision
+from tributo.explainability.protocols import (
+    ExplainabilityModelBinding,
+    PreparedExplainer,
+    SupportDecision,
+)
 from tributo.explainability.registry import ExplainerRegistry
+from tributo.explainability.shap import ShapAdapter
 from tributo.exporting.models import ArtifactFile, LogicalArtifact, ProducerInfo
 from tributo.exporting.records import InMemoryOperationStore
 from tributo.integrations.model_runtimes.explainability import (
@@ -527,6 +536,246 @@ def test_worker_checks_injected_adapter_approximate_mode(
             executor_module.ExplainabilityBatchWorker(request, factory, registry, None)
 
 
+@pytest.mark.parametrize(
+    ("options", "allow_approximate", "binding_exactness", "error"),
+    [
+        pytest.param({}, False, "exact", None, id="component-defaults"),
+        pytest.param({"scale": "3"}, False, "exact", None, id="normalized-options"),
+        pytest.param(
+            {"fast": True}, True, "approximate", None, id="allowed-approximation"
+        ),
+        pytest.param(
+            {"fast": True},
+            False,
+            "approximate",
+            "requires allow_approximate",
+            id="unauthorized-approximation",
+        ),
+        pytest.param(
+            {"fast": True},
+            True,
+            "exact",
+            "does not match the Bundle binding",
+            id="mismatched-binding",
+        ),
+        pytest.param(
+            {"fast": True, "report_exact": True},
+            True,
+            "approximate",
+            "rows do not match the prepared attribution mode",
+            id="mismatched-rows",
+        ),
+        pytest.param(
+            {"unknown": 1},
+            False,
+            "exact",
+            "Invalid explainer_options",
+            id="adapter-validates-options",
+        ),
+    ],
+)
+def test_worker_uses_and_checks_adapter_options(
+    options, allow_approximate, binding_exactness, error
+) -> None:
+    class Options(BaseModel):
+        model_config = ConfigDict(extra="forbid")
+        scale: int = 2
+        fast: bool = False
+        report_exact: bool = False
+
+    class Adapter:
+        api_version = 1
+        adapter_id = "example-v1"
+        adapter_version = "1"
+        options_model = Options
+
+        @classmethod
+        def supports(cls, context, request):
+            assert isinstance(request.explainer_options["scale"], int)
+            return SupportDecision(supported=True)
+
+        def prepare(self, context, request):
+            return PreparedExplainer(
+                backend="tree",
+                exactness="approximate"
+                if request.explainer_options["fast"]
+                else "exact",
+                explain=request.explainer_options["scale"],
+                feature_names=context.feature_names,
+            )
+
+        def explain_batch(
+            self, prepared, batch, *, input_ids, model_digest, request, labels
+        ):
+            assert prepared.explain == request.explainer_options["scale"]
+            return (
+                FeatureAttribution(
+                    input_id=input_ids[0],
+                    output_id="0",
+                    feature_id="feature",
+                    feature_name="feature",
+                    feature_view="raw",
+                    contribution=float(batch[0, 0] * prepared.explain),
+                    output_target=request.output_target,
+                    explainer=request.explainer,
+                    backend=prepared.backend,
+                    exactness="exact"
+                    if request.explainer_options["report_exact"]
+                    else prepared.exactness,
+                    model_digest=model_digest,
+                ),
+            )
+
+        def summarize(self, *args, **kwargs):
+            raise AssertionError("not called")
+
+    registry = ExplainerRegistry()
+    registry.register(Adapter)
+    session = SimpleNamespace(
+        context=SimpleNamespace(
+            feature_names=("feature",),
+            native_attribution_id=None,
+            model_digest="a" * 64,
+        ),
+        output_count_upper_bound=1,
+        close=lambda: None,
+    )
+    factory = SimpleNamespace(create=lambda _: session)
+    request = ExplainabilityRequest(
+        bundle_uri="/models/bundle",
+        input=IngestionRequest(
+            source=ParquetSourceConfig(path="/data/input.parquet"), engine="ray"
+        ),
+        explainer="example",
+        explainer_options=options,
+        result_uri="/data/explanations",
+        allow_approximate=allow_approximate,
+        request_id="option-request",
+    )
+
+    def execute_batch():
+        worker = executor_module.ExplainabilityBatchWorker(
+            request, factory, registry, None, ("tree", binding_exactness)
+        )
+        return worker(pd.DataFrame({"feature": [4]}))
+
+    if error:
+        with pytest.raises(ValueError, match=error):
+            execute_batch()
+        return
+
+    result = execute_batch()
+    assert result["contribution"].tolist() == [4 * int(options.get("scale", 2))]
+    assert result["exactness"].tolist() == [binding_exactness]
+
+
+@pytest.mark.parametrize(
+    ("data", "expected"),
+    [
+        pytest.param(
+            pa.table(
+                {
+                    "a": pa.array([0.0, 1.0], type=pa.float32()),
+                    "b": pa.array([1.0, 0.0], type=pa.float32()),
+                }
+            ),
+            np.asarray([[1.0, 0.0], [0.0, 1.0]], dtype=np.float32),
+            id="arrow-float",
+        ),
+        pytest.param(
+            pa.table(
+                {
+                    "a": pa.array([None, 1.0], type=pa.float32()),
+                    "b": pa.array([1.0, 0.0], type=pa.float32()),
+                }
+            ),
+            np.asarray([[1.0, np.nan], [0.0, 1.0]], dtype=np.float32),
+            id="nullable-arrow-float",
+        ),
+        pytest.param(
+            pa.table({"a": [2**55, 2**55 + 1], "b": [1, 2]}),
+            np.asarray([[1, 2**55], [2, 2**55 + 1]], dtype=np.int64),
+            id="integer-precision",
+        ),
+        pytest.param(
+            pa.table({"a": [1.0, 2.0], "b": ["yes", "no"]}),
+            np.asarray([["yes", 1.0], ["no", 2.0]], dtype=object),
+            id="float-and-text",
+        ),
+        pytest.param(
+            pd.DataFrame({"a": [1.25], "b": [pd.Timestamp("2026-01-01")]}),
+            np.asarray([[pd.Timestamp("2026-01-01"), 1.25]], dtype=object),
+            id="float-and-timestamp",
+        ),
+        pytest.param(
+            pd.DataFrame({"a": [1.25], "b": [True]}),
+            np.asarray([[True, 1.25]], dtype=object),
+            id="float-and-boolean",
+        ),
+        pytest.param(
+            pa.table({"a": [1.25], "b": [2**55 + 1]}),
+            np.asarray([[2**55 + 1, 1.25]], dtype=object),
+            id="arrow-float-and-large-integer",
+        ),
+    ],
+)
+def test_worker_preserves_feature_values_dtypes_and_row_ids(data, expected) -> None:
+    class InspectAdapter(ShapAdapter):
+        @classmethod
+        def supports(cls, context, request):
+            return SupportDecision(supported=True)
+
+        def prepare(self, context, request):
+            return PreparedExplainer(
+                backend="tree",
+                exactness="exact",
+                explain=None,
+                feature_names=context.feature_names,
+            )
+
+        def explain_batch(self, prepared, batch, **kwargs):
+            assert batch.dtype == expected.dtype
+            np.testing.assert_array_equal(batch, expected)
+            for row, expected_row in zip(
+                batch.tolist(), expected.tolist(), strict=True
+            ):
+                assert tuple(map(type, row)) == tuple(map(type, expected_row))
+            assert kwargs["input_ids"] == expected_ids
+            return ()
+
+    registry = ExplainerRegistry()
+    registry.register(InspectAdapter)
+    session = SimpleNamespace(
+        context=SimpleNamespace(
+            feature_names=("b", "a"),
+            native_attribution_id=None,
+            model_digest="a" * 64,
+        ),
+        output_count_upper_bound=1,
+        close=lambda: None,
+    )
+    request = ExplainabilityRequest(
+        bundle_uri="/models/bundle",
+        input=IngestionRequest(
+            source=ParquetSourceConfig(path="/data/input.parquet"), engine="ray"
+        ),
+        feature_columns=("b", "a"),
+        result_uri="/data/explanations",
+        request_id="arrow-feature-request",
+    )
+    worker = executor_module.ExplainabilityBatchWorker(
+        request, SimpleNamespace(create=lambda _: session), registry, None
+    )
+
+    frame = (
+        data.to_pandas(types_mapper=pd.ArrowDtype)
+        if isinstance(data, pa.Table)
+        else data
+    )
+    expected_ids = executor_module._input_ids(frame, request, expected)
+    worker(frame)
+
+
 def test_receipt_and_idempotency_record_output_selection() -> None:
     request = ExplainabilityRequest(
         bundle_uri="/models/bundle",
@@ -616,12 +865,18 @@ def test_tree_approximation_selects_receipt_mode_and_preserves_old_identity() ->
     approximate_key = _operation_idempotency_key(
         selected, bundle_digest=bundle_digest, reference_provider=references
     )
+    options_key = _operation_idempotency_key(
+        request.model_copy(update={"explainer_options": {"scale": 2}}),
+        bundle_digest=bundle_digest,
+        reference_provider=references,
+    )
     legacy_payload = {
         "bundle_digest": bundle_digest,
         "request": request.model_dump(
             mode="json",
             exclude={
                 "approximate",
+                "explainer_options",
                 "operation_id",
                 "operation_store_uri",
                 "operation_lease_seconds",
@@ -636,6 +891,7 @@ def test_tree_approximation_selects_receipt_mode_and_preserves_old_identity() ->
     ).hexdigest()
     assert exact_key == legacy_key
     assert approximate_key != exact_key
+    assert options_key != exact_key
 
 
 def test_schema_signature_is_derived_from_attribution_contract() -> None:

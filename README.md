@@ -12,47 +12,22 @@
   <a href="https://github.com/jiangxt2/tributo/blob/master/LICENSE"><img src="https://img.shields.io/github/license/jiangxt2/tributo" alt="License"></a>
 </p>
 
----
-
-## What Tributo provides
-
-Tributo adds machine learning control-plane contracts on top of Ray. Ray owns
-distributed execution. Tributo validates requests, selects registered
-implementations, records credential-free provenance, and publishes verified
-model bundles.
-
-- Submit and manage workloads through Ray Jobs.
-- Read bounded data through explicit Ray Data bindings.
-- Run distributed XGBoost, DNN, positive-unlabeled learning, and other built-in
-  algorithms with independently selected runtime dependencies.
-- Publish validated, multi-format model bundles to local storage or S3.
-- Run bundle-backed batch inference and Ray Serve HTTP or gRPC endpoints.
-- Produce batch explainability reports through registered adapters.
-
-Tributo is an SDK, not a multi-tenant platform or Kubernetes control plane.
-See the [documentation](https://tributo.readthedocs.io/en/latest/) and
-[support matrix](https://tributo.readthedocs.io/en/latest/reference/support-matrix/)
-for verified paths and explicit boundaries.
-
----
+Tributo validates machine learning requests, selects registered implementations,
+and publishes verifiable model bundles. Ray executes distributed data
+processing, training, tuning, and inference.
 
 ## Quick start
 
-Tributo 1.3.0 is distributed through PyPI and GitHub Releases.
-The source checkout below uses its committed lockfile.
-
-Development checkouts on `master` declare `1.4.0.dev0`. This development
-version does not determine the next published patch or minor version. Use a
-release tag for a fixed source snapshot and that snapshot's documentation.
+Install the Tributo 2.0.0 source release with uv and Python 3.12 or 3.13:
 
 ```bash
-git clone --branch tributo-1.3.0 --depth 1 https://github.com/jiangxt2/Tributo.git
+git clone --branch tributo-2.0.0 --depth 1 https://github.com/jiangxt2/Tributo.git
 cd Tributo
 uv sync --locked --no-dev
 ```
 
-Run Python and CLI commands through `uv run --locked --no-sync` so they use
-the release's locked environment.
+Run the following with `uv run --locked --no-sync python`. It requires a reachable
+Ray Jobs endpoint and a script available to the cluster.
 
 ```python
 from tributo import TributoClient
@@ -62,193 +37,20 @@ job_id = client.submit(entrypoint="python my_script.py")
 print(client.get_status(job_id))
 ```
 
-[Read the full quickstart](https://tributo.readthedocs.io/en/latest/getting-started/quickstart/).
+For local Parquet reads and writes, follow the
+[2.0.0 quickstart](https://github.com/jiangxt2/Tributo/blob/tributo-2.0.0/docs/getting-started/quickstart.md)
+or the [development quickstart](https://tributo.readthedocs.io/en/latest/getting-started/quickstart/).
 
-For a sealed Ray runtime containing the first-party dependency closure, see
-the [runtime image guide](https://tributo.readthedocs.io/en/latest/how-to/runtime-images/).
+## Documentation
 
----
-
-## Architecture
-
-<p align="center">
-  <a href="docs/architecture/system-landscape.md">
-    <img
-      src="docs/images/tributo-system-landscape.svg"
-      alt="Tributo system landscape showing the framework boundary, Ray runtime, external systems, and platform non-goals."
-      width="736"
-    >
-  </a>
-</p>
-
-For a detailed map of current capabilities, planned work, and API stability
-guarantees, see the [System Landscape](docs/architecture/system-landscape.md),
-[Architecture Documentation](docs/architecture/), and
-[API Stability Inventory](docs/STABILITY.md).
-
----
-
-## Installation
-
-```bash
-git clone --branch tributo-1.3.0 --depth 1 https://github.com/jiangxt2/Tributo.git
-cd Tributo
-
-# Each runtime profile below is an alternative. Combine extras in one uv sync.
-
-# Core install
-uv sync --locked --no-dev
-
-# With training data, export, and storage dependencies
-uv sync --locked --no-dev --extra training
-
-# With BayesOpt search for Ray Tune
-uv sync --locked --no-dev --extra tune
-
-# With Iceberg data
-uv sync --locked --no-dev --extra data
-
-# With Hugging Face sources/exporters
-uv sync --locked --no-dev --extra model-export-hf
-
-# Development dependencies
-uv sync --locked --extra dev
-
-# Files/tables and PostgreSQL
-uv sync --locked --no-dev --extra data --extra postgresql
-```
-
----
-
-## Data sources
-
-Data sources are opt-in extras where applicable. Install the extra for the
-dialect or backend you use:
-
-The preceding runtime baseline in the [support matrix](docs/reference/support-matrix.md)
-passed focused local/S3, exact-row coverage and SDK batch prediction gates,
-plus the full CPU runtime image gate on Linux arm64. The updated runtime image
-after Hive removal has not passed that gate. Other algorithm and platform combinations
-retain their separate validation requirements. Connector extras declare the
-minimum supported stable versions; the versions below describe the exact locked
-test/image environment. Bindings record installed versions and retain
-driver/worker consistency checks.
-
-| Source | Physical reader | Extra | Status |
-|---|---|---|---|
-| Local/S3 Parquet and CSV | Ray Data public readers | core | Alpha; real Ray Conformance |
-| Local/S3 Iceberg | Ray Data public readers | `tributo[data]` | Alpha; real Ray Conformance |
-| PostgreSQL structured table | Ray Data SQL reader | `tributo[postgresql]` | Alpha; real PostgreSQL Conformance |
-| HDFS Parquet/CSV | Ray Data + PyArrow Hadoop filesystem | Ray runtime with HDFS libraries | Adapter present; cluster gate pending |
-| ClickHouse | `ray-clickhouse` | `tributo[clickhouse]` | Adapter only; real-database Tributo Conformance remains the support gate |
-| Doris | `ray-doris` | `tributo[mysql]` or `tributo[doris-flight]` | Adapter only; real-database Conformance remains the support gate |
-| Native ORC files | no built-in reader | — | Unsupported; use an engine or table service that owns ORC decoding |
-
-Provider/binding presence is not a support claim. The canonical full image definition
-uses the pinned Ray image and stable connector packages selected by `uv.lock`.
-The package requirements in `pyproject.toml` declare supported minimums;
-the lock and image checks select the exact validated versions.
-See the [installation requirements](docs/getting-started/installation.md).
-These paths remain adapter-only until their real-database Conformance gates
-pass.
-HDFS still requires its own infrastructure gate. Built-in Hive reads are not supported; future adoption of Ray Data Hive reads requires a separate compatibility assessment. Tributo never installs optional providers or bindings at runtime.
-
----
-
-## Modules
-
-### Formal distributed algorithms
-
-Official implementations, including XGBoost, DNN, and PU learning, are included
-in the Tributo Wheel. Install the relevant algorithm extra, inspect the catalog
-with `tributo algo list --json`, and follow the
-[formal algorithm guide](docs/algorithms/getting-started.md).
-
-### Positive-unlabeled learning
-
-The formal nnPU/uPU implementation uses the shared Ray Train/PyTorch DDP kernel
-with an explicit class prior and PU-specific fail-closed data checks. See the
-[PU learning guide](docs/how-to/pu-learning.md) and
-[support matrix](docs/reference/support-matrix.md).
-
-### Custom batch inference
-
-Provide an importable Predictor and run it through the same `InferenceRequest`
-and Ray Data path as Bundle-backed models. See the
-[batch inference guide](docs/how-to/inference.md#user-provided-predictors).
-
-### ONNX inference serving
-
-Ray Serve deployment for ONNX models with HTTP API.
-
-```bash
-uv run tributo serve start --model-path /path/to/model.onnx
-uv run tributo serve status
-uv run tributo serve stop
-```
-
-### Batch inference
-
-Use `InferenceRequest` with explicit model, input, tensor bindings, and result
-sink. See the [batch inference example](examples/batch_inference.py).
-
-### Hyperparameter tuning with Ray Tune
-
-Random search / BayesOpt with FIFO / ASHA / HyperBand schedulers.
-BayesOpt requires the optional `tune` extra
-(`uv sync --locked --no-dev --extra tune`); the full runtime image already
-contains it.
-Tune trials are fit-only and do not publish production Bundles. After choosing
-parameters, execute a separate formal training request to publish a Bundle.
-Submit Tune through Ray Jobs with a cluster-profile execution envelope; the
-configuration and search-space files must be available inside the cluster.
-
-```bash
-uv run tributo submit --master http://ray-head:8265 \
-  --entrypoint "python -m tributo.cli tune run --config /workspace/execution.json --space /workspace/search_space.json --output /workspace/tune-results"
-```
-
----
-
-## Project structure
-
-```
-src/tributo/
-├── __init__.py          # Public API (TributoClient, JobConfig, exceptions)
-├── job.py               # TributoClient core
-├── config.py            # JobConfig (Pydantic models)
-├── exceptions.py        # Exception hierarchy
-├── cli.py               # CLI entry point (Click)
-├── _common/             # Shared utilities (runtime_env, IO, logging, Serve)
-├── data/                # Ingestion, transforms, typed handles, and writing
-├── algorithms/          # Formal distributed algorithm execution contracts
-├── training/            # Algorithm metadata and portable Ray Tune
-├── exporting/           # Model bundle planning, validation, and publication
-├── inference/           # Bundle-backed distributed batch inference
-├── serving/             # Ray Serve HTTP, gRPC, and streaming transports
-├── explainability/      # Batch explanation planning and adapters
-├── integrations/        # Optional framework, format, sink, and hook adapters
-└── util/                # @PublicAPI decorator, stability annotations
-```
-
----
-
-## Development
-
-```bash
-# Run tests
-uv run pytest
-
-# Format
-uv run ruff check --fix src/ tests/
-uv run ruff format src/ tests/
-
-# Type checking
-uv run mypy src/tributo
-```
-
----
+- [Documentation home](https://tributo.readthedocs.io/en/latest/) for component guides and examples.
+- [Installation guide](docs/getting-started/installation.md) for PyPI, optional dependencies, and supported Python versions.
+- [Algorithm guide](docs/algorithms/getting-started.md) to select dependencies for the official algorithms included in the wheel.
+- [Support matrix](https://tributo.readthedocs.io/en/latest/reference/support-matrix/) for verified paths, runtime versions, and limitations.
+- [Runtime image guide](https://tributo.readthedocs.io/en/latest/how-to/runtime-images/) for the sealed Ray runtime.
+- [Architecture](docs/architecture/system-landscape.md) for the boundary between Tributo, Ray, and external systems.
+- [Contributing](CONTRIBUTING.md) for development setup, test selection, and the PR precheck.
 
 ## License
 
-Apache 2.0. See [LICENSE](LICENSE).
+Tributo is licensed under [Apache License 2.0](LICENSE).

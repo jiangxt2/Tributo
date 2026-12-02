@@ -1,6 +1,6 @@
 name: Feature request
 description: Suggest an idea for Tributo
-title: "[<Tributo component: Core|Training|Data|Exporting|Registry|Inference|Serving|Integrations|CLI|Docs|etc...>] "
+title: "[<Tributo component: Core|Algorithms|Training|Data|Exporting|Registry|Inference|Serving|Integrations|CLI|Docs|etc...>] "
 labels: [enhancement]
 body:
   - type: markdown
@@ -12,7 +12,9 @@ body:
   - type: textarea
     attributes:
       label: Description
-      description: A short description of the feature.
+      description: >
+        A short description of the feature. For algorithm requests, name the relevant
+        algorithm or registration ID if known.
       placeholder: What should Tributo support?
     validations:
       required: true
@@ -20,7 +22,7 @@ body:
   - type: textarea
     attributes:
       label: Use case
-      description: Describe the use case for this feature. It will help us understand and prioritize the request.
-      placeholder: Rather than focusing on implementation details, describe what you are trying to accomplish.
+      description: Describe the task, current capability gap, and expected behavior.
+      placeholder: Explain the outcome you need and how the current behavior limits your use case.
     validations:
       required: true

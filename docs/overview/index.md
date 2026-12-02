@@ -1,10 +1,5 @@
 # Overview
 
-Tributo is a Ray-native machine learning SDK for organizing data access,
-distributed training, model bundles, and batch or online inference.
-
-## Runtime boundary
-
 Ray provides distributed execution through Ray Jobs, Ray Data, Ray Train,
 Ray Tune, and Ray Serve. Tributo provides the configuration, extension,
 validation, and model lifecycle contracts around those services.
@@ -25,6 +20,5 @@ features from alpha contracts and planned extension points.
 
 ## Start here
 
-- Follow [Getting started](../getting-started/index.md) for the shortest path.
-- Select a component from the [documentation home](../index.md).
-- Use [Reference](../reference/index.md) for API and CLI contracts.
+Follow [Getting started](../getting-started/index.md) to choose a local workflow
+or submit to a Ray cluster.

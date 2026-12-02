@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 import pytest
-from pydantic import ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from tributo.data import IngestionRequest
 from tributo.data.source_config import ParquetSourceConfig
@@ -14,6 +16,9 @@ from tributo.explainability.contracts import (
     ResultPolicy,
 )
 from tributo.explainability.planner import ExplainabilityPlanner
+from tributo.explainability.protocols import SupportDecision
+from tributo.explainability.registry import ExplainerRegistry
+from tributo.explainability.shap import ShapAdapter
 from tributo.exporting.assembler import BundleAssembler
 from tributo.exporting.capabilities import ArtifactCapability, CapabilityRegistry
 from tributo.exporting.manifest import ManifestSourceInfo
@@ -55,6 +60,106 @@ def test_disabled_config_is_default_and_serializable() -> None:
 def test_request_model_role_is_resolved_from_bundle_descriptor_by_default() -> None:
     request = _request()
     assert request.model_role is None
+
+
+def test_explainer_options_round_trip_json() -> None:
+    options = {"levels": [1, {"keep": True}], "label": None}
+    request = _request(explainer_options=options)
+
+    assert (
+        ExplainabilityRequest.model_validate_json(
+            request.model_dump_json()
+        ).explainer_options
+        == options
+    )
+
+
+@pytest.mark.parametrize(
+    ("options", "error"),
+    [
+        pytest.param({"cutoff": float("inf")}, "finite JSON", id="non-finite"),
+        pytest.param({"layer": object()}, "explainer_options", id="non-json"),
+        pytest.param({"nested": {"token": "example"}}, "credentials", id="credential"),
+    ],
+)
+def test_explainer_options_reject_nonportable_values(options, error) -> None:
+    with pytest.raises(ValidationError, match=error):
+        _request(explainer_options=options)
+
+
+@pytest.mark.parametrize(
+    ("caller_options", "effective_options", "error"),
+    [
+        pytest.param(
+            {},
+            {"threshold": float("inf")},
+            "finite JSON",
+            id="non-finite-component-default",
+        ),
+        pytest.param(
+            {"payload": {"alias": "service"}},
+            {"api_key": "fixture-value"},
+            "credentials",
+            id="credentials-after-normalization",
+        ),
+    ],
+)
+def test_planner_checks_effective_options(
+    caller_options, effective_options, error
+) -> None:
+    class Options(BaseModel):
+        model_config = ConfigDict(ser_json_inf_nan="constants")
+        payload: dict[str, Any] = Field(default_factory=lambda: effective_options)
+
+        @field_validator("payload")
+        @classmethod
+        def normalize(cls, value):
+            return effective_options
+
+    class Adapter(ShapAdapter):
+        options_model = Options
+
+        @classmethod
+        def supports(cls, context, request):
+            raise AssertionError("invalid options reached the adapter")
+
+    registry = ExplainerRegistry()
+    registry.register(Adapter)
+
+    with pytest.raises(ValidationError, match=error):
+        ExplainabilityPlanner(registry).plan(
+            None, _request(explainer_options=caller_options), output_count=1
+        )
+
+
+def test_planner_preserves_component_normalization_and_request_fields() -> None:
+    class Options(BaseModel):
+        scale: int
+        fallback: float | None = None
+
+        @field_validator("scale")
+        @classmethod
+        def normalize(cls, value: int) -> int:
+            return value + 1
+
+    class Adapter(ShapAdapter):
+        options_model = Options
+
+        @classmethod
+        def supports(cls, context, request):
+            assert request.explainer_options == {"scale": 3, "fallback": None}
+            return SupportDecision(supported=True)
+
+    registry = ExplainerRegistry()
+    registry.register(Adapter)
+    request = _request(explainer_options={"scale": 2})
+
+    plan = ExplainabilityPlanner(registry).plan(None, request, output_count=1)
+
+    assert plan.request.model_dump(mode="json") == {
+        **request.model_dump(mode="json"),
+        "explainer_options": {"scale": 3, "fallback": None},
+    }
 
 
 def test_output_selection_defaults_to_all_and_is_serializable() -> None:
