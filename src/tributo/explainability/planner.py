@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from pydantic import BaseModel, ValidationError
+
 from tributo.explainability.contracts import ExplainabilityRequest
 from tributo.explainability.protocols import (
     ExplainableModelContext,
@@ -92,6 +94,34 @@ class ExplainabilityPlanner:
     ) -> ExplainabilityPlan:
         adapter_id = f"{request.explainer}-v1"
         adapter = self._registry.get(adapter_id)
+        options_model = getattr(adapter, "options_model", None)
+        if options_model is None:
+            if request.explainer_options:
+                raise ValueError(f"Explainer {adapter_id!r} does not accept options")
+        else:
+            if not isinstance(options_model, type) or not issubclass(
+                options_model, BaseModel
+            ):
+                raise ValueError(
+                    f"Explainer {adapter_id!r} must declare a Pydantic options_model"
+                )
+            try:
+                options = options_model.model_validate(request.explainer_options)
+            except ValidationError:
+                raise ValueError(
+                    f"Invalid explainer_options for {adapter_id!r}"
+                ) from None
+            normalized_options = options.model_dump(mode="json")
+            if not isinstance(normalized_options, dict):
+                raise ValueError(
+                    f"Explainer {adapter_id!r} options must serialize to a JSON object"
+                )
+            request = ExplainabilityRequest.model_validate(
+                {
+                    **request.model_dump(mode="python"),
+                    "explainer_options": normalized_options,
+                }
+            )
         decision = adapter.supports(context, request)
         if not decision.supported:
             missing = (
