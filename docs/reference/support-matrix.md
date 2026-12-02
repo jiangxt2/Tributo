@@ -152,11 +152,11 @@ real-model tests. Transformers 5.x export requires PyTorch 2.11 or newer, while
 the shared PyTorch extra retains its lower minimum for 4.x compatibility. The
 general `hf` extra does not impose these exporter-specific bounds.
 
-The ONNX entries describe execution of validated tensors. DNN/PU Bundle
-publication includes digest-protected preprocessing state, and
-`IdentityPredictor` consumes it for raw-feature online inference. In v1.0.0,
-batch inference requires callers to bind already-preprocessed
-tensors; it does not apply DNN/PU preprocessing implicitly.
+For DNN/PU artifacts without fitted preprocessing state, bind
+already-preprocessed columns in batch requests. Artifacts with fitted state
+require an explicit `raw` or `prepared` mode and support batch inference only.
+See [batch inference](../how-to/inference.md#bundle-aware-request) for the input
+bindings and digest requirements.
 
 ## Serving and streaming
 
