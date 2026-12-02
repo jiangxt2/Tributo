@@ -1706,6 +1706,7 @@ def test_algorithm_runner_preserves_bundle_delivery_and_suite_selection(
     (fixture / "manifest.json").write_text("{}")
     suite = SimpleNamespace(
         env={},
+        log_dir=tmp_path,
         runtime=SimpleNamespace(
             image_id="sha256:" + "a" * 64,
             identity=SimpleNamespace(local_tag="runtime:local"),
@@ -1743,6 +1744,12 @@ def test_algorithm_runner_preserves_bundle_delivery_and_suite_selection(
             commands.append(args) or subprocess.CompletedProcess(args, 0, "", "")
         ),
     )
+    installs: list[list[str]] = []
+    monkeypatch.setattr(
+        tributo_it,
+        "_run_streamed",
+        lambda command, env, log: installs.append(command),
+    )
     monkeypatch.setattr(
         suites,
         "_pytest",
@@ -1766,6 +1773,14 @@ def test_algorithm_runner_preserves_bundle_delivery_and_suite_selection(
         for command in commands
     )
     if selection == "all":
+        assert len(installs) == 1
+        install = installs[0]
+        assert "--no-deps" in install and "--no-index" in install
+        assert (
+            install[install.index("--target") + 1]
+            == environment["TRIBUTO_CORE_WHEEL_SITE"]
+        )
+        assert install[-1] == environment["TRIBUTO_CORE_WHEEL"]
         assert bundles == ["torch_recipe_algorithm_plugin", "offline_algorithm_plugin"]
         assert "tests/training/test_graph_core_gate.py" in targets
         assert (
@@ -1775,9 +1790,104 @@ def test_algorithm_runner_preserves_bundle_delivery_and_suite_selection(
             ).hexdigest()
         )
     else:
+        assert installs == []
+        assert environment["TRIBUTO_CORE_WHEEL_SITE"] == ""
         assert bundles == ["torch_recipe_algorithm_plugin"]
         assert len(targets) == 2 and all(
             target.startswith("tests/training/test_dnn_pu_training.py::")
             for target in targets
         )
         assert environment["TRIBUTO_OFFLINE_ALGORITHM_BUNDLE_SHA256"] == ""
+
+
+def test_core_wheel_jobs_exclude_checkout_code_and_metadata(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tests.support import core_wheel
+
+    wheel = tmp_path / "tributo-2.1.0.dev0-py3-none-any.whl"
+    wheel.write_bytes(b"wheel for digest selection")
+    monkeypatch.setenv("TRIBUTO_CORE_WHEEL_SITE", str(tmp_path))
+    runtime = core_wheel.core_wheel_runtime_env(
+        wheel, env_vars={"PYTHONPATH": "/workspace/tributo-src/src", "GATE": "graph"}
+    )
+
+    assert "pip" not in runtime and "py_modules" not in runtime
+    assert runtime["excludes"] == ["/src/", "/*.dist-info/"]
+    assert runtime["env_vars"]["PYTHONPATH"] == str(tmp_path.resolve())
+    assert runtime["env_vars"]["GATE"] == "graph"
+
+
+@pytest.mark.parametrize(
+    ("failure", "message"),
+    [
+        pytest.param(None, None, id="installed-wheel-and-image-ray"),
+        pytest.param("source", "outside the Wheel site", id="source-shadow"),
+        pytest.param("metadata", "metadata is shadowed", id="metadata-shadow"),
+        pytest.param("digest", "submitted Wheel digest", id="wrong-wheel"),
+        pytest.param("ray-version", "cluster Ray runtime", id="ray-version-drift"),
+        pytest.param("ray-origin", "cluster Ray runtime", id="ray-path-shadow"),
+    ],
+)
+def test_core_wheel_origin_and_ray_evidence_reject_shadowing(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    failure: str | None,
+    message: str | None,
+) -> None:
+    from tests.support import core_wheel
+
+    site = tmp_path / "site"
+    site.mkdir()
+    ray_origin = str(tmp_path / "image" / "ray" / "__init__.py")
+    for name, value in {
+        "TRIBUTO_CORE_WHEEL_SITE": str(site),
+        "TRIBUTO_CORE_WHEEL_SHA256": "a" * 64,
+        "TRIBUTO_CORE_RAY_VERSION": "2.60.0",
+        "TRIBUTO_CORE_RAY_ORIGIN": ray_origin,
+    }.items():
+        monkeypatch.setenv(name, value)
+    modules = {
+        "tributo": SimpleNamespace(
+            __file__=str(
+                (tmp_path / "src" if failure == "source" else site)
+                / "tributo"
+                / "__init__.py"
+            )
+        ),
+        "ray": SimpleNamespace(
+            __version__="2.59.0" if failure == "ray-version" else "2.60.0",
+            __file__=str(tmp_path / "overlay" / "ray.py")
+            if failure == "ray-origin"
+            else ray_origin,
+        ),
+    }
+    original_import = core_wheel.importlib.import_module
+    monkeypatch.setattr(
+        core_wheel.importlib,
+        "import_module",
+        lambda name: modules[name] if name in modules else original_import(name),
+    )
+    distribution = SimpleNamespace(
+        version="2.1.0.dev0",
+        locate_file=lambda name: tmp_path if failure == "metadata" else site,
+        read_text=lambda name: json.dumps(
+            {
+                "archive_info": {
+                    "hashes": {"sha256": ("b" if failure == "digest" else "a") * 64}
+                }
+            }
+        ),
+    )
+    monkeypatch.setattr(
+        core_wheel.importlib.metadata, "distribution", lambda name: distribution
+    )
+    monkeypatch.setattr(core_wheel.importlib.metadata, "version", lambda name: "2.60.0")
+
+    if message is not None:
+        with pytest.raises(AssertionError, match=message):
+            core_wheel.assert_core_wheel_runtime()
+    else:
+        core_wheel.assert_core_wheel_runtime()
+        assert f"ray=2.60.0 ({ray_origin})" in capsys.readouterr().out

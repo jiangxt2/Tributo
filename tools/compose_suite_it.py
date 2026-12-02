@@ -318,6 +318,33 @@ def _copy_bundle(suite: it.DockerRaySuite, source: Path, target: str) -> None:
         )
 
 
+def _prepare_core_wheel_jobs(
+    suite: it.DockerRaySuite, wheel: str, directory: str
+) -> str:
+    site = f"{directory}/core-wheel-site"
+    it._run_streamed(
+        suite.command(
+            "exec",
+            "-T",
+            "ray-head",
+            "python",
+            "-m",
+            "pip",
+            "install",
+            "--disable-pip-version-check",
+            "--no-deps",
+            "--no-index",
+            "--no-compile",
+            "--target",
+            site,
+            wheel,
+        ),
+        suite.env,
+        suite.log_dir / "core-wheel-install.log",
+    )
+    return site
+
+
 def _capture_job_diagnostics(suite: it.DockerRaySuite, directory: Path) -> None:
     script = """import json
 from pathlib import Path
@@ -419,6 +446,11 @@ def run_algorithm_contract(selection: str) -> None:
         it._run(
             suite.command("cp", str(core_wheel), f"ray-head:{core_path}"), env=suite.env
         )
+        core_site = (
+            _prepare_core_wheel_jobs(suite, core_path, container_root)
+            if selection == "all"
+            else ""
+        )
         if offline is not None:
             _copy_bundle(suite, offline, offline_path)
             it._run(
@@ -475,6 +507,7 @@ client.upload_file({offline_path + ".zip"!r}, bucket, {project + "/offline-bundl
                     "TRIBUTO_DOCKER_GRAPH_CORE_GATE": "1",
                     "TRIBUTO_DOCKER_FRAMEWORK_NATIVE_COVERAGE": "1",
                     "TRIBUTO_CORE_WHEEL": core_path,
+                    "TRIBUTO_CORE_WHEEL_SITE": core_site,
                     "TRIBUTO_TORCH_RECIPE_PLUGIN_BUNDLE": recipe_path,
                     "TRIBUTO_OFFLINE_ALGORITHM_BUNDLE": offline_path,
                     "TRIBUTO_OFFLINE_ALGORITHM_BUNDLE_URI": offline_uri,

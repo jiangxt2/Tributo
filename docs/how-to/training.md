@@ -57,6 +57,15 @@ against the locked Ray version. Portable Tune's former `TuneSearchConfig` and
 `output_path` interface is replaced by Ray configuration objects. Arbitrary
 pause/resume schedulers and Tune trial recovery are not supported.
 
+For the `ray_train_torch` strategy, each trial reserves one CPU for its Tune
+driver. Ray Train reserves the requested worker resources separately through
+`ScalingConfig`. With the default search algorithm or an unwrapped Ray
+`Searcher`, an unset `TuneConfig.max_concurrent_trials` limits Torch to one
+trial at a time. Set it explicitly to increase concurrency for those searchers.
+An explicit `ConcurrencyLimiter` or custom `SearchAlgorithm` retains its own
+concurrency control. Budget one driver CPU plus all worker resources for each
+concurrent trial.
+
 For XGBoost running with Ray Train V2, enable
 `training.checkpoint_interval_rounds` and set `progress_attr` to the reported
 progress field. Configure ASHA's `time_attr` and `max_t` in the same units.

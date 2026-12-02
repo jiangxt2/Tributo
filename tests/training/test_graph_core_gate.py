@@ -12,6 +12,7 @@ from typing import Any, cast
 import pytest
 from ray.job_submission import JobStatus, JobSubmissionClient
 
+from tests.support.core_wheel import core_wheel_runtime_env
 from tributo._common import DEFAULT_DASHBOARD_URL
 from tributo.training import wait_for_job
 
@@ -63,17 +64,16 @@ def test_core_graph_partition_contract_runs_on_two_workers(
 
     run_id = f"graph-core-{uuid.uuid4().hex}"
     gate_root = Path(f"/workspace/tributo-work/{run_id}")
-    runtime_env = {
-        "working_dir": "/workspace/tributo-src",
-        "py_modules": [str(core_wheel)],
-        "env_vars": {
+    runtime_env = core_wheel_runtime_env(
+        core_wheel,
+        env_vars={
             "RAY_ENABLE_UV_RUN_RUNTIME_ENV": "0",
             "RAY_ACCEL_ENV_VAR_OVERRIDE_ON_ZERO": "0",
             "TRIBUTO_GRAPH_CORE_GATE_ROOT": str(gate_root),
             "TRIBUTO_RUN_ID": run_id,
             "TRIBUTO_ATTEMPT_ID": "attempt-1",
         },
-    }
+    )
     job_id = job_client.submit_job(
         entrypoint="python tests/training/jobs/graph_core_gate_job.py",
         runtime_env=runtime_env,
