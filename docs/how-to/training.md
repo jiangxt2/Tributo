@@ -59,12 +59,10 @@ pause/resume schedulers and Tune trial recovery are not supported.
 
 For the `ray_train_torch` strategy, each trial reserves one CPU for its Tune
 driver. Ray Train reserves the requested worker resources separately through
-`ScalingConfig`. With the default search algorithm or an unwrapped Ray
-`Searcher`, an unset `TuneConfig.max_concurrent_trials` limits Torch to one
-trial at a time. Set it explicitly to increase concurrency for those searchers.
-An explicit `ConcurrencyLimiter` or custom `SearchAlgorithm` retains its own
-concurrency control. Budget one driver CPU plus all worker resources for each
-concurrent trial.
+`ScalingConfig`. Torch supports one trial at a time. Leave
+`TuneConfig.max_concurrent_trials` unset or set it to `1`. Use the default search
+algorithm or a Ray `Searcher`. If you supply a `ConcurrencyLimiter`, set its
+`max_concurrent` to `1`. Budget one driver CPU plus all worker resources.
 
 For XGBoost running with Ray Train V2, enable
 `training.checkpoint_interval_rounds` and set `progress_attr` to the reported

@@ -191,10 +191,9 @@ class PortableTuneRunner:
     for native Tune configuration. Supply a Ray ``RunConfig`` to ``run``.
     Pass scheduler objects rather than strings. For XGBoost intermediate
     reports, set ``progress_attr`` and configure ASHA's ``time_attr`` to match.
-    Torch trials reserve one CPU for the Tune driver; Ray Train reserves their
-    workers separately. With the default search algorithm or an unwrapped
-    ``Searcher``, Torch concurrency defaults to one trial. Explicit concurrency
-    limits and custom search algorithms retain their own concurrency control.
+    Torch trials reserve one CPU for the Tune driver. Ray Train reserves the
+    workers separately. The Torch strategy runs one trial at a time and
+    accepts the default search algorithm or a Ray ``Searcher`` with a limit of one.
     """
 
     def __init__(
@@ -383,14 +382,24 @@ class PortableTuneRunner:
         assert distribution is not None
         bundles: list[dict[str, float]] = [{"CPU": 1}]
         if distribution.strategy is DistributionStrategy.RAY_TRAIN_TORCH:
-            # Ray Train V2 creates its own worker placement group.
+            # Multiple Tune drivers could starve Ray Train's worker groups.
+            if tune_config.max_concurrent_trials not in (None, 1):
+                raise JobConfigurationError(
+                    "portable Torch Tune requires max_concurrent_trials=1 or None"
+                )
             search_alg = tune_config.search_alg
-            if (
-                tune_config.max_concurrent_trials is None
-                and not isinstance(search_alg, ConcurrencyLimiter)
-                and (search_alg is None or isinstance(search_alg, Searcher))
-            ):
+            if isinstance(search_alg, ConcurrencyLimiter):
+                if search_alg.max_concurrent != 1:
+                    raise JobConfigurationError(
+                        "portable Torch Tune requires ConcurrencyLimiter(max_concurrent=1)"
+                    )
+                tune_config.max_concurrent_trials = None
+            elif search_alg is None or isinstance(search_alg, Searcher):
                 tune_config.max_concurrent_trials = 1
+            else:
+                raise JobConfigurationError(
+                    "portable Torch Tune requires the default search algorithm or a Ray Searcher"
+                )
         else:
             resources = (
                 self._request.resources_per_worker or distribution.resources_per_worker

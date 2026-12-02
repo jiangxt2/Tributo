@@ -230,10 +230,10 @@ def _runner_for_trainable() -> PortableTuneRunner:
         pytest.param(
             DistributionStrategy.RAY_TRAIN_TORCH,
             True,
-            3,
-            3,
+            1,
+            1,
             None,
-            id="torch-requested-explicit-concurrency",
+            id="torch-requested-single-trial",
         ),
         pytest.param(
             DistributionStrategy.RAY_TRAIN_TORCH,
@@ -246,18 +246,10 @@ def _runner_for_trainable() -> PortableTuneRunner:
         pytest.param(
             DistributionStrategy.RAY_TRAIN_TORCH,
             False,
+            1,
             None,
-            None,
-            ConcurrencyLimiter(Searcher(), max_concurrent=3),
-            id="torch-explicit-searcher-limit",
-        ),
-        pytest.param(
-            DistributionStrategy.RAY_TRAIN_TORCH,
-            False,
-            None,
-            None,
-            SearchGenerator(Searcher()),
-            id="torch-custom-search-algorithm",
+            ConcurrencyLimiter(Searcher(), max_concurrent=1),
+            id="torch-single-trial-limiter",
         ),
     ],
 )
@@ -309,6 +301,50 @@ def test_tune_placement_and_concurrency_use_strategy(
     assert snapshot.max_concurrent_trials == expected_concurrent
     assert snapshot.search_alg is search_alg
     assert config.max_concurrent_trials == max_concurrent
+
+
+@pytest.mark.parametrize(
+    ("limit", "search_alg", "message"),
+    [
+        pytest.param(2, None, "max_concurrent_trials=1 or None", id="parallel"),
+        pytest.param(0, None, "max_concurrent_trials=1 or None", id="unlimited"),
+        pytest.param(
+            None,
+            ConcurrencyLimiter(Searcher(), max_concurrent=2),
+            "requires ConcurrencyLimiter",
+            id="parallel-limiter",
+        ),
+        pytest.param(
+            1,
+            SearchGenerator(Searcher()),
+            "requires the default search algorithm or a Ray Searcher",
+            id="search-algorithm-ignores-tune-limit",
+        ),
+    ],
+)
+def test_torch_tune_rejects_unbounded_concurrency_before_start(
+    limit: int | None, search_alg: Searcher | SearchGenerator | None, message: str
+) -> None:
+    runner = _runner_for_trainable()
+    runner._descriptor = SimpleNamespace(
+        registration=SimpleNamespace(
+            distribution_spec=SimpleNamespace(
+                strategy=DistributionStrategy.RAY_TRAIN_TORCH
+            )
+        )
+    )
+    runner._ray_tune_config = tune.TuneConfig(
+        metric="loss", max_concurrent_trials=limit, search_alg=search_alg
+    )
+    runner._ray_param_space = {}
+    with (
+        patch("ray.is_initialized", return_value=True),
+        patch("tributo.training.portable_tune.Tuner") as tuner,
+        pytest.raises(JobConfigurationError, match=message),
+    ):
+        runner.run(run_config=tune.RunConfig(storage_path="/tmp/tune-test"))
+
+    tuner.assert_not_called()
 
 
 def test_fit_only_plan_rebinds_runtime_digest_and_disables_output_contract() -> None:
