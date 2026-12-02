@@ -7,7 +7,7 @@
 
 ## Description
 
-> Briefly describe what this PR accomplishes and why it is needed. Mention user-facing, API, or breaking changes when applicable.
+> Briefly describe what this PR accomplishes and why it is needed. Mention user-facing, API, or breaking changes when applicable. For algorithm changes, identify the affected algorithms or registration IDs.
 
 ## Related issues
 
@@ -16,7 +16,9 @@
 ## Additional information
 
 > Include when applicable:
-> - Tests run and their results, including pending or unavailable integration tests
-> - User-facing, API, or breaking changes and migration notes
+> - Reproducible test commands and results, including pending or unavailable integration tests
+> - For numerical behavior changes, the comparison baseline and acceptance tolerances
+> - For distributed algorithm changes, the execution profile and worker count validated
+> - User-facing, API, or breaking changes and migration notes, including algorithm and Bundle compatibility when affected
 > - New or changed dependencies and license review status
 > - Documentation, screenshots, risks, or known limitations
