@@ -367,11 +367,15 @@ _TUNE_REPORTER = object()
 
 
 @pytest.mark.parametrize(
-    ("reporter", "additional_callbacks", "fit_fails"),
+    ("reporter", "additional_callbacks", "fit_fails", "prepared_rows"),
     [
-        pytest.param(None, (), False, id="without-tune"),
-        pytest.param(_TUNE_REPORTER, (_TUNE_REPORTER,), False, id="with-tune"),
-        pytest.param(None, (), True, id="fit-failure-closes-input"),
+        pytest.param(None, (), False, None, id="without-tune"),
+        pytest.param(_TUNE_REPORTER, (_TUNE_REPORTER,), False, None, id="with-tune"),
+        pytest.param(None, (), True, None, id="fit-failure-closes-input"),
+        pytest.param(None, (), False, 5, id="worker-preparation-skips-source-count"),
+        pytest.param(
+            None, (), False, 6, id="worker-preparation-rejects-incomplete-fit"
+        ),
     ],
 )
 def test_framework_native_runtime_counts_routes_before_trainer_and_fit(
@@ -379,6 +383,7 @@ def test_framework_native_runtime_counts_routes_before_trainer_and_fit(
     reporter: object,
     additional_callbacks: tuple,
     fit_fails: bool,
+    prepared_rows: int | None,
 ) -> None:
     from ray.train.v2.api import data_parallel_trainer
 
@@ -427,6 +432,8 @@ def test_framework_native_runtime_counts_routes_before_trainer_and_fit(
             return SimpleNamespace(metrics={"score": 0.75})
 
     class Algorithm:
+        prepares_input_in_workers = prepared_rows is not None
+
         def validate_environment(self) -> None:
             events.append("validate")
 
@@ -435,8 +442,9 @@ def test_framework_native_runtime_counts_routes_before_trainer_and_fit(
             return datasets
 
         def build_trainer(self, _config: object, _datasets: object) -> Trainer:
-            assert datasets["train"].count_calls == 1
-            assert datasets["validation"].count_calls == 1
+            assert all(
+                ds.count_calls == int(prepared_rows is None) for ds in datasets.values()
+            )
             events.append("build")
             return Trainer()
 
@@ -449,6 +457,7 @@ def test_framework_native_runtime_counts_routes_before_trainer_and_fit(
                 "workers": workers,
                 "state": _evidence()["state"],
                 "input_complete": True,
+                "prepared_input_rows": {"train": prepared_rows, "validation": 5},
             }
 
         def checkpoint_source(self, _result: object) -> object:
@@ -511,6 +520,9 @@ def test_framework_native_runtime_counts_routes_before_trainer_and_fit(
         if fit_fails:
             with pytest.raises(RuntimeError, match="fit failed"):
                 FrameworkNativeRuntime().execute(envelope)
+        elif prepared_rows == 6:
+            with pytest.raises(AlgorithmExecutionError, match="coverage|rows"):
+                FrameworkNativeRuntime().execute(envelope)
         else:
             result = FrameworkNativeRuntime().execute(envelope)
             assert result.execution.status == "succeeded"
@@ -518,9 +530,12 @@ def test_framework_native_runtime_counts_routes_before_trainer_and_fit(
     finally:
         _trial_reporter.reset(token)
 
-    assert events.index("build") > max(
-        events.index("count:train"), events.index("count:validation")
-    )
+    if prepared_rows is None:
+        assert events.index("build") > max(
+            events.index("count:train"), events.index("count:validation")
+        )
+    else:
+        assert not any(event.startswith("count:") for event in events)
     assert events.index("fit") > events.index("build")
     assert prepared.closed
 

@@ -3,12 +3,18 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from typing import Any, ClassVar, Literal, TypedDict
 
 from tributo._common.logging import active_logging_policy
 from tributo._common.reporting.session import current_policy
-from tributo.data import IngestionPlanReceipt
-from tributo.exceptions import ResultMaterializationError, ResultWriteError
+from tributo.data import (
+    IngestionPlanReceipt,
+    ProviderSourceConfig,
+    RayReadTaskOptions,
+    SqlSourceConfig,
+)
+from tributo.exceptions import ResultMaterializationError
 from tributo.inference.contracts import (
     BoundResultSink,
     FailureDiagnostic,
@@ -17,6 +23,7 @@ from tributo.inference.contracts import (
     PreparedInferencePlan,
     PreparedModelProvenance,
     ResolvedInference,
+    ResolvedInputSelection,
     ResultSink,
     ResultSinkReceipt,
     ResultSinkRequest,
@@ -49,10 +56,12 @@ class RayMapBatchesExecutor:
         *,
         kernel_provider: ModelKernelProvider | None = None,
         kernel_factory: PredictionKernelFactory | None = None,
+        on_input_prepared: Callable[[int, int], None] | None = None,
     ) -> None:
         self._inputs = input_resolver or IngestionGatewayInputResolver()
         self._kernel_provider = kernel_provider
         self._kernel_factory = kernel_factory
+        self._on_input_prepared = on_input_prepared
 
     def execute(self, plan: ResolvedInference, sink: ResultSink) -> InferenceResult:
         """Compatibility facade that opens data before core execution."""
@@ -71,10 +80,17 @@ class RayMapBatchesExecutor:
             plan, sink
         )
         try:
+            source_read_cpus = (
+                _source_read_cpus(plan.input)
+                if prepared.execution.materialization is not None
+                else 1.0
+            )
             opened = self._inputs.open(plan.input)
         except Exception as exc:
             return _failed_result(prepared, phase="acquisition", exc=exc)
-        return self._execute_opened(prepared, sink, opened, kernel_factory)
+        return self._execute_opened(
+            prepared, sink, opened, kernel_factory, source_read_cpus=source_read_cpus
+        )
 
     def execute_prepared(
         self,
@@ -126,8 +142,12 @@ class RayMapBatchesExecutor:
         sink: BoundResultSink,
         opened: OpenedInferenceInput,
         kernel_factory: PredictionKernelFactory,
+        *,
+        source_read_cpus: float = 1.0,
     ) -> InferenceResult:
         """Build and materialize the Ray graph over a prepared input."""
+        prepared_workers = None
+        phase: Literal["execution", "materialization", "sink"] = "execution"
         try:
             import ray.data
 
@@ -138,58 +158,63 @@ class RayMapBatchesExecutor:
             policy = current_policy()
             if policy:
                 constructor_options["_reporting_policy"] = policy
-            predicted = opened.dataset.map_batches(
-                KernelBatchPredictor,
-                fn_constructor_args=(
-                    kernel_factory,
-                    plan.input_binding,
-                    plan.output_binding,
-                ),
-                fn_constructor_kwargs=constructor_options,
-                batch_format="numpy",
-                batch_size=plan.execution.batch_size,
-                compute=ray.data.ActorPoolStrategy(size=plan.execution.concurrency),
-                num_cpus=plan.execution.num_cpus_per_actor,
-                num_gpus=plan.execution.num_gpus_per_actor,
-            )
-        except Exception as exc:
-            _cancel_safely(opened)
-            return _failed_result(
-                plan,
-                phase="execution",
-                exc=exc,
-                ingestion_receipt=opened.receipt,
-            )
+            if plan.execution.materialization is not None:
+                from tributo.inference.materialization import PreparedInferenceWorkers
 
-        try:
+                prepared_workers = PreparedInferenceWorkers()
+                prepared_workers.prepare(
+                    opened.dataset,
+                    plan,
+                    kernel_factory,
+                    constructor_options,
+                    source_read_cpus=source_read_cpus,
+                )
+                logger.info(
+                    "Inference input prepared: rows=%s bytes=%s",
+                    prepared_workers.rows,
+                    prepared_workers.size_bytes,
+                )
+                if self._on_input_prepared is not None:
+                    self._on_input_prepared(
+                        prepared_workers.rows, prepared_workers.size_bytes
+                    )
+                predicted = prepared_workers.predictions()
+            else:
+                predicted = opened.dataset.map_batches(
+                    KernelBatchPredictor,
+                    fn_constructor_args=(
+                        kernel_factory,
+                        plan.input_binding,
+                        plan.output_binding,
+                    ),
+                    fn_constructor_kwargs=constructor_options,
+                    batch_format="numpy",
+                    batch_size=plan.execution.batch_size,
+                    compute=ray.data.ActorPoolStrategy(size=plan.execution.concurrency),
+                    num_cpus=plan.execution.num_cpus_per_actor,
+                    num_gpus=plan.execution.num_gpus_per_actor,
+                )
+            phase = "sink"
             receipt = sink.write(
                 predicted,
                 run_id=plan.run_id,
                 plan_digest=plan.plan_digest,
             )
-        except ResultWriteError as exc:
+        except BaseException as exc:
             _cancel_safely(opened)
+            if not isinstance(exc, Exception):
+                raise
+            if phase == "sink" and isinstance(exc, ResultMaterializationError):
+                phase = "materialization"
             return _failed_result(
                 plan,
-                phase="sink",
+                phase=phase,
                 exc=exc,
                 ingestion_receipt=opened.receipt,
             )
-        except ResultMaterializationError as exc:
-            _cancel_safely(opened)
-            return _failed_result(
-                plan,
-                phase="materialization",
-                exc=exc,
-                ingestion_receipt=opened.receipt,
-            )
-        except Exception as exc:
-            _cancel_safely(opened)
-            return _failed_result(
-                plan,
-                phase="sink",
-                exc=exc,
-                ingestion_receipt=opened.receipt,
+        finally:
+            cleanup_failures = (
+                prepared_workers.close() if prepared_workers is not None else 0
             )
 
         try:
@@ -205,6 +230,15 @@ class RayMapBatchesExecutor:
             **_result_identity(plan, opened.receipt),
             ingestion_receipt=opened.receipt,
             sink_receipt=receipt,
+            input_rows=prepared_workers.rows if prepared_workers is not None else None,
+            metrics=(
+                {
+                    "prepared_input_bytes": prepared_workers.size_bytes,
+                    "input_cleanup_failures": cleanup_failures,
+                }
+                if prepared_workers is not None
+                else {}
+            ),
             output_rows=receipt.rows_written,
             status="succeeded",
         )
@@ -308,6 +342,27 @@ def _result_identity(
         "flavor_id": plan.model_provenance.runtime_id,
         "source_ref_id": source_ref,
     }
+
+
+def _source_read_cpus(selection: ResolvedInputSelection) -> float:
+    """Reserve at least one CPU, including the known Doris read task override."""
+    if selection.descriptor.binding_id != "ray_doris.ray.doris":
+        return 1.0
+    source = selection.request.source
+    if isinstance(source, SqlSourceConfig):
+        options = source.ray_remote_args
+    elif isinstance(source, ProviderSourceConfig):
+        raw_options = source.options.get("ray_remote_args")
+        options = (
+            RayReadTaskOptions.model_validate(raw_options)
+            if raw_options is not None
+            else None
+        )
+    else:
+        return 1.0
+    if options is None or options.num_cpus is None:
+        return 1.0
+    return max(1.0, options.num_cpus)
 
 
 def _cancel_safely(opened: OpenedInferenceInput) -> None:

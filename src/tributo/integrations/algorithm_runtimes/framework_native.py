@@ -6,7 +6,7 @@ import hashlib
 import json
 from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import ray
 
@@ -49,6 +49,11 @@ from tributo.util.annotations import DeveloperAPI
 FRAMEWORK_NATIVE_RUNTIME_ID = FORMAL_DISTRIBUTED_STRATEGY_CONTRACTS[
     DistributionStrategy.FRAMEWORK_NATIVE
 ].runtime_id
+
+if TYPE_CHECKING:
+    from tributo.integrations.algorithm_runtimes.input_preparation import (
+        PreparedInputReporting,
+    )
 
 
 def _bundle_export_failure_message(error: BundleExportError) -> str:
@@ -128,7 +133,8 @@ def _framework_input_coverage_snapshot(
     prepared_views: Mapping[str, object],
     datasets: Mapping[str, object],
     policy: FrameworkNativePolicy,
-) -> tuple[int, dict[str, str], dict[str, int]]:
+    count_source: bool = True,
+) -> tuple[int | None, dict[str, str], dict[str, int]]:
     """Validate trainer input roles and count each routed Dataset once."""
     if any(not isinstance(role, str) or not role for role in datasets):
         raise AlgorithmConfigurationError(
@@ -144,6 +150,8 @@ def _framework_input_coverage_snapshot(
             raise AlgorithmConfigurationError(
                 "framework-native multi-role trainer inputs require declared input_routes"
             )
+        if not count_source:
+            return None, {}, {}
         training_dataset = datasets["train"]
         count_training_rows = getattr(training_dataset, "count", None)
         if not callable(count_training_rows):
@@ -209,6 +217,8 @@ def _framework_input_coverage_snapshot(
         )
 
     role_modes = {role: routes[role].mode for role in sorted(dataset_roles)}
+    if not count_source:
+        return None, role_modes, {}
     role_datasets = {role: datasets[role] for role in sorted(dataset_roles)}
 
     def count_dataset(role: str, dataset: object) -> tuple[str, int]:
@@ -236,6 +246,22 @@ def _framework_input_coverage_snapshot(
             "framework-native training Dataset must be non-empty"
         )
     return expected_training_rows, role_modes, expected_role_rows
+
+
+def _prepared_input_counts(
+    evidence: Mapping[str, Any], roles: set[str]
+) -> dict[str, int]:
+    """Check counts from the completed preparation phase, before fit coverage."""
+    counts = evidence.get("prepared_input_rows")
+    if (
+        not isinstance(counts, Mapping)
+        or set(counts) != roles
+        or any(type(rows) is not int or rows < 1 for rows in counts.values())
+    ):
+        raise AlgorithmExecutionError(
+            "framework-native trainer did not report exact prepared input counts"
+        )
+    return dict(counts)
 
 
 def _validated_framework_evidence(
@@ -628,6 +654,11 @@ class FrameworkNativeRuntime:
                 ) from exc
         algorithm = _algorithm(envelope)
         algorithm.validate_environment()
+        on_input_prepared = getattr(envelope, "on_input_prepared", None)
+        if on_input_prepared is not None and not algorithm.prepares_input_in_workers:
+            raise AlgorithmConfigurationError(
+                "on_input_prepared requires worker input materialization"
+            )
         input_adapter = _load_reference(envelope.plan.runtime.worker_input_adapter_ref)
         if not callable(input_adapter):
             raise AlgorithmConfigurationError(
@@ -638,6 +669,7 @@ class FrameworkNativeRuntime:
             raise AlgorithmConfigurationError(
                 "framework-native input adapter must return PreparedInput"
             )
+        reporting: PreparedInputReporting | None = None
         try:
             datasets = algorithm.bind_datasets(prepared.views)
             if not isinstance(datasets, Mapping):
@@ -655,6 +687,11 @@ class FrameworkNativeRuntime:
                 raise AlgorithmConfigurationError(
                     "framework-native DistributionSpec requires FrameworkNativePolicy"
                 )
+            worker_preparation = algorithm.prepares_input_in_workers
+            if worker_preparation and policy.component_stages:
+                raise AlgorithmConfigurationError(
+                    "worker input preparation requires a single framework fit"
+                )
             (
                 expected_training_rows,
                 input_role_modes,
@@ -664,11 +701,25 @@ class FrameworkNativeRuntime:
                 prepared_views=prepared.views,
                 datasets=datasets,
                 policy=policy,
+                count_source=not worker_preparation,
             )
-            trainer = algorithm.build_trainer(
-                plan.algorithm_config,
-                datasets,
-            )
+            build_config = plan.algorithm_config
+            if on_input_prepared is not None:
+                from tributo.integrations.algorithm_runtimes.input_preparation import (
+                    PreparedInputReporting,
+                )
+
+                reporting = PreparedInputReporting(
+                    on_input_prepared, plan.runtime.worker_count, set(datasets)
+                )
+                reporting.start()
+                build_config = {
+                    **build_config,
+                    "_tributo_input_preparation_ack": reporting.acknowledgements,
+                }
+            trainer = algorithm.build_trainer(build_config, datasets)
+            if reporting is not None:
+                reporting.attach(trainer)
             if distribution.result_policy is ResultPolicy.FIT_ONLY:
                 from tributo.training.portable_tune import _trial_reporter
 
@@ -690,12 +741,17 @@ class FrameworkNativeRuntime:
                 raise AlgorithmConfigurationError(
                     "framework-native build_trainer must return a fit-capable object"
                 )
-            result = fit()
+            result = reporting.fit(fit) if reporting is not None else fit()
             evidence = algorithm.collect_evidence(result)
             if not isinstance(evidence, Mapping):
                 raise AlgorithmExecutionError(
                     "framework-native collect_evidence must return a mapping"
                 )
+            if expected_training_rows is None:
+                prepared_counts = _prepared_input_counts(evidence, set(datasets))
+                expected_training_rows = prepared_counts["train"]
+                if input_role_modes:
+                    expected_input_role_rows = prepared_counts
             resources = WorkerResources(
                 num_cpus=plan.runtime.num_cpus,
                 num_gpus=plan.runtime.num_gpus,
@@ -753,6 +809,8 @@ class FrameworkNativeRuntime:
                 f"framework-native execution failed: {type(exc).__name__}"
             ) from exc
         finally:
+            if reporting is not None:
+                reporting.close()
             prepared.close()
 
 

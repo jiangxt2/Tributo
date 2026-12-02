@@ -41,6 +41,7 @@ from tributo.data.ingestion import (
     open_ingestion,
     ray_worker_distribution_probe,
 )
+from tributo.data.materialization import InputMaterialization
 from tributo.data.persistence import (
     CheckpointStore,
     LocalS3ObjectStore,
@@ -125,6 +126,7 @@ from tributo.data.writing import (
 __all__ = [
     # Neutral shared contracts
     "S3Config",
+    "InputMaterialization",
     "WriteMode",
     # Graph data abstraction
     "GraphSchema",

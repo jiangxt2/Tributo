@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import queue
 import tempfile
 from pathlib import Path
 from types import SimpleNamespace
@@ -11,6 +12,7 @@ from typing import Any
 
 import numpy as np
 import pandas as pd
+import pyarrow as pa
 import pytest
 import ray
 import xgboost
@@ -23,6 +25,7 @@ from tributo.algorithms.builtin.xgboost.checkpointing import (
     read_checkpoint,
     recovery_identity,
 )
+from tributo.algorithms.builtin.xgboost.contracts import XGBoostConfigValidator
 
 
 class _Shard:
@@ -33,6 +36,13 @@ class _Shard:
 
     def iter_batches(self, **kwargs: Any) -> Any:
         self.calls.append(kwargs)
+        if kwargs["batch_format"] == "pyarrow":
+            for start in range(0, len(self.frame), kwargs["batch_size"]):
+                yield pa.Table.from_pandas(
+                    self.frame.iloc[start : start + kwargs["batch_size"]],
+                    preserve_index=False,
+                )
+            return
         yield self.frame.iloc[:0]
         for start in range(0, len(self.frame), kwargs["batch_size"]):
             batch = self.frame.iloc[start : start + kwargs["batch_size"]]
@@ -124,6 +134,107 @@ def _frame() -> pd.DataFrame:
             "label": [0, 0, 0, 1, 1, 1, 1],
         }
     )
+
+
+@pytest.mark.parametrize(
+    "failure", [None, "fit", "missing"], ids=["success", "fit-error", "missing-shard"]
+)
+def test_worker_prepares_once_and_cleans_its_shard(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, failure: str | None
+) -> None:
+    frame = _frame()
+    shard, evidence, reports = _worker(monkeypatch, tmp_path, frame)
+    config = {
+        **_config(evidence),
+        "invocation": "test-attempt",
+        "materialization_path": str(tmp_path),
+    }
+    monkeypatch.setattr(xgboost.collective, "allreduce", lambda values, _op: values * 2)
+    original_report = train.report
+
+    def report(metrics: dict[str, Any], *, checkpoint: Any = None) -> None:
+        original_report(metrics, checkpoint=checkpoint)
+        if failure == "missing" and len(reports) == 1:
+            next(tmp_path.glob("tributo-input-*/train.parquet")).unlink()
+
+    monkeypatch.setattr(train, "report", report)
+    real_train = xgboost.train
+
+    def fit(*args: Any, **kwargs: Any) -> Any:
+        assert reports[0]["metrics"]["prepared_input_rows"] == {"train": 14}
+        paths = list(tmp_path.glob("tributo-input-*/train.parquet"))
+        assert len(paths) == 1
+        assert reports[0]["metrics"]["prepared_input_bytes"] == {
+            "train": 2 * paths[0].stat().st_size
+        }
+        if failure == "fit":
+            raise RuntimeError("injected fit failure")
+        return real_train(*args, **kwargs)
+
+    monkeypatch.setattr(xgboost, "train", fit)
+    if failure == "fit":
+        with pytest.raises(RuntimeError, match="injected fit failure"):
+            algorithm._train_loop(config)
+    elif failure == "missing":
+        with pytest.raises(FileNotFoundError, match="train.parquet"):
+            algorithm._train_loop(config)
+        assert not evidence
+    else:
+        algorithm._train_loop(config)
+        assert evidence[0]["input_rows"] == {"train": 7}
+    assert shard is not None
+    assert shard.calls == [
+        {"batch_format": "pyarrow", "batch_size": 2, "prefetch_batches": 1}
+    ]
+    assert not list(tmp_path.iterdir())
+
+
+def test_worker_preparation_disallows_checkpoint_retry_with_new_shards() -> None:
+    config = {
+        "data": {"label_col": "label", "materialization": {}},
+        "output": {"bundle_uri": "/shared/bundle"},
+        "ray": {"storage_path": "/shared", "max_failures": 1},
+        "training": {"num_rounds": 3, "checkpoint_interval_rounds": 1},
+    }
+    with pytest.raises(ValueError, match="requires ray.max_failures=0"):
+        XGBoostConfigValidator().validate(config)
+
+
+def test_prepared_input_disables_controller_and_preemption_retries() -> None:
+    plan = SimpleNamespace(
+        runtime=SimpleNamespace(resume_from=None),
+        algorithm_config={"data": {"materialization": {}}},
+    )
+    instance = algorithm.DistributedXGBoost(plan)
+    failure = instance._recovery_run_options(0, 0)["failure_config"]
+    assert failure.max_failures == 0
+    assert failure.controller_failure_limit == 0
+    assert failure.max_preemption_failures == 0
+
+
+def test_worker_rejects_prepared_input_before_creating_training_matrix(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    shard, evidence, reports = _worker(monkeypatch, tmp_path, _frame())
+    acknowledgements: queue.Queue = queue.Queue()
+    acknowledgements.put(False)
+    config = {
+        **_config(evidence),
+        "invocation": "test-attempt",
+        "materialization_path": str(tmp_path),
+        "_tributo_input_preparation_ack": acknowledgements,
+    }
+    monkeypatch.setattr(xgboost.collective, "allreduce", lambda values, _op: values * 2)
+
+    def must_not_fit(*args, **kwargs):
+        raise AssertionError("rejected preparation must not fit a model")
+
+    monkeypatch.setattr(xgboost, "DMatrix", must_not_fit)
+    with pytest.raises(AlgorithmExecutionError, match="rejected before"):
+        algorithm._train_loop(config)
+    assert shard is not None and len(shard.calls) == 1
+    assert len(reports) == 1 and not evidence
+    assert not list(tmp_path.iterdir())
 
 
 def test_worker_batches_preserve_rows_order_checkpoint_and_evidence(

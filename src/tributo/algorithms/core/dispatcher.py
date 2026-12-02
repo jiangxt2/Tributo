@@ -72,6 +72,14 @@ class AlgorithmRunCoordinator:
     ) -> AlgorithmRunResult:
         """Open input, invoke the selected Runtime, and close in reverse order."""
         plan.validate_integrity()
+        if context.on_input_prepared is not None and (
+            plan.distribution_spec is None
+            or plan.distribution_spec.strategy
+            is not DistributionStrategy.FRAMEWORK_NATIVE
+        ):
+            raise AlgorithmConfigurationError(
+                "on_input_prepared requires framework-native input materialization"
+            )
         if plan.preprocessing is not None and (
             plan.distribution_spec is None
             or plan.distribution_spec.strategy
@@ -124,6 +132,7 @@ class AlgorithmRunCoordinator:
                 input_payloads=runtime_binding.payloads,
                 artifacts=artifacts,
                 cancelled=cancelled,
+                on_input_prepared=context.on_input_prepared,
             )
             runtime_result = cast(Any, runtime).execute(base_envelope)
             if not isinstance(runtime_result, WorkerExecutionResult) or not isinstance(

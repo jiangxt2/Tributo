@@ -7,6 +7,7 @@ from typing import cast
 import pytest
 
 from tributo.algorithms.api import (
+    AlgorithmConfigurationError,
     AlgorithmExecutionError,
     AlgorithmExecutionResult,
     AlgorithmInputError,
@@ -193,6 +194,22 @@ def test_coordinator_closes_lease_once_on_success(
 
     assert result.execution.status == "succeeded"
     assert calls == ["closed"]
+
+
+def test_preparation_observer_rejects_a_runtime_without_worker_preparation(
+    binary_columns: dict[str, tuple[object, ...]],
+) -> None:
+    observed = []
+    context = InputExecutionContext(
+        {"binary-fixture": FakeInputInvocation(FakeTabularPayload(binary_columns))},
+        on_input_prepared=lambda rows, sizes: observed.append((rows, sizes)),
+    )
+    with pytest.raises(AlgorithmConfigurationError, match="framework-native"):
+        _dispatcher(_SuccessfulRuntime()).execute(
+            formal_request(request_for("external_function", AlgorithmOperation.FIT)),
+            context,
+        )
+    assert not observed
 
 
 def test_coordinator_uses_one_run_identity_for_runtime_and_result(
