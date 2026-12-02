@@ -10,6 +10,7 @@ import logging
 import sys
 import zipfile
 from collections import deque
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
 from email.parser import Parser
 from pathlib import Path
@@ -514,12 +515,28 @@ def _parse_requirements(
         lines = path.read_text(encoding="utf-8").splitlines()
     except OSError as exc:
         raise _configuration_error(f"cannot read requirements file {path}") from exc
+    return _parse_requirement_lines(
+        lines,
+        expected_find_links=f"{_RUNTIME_WORKING_DIR}/{wheelhouse.relative_to(root).as_posix()}",
+        resolve_wheel=lambda line: _resolve_requirement_wheel(
+            line, root, wheelhouse, max_size=max_size
+        ),
+    )
+
+
+def _parse_requirement_lines(
+    lines: Iterable[str],
+    *,
+    expected_find_links: str,
+    resolve_wheel: Callable[[str], _WheelMetadata | None],
+    remote: bool = False,
+) -> tuple[tuple[str, ...], tuple[_WheelMetadata, ...]]:
+    """Apply the same offline pip policy to local and attested requirements."""
     requirements: list[str] = []
     wheel_entries: list[_WheelMetadata] = []
     has_no_index = False
-    expected_find_links = (
-        f"{_RUNTIME_WORKING_DIR}/{wheelhouse.relative_to(root).as_posix()}"
-    )
+    prefix = "remote " if remote else ""
+    no_index_label = "remote requirements" if remote else "requirements.lock"
     for raw_line in lines:
         line = raw_line.split("#", 1)[0].strip()
         if not line:
@@ -534,7 +551,7 @@ def _parse_requirements(
                 value = parts[1].strip() if len(parts) == 2 else ""
             if value != expected_find_links:
                 raise _configuration_error(
-                    "requirements --find-links must point to the Bundle Wheelhouse"
+                    f"{prefix}requirements --find-links must point to the Bundle Wheelhouse"
                 )
             continue
         if line.startswith(
@@ -552,12 +569,7 @@ def _parse_requirements(
             raise _configuration_error(
                 "requirements must not contain remote URLs or VCS references"
             )
-        wheel = _resolve_requirement_wheel(
-            line,
-            root,
-            wheelhouse,
-            max_size=max_size,
-        )
+        wheel = resolve_wheel(line)
         if wheel is not None:
             wheel_entries.append(wheel)
             continue
@@ -565,7 +577,7 @@ def _parse_requirements(
             requirement = Requirement(line)
         except (InvalidRequirement, TypeError) as exc:
             raise _configuration_error(
-                f"invalid requirements.lock entry: {line!r}"
+                f"invalid {prefix}requirements.lock entry: {line!r}"
             ) from exc
         if requirement.url is not None:
             raise _configuration_error(
@@ -573,7 +585,7 @@ def _parse_requirements(
             )
         requirements.append(str(requirement))
     if not has_no_index:
-        raise _configuration_error("requirements.lock must contain --no-index")
+        raise _configuration_error(f"{no_index_label} must contain --no-index")
     return tuple(requirements), tuple(wheel_entries)
 
 
@@ -1020,60 +1032,14 @@ def _parse_remote_requirements(
         raise _configuration_error(
             "remote Bundle manifest must attest requirements_entries"
         )
-    requirements: list[str] = []
-    wheel_entries: list[_WheelMetadata] = []
-    has_no_index = False
-    expected_find_links = f"{_RUNTIME_WORKING_DIR}/{manifest.wheelhouse}"
-    for raw_line in manifest.requirements_entries:
-        line = raw_line.split("#", 1)[0].strip()
-        if not line:
-            continue
-        if line == "--no-index":
-            has_no_index = True
-            continue
-        if line.startswith("--find-links"):
-            _, separator, value = line.partition("=")
-            if not separator:
-                parts = line.split(None, 1)
-                value = parts[1].strip() if len(parts) == 2 else ""
-            if value != expected_find_links:
-                raise _configuration_error(
-                    "remote requirements --find-links must point to the Bundle Wheelhouse"
-                )
-            continue
-        if line.startswith(
-            ("-r", "-c", "--requirement", "--constraint")
-        ) or line.startswith(("-e", "--editable")):
-            raise _configuration_error(
-                "nested requirements, constraints, and editable installs are forbidden"
-            )
-        if line.startswith("-"):
-            raise _configuration_error(f"pip option is not allow-listed: {line!r}")
-        if any(
-            scheme in line.lower()
-            for scheme in ("http://", "https://", "git+", "svn+", "hg+")
-        ):
-            raise _configuration_error(
-                "requirements must not contain remote URLs or VCS references"
-            )
-        wheel = _remote_requirement_wheel(line, manifest, wheels_by_path)
-        if wheel is not None:
-            wheel_entries.append(wheel)
-            continue
-        try:
-            requirement = Requirement(line)
-        except (InvalidRequirement, TypeError) as exc:
-            raise _configuration_error(
-                f"invalid remote requirements.lock entry: {line!r}"
-            ) from exc
-        if requirement.url is not None:
-            raise _configuration_error(
-                "requirements must not contain direct URL requirements"
-            )
-        requirements.append(str(requirement))
-    if not has_no_index:
-        raise _configuration_error("remote requirements must contain --no-index")
-    return tuple(requirements), tuple(wheel_entries)
+    return _parse_requirement_lines(
+        manifest.requirements_entries,
+        expected_find_links=f"{_RUNTIME_WORKING_DIR}/{manifest.wheelhouse}",
+        resolve_wheel=lambda line: _remote_requirement_wheel(
+            line, manifest, wheels_by_path
+        ),
+        remote=True,
+    )
 
 
 def _validate_remote_offline_bundle(

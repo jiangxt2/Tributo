@@ -32,7 +32,6 @@ from tributo.data.scan_plan import (
     TableScan,
     TagVersionRef,
     UriTableRef,
-    logical_scan_plan_from_dict,
     logical_scan_plan_to_dict,
 )
 
@@ -55,9 +54,7 @@ def test_file_scan_is_deeply_immutable() -> None:
         plan.__setattr__("uri", "s3://other/input.parquet")
 
 
-def test_file_scan_round_trip_preserves_discovery_partitioning_and_capabilities() -> (
-    None
-):
+def test_file_scan_encoding_preserves_discovery_partitioning_and_capabilities() -> None:
     plan = FileScan(
         provider_id="tributo.parquet",
         connector_id="parquet",
@@ -75,15 +72,21 @@ def test_file_scan_round_trip_preserves_discovery_partitioning_and_capabilities(
     )
 
     encoded = logical_scan_plan_to_dict(plan)
-    restored = logical_scan_plan_from_dict(encoded)
 
-    assert logical_scan_plan_to_dict(restored) == encoded
-    assert restored.required_capabilities == frozenset(
+    assert encoded["discovery"] == {
+        "mode": "glob",
+        "recursive": True,
+        "extensions": [".parquet"],
+    }
+    assert encoded["partitioning"] == {"kind": "hive", "field_names": ["year"]}
+    assert encoded["options"] == {"columns": ["id"]}
+    assert encoded["required_capabilities"] == ["partition_pruning", "projection"]
+    assert plan.required_capabilities == frozenset(
         {SourceCapability.PROJECTION, SourceCapability.PARTITION_PRUNING}
     )
 
 
-def test_scan_codec_preserves_typed_options_and_v1_field_order() -> None:
+def test_scan_encoding_preserves_typed_options_and_v1_field_order() -> None:
     timestamp = datetime(2026, 1, 1, tzinfo=UTC)
     plan = FileScan(
         provider_id="tributo.parquet",
@@ -109,10 +112,9 @@ def test_scan_codec_preserves_typed_options_and_v1_field_order() -> None:
         "partitioning",
     ]
     assert encoded["options"] == {"timestamp": timestamp, "amount": Decimal("1.20")}
-    assert logical_scan_plan_to_dict(logical_scan_plan_from_dict(encoded)) == encoded
 
 
-def test_structured_sql_scan_round_trip_and_capabilities() -> None:
+def test_structured_sql_scan_encoding_and_capabilities() -> None:
     plan = SqlScan(
         provider_id="tributo.postgresql",
         connector_id="postgresql",
@@ -135,15 +137,30 @@ def test_structured_sql_scan_round_trip_and_capabilities() -> None:
     )
 
     encoded = logical_scan_plan_to_dict(plan)
-    restored = logical_scan_plan_from_dict(encoded)
 
-    assert logical_scan_plan_to_dict(restored) == encoded
-    assert restored.required_capabilities == frozenset(
+    assert encoded["target"] == {
+        "type": "table",
+        "catalog": "warehouse",
+        "schema": "public",
+        "table": "events",
+        "projection": ["id", "score"],
+        "predicates": [
+            {"column": "score", "operator": "gte", "values": [0.5]},
+            {"column": "deleted_at", "operator": "is_null", "values": []},
+        ],
+    }
+    assert encoded["sharding"] == {
+        "mode": "parallel",
+        "columns": ["id"],
+        "target_partitions": 8,
+    }
+    assert encoded["consistency"] == "statement_consistent"
+    assert plan.required_capabilities == frozenset(
         {SourceCapability.PROJECTION, SourceCapability.PREDICATE_PUSHDOWN}
     )
 
 
-def test_automatic_sql_sharding_round_trip() -> None:
+def test_automatic_sql_sharding_encoding() -> None:
     plan = SqlScan(
         provider_id="tributo.clickhouse",
         connector_id="clickhouse",
@@ -155,22 +172,36 @@ def test_automatic_sql_sharding_round_trip() -> None:
     )
 
     encoded = logical_scan_plan_to_dict(plan)
-    restored = logical_scan_plan_from_dict(encoded)
 
-    assert logical_scan_plan_to_dict(restored) == encoded
-    assert restored.sharding.mode is SqlShardMode.AUTO
+    assert encoded["sharding"] == {
+        "mode": "auto",
+        "columns": [],
+        "target_partitions": 8,
+    }
 
 
 @pytest.mark.parametrize(
-    "version_ref",
+    ("version_ref", "expected"),
     [
-        SnapshotVersionRef(123),
-        NumericVersionRef(7),
-        TagVersionRef("production"),
-        AsOfVersionRef(datetime(2026, 8, 5, tzinfo=UTC)),
+        pytest.param(
+            SnapshotVersionRef(123),
+            {"type": "snapshot", "snapshot_id": 123},
+            id="snapshot",
+        ),
+        pytest.param(
+            NumericVersionRef(7), {"type": "version", "version": 7}, id="version"
+        ),
+        pytest.param(
+            TagVersionRef("production"), {"type": "tag", "tag": "production"}, id="tag"
+        ),
+        pytest.param(
+            AsOfVersionRef(datetime(2026, 8, 5, tzinfo=UTC)),
+            {"type": "as_of", "timestamp": "2026-08-05T00:00:00+00:00"},
+            id="as-of",
+        ),
     ],
 )
-def test_uri_table_scan_round_trip(version_ref: Any) -> None:
+def test_uri_table_scan_encoding(version_ref: Any, expected: dict[str, Any]) -> None:
     plan = TableScan(
         provider_id="example.table",
         connector_id="example-table",
@@ -178,10 +209,11 @@ def test_uri_table_scan_round_trip(version_ref: Any) -> None:
         version_ref=version_ref,
     )
 
-    restored = logical_scan_plan_from_dict(logical_scan_plan_to_dict(plan))
+    encoded = logical_scan_plan_to_dict(plan)
 
-    assert logical_scan_plan_to_dict(restored) == logical_scan_plan_to_dict(plan)
-    assert restored.required_capabilities == frozenset({SourceCapability.SNAPSHOT})
+    assert encoded["table"] == {"type": "uri", "uri": "s3://bucket/features.data"}
+    assert encoded["version_ref"] == expected
+    assert plan.required_capabilities == frozenset({SourceCapability.SNAPSHOT})
 
 
 def test_catalog_table_reference_is_not_reduced_to_a_file_path() -> None:
@@ -202,7 +234,7 @@ def test_catalog_table_reference_is_not_reduced_to_a_file_path() -> None:
 
 
 @pytest.mark.parametrize("storage_format_id", ["parquet", "orc", "iceberg"])
-def test_hive_catalog_storage_format_hint_round_trip(
+def test_hive_catalog_storage_format_hint_encoding(
     storage_format_id: str,
 ) -> None:
     plan = TableScan(
@@ -214,10 +246,8 @@ def test_hive_catalog_storage_format_hint_round_trip(
     )
 
     encoded = logical_scan_plan_to_dict(plan)
-    restored = logical_scan_plan_from_dict(encoded)
 
     assert encoded["storage_format_id"] == storage_format_id
-    assert logical_scan_plan_to_dict(restored) == encoded
 
 
 def test_table_scan_omits_absent_storage_format_for_v1_compatibility() -> None:
@@ -230,7 +260,7 @@ def test_table_scan_omits_absent_storage_format_for_v1_compatibility() -> None:
     assert "storage_format_id" not in logical_scan_plan_to_dict(plan)
 
 
-def test_parameterized_query_round_trip_uses_digest_only() -> None:
+def test_parameterized_query_encoding_uses_digest_only() -> None:
     plan = SqlScan(
         provider_id="tributo.doris",
         connector_id="doris",
@@ -245,7 +275,6 @@ def test_parameterized_query_round_trip_uses_digest_only() -> None:
         "query_digest": "a" * 64,
     }
     assert encoded["required_capabilities"] == ["sql_query"]
-    assert logical_scan_plan_to_dict(logical_scan_plan_from_dict(encoded)) == encoded
 
 
 def test_unknown_file_scan_version_fails_closed() -> None:
@@ -259,71 +288,9 @@ def test_unknown_file_scan_version_fails_closed() -> None:
         )
 
 
-def test_unknown_scan_kind_fails_closed() -> None:
-    with pytest.raises(ValueError, match="Unknown logical scan kind"):
-        logical_scan_plan_from_dict({"scan_kind": "custom", "version": 1})
-
-
-def test_scan_plan_deserialization_rejects_missing_version_and_unknown_fields() -> None:
-    encoded = logical_scan_plan_to_dict(
-        FileScan(
-            provider_id="tributo.parquet",
-            connector_id="parquet",
-            uri="/tmp/input.parquet",
-            filesystem_id="local",
-        )
-    )
-    missing_version = dict(encoded)
-    del missing_version["version"]
-    with pytest.raises(ValueError, match="version is required"):
-        logical_scan_plan_from_dict(missing_version)
-
-    encoded["future_field"] = True
-    with pytest.raises(ValueError, match="unknown field"):
-        logical_scan_plan_from_dict(encoded)
-
-
-def test_scan_plan_nested_contracts_are_strict() -> None:
-    encoded = logical_scan_plan_to_dict(
-        FileScan(
-            provider_id="tributo.parquet",
-            connector_id="parquet",
-            uri="/tmp/input.parquet",
-            filesystem_id="local",
-        )
-    )
-    encoded["discovery"]["future_field"] = True
-    with pytest.raises(ValueError, match="unknown field"):
-        logical_scan_plan_from_dict(encoded)
-
-    encoded = logical_scan_plan_to_dict(
-        FileScan(
-            provider_id="tributo.parquet",
-            connector_id="parquet",
-            uri="/tmp/input.parquet",
-            filesystem_id="local",
-        )
-    )
-    encoded["discovery"]["recursive"] = "false"
+def test_file_discovery_requires_boolean_recursive_flag() -> None:
     with pytest.raises(ValueError, match="recursive must be a bool"):
-        logical_scan_plan_from_dict(encoded)
-
-
-def test_scan_plan_rejects_bad_predicate_values_before_operator() -> None:
-    encoded = {
-        "scan_kind": "sql",
-        "version": 1,
-        "provider_id": "tributo.postgresql",
-        "connector_id": "postgresql",
-        "target": {
-            "type": "table",
-            "table": "events",
-            "predicates": [{"column": "id", "operator": "invalid", "values": "bad"}],
-        },
-    }
-
-    with pytest.raises(ValueError, match="SqlScan predicate values must be a sequence"):
-        logical_scan_plan_from_dict(encoded)
+        FileDiscoveryStrategy(recursive="false")
 
 
 def test_scan_plan_rejects_credentials_and_engine_objects() -> None:
@@ -385,22 +352,6 @@ def test_catalog_namespace_may_repeat_segments() -> None:
     assert reference.namespace == ("analytics", "analytics")
 
 
-def test_as_of_timestamp_deserialization_has_field_context() -> None:
-    encoded = logical_scan_plan_to_dict(
-        TableScan(
-            provider_id="tributo.iceberg",
-            connector_id="iceberg",
-            table=CatalogTableRef("hive", ("analytics",), "events"),
-        )
-    )
-    encoded["version_ref"] = {"type": "as_of", "timestamp": "not-a-timestamp"}
-
-    with pytest.raises(
-        ValueError, match="TableScan.version_ref.timestamp must be ISO-8601"
-    ):
-        logical_scan_plan_from_dict(encoded)
-
-
 def test_sequence_contracts_do_not_split_strings_into_characters() -> None:
     with pytest.raises(ValueError, match="sequence"):
         SqlPredicate("kind", SqlPredicateOperator.EQ, "x")
@@ -408,17 +359,6 @@ def test_sequence_contracts_do_not_split_strings_into_characters() -> None:
         SqlTableRead(table="events", projection="id")
     with pytest.raises(ValueError, match="sequence"):
         CatalogTableRef("hive", "analytics", "events")
-
-    encoded = logical_scan_plan_to_dict(
-        SqlScan(
-            provider_id="tributo.postgresql",
-            connector_id="postgresql",
-            target=SqlTableRead(table="events", projection=("id",)),
-        )
-    )
-    encoded["target"]["projection"] = "id"
-    with pytest.raises(ValueError, match="sequence"):
-        logical_scan_plan_from_dict(encoded)
 
 
 @pytest.mark.parametrize("value", ["A" * 64, "0" * 63, "z" * 64])

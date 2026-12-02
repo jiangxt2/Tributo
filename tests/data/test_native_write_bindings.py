@@ -11,6 +11,7 @@ from unittest.mock import MagicMock
 
 import pyarrow as pa
 import pytest
+from packaging.requirements import Requirement
 from packaging.specifiers import SpecifierSet
 
 from tributo.data import RayDataHandle
@@ -26,6 +27,21 @@ from tributo.data.writing import (
 from tributo.data.writing.native_bindings import (
     RayClickHouseWriteBinding,
 )
+
+
+def test_data_extra_declares_the_native_iceberg_sql_catalog_dependency() -> None:
+    requirements = [
+        Requirement(text) for text in importlib.metadata.requires("tributo") or ()
+    ]
+    iceberg = [
+        requirement
+        for requirement in requirements
+        if requirement.name == "pyiceberg"
+        and requirement.marker is not None
+        and requirement.marker.evaluate({"extra": "data"})
+    ]
+    assert len(iceberg) == 1
+    assert "sql-sqlite" in iceberg[0].extras
 
 
 class _RayDataset:

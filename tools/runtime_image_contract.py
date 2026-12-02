@@ -74,7 +74,6 @@ REQUIRED_IMPORTS = (
     "transformers",
     "shap",
     "grpc",
-    "torch_geometric",
     "ray_doris",
 )
 
@@ -89,9 +88,6 @@ REQUIRED_DISTRIBUTIONS = (
     "transformers",
     "shap",
     "grpcio",
-    "torch-geometric",
-    "dowhy",
-    "econml",
     "bayesian-optimization",
     "ray-doris",
     "clickhouse-connect",

@@ -8,8 +8,12 @@ import json
 import multiprocessing
 import os
 import subprocess
+import sys
 import time
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Iterator
 
 import pytest
 
@@ -1442,3 +1446,338 @@ def test_owned_project_residue_remains_a_cleanup_failure(
 
     with pytest.raises(tributo_it.TributoITError, match="still owns resources"):
         tributo_it._assert_project_absent("tributo-ingestion-current")
+
+
+@pytest.mark.parametrize("failure", [None, "start", "body", "interrupt", "cleanup"])
+def test_shared_compose_lifecycle_cleans_up_after_each_failure_phase(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str | None
+) -> None:
+    profile = _write_profile(tmp_path)
+    (tmp_path / "pyproject.toml").write_text(
+        "[project]\nname='example'\nversion='1.0'\n"
+    )
+    runtime = tributo_it.PreparedRuntime(
+        tributo_it.runtime_identity(profile, "linux/amd64"),
+        "sha256:" + "a" * 64,
+        "local",
+    )
+    commands: list[list[str]] = []
+
+    def run(args: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        commands.append(args)
+        if (failure == "start" and "up" in args) or (
+            failure == "cleanup" and "down" in args
+        ):
+            raise tributo_it.TributoITError(f"{failure} failed")
+        config = _compose_contract_config(
+            runtime.identity.local_tag, profile.minio_image
+        )
+        return subprocess.CompletedProcess(
+            args, 0, json.dumps(config) if "config" in args else "", ""
+        )
+
+    monkeypatch.setattr(tributo_it, "ROOT", tmp_path)
+    monkeypatch.setattr(tributo_it, "_run", run)
+    monkeypatch.setattr(tributo_it, "docker_platform", lambda: "linux/amd64")
+    monkeypatch.setattr(tributo_it, "prepare_runtime", lambda *args, **kwargs: runtime)
+    monkeypatch.setattr(tributo_it, "ensure_digest_image", lambda *args: None)
+    monkeypatch.setattr(tributo_it, "_local_digest_reference", lambda ref: ref)
+    monkeypatch.setattr(
+        tributo_it, "_image_inspect", lambda ref: {"Id": runtime.image_id}
+    )
+    monkeypatch.setattr(
+        tributo_it,
+        "_compose_environment",
+        lambda project, *args, **kwargs: {"COMPOSE_PROJECT_NAME": project},
+    )
+    monkeypatch.setattr(tributo_it, "_project_resource_ids", lambda project: {})
+    monkeypatch.setattr(tributo_it, "_wait_for_services", lambda env: None)
+    monkeypatch.setattr(tributo_it, "_snapshot_digest_in_service", lambda *args: "same")
+    monkeypatch.setattr(tributo_it, "_project_version_in_service", lambda *args: "1.0")
+    monkeypatch.setattr(tributo_it, "_capture_image_diagnostic_baseline", lambda: None)
+    monkeypatch.setattr(
+        tributo_it, "_capture_container_diagnostic_baseline", lambda: None
+    )
+    expected = (
+        nullcontext()
+        if failure is None
+        else pytest.raises(
+            SystemExit if failure == "interrupt" else tributo_it.TributoITError
+        )
+    )
+    with expected:
+        with tributo_it.docker_ray_suite(
+            profile,
+            project_prefix="tributo-tune-it",
+            project="tributo-tune-it-test",
+            log_dir=tmp_path,
+        ) as suite:
+            assert suite.env["OMP_NUM_THREADS"] == "1"
+            if failure == "body":
+                raise ValueError("test failed")
+            if failure == "interrupt":
+                raise SystemExit(130)
+    down = next(command for command in commands if "down" in command)
+    assert "--volumes" in down and "--remove-orphans" in down
+    up = next(command for command in commands if "up" in command)
+    assert "--no-build" in up and up[up.index("--pull") + 1] == "never"
+    assert (tmp_path / "tributo-tune-it-test-final-docker-df.txt").is_file()
+
+
+@pytest.mark.parametrize(
+    ("selection", "head_cpus", "expected_head_cpus"),
+    [
+        pytest.param("ci", None, "0", id="ci-default"),
+        pytest.param("full", None, "0", id="full-default"),
+        pytest.param("preflight", None, "0", id="preflight"),
+        pytest.param("ci", "", "0", id="empty-head-cpus"),
+        pytest.param("ci", "2", "2", id="explicit-head-cpus"),
+        pytest.param("ci", "0", "0", id="zero-head-cpus"),
+    ],
+)
+def test_model_export_keeps_preflight_and_full_suite_boundaries(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    selection: str,
+    head_cpus: str | None,
+    expected_head_cpus: str,
+) -> None:
+    from tools import compose_suite_it as suites
+
+    monkeypatch.delenv("TRIBUTO_IT_RAY_HEAD_CPUS", raising=False)
+    if head_cpus is not None:
+        monkeypatch.setenv("TRIBUTO_IT_RAY_HEAD_CPUS", head_cpus)
+    calls: list[tuple[str, ...]] = []
+    opened: list[dict[str, object]] = []
+    monkeypatch.setattr(
+        suites,
+        "_suite_directory",
+        lambda prefix: ("tributo-model-export-test", tmp_path),
+    )
+    monkeypatch.setattr(
+        tributo_it, "create_source_snapshot", lambda *args, **kwargs: "digest"
+    )
+    monkeypatch.setattr(tributo_it, "load_profile", lambda *args: None)
+    monkeypatch.setattr(
+        tributo_it,
+        "_run_streamed",
+        lambda command, env, log: log.write_text(
+            "tests/training/exporters/test_first_party_conformance.py::test_example\n"
+        ),
+    )
+
+    @contextmanager
+    def lifecycle(*args: object, **kwargs: object) -> Iterator[None]:
+        opened.append(kwargs)
+        yield
+
+    monkeypatch.setattr(tributo_it, "docker_ray_suite", lifecycle)
+    monkeypatch.setattr(
+        suites, "_pytest", lambda suite, targets, **kwargs: calls.append(targets)
+    )
+    suites.run_model_export(
+        "full" if selection == "preflight" else selection,
+        preflight_only=selection == "preflight",
+    )
+    if selection == "preflight":
+        assert opened == [] and calls == []
+    else:
+        environment = opened[0]["environment"]
+        assert isinstance(environment, dict)
+        assert environment["TRIBUTO_IT_SOURCE_ROOT"] == str(
+            tmp_path / "preflight-source"
+        )
+        assert environment.get("TRIBUTO_IT_RAY_HEAD_CPUS", "0") == expected_head_cpus
+        assert calls[:2] == [
+            ("tests/integration/test_it_component_versions.py",),
+            ("tests/training/exporters/test_first_party_conformance.py",),
+        ]
+        assert calls[2:] == (
+            [
+                (
+                    "tests/integration/test_export_s3.py",
+                    "tests/integration/test_minio_compat.py",
+                )
+            ]
+            if selection == "full"
+            else []
+        )
+
+
+def test_compose_suite_cli_rejects_an_unsafe_project_before_docker() -> None:
+    env = os.environ.copy()
+    env["COMPOSE_PROJECT_NAME"] = "../other-project"
+    result = subprocess.run(
+        [sys.executable, "tools/tributo_it.py", "run-tune"],
+        cwd=tributo_it.ROOT,
+        env=env,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    assert result.returncode == 1
+    assert result.stderr.startswith("ERROR: COMPOSE_PROJECT_NAME")
+    assert "Traceback" not in result.stderr
+
+
+@pytest.mark.parametrize(
+    ("head_cpus", "expected_head_cpus"),
+    [
+        pytest.param(None, "0", id="default"),
+        pytest.param("", "0", id="empty"),
+        pytest.param("2", "2", id="explicit"),
+        pytest.param("0", "0", id="zero"),
+    ],
+)
+def test_tune_runner_preserves_worker_scaling_before_tests(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    head_cpus: str | None,
+    expected_head_cpus: str,
+) -> None:
+    from tools import compose_suite_it as suites
+
+    monkeypatch.delenv("TRIBUTO_IT_RAY_HEAD_CPUS", raising=False)
+    if head_cpus is not None:
+        monkeypatch.setenv("TRIBUTO_IT_RAY_HEAD_CPUS", head_cpus)
+    calls: list[object] = []
+    monkeypatch.setattr(
+        suites, "_suite_directory", lambda prefix: ("tributo-tune-it-test", tmp_path)
+    )
+    monkeypatch.setattr(tributo_it, "load_profile", lambda name: None)
+
+    @contextmanager
+    def lifecycle(*args: object, **kwargs: object) -> Iterator[None]:
+        environment = kwargs.get("environment", {})
+        assert isinstance(environment, dict)
+        assert environment.get("TRIBUTO_IT_RAY_HEAD_CPUS", "0") == expected_head_cpus
+        yield
+
+    monkeypatch.setattr(tributo_it, "docker_ray_suite", lifecycle)
+    monkeypatch.setattr(
+        suites,
+        "_wait_for_nodes",
+        lambda suite, count, timeout: calls.append(("ready", count, timeout)),
+    )
+    monkeypatch.setattr(
+        suites,
+        "_scale_workers",
+        lambda suite, count, timeout: calls.append(("scale", count, timeout)),
+    )
+    monkeypatch.setattr(
+        suites, "_pytest", lambda suite, targets, **kwargs: calls.append(targets)
+    )
+    suites.run_tune()
+    assert calls == [
+        ("ready", 2, 60),
+        ("scale", 2, 60),
+        ("scale", 3, 60),
+        ("tests/integration/test_tune_ray_cluster.py",),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("selection", "head_cpus", "expected_head_cpus"),
+    [
+        pytest.param("all", None, "1", id="all-default"),
+        pytest.param("train-tune", None, "1", id="train-tune-default"),
+        pytest.param("all", "", "1", id="empty-head-cpus"),
+        pytest.param("all", "2", "2", id="explicit-head-cpus"),
+        pytest.param("all", "0", "0", id="zero-head-cpus"),
+    ],
+)
+def test_algorithm_runner_preserves_bundle_delivery_and_suite_selection(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    selection: str,
+    head_cpus: str | None,
+    expected_head_cpus: str,
+) -> None:
+    from tools import compose_suite_it as suites
+
+    monkeypatch.delenv("TRIBUTO_IT_RAY_HEAD_CPUS", raising=False)
+    if head_cpus is not None:
+        monkeypatch.setenv("TRIBUTO_IT_RAY_HEAD_CPUS", head_cpus)
+    bundles: list[str] = []
+    tests: list[tuple[tuple[str, ...], dict[str, object]]] = []
+    commands: list[list[str]] = []
+    fixture = tmp_path / "bundle"
+    fixture.mkdir()
+    (fixture / "manifest.json").write_text("{}")
+    suite = SimpleNamespace(
+        env={},
+        runtime=SimpleNamespace(
+            image_id="sha256:" + "a" * 64,
+            identity=SimpleNamespace(local_tag="runtime:local"),
+        ),
+        command=lambda *args: ["docker", "compose", *args],
+    )
+    monkeypatch.setattr(
+        suites,
+        "_suite_directory",
+        lambda prefix: ("tributo-algorithm-contract-it-test", tmp_path),
+    )
+    monkeypatch.setattr(suites, "_build_wheel", lambda *args: tmp_path / "tributo.whl")
+    monkeypatch.setattr(
+        suites,
+        "_fixture_bundle",
+        lambda name, directory, **kwargs: bundles.append(name) or fixture,
+    )
+    monkeypatch.setattr(suites, "_copy_bundle", lambda *args: None)
+    monkeypatch.setattr(suites, "_scale_workers", lambda *args: None)
+    monkeypatch.setattr(suites, "_wait_for_nodes", lambda *args: None)
+    monkeypatch.setattr(tributo_it, "load_profile", lambda name: None)
+
+    @contextmanager
+    def lifecycle(*args: object, **kwargs: object) -> Iterator[SimpleNamespace]:
+        environment = kwargs.get("environment", {})
+        assert isinstance(environment, dict)
+        assert environment.get("TRIBUTO_IT_RAY_HEAD_CPUS", "0") == expected_head_cpus
+        yield suite
+
+    monkeypatch.setattr(tributo_it, "docker_ray_suite", lifecycle)
+    monkeypatch.setattr(
+        tributo_it,
+        "_run",
+        lambda args, **kwargs: (
+            commands.append(args) or subprocess.CompletedProcess(args, 0, "", "")
+        ),
+    )
+    monkeypatch.setattr(
+        suites,
+        "_pytest",
+        lambda suite, targets, **kwargs: tests.append((targets, kwargs)),
+    )
+    suites.run_algorithm_contract(selection)
+    targets, options = tests[0]
+    environment = options["environment"]
+    assert options["markers"] == "integration and slow"
+    assert options["timeout"] == 7200
+    assert environment["TRIBUTO_CORE_WHEEL"].endswith("/tributo.whl")
+    assert environment["TRIBUTO_ALGORITHM_IMAGE_DIGEST"] == "a" * 64
+    assert commands[-1][2:4] == [
+        "cp",
+        "ray-head:/workspace/tributo-work/algorithm-contract-ray-jobs.log",
+    ]
+    diagnostic = next(command for command in commands if "timeout" in command)
+    compile(diagnostic[-1], "job-diagnostics", "exec")
+    assert any(
+        "ray-head:/workspace/tributo-work/job-diagnostics" in command
+        for command in commands
+    )
+    if selection == "all":
+        assert bundles == ["torch_recipe_algorithm_plugin", "offline_algorithm_plugin"]
+        assert "tests/training/test_graph_core_gate.py" in targets
+        assert (
+            environment["TRIBUTO_OFFLINE_ALGORITHM_BUNDLE_SHA256"]
+            == hashlib.sha256(
+                (tmp_path / "offline-bundle.zip").read_bytes()
+            ).hexdigest()
+        )
+    else:
+        assert bundles == ["torch_recipe_algorithm_plugin"]
+        assert len(targets) == 2 and all(
+            target.startswith("tests/training/test_dnn_pu_training.py::")
+            for target in targets
+        )
+        assert environment["TRIBUTO_OFFLINE_ALGORITHM_BUNDLE_SHA256"] == ""
