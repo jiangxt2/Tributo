@@ -68,6 +68,7 @@ def _train_loop(config: dict[str, Any]) -> None:
     actual = validate_worker_environment(config["expected_environment_spec"])
     if actual != config["expected_environment_versions"]:
         raise AlgorithmExecutionError("XGBoost worker environment differs from driver")
+    import numpy as np
     import xgboost
     from ray import train
     from ray.train import Checkpoint
@@ -138,7 +139,9 @@ def _train_loop(config: dict[str, Any]) -> None:
                 if not frame.empty:
                     self.has_rows = True
                     input_data(
-                        data=frame[feature_names].to_numpy(),
+                        data=frame[feature_names].to_numpy(
+                            dtype=np.float32, na_value=np.nan
+                        ),
                         label=frame[label_name].to_numpy(),
                     )
                     return True
