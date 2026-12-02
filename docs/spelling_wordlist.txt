@@ -176,6 +176,7 @@ NaN
 NPY
 ndarray
 nnPU
+noncurrent
 normalizer
 num
 nullable

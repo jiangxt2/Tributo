@@ -121,6 +121,7 @@ from the legacy setup-only propagation rule.
 | `tributo.data.scan_plan` — remaining scan SPI | `developer` | Internal engine-neutral scan SPI; downstream consumers use `IngestionGateway` |
 | `tributo.data.ingestion` — consumer contracts | `stable` | Two-stage Gateway, explicit request, typed handles, and receipt |
 | `tributo.data.ingestion` — `ray_worker_distribution_probe` | `alpha` | Worker distribution probe helper |
+| `tributo.data.materialization` — `InputMaterialization` | `alpha` | Per-job worker input scratch configuration for local disk or S3 |
 | `tributo.data.contracts.handles` | `stable` | Typed Ray handle contracts shared by ingestion and writing |
 | `tributo.data.contracts.modes` | `stable` | Canonical shared `WriteMode` contract; `tributo.data.base` remains a narrow re-export |
 | `tributo.data.contracts.storage` | `stable` | Canonical shared `S3Config` contract; credentials are hidden from repr and identity material |
