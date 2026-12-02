@@ -233,6 +233,7 @@ def run_batch_explainability(
                 model_binding.session_factory,
                 explainer_registry,
                 references,
+                (model_binding.backend, model_binding.exactness),
             ),
             batch_format="pandas",
             batch_size=request.resource_policy.batch_size,
@@ -454,8 +455,8 @@ class ExplainabilityBatchWorker:
         model_factory: ExplainabilityModelSessionFactory,
         registry: ExplainerRegistry | None,
         reference_provider: ReferenceProvider,
+        bound_mode: tuple[str, Exactness] | None = None,
     ) -> None:
-        self._request = request
         self._model_session: ExplainabilityModelSession = model_factory.create(
             reference_provider
         )
@@ -466,12 +467,29 @@ class ExplainabilityBatchWorker:
             output_count=self._model_session.output_count_upper_bound,
         )
         self._plan = plan
-        self._prepared = plan.adapter().prepare(self._context, request)
+        self._request = plan.request
+        self._uses_options = bool(
+            request.explainer_options or plan.request.explainer_options
+        )
+        if plan.decision.exactness == "approximate" and not request.allow_approximate:
+            raise ValueError("approximate attribution requires allow_approximate=true")
+        self._prepared = plan.adapter().prepare(self._context, plan.request)
         if request.approximate and (
             self._prepared.backend != "tree"
             or self._prepared.exactness != "approximate"
         ):
             raise ValueError("adapter did not prepare approximate tree attribution")
+        prepared_mode = (self._prepared.backend, self._prepared.exactness)
+        if prepared_mode[1] == "approximate" and not request.allow_approximate:
+            raise ValueError("approximate attribution requires allow_approximate=true")
+        if (
+            self._uses_options
+            and bound_mode is not None
+            and prepared_mode != bound_mode
+        ):
+            raise ValueError(
+                "explainer prepared a mode that does not match the Bundle binding"
+            )
 
     def __call__(self, batch: Any) -> Any:
         import pandas as pd
@@ -483,8 +501,7 @@ class ExplainabilityBatchWorker:
         missing = [column for column in required if column not in batch]
         if missing:
             raise ValueError(f"explainability input is missing columns {missing}")
-        values = batch.loc[:, list(columns)].to_numpy()
-        values = np.asarray(values)
+        values = np.column_stack([batch[column].to_numpy() for column in columns])
         if self._context.native_attribution_id is not None:
             values = np.asarray(values, dtype=np.float32)
         labels = None
@@ -499,6 +516,14 @@ class ExplainabilityBatchWorker:
             request=self._request,
             labels=labels,
         )
+        if self._uses_options and any(
+            (row.backend, row.exactness)
+            != (self._prepared.backend, self._prepared.exactness)
+            for row in rows
+        ):
+            raise ValueError(
+                "explanation rows do not match the prepared attribution mode"
+            )
         return pd.DataFrame([row.model_dump() for row in rows])
 
     def __del__(self) -> None:
@@ -643,6 +668,8 @@ def _operation_idempotency_key(
     }
     if not request.approximate:
         excluded_fields.add("approximate")
+    if not request.explainer_options:
+        excluded_fields.add("explainer_options")
     payload = {
         "bundle_digest": bundle_digest,
         "request": request.model_dump(

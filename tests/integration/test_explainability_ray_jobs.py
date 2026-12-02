@@ -13,6 +13,7 @@ import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
+from pydantic import BaseModel, ConfigDict
 from ray.job_submission import JobStatus, JobSubmissionClient
 
 from tributo._common.submission_id import generate_submission_id
@@ -21,9 +22,11 @@ from tributo.data.source_config import ParquetSourceConfig
 from tributo.explainability.contracts import (
     ExplainabilityConfig,
     ExplainabilityRequest,
+    FeatureAttribution,
     ReferenceBinding,
     ResultPolicy,
 )
+from tributo.explainability.protocols import PreparedExplainer, SupportDecision
 from tributo.exporting.bundle_reader import BundleReader
 from tributo.exporting.manifest import (
     ExportManifestV2,
@@ -39,6 +42,59 @@ from tributo.exporting.models import (
 )
 
 pytestmark = pytest.mark.integration
+
+
+class _ScaleOptions(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    contribution_scale: int = 1
+
+
+class ScaledFixtureExplainer:
+    """Deterministic test plugin discovered by both the job and its workers."""
+
+    api_version = 1
+    adapter_id = "scaled-fixture-v1"
+    adapter_version = "1"
+    options_model = _ScaleOptions
+
+    @classmethod
+    def supports(cls, context, request):
+        return SupportDecision(
+            supported=True, backend="model_agnostic", exactness="approximate"
+        )
+
+    def prepare(self, context, request):
+        return PreparedExplainer(
+            backend="model_agnostic",
+            exactness="approximate",
+            explain=request.explainer_options["contribution_scale"],
+            feature_names=context.feature_names,
+        )
+
+    def explain_batch(
+        self, prepared, batch, *, input_ids, model_digest, request, labels
+    ):
+        return tuple(
+            FeatureAttribution(
+                input_id=input_id,
+                output_id="0",
+                feature_id=name,
+                feature_name=name,
+                feature_view=request.feature_view,
+                contribution=float(value * prepared.explain),
+                model_output=float(sum(values) * prepared.explain),
+                output_target=request.output_target,
+                explainer=request.explainer,
+                backend=prepared.backend,
+                exactness=prepared.exactness,
+                model_digest=model_digest,
+            )
+            for input_id, values in zip(input_ids, batch, strict=True)
+            for name, value in zip(prepared.feature_names, values, strict=True)
+        )
+
+    def summarize(self, *args, **kwargs):
+        raise AssertionError("not called")
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -81,10 +137,11 @@ def _read_persisted_receipt(root: Path, operation_id: str) -> tuple[dict, Path]:
     return receipt, result_path
 
 
+@pytest.mark.parametrize("explainer", ["shap", "scaled-fixture"])
 def test_onnx_model_agnostic_shap_ray_job_writes_long_parquet_and_receipt(
-    tmp_path: Path,
+    explainer: str,
 ) -> None:
-    """Run the real ONNX + SHAP approximate path in a Ray actor."""
+    """Run the built-in adapter and a configurable plugin through Ray Jobs."""
     from tests.serving.bundle_fixtures import build_test_bundle, make_dummy_onnx
 
     shared_root = Path(
@@ -115,6 +172,7 @@ def test_onnx_model_agnostic_shap_ray_job_writes_long_parquet_and_receipt(
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
         config = ExplainabilityConfig(
             enabled=True,
+            explainer=explainer,
             backend="model_agnostic",
             output_target="probability",
             allow_approximate=True,
@@ -139,6 +197,10 @@ def test_onnx_model_agnostic_shap_ray_job_writes_long_parquet_and_receipt(
             model_role="inference",
             feature_columns=("feature_a", "feature_b"),
             input_id_column="entity_id",
+            explainer=explainer,
+            explainer_options={"contribution_scale": 7}
+            if explainer == "scaled-fixture"
+            else {},
             backend="model_agnostic",
             output_target="probability",
             allow_approximate=True,
@@ -157,12 +219,32 @@ def test_onnx_model_agnostic_shap_ray_job_writes_long_parquet_and_receipt(
         config_path = root / "request.json"
         config_path.write_text(request.model_dump_json(), encoding="utf-8")
 
+        runtime_env = None
+        if explainer == "scaled-fixture":
+            dist_info = root / "fixture_explainer-1.0.dist-info"
+            dist_info.mkdir()
+            (dist_info / "METADATA").write_text(
+                "Name: fixture-explainer\nVersion: 1.0\n", encoding="utf-8"
+            )
+            (dist_info / "entry_points.txt").write_text(
+                "[tributo.explainers]\n"
+                "scaled-fixture = tests.integration.test_explainability_ray_jobs:ScaledFixtureExplainer\n",
+                encoding="utf-8",
+            )
+            runtime_env = {
+                "env_vars": {
+                    "PYTHONPATH": os.pathsep.join(
+                        (str(root), str(Path(__file__).resolve().parents[2]))
+                    )
+                }
+            }
         client = JobSubmissionClient("http://ray-head:8265")
         submission_id = generate_submission_id("explain-it", request.request_id)
         job_id = client.submit_job(
             entrypoint=(
                 f"python -m tributo.explainability.batch_job --config {config_path}"
             ),
+            runtime_env=runtime_env,
             submission_id=submission_id,
         )
         deadline = time.monotonic() + 300
@@ -177,6 +259,7 @@ def test_onnx_model_agnostic_shap_ray_job_writes_long_parquet_and_receipt(
 
         receipt, result_path = _read_persisted_receipt(root, request.request_id)
         assert receipt["status"] == "succeeded"
+        assert receipt["adapter_id"] == f"{explainer}-v1"
         assert receipt["backend"] == "model_agnostic"
         assert receipt["exactness"] == "approximate"
         assert receipt["output_target"] == "probability"
@@ -191,6 +274,14 @@ def test_onnx_model_agnostic_shap_ray_job_writes_long_parquet_and_receipt(
             result_table.column_names
         )
         assert result_table.num_rows == receipt["explanation_rows"]
+        if explainer == "scaled-fixture":
+            assert (
+                sorted(result_table.column("contribution").to_pylist())
+                == [0.0] * 4 + [7.0] * 4
+            )
+            assert set(result_table.column("exactness").to_pylist()) == {
+                receipt["exactness"]
+            }
         assert "model_output" in result_table.column_names
         assert all(
             value is not None
@@ -257,11 +348,11 @@ def test_xgboost_ubj_tree_shap_ray_job_writes_exact_attributions(
         artifact = LogicalArtifact(
             name="native",
             format="ubj",
-            flavor_id="xgboost-native-v1",
+            flavor_id="official-xgboost-native-v1",
             files=(artifact_file,),
             entrypoint="model.ubj",
             tree_digest=LogicalArtifact.compute_tree_digest((artifact_file,)),
-            producer=ProducerInfo(exporter_id="xgboost-ubj-v1"),
+            producer=ProducerInfo(exporter_id="official-xgboost-ubj-v1"),
         )
         config = ExplainabilityConfig(
             enabled=True,
@@ -487,7 +578,12 @@ def test_dnn_and_pu_onnx_bundles_use_preprocessor_and_feature_map_in_ray_job(
         config = BundleOutputConfig(
             bundle_uri=str(root / "bundle"),
             targets=[
-                ExportTarget(name="model", format="onnx", exporter_id="torch-onnx-v1")
+                ExportTarget(
+                    name="model",
+                    format="onnx",
+                    exporter_id="torch-onnx-v1",
+                    options={"include_feature_map": True},
+                )
             ],
             roles={"inference": "model"},
             explainability=ExplainabilityConfig(

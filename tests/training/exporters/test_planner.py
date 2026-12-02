@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from typing import Any, ClassVar
 
 import pytest
 from pydantic import BaseModel
 
+from tributo._common.dependencies import DependencyState
 from tributo.exceptions import JobConfigurationError
 from tributo.exporting.models import (
     BundleOutputConfig,
@@ -22,6 +24,9 @@ from tributo.exporting.registries import (
     ExportRegistry,
     ValidatorRegistry,
 )
+from tributo.exporting.validators import StructureValidator
+from tributo.integrations.exporters.onnx_quantizer import ONNXQuantizer
+from tributo.integrations.validators.onnx_runtime import ONNXRuntimeValidator
 
 # ── Fake exporters ───────────────────────────────────────────────────────────
 
@@ -272,6 +277,38 @@ class TestImplicitInjection:
         assert explicit.exporter_id == "onnx-quantizer-v1"
         # Quantized node depends on the implicit node.
         assert explicit.target.depends_on == (implicit.target.name,)
+
+    def test_quantizer_mode_stays_on_the_quantization_target(self, monkeypatch) -> None:
+        monkeypatch.setattr(
+            "tributo.integrations.exporters.onnx_quantizer.probe_dependency",
+            lambda _: SimpleNamespace(state=DependencyState.AVAILABLE),
+        )
+        exporters = ExportRegistry()
+        exporters.register(_ExporterONNX)
+        exporters.register(ONNXQuantizer)
+        validators = ValidatorRegistry()
+        validators.register(StructureValidator)
+        validators.register(ONNXRuntimeValidator)
+        config = BundleOutputConfig(
+            bundle_uri="/tmp/bundle",
+            targets=[
+                ExportTarget(
+                    name="quantized",
+                    format="onnx",
+                    exporter_id=ONNXQuantizer.exporter_id,
+                    depends_on=("model",),
+                    options={"mode": "dynamic-int8"},
+                )
+            ],
+        )
+
+        implicit, quantized = (
+            ExportPlanner(exporters, validators).plan(config, _make_source()).nodes
+        )
+
+        assert implicit.implicit
+        assert implicit.target.options == {}
+        assert quantized.target.options == {"mode": "dynamic-int8"}
 
     def test_missing_requirement_raises(self) -> None:
         """depends_on names an unknown dep → error."""

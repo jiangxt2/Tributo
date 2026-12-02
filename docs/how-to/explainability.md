@@ -157,6 +157,19 @@ inside the adapter's runtime methods. Adapter ID conflicts and invalid
 conformance fail closed; an optional dependency import failure is reported as
 a discovery diagnostic until that adapter is used.
 
+To accept per-job settings, an adapter declares an `options_model` Pydantic
+model. Use the `explainer_options` field of the request to supply a JSON object
+for the explainer declared by the Bundle. For example, an adapter that
+declares `evaluation_budget` can receive
+`"explainer_options": {"evaluation_budget": 128}`. The adapter receives
+validated options and defaults through `request.explainer_options` in
+`supports()`, `prepare()`, and `explain_batch()`. Supplying options to an
+adapter without an options model is an error. Keep credentials out of the
+options. Core checks the normalized options against the request's finite JSON
+and credential policies. Approximate execution still requires
+`allow_approximate=true`, and the adapter's prepared mode and rows must agree
+with the Bundle binding.
+
 Reference loading is a separate `ReferenceProvider` SPI. The built-in file
 provider covers local/file and S3 NPY/Parquet inputs; custom providers can be
 injected into the Python execution boundary without changing the framework

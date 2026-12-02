@@ -7,11 +7,19 @@ Concrete adapters build their process-local runtime objects in ``prepare``.
 
 from __future__ import annotations
 
+import json
 from datetime import datetime, timezone
 from typing import Any, Literal, cast
 from urllib.parse import urlsplit
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    JsonValue,
+    field_validator,
+    model_validator,
+)
 
 from tributo.util.annotations import PublicAPI
 
@@ -245,6 +253,7 @@ class ExplainabilityRequest(_FrozenContract):
     feature_columns: tuple[str, ...] = ()
     input_id_column: str | None = Field(default=None, min_length=1)
     explainer: str = Field(default="shap", min_length=1)
+    explainer_options: dict[str, JsonValue] = Field(default_factory=dict, repr=False)
     backend: Literal["auto", "tree", "model_agnostic", "deep", "gradient"] = "auto"
     feature_view: Literal["raw", "transformed", "model_input"] = "raw"
     output_target: str = Field(default="model_output", min_length=1)
@@ -263,6 +272,23 @@ class ExplainabilityRequest(_FrozenContract):
     force_resume: bool = False
     request_id: str = Field(min_length=1)
     operation_id: str | None = Field(default=None, min_length=1)
+
+    @field_validator("explainer_options")
+    @classmethod
+    def _validate_explainer_options(
+        cls, value: dict[str, JsonValue]
+    ) -> dict[str, JsonValue]:
+        from tributo.inference._credential_safety import credential_paths
+
+        if credential_paths(value, "explainer_options"):
+            raise ValueError("explainer_options must not contain credentials")
+        try:
+            json.dumps(value, allow_nan=False)
+        except ValueError:
+            raise ValueError(
+                "explainer_options must contain finite JSON values"
+            ) from None
+        return value
 
     @model_validator(mode="after")
     def _validate_request(self) -> ExplainabilityRequest:

@@ -72,7 +72,7 @@ class ONNXQuantizer:
         UpstreamRequirement(
             name="model",
             format="onnx",
-            options={"quantization": None},
+            options={"quantization": None, "mode": None},
         ),
     )
 
