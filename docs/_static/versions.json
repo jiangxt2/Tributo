@@ -1,5 +1,10 @@
 [
   {
+    "name": "2.0.0",
+    "version": "tributo-2.0.0",
+    "url": "https://tributo.readthedocs.io/en/tributo-2.0.0/"
+  },
+  {
     "name": "latest (master)",
     "version": "latest",
     "url": "https://tributo.readthedocs.io/en/latest/"
