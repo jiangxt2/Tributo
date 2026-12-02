@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import sys
+from importlib.metadata import requires
 
 import pytest
 from botocore.exceptions import ProfileNotFound
+from packaging.requirements import Requirement
 
 from tributo._common.storage_profiles import StorageProfile, StorageProfileResolver
 from tributo.data._s3 import (
@@ -18,6 +20,23 @@ from tributo.data._s3 import (
 from tributo.data.base import S3Config
 from tributo.data.bindings._shared import runtime_s3_profile
 from tributo.exceptions import JobConfigurationError
+
+
+@pytest.mark.parametrize("path_style", [False, True], ids=["default", "path-style"])
+def test_storage_projection_remains_available_with_core_dependencies(
+    path_style: bool,
+) -> None:
+    core = {
+        requirement.name
+        for text in requires("tributo") or ()
+        if (requirement := Requirement(text)).marker is None
+    }
+    assert "botocore" in core
+    kwargs = StorageProfile(region="us-east-1", path_style=path_style).to_boto3_kwargs()
+    assert kwargs["region_name"] == "us-east-1"
+    assert ("config" in kwargs) == path_style
+    if path_style:
+        assert kwargs["config"].s3 == {"addressing_style": "path"}
 
 
 def test_s3_configuration_reprs_hide_credentials_and_endpoint_userinfo() -> None:

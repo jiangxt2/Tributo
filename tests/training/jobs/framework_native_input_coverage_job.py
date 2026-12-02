@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import ray
 import ray.data
 
+from tests.support.core_wheel import assert_core_wheel_runtime
 from tributo.algorithms.api import (
     FrameworkNativeInputRoute,
     FrameworkNativePolicy,
@@ -22,6 +23,7 @@ from tributo.integrations.algorithm_runtimes.framework_native import (
 
 
 def main() -> None:
+    assert_core_wheel_runtime()
     ray.init(address="auto")
     run_id = os.environ["TRIBUTO_RUN_ID"]
     train = ray.data.range(5, override_num_blocks=5)

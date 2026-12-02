@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
+import sys
 import tomllib
 from pathlib import Path
 from types import SimpleNamespace
@@ -414,15 +416,45 @@ def test_manifest_core_contains_alpha_and_runtime_closure() -> None:
 
     assert core["platform"] == config.platform
     assert core["runtime_extras"] == list(RUNTIME_EXTRAS)
-    assert core["alpha_capabilities"] == [
-        "explainability",
-        "graph",
-        "causal",
-    ]
-    assert "torch_geometric" in core["required_imports"]
+    assert core["alpha_capabilities"] == ["explainability"]
+    assert "torch_geometric" not in core["required_imports"]
+    assert {"dowhy", "econml"}.isdisjoint(core["required_distributions"])
     assert "bayesian-optimization" in core["required_distributions"]
     assert core["pip_check_baseline"] == list(pip_check_baseline(config.platform))
     assert core["image_sources"]["base_image"]["mirror"] == BASE_IMAGE_MIRROR
     assert core["dependency_mode"] == "host-uv-export"
     assert core["host_uv_version"] == "0.12.5"
     assert core["requirements_sha256"] == "a" * 64
+
+
+def test_runtime_gate_reads_platform_without_an_unversioned_python(
+    tmp_path: Path,
+) -> None:
+    image = tmp_path / "image"
+    image.mkdir()
+    (image / "manifest.json").write_text('{"platform": "linux/arm64"}')
+    tools = tmp_path / "bin"
+    tools.mkdir()
+    uv = tools / "uv"
+    uv.write_text(
+        f"#!{sys.executable}\n"
+        "import os, sys\n"
+        "assert sys.argv[1:5] == ['run', '--locked', '--no-sync', 'python']\n"
+        "os.execv(sys.executable, [sys.executable, *sys.argv[5:]])\n"
+    )
+    uv.chmod(0o755)
+    script = (ROOT / "scripts/run_runtime_image_it.sh").read_text()
+    command = next(
+        line for line in script.splitlines() if line.startswith("runtime_platform=")
+    )
+    environment = os.environ.copy()
+    environment.update(PATH=str(tools), OUTPUT_DIR=str(tmp_path))
+    result = subprocess.run(
+        ["/bin/bash", "-c", command + '\nprintf "%s" "$runtime_platform"'],
+        env=environment,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == "linux/arm64"

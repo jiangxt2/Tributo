@@ -87,15 +87,9 @@ RUNTIME_EXTRAS = (
     "explainability",
     "identity",
     "grpc",
-    "graph",
-    "causal",
 )
 
-ALPHA_CAPABILITIES = (
-    "explainability",
-    "graph",
-    "causal",
-)
+ALPHA_CAPABILITIES = ("explainability",)
 
 
 class ImageBuildError(RuntimeError):

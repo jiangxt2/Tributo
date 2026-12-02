@@ -23,13 +23,13 @@
     },
     "data-ingestion": {
       "dependency_mode": "host-uv-export",
+      "torch_cpu": true,
       "dockerfile": "tests/integrations/Dockerfile.data-ingestion",
       "extras": [
         "dev",
         "test-integration",
         "training",
         "model-export-hf",
-        "graph",
         "postgresql",
         "clickhouse"
       ],
@@ -96,9 +96,7 @@
         "tune",
         "explainability",
         "identity",
-        "grpc",
-        "graph",
-        "causal"
+        "grpc"
       ],
       "minio_image": "minio/minio:RELEASE.2025-09-07T16-13-09Z@sha256:14cea493d9a34af32f524e538b8346cf79f3321eff8e708c1e2960462bd8936e",
       "runtime_repository": "tributo-runtime",

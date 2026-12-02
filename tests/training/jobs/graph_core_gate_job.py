@@ -8,12 +8,15 @@ import os
 import tempfile
 from collections.abc import Mapping
 from dataclasses import replace
+from importlib.metadata import version
 from importlib.resources import files
 from pathlib import Path
 from typing import Any, cast
 
 import ray
+from ray.data import Dataset
 
+from tests.support.core_wheel import assert_core_wheel_runtime
 from tributo.algorithms.api import (
     DistributedAlgorithmDescriptor,
     GraphReadHandle,
@@ -87,7 +90,9 @@ class GraphCoreAdapter(RayTorchAdapter):
         del context
         if set(datasets) != {"train"}:
             raise ValueError("Core graph adapter should receive seed rows only")
-        return dict(datasets)
+        # The eight seeds come from one Parquet block. Give each worker a
+        # four-row block so they run the same number of DDP steps.
+        return {"train": cast(Dataset, datasets["train"]).repartition(2)}
 
     def worker_config(self, context: TorchStageContext) -> Mapping[str, object]:
         del context
@@ -104,6 +109,7 @@ class GraphCoreAdapter(RayTorchAdapter):
         from ray import train
         from ray.train.torch import get_device, prepare_model
 
+        assert_core_wheel_runtime()
         graph_reader = getattr(checkpoint_context, "graph_reader", None)
         if not isinstance(graph_reader, GraphReadHandle):
             raise AssertionError("Core did not attach the graph reader handle")
@@ -139,10 +145,18 @@ class GraphCoreAdapter(RayTorchAdapter):
         evaluation_seed: tuple[int, int] | None = None
         for epoch in range(2):
             epoch_seed_rows = 0
-            for raw_batch in training_shard.iter_torch_batches(
-                batch_size=batch_size,
-                dtypes={"node_id": torch.int64, "label": torch.int64},
-            ):
+            # Drain this small fixture's split before any DDP collective.
+            batches = list(
+                training_shard.iter_torch_batches(
+                    batch_size=batch_size,
+                    dtypes={"node_id": torch.int64, "label": torch.int64},
+                )
+            )
+            if len(batches) != 2:
+                raise AssertionError(
+                    f"graph fixture worker read {len(batches)} batches, expected two"
+                )
+            for raw_batch in batches:
                 batch = cast(Mapping[str, torch.Tensor], raw_batch)
                 seed_ids = tuple(int(value) for value in batch["node_id"].tolist())
                 labels = tuple(int(value) for value in batch["label"].tolist())
@@ -367,6 +381,8 @@ def _register_test_algorithm() -> DistributedAlgorithmDescriptor:
     from tributo.training.algorithm_spec import AlgorithmSpec, Capability, ProblemType
     from tributo.training.registry import get_execution_registry
 
+    core_version = version("tributo")
+    core_requirement = f"tributo=={core_version}"
     input_spec = GraphInputSpec("nodes", "edges", "train", partition_count=2)
     policy = TorchPolicy(
         torch_runtime_api_version=1,
@@ -406,7 +422,7 @@ def _register_test_algorithm() -> DistributedAlgorithmDescriptor:
         adapter="tests.training.jobs.graph_core_gate_job:GraphCoreAdapter",
         environment=EnvironmentSpec(
             environment_id="tributo.test.graph-core.v1",
-            dependencies=("tributo>=1,<2", "torch>=2.5"),
+            dependencies=(core_requirement, "torch>=2.5"),
         ),
         metric_reducers={
             "train_loss": MetricReduction.SUM_COUNT,
@@ -416,8 +432,8 @@ def _register_test_algorithm() -> DistributedAlgorithmDescriptor:
         supported_execution_profiles=(ExecutionProfile.CLUSTER,),
         resources_per_worker=WorkerResources(num_cpus=1),
         package_name="tributo",
-        package_version="1.0.0",
-        tributo_version_spec=">=1,<2",
+        package_version=core_version,
+        tributo_version_spec=f"=={core_version}",
         policy=policy,
         code_digest=hashlib.sha256(
             files("tests.training")
@@ -441,6 +457,7 @@ def _register_test_algorithm() -> DistributedAlgorithmDescriptor:
 
 
 def main() -> None:
+    assert_core_wheel_runtime()
     from tributo.algorithms import build_algorithm_dispatcher
     from tributo.algorithms.api import (
         AlgorithmOperation,

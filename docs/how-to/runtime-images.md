@@ -5,7 +5,7 @@ execution with the Ray baseline in the
 [installation requirements](../getting-started/installation.md): Linux,
 Python 3.12, and the runtime extras listed in
 [`tools/tributo-runtime-full.json`](../../tools/tributo-runtime-full.json),
-including Alpha modules. By default the builder selects the host's native
+including model explainability. By default the builder selects the host's native
 architecture. The image is dependency-closed for the selected extras and does
 not install development or test dependencies. The selected extras do not include
 the built-in algorithm extras: in particular, the Linux arm64 CPU dependency
@@ -13,6 +13,14 @@ export does not contain XGBoost. Workloads using those algorithms must provide
 and validate their required dependencies in a suitable image. On Linux, the
 locked PyTorch closure may include transitive CUDA/NVIDIA distributions; their
 presence does not make this a GPU image or a GPU support claim.
+
+Install `tributo[graph]` for external PyG models and `tributo[causal]` for
+DoWhy or EconML workloads. These extras are selected by the application image.
+Core graph input and sampling use Ray and PyTorch. The built-in X-Learner
+uses its `xlearner` or `xlearner-cpu` extra. The shared Data Ingestion test
+image installs PyTorch through `model-export-hf` and reuses the existing CPU
+profile on Linux arm64; the dedicated
+`causal-dependency-contract` suite installs and validates DoWhy separately.
 
 This development revision uses stable PyPI connector packages with versions
 and hashes selected by `uv.lock`. The standard CPU image gate targets Linux
@@ -168,8 +176,7 @@ directory, then removes only that Compose project and its volumes.
 ## Runtime boundary
 
 The full image includes the first-party data, model export, training,
-Tune, serving, streaming, explainability, graph, and
-causal dependency closure. It does not include development/test dependencies, GPU
+Tune, serving, streaming, and explainability dependency closure. It does not include development/test dependencies, GPU
 compatibility or a GPU execution gate, HDFS/ORC file readers or a KubeRay control plane. Linux PyTorch dependencies may still contain
 CUDA/NVIDIA distributions; GPU drivers, GPU scheduling, and NCCL validation
 are outside this image contract.

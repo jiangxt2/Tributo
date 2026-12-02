@@ -26,13 +26,6 @@ RUN mkdir -p /opt/tributo /opt/tributo-image /workspace && \
     python -m venv /opt/tributo/.venv && \
     chown -R ray:users /opt/tributo /opt/tributo-image /workspace
 
-# Some locked Alpha dependencies, notably econml on linux/arm64, do not ship
-# a compatible wheel and must build their C extensions in the image.
-RUN apt-get update && \
-    DEBIAN_FRONTEND=noninteractive apt-get install --yes --no-install-recommends \
-        build-essential && \
-    rm -rf /var/lib/apt/lists/*
-
 USER ray
 
 ENV PATH="/opt/tributo/.venv/bin:${PATH}" \

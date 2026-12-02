@@ -23,7 +23,6 @@ DOC_MOCK_IMPORTS: tuple[str, ...] = (
     "pyiceberg",
     "pymysql",
     "ray",
-    "s3fs",
     "safetensors",
     "skl2onnx",
     "sklearn",

@@ -18,7 +18,7 @@ from ray.tune.schedulers import (
     PopulationBasedTraining,
     PopulationBasedTrainingReplay,
 )
-from ray.tune.search import Searcher
+from ray.tune.search import ConcurrencyLimiter, Searcher
 from ray.tune.search.search_generator import SearchGenerator
 from ray.tune.utils.mock_trainable import MOCK_TRAINABLE_NAME, register_mock_trainable
 
@@ -200,24 +200,87 @@ def _runner_for_trainable() -> PortableTuneRunner:
     return runner
 
 
-@pytest.mark.parametrize("override", [False, True], ids=["declared", "requested"])
-def test_tune_placement_uses_effective_worker_resources(override: bool) -> None:
+@pytest.mark.parametrize(
+    "strategy,override,max_concurrent,expected_concurrent,search_alg",
+    [
+        pytest.param(
+            DistributionStrategy.RAY_MAP_REDUCE,
+            False,
+            None,
+            None,
+            None,
+            id="core-declared",
+        ),
+        pytest.param(
+            DistributionStrategy.RAY_MAP_REDUCE,
+            True,
+            3,
+            3,
+            None,
+            id="core-requested-explicit-concurrency",
+        ),
+        pytest.param(
+            DistributionStrategy.RAY_TRAIN_TORCH,
+            False,
+            None,
+            1,
+            None,
+            id="torch-default-concurrency",
+        ),
+        pytest.param(
+            DistributionStrategy.RAY_TRAIN_TORCH,
+            True,
+            1,
+            1,
+            None,
+            id="torch-requested-single-trial",
+        ),
+        pytest.param(
+            DistributionStrategy.RAY_TRAIN_TORCH,
+            False,
+            None,
+            1,
+            Searcher(),
+            id="torch-searcher-default-concurrency",
+        ),
+        pytest.param(
+            DistributionStrategy.RAY_TRAIN_TORCH,
+            False,
+            1,
+            None,
+            ConcurrencyLimiter(Searcher(), max_concurrent=1),
+            id="torch-single-trial-limiter",
+        ),
+    ],
+)
+def test_tune_placement_and_concurrency_use_strategy(
+    strategy: DistributionStrategy,
+    override: bool,
+    max_concurrent: int | None,
+    expected_concurrent: int | None,
+    search_alg: Searcher | SearchGenerator | None,
+) -> None:
     declared = WorkerResources(num_cpus=1, memory_bytes=1024)
     requested = WorkerResources(num_cpus=2, memory_bytes=2048, custom={"worker": 1})
     runner = _runner_for_trainable()
     runner._descriptor = SimpleNamespace(
         registration=SimpleNamespace(
-            distribution_spec=SimpleNamespace(resources_per_worker=declared)
+            distribution_spec=SimpleNamespace(
+                strategy=strategy, resources_per_worker=declared
+            )
         )
     )
     if override:
         runner._request = replace(runner._request, resources_per_worker=requested)
-    runner._ray_tune_config = tune.TuneConfig(metric="loss")
+    config = tune.TuneConfig(
+        metric="loss", max_concurrent_trials=max_concurrent, search_alg=search_alg
+    )
+    runner._ray_tune_config = config
     runner._ray_param_space = {}
     with (
         patch("ray.is_initialized", return_value=True),
         patch("ray.tune.with_resources") as with_resources,
-        patch("tributo.training.portable_tune.Tuner"),
+        patch("tributo.training.portable_tune.Tuner") as tuner,
     ):
         runner.run(run_config=tune.RunConfig(storage_path="/tmp/tune-test"))
 
@@ -227,7 +290,61 @@ def test_tune_placement_uses_effective_worker_resources(override: bool) -> None:
         "memory": selected.memory_bytes,
         **selected.custom,
     }
-    assert with_resources.call_args.args[1].bundles == [{"CPU": 1}, bundle, bundle]
+    expected_bundles = (
+        [{"CPU": 1}]
+        if strategy is DistributionStrategy.RAY_TRAIN_TORCH
+        else [{"CPU": 1}, bundle, bundle]
+    )
+    assert with_resources.call_args.args[1].bundles == expected_bundles
+    snapshot = tuner.call_args.kwargs["tune_config"]
+    assert snapshot is not config
+    assert snapshot.max_concurrent_trials == expected_concurrent
+    assert snapshot.search_alg is search_alg
+    assert config.max_concurrent_trials == max_concurrent
+
+
+@pytest.mark.parametrize(
+    ("limit", "search_alg", "message"),
+    [
+        pytest.param(2, None, "max_concurrent_trials=1 or None", id="parallel"),
+        pytest.param(0, None, "max_concurrent_trials=1 or None", id="unlimited"),
+        pytest.param(
+            None,
+            ConcurrencyLimiter(Searcher(), max_concurrent=2),
+            "requires ConcurrencyLimiter",
+            id="parallel-limiter",
+        ),
+        pytest.param(
+            1,
+            SearchGenerator(Searcher()),
+            "requires the default search algorithm or a Ray Searcher",
+            id="search-algorithm-ignores-tune-limit",
+        ),
+    ],
+)
+def test_torch_tune_rejects_unbounded_concurrency_before_start(
+    limit: int | None, search_alg: Searcher | SearchGenerator | None, message: str
+) -> None:
+    runner = _runner_for_trainable()
+    runner._descriptor = SimpleNamespace(
+        registration=SimpleNamespace(
+            distribution_spec=SimpleNamespace(
+                strategy=DistributionStrategy.RAY_TRAIN_TORCH
+            )
+        )
+    )
+    runner._ray_tune_config = tune.TuneConfig(
+        metric="loss", max_concurrent_trials=limit, search_alg=search_alg
+    )
+    runner._ray_param_space = {}
+    with (
+        patch("ray.is_initialized", return_value=True),
+        patch("tributo.training.portable_tune.Tuner") as tuner,
+        pytest.raises(JobConfigurationError, match=message),
+    ):
+        runner.run(run_config=tune.RunConfig(storage_path="/tmp/tune-test"))
+
+    tuner.assert_not_called()
 
 
 def test_fit_only_plan_rebinds_runtime_digest_and_disables_output_contract() -> None:
