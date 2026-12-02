@@ -382,6 +382,7 @@ def _load_docs_conf(
     for name in (
         "GITHUB_EVENT_NAME",
         "GITHUB_REF_NAME",
+        "READTHEDOCS_CANONICAL_URL",
         "READTHEDOCS_GIT_IDENTIFIER",
         "READTHEDOCS_VERSION_TYPE",
     ):
@@ -407,9 +408,47 @@ def test_docs_conf_uses_editable_branch_and_canonical_metadata(
     assert config["html_baseurl"] == documentation_url
     assert config["html_context"]["github_version"] == "docs/example"
     assert config["html_theme_options"]["use_edit_page_button"] is True
-    assert config["html_theme_options"]["switcher"]["json_url"] == (
-        f"{documentation_url}_static/versions.json"
-    )
+    assert "version-switcher" not in config["html_theme_options"]["navbar_end"]
+    assert "switcher" not in config["html_theme_options"]
+
+
+@pytest.mark.parametrize(
+    ("environment", "expected"),
+    [
+        pytest.param(
+            {},
+            "https://tributo.readthedocs.io/en/latest/",
+            id="local-fallback",
+        ),
+        pytest.param(
+            {
+                "READTHEDOCS_CANONICAL_URL": (
+                    "https://tributo.readthedocs.io/en/tributo-2.0.0/"
+                ),
+            },
+            "https://tributo.readthedocs.io/en/tributo-2.0.0/",
+            id="rtd-canonical",
+        ),
+    ],
+)
+def test_docs_conf_canonical_url_is_independent_of_legacy_manifest(
+    monkeypatch: pytest.MonkeyPatch,
+    environment: dict[str, str],
+    expected: str,
+) -> None:
+    manifest = REPOSITORY_ROOT / "docs" / "_static" / "versions.json"
+    read_text = Path.read_text
+
+    def read_without_manifest(path: Path, *args: Any, **kwargs: Any) -> str:
+        if path == manifest:
+            raise FileNotFoundError(path)
+        return read_text(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", read_without_manifest)
+    config = _load_docs_conf(monkeypatch, environment)
+
+    assert config["html_baseurl"] == expected
+    assert config["html_context"]["canonical_url"] == expected
 
 
 @pytest.mark.parametrize(
