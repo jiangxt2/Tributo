@@ -168,6 +168,34 @@ def test_worker_batches_preserve_rows_order_checkpoint_and_evidence(
     assert list(tmp_path.iterdir()) == []
 
 
+def test_worker_preserves_arrow_nulls_as_missing_features(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    frame = pd.DataFrame(
+        {
+            "a": pd.Series([0.0, 1.0, 0.0, 1.0], dtype="float64[pyarrow]"),
+            "b": pd.Series([None, None, 0.0, 0.0], dtype="float64[pyarrow]"),
+            "label": [1, 1, 0, 0],
+        }
+    )
+    _, evidence, reports = _worker(
+        monkeypatch, tmp_path, frame, validation=_Shard(frame)
+    )
+    config = _config(evidence)
+    config["input_roles"] = ["train", "validation"]
+    config["params"].update(tree_method="hist", min_child_weight=0)
+    algorithm._train_loop(config)
+
+    assert evidence[0]["input_rows"] == {"train": len(frame), "validation": len(frame)}
+    restored = xgboost.Booster()
+    restored.load_model(bytearray(reports[0]["checkpoint"]["model"]))
+    # Feature b is missing for the first batch and is zero for the second.
+    # Both probes have the same feature a, so their scores depend on feature b.
+    probes = xgboost.DMatrix(np.array([[np.nan, 0.0], [0.0, 0.0]], dtype=np.float32))
+    missing_score, zero_score = restored.predict(probes)
+    assert missing_score > zero_score
+
+
 def test_nonzero_rank_reports_without_checkpoint(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
