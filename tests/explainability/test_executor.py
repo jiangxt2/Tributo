@@ -670,7 +670,7 @@ def test_worker_uses_and_checks_adapter_options(
 
 
 @pytest.mark.parametrize(
-    ("table", "expected"),
+    ("data", "expected"),
     [
         pytest.param(
             pa.table(
@@ -700,11 +700,26 @@ def test_worker_uses_and_checks_adapter_options(
         pytest.param(
             pa.table({"a": [1.0, 2.0], "b": ["yes", "no"]}),
             np.asarray([["yes", 1.0], ["no", 2.0]], dtype=object),
-            id="mixed-features",
+            id="float-and-text",
+        ),
+        pytest.param(
+            pd.DataFrame({"a": [1.25], "b": [pd.Timestamp("2026-01-01")]}),
+            np.asarray([[pd.Timestamp("2026-01-01"), 1.25]], dtype=object),
+            id="float-and-timestamp",
+        ),
+        pytest.param(
+            pd.DataFrame({"a": [1.25], "b": [True]}),
+            np.asarray([[True, 1.25]], dtype=object),
+            id="float-and-boolean",
+        ),
+        pytest.param(
+            pa.table({"a": [1.25], "b": [2**55 + 1]}),
+            np.asarray([[2**55 + 1, 1.25]], dtype=object),
+            id="arrow-float-and-large-integer",
         ),
     ],
 )
-def test_worker_preserves_arrow_feature_values_and_dtypes(table, expected) -> None:
+def test_worker_preserves_feature_values_dtypes_and_row_ids(data, expected) -> None:
     class InspectAdapter(ShapAdapter):
         @classmethod
         def supports(cls, context, request):
@@ -721,6 +736,11 @@ def test_worker_preserves_arrow_feature_values_and_dtypes(table, expected) -> No
         def explain_batch(self, prepared, batch, **kwargs):
             assert batch.dtype == expected.dtype
             np.testing.assert_array_equal(batch, expected)
+            for row, expected_row in zip(
+                batch.tolist(), expected.tolist(), strict=True
+            ):
+                assert tuple(map(type, row)) == tuple(map(type, expected_row))
+            assert kwargs["input_ids"] == expected_ids
             return ()
 
     registry = ExplainerRegistry()
@@ -747,7 +767,13 @@ def test_worker_preserves_arrow_feature_values_and_dtypes(table, expected) -> No
         request, SimpleNamespace(create=lambda _: session), registry, None
     )
 
-    worker(table.to_pandas(types_mapper=pd.ArrowDtype))
+    frame = (
+        data.to_pandas(types_mapper=pd.ArrowDtype)
+        if isinstance(data, pa.Table)
+        else data
+    )
+    expected_ids = executor_module._input_ids(frame, request, expected)
+    worker(frame)
 
 
 def test_receipt_and_idempotency_record_output_selection() -> None:

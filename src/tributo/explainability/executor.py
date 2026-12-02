@@ -501,7 +501,22 @@ class ExplainabilityBatchWorker:
         missing = [column for column in required if column not in batch]
         if missing:
             raise ValueError(f"explainability input is missing columns {missing}")
-        values = np.column_stack([batch[column].to_numpy() for column in columns])
+        features = batch.loc[:, list(columns)]
+        feature_dtypes = features.dtypes
+        feature_dtype = feature_dtypes.iloc[0]
+        values = None
+        # Arrow-backed numeric columns can become objects through DataFrame.to_numpy().
+        if feature_dtype.kind in {"i", "u", "f"} and all(
+            dtype == feature_dtype for dtype in feature_dtypes
+        ):
+            arrays = [column.to_numpy() for _, column in features.items()]
+            array_dtype = arrays[0].dtype
+            if array_dtype.kind == feature_dtype.kind and all(
+                array.dtype == array_dtype for array in arrays
+            ):
+                values = np.column_stack(arrays)
+        if values is None:
+            values = features.to_numpy()
         if self._context.native_attribution_id is not None:
             values = np.asarray(values, dtype=np.float32)
         labels = None
