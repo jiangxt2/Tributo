@@ -27,11 +27,6 @@ The repository style gate enforces objective heading rules. Spelling and strict
 Sphinx builds cover the remaining automated rules. Review prose for
 voice, tense, precision, and unsupported claims.
 
-See the upstream [Ray documentation guide](https://docs.ray.io/en/latest/ray-contribute/docs.html),
-[writing style guide](https://docs.ray.io/en/latest/ray-contribute/writing-style.html),
-[API policy](https://docs.ray.io/en/latest/ray-contribute/api-policy.html), and
-[code snippet guide](https://docs.ray.io/en/latest/ray-contribute/writing-code-snippets.html).
-
 ## Document every public API
 
 Every top-level object annotated Stable, Beta, or Alpha must appear in the API
