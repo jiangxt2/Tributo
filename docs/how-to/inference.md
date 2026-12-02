@@ -88,20 +88,23 @@ profile is rejected instead of silently falling back to another domain's
 default credentials. The default IAM/environment chain remains available when
 the request omits the profile name.
 
-The distributed batch path compiles table columns directly into the named
-model tensors declared by `input_binding`; it does not execute DNN/PU
-`FeatureTransformer` state. Batch requests for DNN/PU Bundles must therefore
-bind already-preprocessed columns. Raw-feature preprocessing for these Bundles
-is provided by `IdentityPredictor` in the v1.0.0 online-serving path.
+For DNN/PU artifacts without fitted preprocessing state, bind
+already-preprocessed columns and omit `InferenceRequest.preprocessing`.
+`IdentityPredictor` can apply preprocessing to raw features for legacy DNN/PU
+Bundles in online serving.
 
-For a Bundle containing the newer fitted preprocessing state, set
-`InferenceRequest.preprocessing` to `PreprocessingInput(mode="raw",
-raw_columns=(...))` for raw records. For already-transformed records, use
-`PreprocessingInput(mode="prepared", state_sha256=...)` with the fitted
-state file's SHA-256 from the Bundle manifest. Bind the model columns in their fitted
-order in both modes. The Bundle and input declaration must agree; a missing
-mode or mismatched state is rejected. This fitted-state path is currently for
-batch inference; online serving rejects it.
+Set `InferenceRequest.preprocessing` for artifacts with fitted state.
+
+- `PreprocessingInput(mode="raw", raw_columns=(...))` applies the stored
+  transformations to the source columns. List the raw columns in fitted
+  feature order.
+- `PreprocessingInput(mode="prepared", state_sha256=...)` uses
+  already-transformed columns. Supply the fitted state file's SHA-256 from
+  the Bundle manifest.
+
+In both modes, declare the model input columns in fitted output order.
+Batch inference rejects a missing mode or a mismatched state digest.
+Online serving rejects artifacts containing this fitted state.
 
 Source profile resolution and source-local S3 precedence are owned by the Data
 Gateway. Inference does not merge provider options or copy source credentials
