@@ -366,22 +366,45 @@ def test_checkpoint_evaluation_returns_metrics_and_preserves_bundle_models(
         bundle_id=result.outputs["bundle_id"],
         manifest_sha256=result.outputs["manifest_sha256"],
     )
-    reader = BundleReader()
-    for role in ("native", "inference"):
-        with reader.open_artifact(ref, role=role) as artifact:
-            if role == "native":
-                model = OfficialXGBoostNativeFlavor().load(
-                    artifact, role="native", architecture_id="xgboost"
+    batch = {"feature": features[:, 0], "id": np.arange(len(features))}
+    for role, flavor in (
+        ("native", "official-xgboost-native-v1"),
+        ("inference", "onnx-runtime-v1"),
+    ):
+        predictor = BundleBatchPredictor(
+            ResolvedModelSelection(
+                bundle_ref=ref,
+                role=role,
+                flavor_id=flavor,
+                source_provenance="tributo-bundle",
+            ),
+            InputBindingSpec(
+                tensors=(
+                    TensorInputBinding(
+                        tensor_name="float_input",
+                        columns=("feature",),
+                        dtype="float32",
+                    ),
+                ),
+                passthrough_columns=("id",),
+            ),
+            OutputBindingSpec(
+                tensors=(
+                    TensorOutputBinding(
+                        tensor_name="probabilities",
+                        column="probabilities",
+                        semantic="probability",
+                    ),
                 )
-                actual = model.predict({"float_input": features})["probabilities"][:, 1]
-            else:
-                session = onnxruntime.InferenceSession(
-                    str(artifact.entrypoint_path), providers=["CPUExecutionProvider"]
-                )
-                actual = session.run(None, {session.get_inputs()[0].name: features})[1][
-                    :, 1
-                ]
-            np.testing.assert_allclose(actual, expected, rtol=1e-6, atol=1e-7)
+            ),
+        )
+        try:
+            output = predictor(batch)
+        finally:
+            predictor.close()
+        np.testing.assert_array_equal(output["id"], batch["id"])
+        probabilities = output["probabilities"][:, 1]
+        np.testing.assert_allclose(probabilities, expected, rtol=1e-6, atol=1e-7)
 
 
 @pytest.mark.parametrize(
