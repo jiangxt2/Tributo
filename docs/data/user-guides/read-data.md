@@ -11,7 +11,7 @@ empty working directory. The program creates eight rows, writes them through
 value.
 
 ```bash
-python -m pip install "tributo[data]==2.0.0" "ray==2.59.0"
+python -m pip install "tributo[data]==2.0.0" "ray==2.59.0" "pyiceberg[sql-sqlite]"
 python data_roundtrip.py files --output ./file-example
 python data_roundtrip.py iceberg --output ./iceberg-example
 ```

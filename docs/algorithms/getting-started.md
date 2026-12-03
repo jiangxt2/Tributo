@@ -30,3 +30,9 @@ Remove the old standalone official `tributo-algorithms` packages to avoid
 duplicate registrations. For a deployment that restricts plug-ins, review
 `TRIBUTO_PLUGINS` for the installed algorithm, exporters, validators, and model
 flavors. Keep existing checkpoints with the version that created them.
+
+For XGBoost with ONNX and native Bundle roles, enable these plug-ins:
+
+```bash
+export TRIBUTO_PLUGINS="group:tributo.algorithms:xgboost.framework_native,group:tributo.exporters:official-xgboost-onnx-v1,group:tributo.exporters:official-xgboost-ubj-v1,group:tributo.validators:official-xgboost-native-runtime-v1,group:tributo.model_flavors:official-xgboost-native-v1"
+```

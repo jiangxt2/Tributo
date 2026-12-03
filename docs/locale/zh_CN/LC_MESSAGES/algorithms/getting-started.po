@@ -89,3 +89,6 @@ msgid ""
 msgstr ""
 "在驱动端和所有 worker 上安装相同的 Tributo 版本和依赖组。移除原先独立发行的第一方 `tributo-algorithms` 包，避免重复注册。对于限制插件的环境，检查 "
 "`TRIBUTO_PLUGINS` 是否涵盖已安装的算法、导出器、验证器和模型 flavor。已有检查点继续使用创建它的版本。"
+
+msgid "For XGBoost with ONNX and native Bundle roles, enable these plug-ins:"
+msgstr "对于同时使用 ONNX 和原生 Bundle 角色的 XGBoost，启用以下插件："

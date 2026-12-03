@@ -34,6 +34,15 @@ msgid ""
 " XGBoost extra on macOS."
 msgstr "使用 Python 3.12 和 Tributo 2.0.0。Linux 安装 XGBoost CPU 版依赖组，macOS 使用标准 XGBoost 依赖组。"
 
+msgid "On Linux:"
+msgstr "Linux："
+
+msgid "On macOS:"
+msgstr "macOS："
+
+msgid "Enable Ray Train V2 on either platform:"
+msgstr "两个平台都需要启用 Ray Train V2："
+
 #, python-brace-format
 msgid ""
 "Save {download}`classification_case.py <doc_code/classification_case.py>` in the current "

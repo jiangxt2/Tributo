@@ -13,7 +13,23 @@ extra. Use the standard XGBoost extra on macOS.
 ```bash
 python -m venv .venv
 source .venv/bin/activate
+```
+
+On Linux:
+
+```bash
 python -m pip install "tributo[xgboost-cpu]==2.0.0" "ray==2.59.0" "xgboost-cpu==3.3.0"
+```
+
+On macOS:
+
+```bash
+python -m pip install "tributo[xgboost]==2.0.0" "ray==2.59.0" "xgboost==3.3.0"
+```
+
+Enable Ray Train V2 on either platform:
+
+```bash
 export RAY_TRAIN_V2_ENABLED=1
 ```
 
