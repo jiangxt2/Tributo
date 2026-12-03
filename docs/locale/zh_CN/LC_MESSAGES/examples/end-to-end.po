@@ -31,14 +31,14 @@ msgstr "安装正式版"
 
 msgid ""
 "Use Python 3.12 and Tributo 2.0.0. On Linux, install the CPU-only XGBoost extra. Use the standard"
-" XGBoost extra on macOS."
-msgstr "使用 Python 3.12 和 Tributo 2.0.0。Linux 安装 XGBoost CPU 版依赖组，macOS 使用标准 XGBoost 依赖组。"
+" XGBoost extra on Apple Silicon (macOS 12+)."
+msgstr "使用 Python 3.12 和 Tributo 2.0.0。Linux 安装 XGBoost CPU 版依赖组，Apple Silicon（macOS 12+）使用标准 XGBoost 依赖组。"
 
 msgid "On Linux:"
 msgstr "Linux："
 
-msgid "On macOS:"
-msgstr "macOS："
+msgid "On Apple Silicon (macOS 12+):"
+msgstr "Apple Silicon（macOS 12+）："
 
 msgid "Enable Ray Train V2 on either platform:"
 msgstr "两个平台都需要启用 Ray Train V2："

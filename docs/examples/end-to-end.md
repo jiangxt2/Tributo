@@ -8,7 +8,7 @@ multi-node Ray cluster, or in a KubeRay RayJob.
 ## Install the release
 
 Use Python 3.12 and Tributo 2.0.0. On Linux, install the CPU-only XGBoost
-extra. Use the standard XGBoost extra on macOS.
+extra. Use the standard XGBoost extra on Apple Silicon (macOS 12+).
 
 ```bash
 python -m venv .venv
@@ -21,7 +21,7 @@ On Linux:
 python -m pip install "tributo[xgboost-cpu]==2.0.0" "ray==2.59.0" "xgboost-cpu==3.3.0"
 ```
 
-On macOS:
+On Apple Silicon (macOS 12+):
 
 ```bash
 python -m pip install "tributo[xgboost]==2.0.0" "ray==2.59.0" "xgboost==3.3.0"
