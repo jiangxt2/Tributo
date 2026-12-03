@@ -2680,7 +2680,7 @@ def _parser() -> argparse.ArgumentParser:
     subparsers.add_parser("run-tune")
     algorithm_parser = subparsers.add_parser("run-algorithm-contract")
     algorithm_parser.add_argument(
-        "--suite", choices=("all", "train-tune"), default="all"
+        "--suite", choices=("all", "train-tune", "xgboost-quality"), default="all"
     )
 
     hdfs_parser = subparsers.add_parser("run-hdfs-ingestion")

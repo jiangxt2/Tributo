@@ -17,6 +17,14 @@ import pytest
 import xgboost
 from ray.train import Checkpoint
 
+from tests.support.xgboost_quality import (
+    FEATURE_NAMES,
+    MODEL_PARAMS,
+    TRAINING_OPTIONS,
+    assert_quality,
+    quality_data,
+    quality_metrics,
+)
 from tributo.algorithms.api import (
     AlgorithmConfigurationError,
     AlgorithmExecutionError,
@@ -382,6 +390,113 @@ def test_checkpoint_evaluation_returns_metrics_and_preserves_bundle_models(
                     :, 1
                 ]
             np.testing.assert_allclose(actual, expected, rtol=1e-6, atol=1e-7)
+
+
+def test_exported_bundle_preserves_held_out_model_quality(tmp_path: Path) -> None:
+    splits = quality_data()
+    matrices = {
+        role: xgboost.DMatrix(
+            frame[list(FEATURE_NAMES)].to_numpy(), label=frame["label"]
+        )
+        for role, frame in splits.items()
+    }
+    history: dict[str, Any] = {}
+    selected = xgboost.train(
+        dict(MODEL_PARAMS),
+        matrices["train"],
+        num_boost_round=TRAINING_OPTIONS["num_rounds"],
+        evals=[(matrices["validation"], "validation")],
+        evals_result=history,
+        callbacks=[
+            xgboost.callback.EarlyStopping(
+                rounds=TRAINING_OPTIONS["early_stopping_rounds"],
+                data_name="validation",
+                maximize=TRAINING_OPTIONS["maximize"],
+                save_best=True,
+            )
+        ],
+        verbose_eval=False,
+    )
+    checkpoint = tmp_path / "checkpoint"
+    checkpoint.mkdir()
+    selected.save_model(checkpoint / "model.ubj")
+    (checkpoint / "feature_names.json").write_text(json.dumps(FEATURE_NAMES))
+    (checkpoint / "training_metadata.json").write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "training_rounds": len(history["validation"]["logloss"]),
+                "model_rounds": selected.num_boosted_rounds(),
+                "best_iteration": selected.best_iteration,
+                "best_score": selected.best_score,
+                "selection_metric": "validation-logloss",
+                "maximize": False,
+            }
+        )
+    )
+    result = export_result(
+        result=SimpleNamespace(metrics={}),
+        checkpoint=Checkpoint.from_directory(checkpoint),
+        plan=cast(
+            ResolvedAlgorithmPlan,
+            SimpleNamespace(
+                algorithm_config={"output": {"bundle_uri": str(tmp_path / "bundle")}},
+                primary_input_binding=SimpleNamespace(feature_names=FEATURE_NAMES),
+            ),
+        ),
+        run_id="held-out-quality",
+    )
+    ref = BundleRef(
+        canonical_uri=result.outputs["bundle_uri"],
+        bundle_id=result.outputs["bundle_id"],
+        manifest_sha256=result.outputs["manifest_sha256"],
+    )
+    held_out = splits["test"]
+    expected = selected.predict(matrices["test"])
+    expected_metrics = quality_metrics(held_out["label"], expected)
+    assert_quality(expected_metrics)
+    batch = {column: held_out[column].to_numpy() for column in held_out.columns}
+    for role, flavor in (
+        ("native", "official-xgboost-native-v1"),
+        ("inference", "onnx-runtime-v1"),
+    ):
+        predictor = BundleBatchPredictor(
+            ResolvedModelSelection(
+                bundle_ref=ref,
+                role=role,
+                flavor_id=flavor,
+                source_provenance="tributo-bundle",
+            ),
+            InputBindingSpec(
+                tensors=(
+                    TensorInputBinding(
+                        tensor_name="float_input",
+                        columns=FEATURE_NAMES,
+                        dtype="float32",
+                    ),
+                ),
+                passthrough_columns=("id",),
+            ),
+            OutputBindingSpec(
+                tensors=(
+                    TensorOutputBinding(
+                        tensor_name="probabilities",
+                        column="probabilities",
+                        semantic="probability",
+                    ),
+                )
+            ),
+        )
+        try:
+            output = predictor(batch)
+        finally:
+            predictor.close()
+        np.testing.assert_array_equal(output["id"], held_out["id"])
+        probabilities = output["probabilities"][:, 1]
+        np.testing.assert_allclose(probabilities, expected, rtol=1e-6, atol=1e-7)
+        metrics = quality_metrics(held_out["label"], probabilities)
+        assert_quality(metrics)
+        assert metrics == pytest.approx(expected_metrics, abs=1e-6)
 
 
 @pytest.mark.parametrize(

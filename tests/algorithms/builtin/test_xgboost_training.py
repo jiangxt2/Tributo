@@ -16,6 +16,14 @@ import ray
 import xgboost
 from ray import train
 
+from tests.support.xgboost_quality import (
+    FEATURE_NAMES,
+    MODEL_PARAMS,
+    TRAINING_OPTIONS,
+    assert_quality,
+    quality_data,
+    quality_metrics,
+)
 from tributo.algorithms.api import AlgorithmExecutionError
 from tributo.algorithms.builtin.xgboost import algorithm, stages
 from tributo.algorithms.builtin.xgboost.checkpointing import (
@@ -166,6 +174,103 @@ def test_worker_batches_preserve_rows_order_checkpoint_and_evidence(
     swapped = xgboost.DMatrix(frame[["a", "b"]].to_numpy())
     assert not np.allclose(predictions, restored.predict(swapped))
     assert list(tmp_path.iterdir()) == []
+
+
+def test_selected_checkpoint_meets_held_out_quality_gate(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    splits = quality_data()
+    training, validation, held_out = (
+        splits[role] for role in ("train", "validation", "test")
+    )
+    ids = [set(frame["id"]) for frame in splits.values()]
+    assert sum(map(len, ids)) == len(set.union(*ids))
+    assert all(set(frame["label"]) == {0, 1} for frame in splits.values())
+    assert all(
+        frame[name].dtype == np.float32
+        for frame in splits.values()
+        for name in FEATURE_NAMES
+    )
+    _, evidence, reports = _worker(
+        monkeypatch, tmp_path, training, validation=_Shard(validation)
+    )
+    monkeypatch.setattr(algorithm, "_XGBOOST_BATCH_ROWS", 128)
+    config = _config(evidence)
+    config.update(
+        feature_names=list(FEATURE_NAMES),
+        input_roles=["train", "validation"],
+        params=dict(MODEL_PARAMS),
+        num_boost_round=TRAINING_OPTIONS["num_rounds"],
+        early_stopping_rounds=TRAINING_OPTIONS["early_stopping_rounds"],
+        maximize=TRAINING_OPTIONS["maximize"],
+    )
+    algorithm._train_loop(config)
+
+    report = reports[0]
+    checkpoint = report["checkpoint"]
+    selected = xgboost.Booster(model_file=bytearray(checkpoint["model"]))
+    metadata = checkpoint["training"]
+    assert selected.num_boosted_rounds() == metadata["best_iteration"] + 1
+    assert evidence[0]["input_rows"] == {
+        "train": len(training),
+        "validation": len(validation),
+    }
+    matrices = {
+        role: xgboost.DMatrix(
+            frame[list(FEATURE_NAMES)].to_numpy(), label=frame["label"]
+        )
+        for role, frame in splits.items()
+    }
+    reference = xgboost.train(
+        dict(MODEL_PARAMS),
+        matrices["train"],
+        num_boost_round=TRAINING_OPTIONS["num_rounds"],
+        evals=[(matrices["validation"], "validation")],
+        callbacks=[
+            xgboost.callback.EarlyStopping(
+                rounds=TRAINING_OPTIONS["early_stopping_rounds"],
+                data_name="validation",
+                maximize=TRAINING_OPTIONS["maximize"],
+                save_best=True,
+            )
+        ],
+        verbose_eval=False,
+    )
+    probabilities = selected.predict(matrices["test"])
+    expected = reference.predict(matrices["test"])
+    metrics = quality_metrics(held_out["label"], probabilities)
+    assert_quality(metrics)
+    assert metrics == pytest.approx(
+        quality_metrics(held_out["label"], expected), abs=1e-6
+    )
+    np.testing.assert_allclose(probabilities, expected, rtol=1e-6, atol=1e-7)
+
+
+def test_quality_gate_rejects_constant_predictions() -> None:
+    held_out = quality_data()["test"]
+    metrics = quality_metrics(held_out["label"], np.full(len(held_out), 0.5))
+    with pytest.raises(AssertionError, match="held-out log_loss"):
+        assert_quality(metrics)
+
+
+@pytest.mark.parametrize("corruption", ["inverted_labels", "exchanged_features"])
+def test_quality_gate_rejects_label_and_feature_corruption(corruption: str) -> None:
+    splits = quality_data()
+    training, held_out = splits["train"], splits["test"]
+    labels = training["label"]
+    columns = list(FEATURE_NAMES)
+    if corruption == "inverted_labels":
+        labels = 1 - labels
+    else:
+        columns.reverse()
+    model = xgboost.train(
+        dict(MODEL_PARAMS),
+        xgboost.DMatrix(training[list(FEATURE_NAMES)].to_numpy(), label=labels),
+        num_boost_round=TRAINING_OPTIONS["num_rounds"],
+    )
+    probabilities = model.predict(xgboost.DMatrix(held_out[columns].to_numpy()))
+    with pytest.raises(AssertionError, match="held-out log_loss"):
+        assert_quality(quality_metrics(held_out["label"], probabilities))
 
 
 def test_worker_preserves_arrow_nulls_as_missing_features(

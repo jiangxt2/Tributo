@@ -1681,6 +1681,7 @@ def test_tune_runner_preserves_worker_scaling_before_tests(
     [
         pytest.param("all", None, "1", id="all-default"),
         pytest.param("train-tune", None, "1", id="train-tune-default"),
+        pytest.param("xgboost-quality", None, "1", id="xgboost-quality"),
         pytest.param("all", "", "1", id="empty-head-cpus"),
         pytest.param("all", "2", "2", id="explicit-head-cpus"),
         pytest.param("all", "0", "0", id="zero-head-cpus"),
@@ -1701,6 +1702,7 @@ def test_algorithm_runner_preserves_bundle_delivery_and_suite_selection(
     bundles: list[str] = []
     tests: list[tuple[tuple[str, ...], dict[str, object]]] = []
     commands: list[list[str]] = []
+    scaled_workers: list[int] = []
     fixture = tmp_path / "bundle"
     fixture.mkdir()
     (fixture / "manifest.json").write_text("{}")
@@ -1725,7 +1727,11 @@ def test_algorithm_runner_preserves_bundle_delivery_and_suite_selection(
         lambda name, directory, **kwargs: bundles.append(name) or fixture,
     )
     monkeypatch.setattr(suites, "_copy_bundle", lambda *args: None)
-    monkeypatch.setattr(suites, "_scale_workers", lambda *args: None)
+    monkeypatch.setattr(
+        suites,
+        "_scale_workers",
+        lambda suite, count, timeout: scaled_workers.append(count),
+    )
     monkeypatch.setattr(suites, "_wait_for_nodes", lambda *args: None)
     monkeypatch.setattr(tributo_it, "load_profile", lambda name: None)
 
@@ -1734,6 +1740,7 @@ def test_algorithm_runner_preserves_bundle_delivery_and_suite_selection(
         environment = kwargs.get("environment", {})
         assert isinstance(environment, dict)
         assert environment.get("TRIBUTO_IT_RAY_HEAD_CPUS", "0") == expected_head_cpus
+        assert kwargs["start_args"][-2:] == ("--scale", "ray-worker=1")
         yield suite
 
     monkeypatch.setattr(tributo_it, "docker_ray_suite", lifecycle)
@@ -1756,23 +1763,41 @@ def test_algorithm_runner_preserves_bundle_delivery_and_suite_selection(
         lambda suite, targets, **kwargs: tests.append((targets, kwargs)),
     )
     suites.run_algorithm_contract(selection)
+    assert (
+        tributo_it._parser()
+        .parse_args(["run-algorithm-contract", "--suite", selection])
+        .suite
+        == selection
+    )
+    assert scaled_workers == [2]
     targets, options = tests[0]
     environment = options["environment"]
     assert options["markers"] == "integration and slow"
     assert options["timeout"] == 7200
     assert environment["TRIBUTO_CORE_WHEEL"].endswith("/tributo.whl")
     assert environment["TRIBUTO_ALGORITHM_IMAGE_DIGEST"] == "a" * 64
-    assert commands[-1][2:4] == [
-        "cp",
-        "ray-head:/workspace/tributo-work/algorithm-contract-ray-jobs.log",
-    ]
+    copied_logs = {
+        command[3]
+        for command in commands
+        if command[2] == "cp" and command[3].startswith("ray-head:")
+    }
+    if selection != "xgboost-quality":
+        assert (
+            "ray-head:/workspace/tributo-work/algorithm-contract-ray-jobs.log"
+            in copied_logs
+        )
+    if selection in {"all", "xgboost-quality"}:
+        assert environment["TRIBUTO_DOCKER_XGBOOST_QUALITY"] == "1"
+        for name in ("TRIBUTO_XGBOOST_QUALITY_RESULT", "TRIBUTO_XGBOOST_QUALITY_LOG"):
+            assert f"ray-head:{environment[name]}" in copied_logs
+        assert "tests/training/test_xgboost_quality.py" in targets
     diagnostic = next(command for command in commands if "timeout" in command)
     compile(diagnostic[-1], "job-diagnostics", "exec")
     assert any(
         "ray-head:/workspace/tributo-work/job-diagnostics" in command
         for command in commands
     )
-    if selection == "all":
+    if selection in {"all", "xgboost-quality"}:
         assert len(installs) == 1
         install = installs[0]
         assert "--no-deps" in install and "--no-index" in install
@@ -1781,6 +1806,7 @@ def test_algorithm_runner_preserves_bundle_delivery_and_suite_selection(
             == environment["TRIBUTO_CORE_WHEEL_SITE"]
         )
         assert install[-1] == environment["TRIBUTO_CORE_WHEEL"]
+    if selection == "all":
         assert bundles == ["torch_recipe_algorithm_plugin", "offline_algorithm_plugin"]
         assert "tests/training/test_graph_core_gate.py" in targets
         assert (
@@ -1789,7 +1815,7 @@ def test_algorithm_runner_preserves_bundle_delivery_and_suite_selection(
                 (tmp_path / "offline-bundle.zip").read_bytes()
             ).hexdigest()
         )
-    else:
+    elif selection == "train-tune":
         assert installs == []
         assert environment["TRIBUTO_CORE_WHEEL_SITE"] == ""
         assert bundles == ["torch_recipe_algorithm_plugin"]
@@ -1797,6 +1823,10 @@ def test_algorithm_runner_preserves_bundle_delivery_and_suite_selection(
             target.startswith("tests/training/test_dnn_pu_training.py::")
             for target in targets
         )
+        assert environment["TRIBUTO_OFFLINE_ALGORITHM_BUNDLE_SHA256"] == ""
+    else:
+        assert bundles == []
+        assert targets == ("tests/training/test_xgboost_quality.py",)
         assert environment["TRIBUTO_OFFLINE_ALGORITHM_BUNDLE_SHA256"] == ""
 
 

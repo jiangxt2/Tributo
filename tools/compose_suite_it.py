@@ -400,7 +400,11 @@ def run_algorithm_contract(selection: str) -> None:
     core_wheel = _build_wheel(
         it.ROOT, directory / "core-dist", directory / "core-wheel.log"
     )
-    recipe = _fixture_bundle("torch_recipe_algorithm_plugin", directory, offline=False)
+    recipe = (
+        _fixture_bundle("torch_recipe_algorithm_plugin", directory, offline=False)
+        if selection != "xgboost-quality"
+        else None
+    )
     offline = (
         _fixture_bundle("offline_algorithm_plugin", directory, offline=True)
         if selection == "all"
@@ -442,13 +446,18 @@ def run_algorithm_contract(selection: str) -> None:
         recipe_path = f"{container_root}/torch-recipe-bundle"
         offline_path = f"{container_root}/offline-bundle"
         offline_uri = f"s3://tributo-algorithm-contract-it/{project}/offline-bundle.zip"
-        _copy_bundle(suite, recipe, recipe_path)
+        it._run(
+            suite.command("exec", "-T", "ray-head", "mkdir", "-p", container_root),
+            env=suite.env,
+        )
+        if recipe is not None:
+            _copy_bundle(suite, recipe, recipe_path)
         it._run(
             suite.command("cp", str(core_wheel), f"ray-head:{core_path}"), env=suite.env
         )
         core_site = (
             _prepare_core_wheel_jobs(suite, core_path, container_root)
-            if selection == "all"
+            if selection in {"all", "xgboost-quality"}
             else ""
         )
         if offline is not None:
@@ -492,12 +501,15 @@ client.upload_file({offline_path + ".zip"!r}, bucket, {project + "/offline-bundl
             "tests/integration/test_fitted_preprocessing_ray.py",
             "tests/training/test_graph_core_gate.py",
             "tests/training/test_framework_native_input_coverage.py",
+            "tests/training/test_xgboost_quality.py",
         )
         if selection == "train-tune":
             targets = (
                 "tests/training/test_dnn_pu_training.py::test_out_of_tree_torch_recipe_completes_on_ray_cluster",
                 "tests/training/test_dnn_pu_training.py::test_portable_tune_trials_remain_fit_only_on_ray_jobs",
             )
+        elif selection == "xgboost-quality":
+            targets = ("tests/training/test_xgboost_quality.py",)
         try:
             _pytest(
                 suite,
@@ -506,6 +518,9 @@ client.upload_file({offline_path + ".zip"!r}, bucket, {project + "/offline-bundl
                     "TRIBUTO_DOCKER_ALGORITHM_CONTRACT_IT": "1",
                     "TRIBUTO_DOCKER_GRAPH_CORE_GATE": "1",
                     "TRIBUTO_DOCKER_FRAMEWORK_NATIVE_COVERAGE": "1",
+                    "TRIBUTO_DOCKER_XGBOOST_QUALITY": "1",
+                    "TRIBUTO_XGBOOST_QUALITY_RESULT": "/workspace/tributo-work/xgboost-quality-result.json",
+                    "TRIBUTO_XGBOOST_QUALITY_LOG": "/workspace/tributo-work/xgboost-quality-ray-jobs.log",
                     "TRIBUTO_CORE_WHEEL": core_path,
                     "TRIBUTO_CORE_WHEEL_SITE": core_site,
                     "TRIBUTO_TORCH_RECIPE_PLUGIN_BUNDLE": recipe_path,
@@ -530,12 +545,26 @@ client.upload_file({offline_path + ".zip"!r}, bucket, {project + "/offline-bundl
                     f"Ray job diagnostic collection failed ({type(exc).__name__})",
                     file=sys.stderr,
                 )
-            it._run(
-                suite.command(
-                    "cp",
-                    "ray-head:/workspace/tributo-work/algorithm-contract-ray-jobs.log",
-                    str(directory / "ray-jobs.log"),
-                ),
-                env=suite.env,
-                check=False,
-            )
+            artifacts = []
+            if selection != "xgboost-quality":
+                artifacts.append(("algorithm-contract-ray-jobs.log", "ray-jobs.log"))
+            if selection in {"all", "xgboost-quality"}:
+                artifacts.extend(
+                    (
+                        ("xgboost-quality-result.json", "xgboost-quality-result.json"),
+                        (
+                            "xgboost-quality-ray-jobs.log",
+                            "xgboost-quality-ray-jobs.log",
+                        ),
+                    )
+                )
+            for source, destination in artifacts:
+                it._run(
+                    suite.command(
+                        "cp",
+                        f"ray-head:/workspace/tributo-work/{source}",
+                        str(directory / destination),
+                    ),
+                    env=suite.env,
+                    check=False,
+                )
