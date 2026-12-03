@@ -87,7 +87,6 @@ inventory_dir = os.environ.get("TRIBUTO_DOCS_INVENTORY_DIR")
 intersphinx_targets = {
     "python": "https://docs.python.org/3",
     "pydantic": "https://pydantic.dev/docs/validation/latest",
-    "ray": "https://docs.ray.io/en/latest",
 }
 intersphinx_mapping = (
     {}
