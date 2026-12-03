@@ -253,6 +253,12 @@ def test_quality_gate_rejects_constant_predictions() -> None:
         assert_quality(metrics)
 
 
+def test_quality_gate_rejects_low_auc_when_log_loss_passes() -> None:
+    metrics = quality_metrics([0] * 99 + [1], np.full(100, 0.01))
+    with pytest.raises(AssertionError, match="held-out roc_auc"):
+        assert_quality(metrics)
+
+
 @pytest.mark.parametrize("corruption", ["inverted_labels", "exchanged_features"])
 def test_quality_gate_rejects_label_and_feature_corruption(corruption: str) -> None:
     splits = quality_data()
