@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import importlib
-import json
 import os
 import sys
 import tomllib
@@ -27,13 +26,7 @@ copyright = "2026, Tributo Contributors"
 release = str(project_metadata["version"])
 version = release
 language = "en"
-versions = json.loads(
-    (DOCS_DIR / "_static" / "versions.json").read_text(encoding="utf-8")
-)
-latest_versions = [entry for entry in versions if entry.get("version") == "latest"]
-if len(latest_versions) != 1:
-    raise ValueError("versions.json must contain exactly one latest entry")
-documentation_url = str(latest_versions[0]["url"]).rstrip("/") + "/"
+documentation_url = "https://tributo.readthedocs.io/en/latest/"
 build_commit = (
     os.environ.get("READTHEDOCS_GIT_COMMIT_HASH")
     or os.environ.get("GITHUB_SHA")
@@ -134,19 +127,11 @@ html_favicon = "images/tributo-favicon.svg"
 html_static_path = ["_static"]
 html_css_files = ["custom.css"]
 html_theme_options = {
-    # The canonical URL is unavailable until the first deployment containing
-    # versions.json. CI validates the repository copy instead of fetching the
-    # already-published site during a build.
-    "check_switcher": False,
     "navigation_with_keys": True,
     "navigation_depth": 4,
     "show_toc_level": 2,
     "use_edit_page_button": not is_external_preview,
-    "navbar_end": ["version-switcher", "theme-switcher", "navbar-icon-links"],
-    "switcher": {
-        "json_url": f"{documentation_url}_static/versions.json",
-        "version_match": os.environ.get("READTHEDOCS_VERSION", "latest"),
-    },
+    "navbar_end": ["theme-switcher", "navbar-icon-links"],
     "footer_start": ["copyright"],
     "footer_end": ["build-metadata"],
     "icon_links": [
