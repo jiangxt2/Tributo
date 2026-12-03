@@ -8,6 +8,9 @@ import sys
 import tomllib
 from pathlib import Path
 
+from bs4 import BeautifulSoup
+from sphinx.util.osutil import relative_uri
+
 DOCS_DIR = Path(__file__).resolve().parent
 REPOSITORY_ROOT = DOCS_DIR.parent
 
@@ -25,8 +28,10 @@ author = "Tributo Contributors"
 copyright = "2026, Tributo Contributors"
 release = str(project_metadata["version"])
 version = release
-language = "en"
-documentation_url = "https://tributo.readthedocs.io/en/latest/"
+language = "zh_CN" if os.environ.get("READTHEDOCS_LANGUAGE") == "zh-cn" else "en"
+locale_dirs = ["locale"]
+gettext_compact = False
+documentation_url = "https://tributo.readthedocs.io/"
 build_commit = (
     os.environ.get("READTHEDOCS_GIT_COMMIT_HASH")
     or os.environ.get("GITHUB_SHA")
@@ -87,7 +92,6 @@ inventory_dir = os.environ.get("TRIBUTO_DOCS_INVENTORY_DIR")
 intersphinx_targets = {
     "python": "https://docs.python.org/3",
     "pydantic": "https://pydantic.dev/docs/validation/latest",
-    "ray": "https://docs.ray.io/en/latest",
 }
 intersphinx_mapping = (
     {}
@@ -122,16 +126,22 @@ html_baseurl = os.environ.get(
     "READTHEDOCS_CANONICAL_URL",
     documentation_url,
 )
-html_logo = "images/tributo-logo.svg"
+html_logo = "images/tributo-favicon.svg"
 html_favicon = "images/tributo-favicon.svg"
 html_static_path = ["_static"]
 html_css_files = ["custom.css"]
+html_js_files = [("tributo.js", {"defer": "defer"})]
+html_show_sourcelink = False
 html_theme_options = {
+    "logo": {"text": "Tributo"},
     "navigation_with_keys": True,
     "navigation_depth": 4,
     "show_toc_level": 2,
     "use_edit_page_button": not is_external_preview,
+    "navbar_center": [],
+    "navbar_persistent": ["language-switcher", "search-button"],
     "navbar_end": ["theme-switcher", "navbar-icon-links"],
+    "secondary_sidebar_items": [],
     "footer_start": ["copyright"],
     "footer_end": ["build-metadata"],
     "icon_links": [
@@ -143,7 +153,7 @@ html_theme_options = {
     ],
 }
 html_sidebars = {
-    "**": ["main-sidebar"],
+    "**": ["sidebar-toggle", "main-sidebar"],
 }
 html_context = {
     "build_commit": build_commit,
@@ -167,3 +177,59 @@ spelling_lang = "en_US"
 spelling_word_list_filename = "spelling_wordlist.txt"
 spelling_show_suggestions = False
 spelling_exclude_patterns = ["reference/api/*.md"]
+
+
+def configure_locale(app, config):
+    """Keep both language trees under one versioned documentation origin."""
+    del app
+    if config.language == "zh_CN" and config.html_baseurl:
+        config.html_baseurl = config.html_baseurl.rstrip("/") + "/zh/"
+    config.html_context["canonical_url"] = config.html_baseurl
+
+
+def add_page_context(app, pagename, templatename, context, doctree):
+    """Link counterpart pages and nest active page sections in the left nav."""
+    del templatename, doctree
+    page_uri = app.builder.get_target_uri(pagename)
+    chinese = app.config.language == "zh_CN"
+    current_uri = f"zh/{page_uri}" if chinese else page_uri
+    target_uri = page_uri if chinese else f"zh/{page_uri}"
+    context["language_switch_href"] = relative_uri(current_uri, target_uri)
+    context["language_switch_lang"] = "en" if chinese else "zh-CN"
+    context["language_switch_label"] = "English" if chinese else "简体中文"
+    context["navigation_label"] = "文档导航" if chinese else "Documentation"
+
+    navigation = BeautifulSoup(
+        str(
+            context["generate_toctree_html"](
+                "sidebar",
+                show_nav_level=8,
+                startdepth=0,
+                maxdepth=0,
+                collapse=False,
+                includehidden=True,
+                titles_only=True,
+            )
+        ),
+        "html.parser",
+    )
+    for details in navigation.select("details"):
+        details["open"] = "open"
+    current_entries = navigation.select("li.current")
+    if pagename == "index" and not current_entries:
+        first_entry = navigation.select_one("li.toctree-l1")
+        if first_entry is not None:
+            first_entry["class"] = [*first_entry.get("class", []), "current", "active"]
+            current_entries = [first_entry]
+    sections = BeautifulSoup(context.get("toc", ""), "html.parser").select_one(
+        "ul > li > ul"
+    )
+    if current_entries and sections is not None:
+        sections["class"] = ["nav", "tributo-page-sections"]
+        current_entries[-1].append(sections)
+    context["site_navigation"] = navigation
+
+
+def setup(app):
+    app.connect("config-inited", configure_locale)
+    app.connect("html-page-context", add_page_context, priority=600)

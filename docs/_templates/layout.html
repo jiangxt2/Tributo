@@ -1,0 +1,9 @@
+{% extends "!layout.html" %}
+
+{% block body_tag %}
+  {# The left navigation tracks headings and refreshes them on a language change. #}
+  <body data-default-mode="{{ default_mode }}">
+  <div id="pst-skip-link" class="skip-link d-print-none">
+    <a href="#main-content">{{ _("Skip to main content") }}</a>
+  </div>
+{% endblock %}

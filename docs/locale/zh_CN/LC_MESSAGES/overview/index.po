@@ -1,0 +1,46 @@
+# Simplified Chinese translation of Tributo documentation.
+# Copyright (C) 2026, Tributo Contributors
+msgid ""
+msgstr ""
+"Project-Id-Version: Tributo \n"
+"Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
+"POT-Creation-Date: 2026-12-03 00:00+0000\n"
+"PO-Revision-Date: 2026-12-03 00:00+0000\n"
+"Last-Translator: Tributo Contributors\n"
+"Language: zh_Hans_CN\n"
+"Language-Team: Tributo Contributors\n"
+"Plural-Forms: nplurals=1; plural=0;\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=utf-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Generated-By: Babel 2.18.0\n"
+
+msgid "Overview"
+msgstr "概览"
+
+msgid ""
+"Ray provides distributed execution through Ray Jobs, Ray Data, Ray Train, Ray Tune, and Ray "
+"Serve. Tributo provides the configuration, extension, validation, and model lifecycle contracts "
+"around those services."
+msgstr "Ray 通过 Ray Jobs、Ray Data、Ray Train、Ray Tune 和 Ray Serve 提供分布式执行。Tributo 在这些服务上提供配置、扩展、验证和模型生命周期契约。"
+
+msgid ""
+"Tributo is not a Kubernetes control plane or a multi-tenant ML platform. It does not provide "
+"cluster provisioning, RBAC, quota management, or approval workflows."
+msgstr "集群创建、RBAC、配额和审批由外部 Kubernetes 或机器学习平台管理。"
+
+msgid "End-to-end workflow"
+msgstr "端到端流程"
+
+msgid ""
+"Use the [support matrix](../reference/support-matrix.md) to distinguish stable features from "
+"alpha contracts and planned extension points."
+msgstr "通过[支持矩阵](../reference/support-matrix.md)了解稳定功能、Alpha 契约和规划中的扩展点。"
+
+msgid "Start here"
+msgstr "从这里开始"
+
+msgid ""
+"Follow [Getting started](../getting-started/index.md) to choose a local workflow or submit to a "
+"Ray cluster."
+msgstr "按照[快速开始](../getting-started/index.md)选择本地流程，或提交到 Ray 集群。"

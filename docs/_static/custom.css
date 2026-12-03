@@ -5,6 +5,34 @@
   --tributo-internal: #57606a;
 }
 
+html[data-theme="light"] {
+  --pst-color-primary: #096553;
+  --pst-color-link: #096553;
+  --pst-color-link-hover: #06493b;
+  --pst-color-background: #fafbf8;
+  --pst-color-on-background: #ffffff;
+  --tributo-border: #d5e3dc;
+  --tributo-panel: #eaf4ee;
+  --tributo-stable: #137333;
+  --tributo-beta: #075985;
+  --tributo-alpha: #9a6700;
+  --tributo-internal: #57606a;
+}
+
+html[data-theme="dark"] {
+  --pst-color-primary: #77d6b8;
+  --pst-color-link: #77d6b8;
+  --pst-color-link-hover: #a0e9d3;
+  --pst-color-background: #111a19;
+  --pst-color-on-background: #182421;
+  --tributo-border: #344b43;
+  --tributo-panel: #19312a;
+  --tributo-stable: #56d364;
+  --tributo-beta: #58a6ff;
+  --tributo-alpha: #e3b341;
+  --tributo-internal: #8c959f;
+}
+
 .tributo-stability {
   border-left-width: 0.3rem;
   box-shadow: none;
@@ -31,7 +59,189 @@
 }
 
 .bd-header .navbar-header-items__start {
-  min-width: min-content;
+  min-width: 0;
+}
+
+.bd-header {
+  border-bottom: 1px solid var(--tributo-border);
+  box-shadow: none;
+}
+
+.bd-header .navbar-header-items__end {
+  margin-left: auto;
+}
+
+.bd-header .navbar-brand,
+.bd-header .navbar-header-items__start .navbar-item {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.bd-header .navbar-brand .title {
+  overflow: hidden;
+  font-weight: 650;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tributo-language-switch {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 2.1rem;
+  padding: 0.25rem 0.7rem;
+  border: 1px solid var(--tributo-border);
+  border-radius: 0.4rem;
+  color: var(--pst-color-link);
+  font-size: 0.875rem;
+  font-weight: 600;
+  line-height: 1.3;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.tributo-language-status:not(.visually-hidden) {
+  position: fixed;
+  top: 4.5rem;
+  right: 1rem;
+  z-index: 1100;
+  max-width: min(24rem, calc(100vw - 2rem));
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--tributo-border);
+  border-radius: 0.5rem;
+  background: var(--pst-color-on-background);
+}
+
+.tributo-language-switch:hover {
+  border-color: var(--pst-color-link-hover);
+  color: var(--pst-color-link-hover);
+}
+
+.tributo-language-switch[aria-busy="true"] {
+  opacity: 0.65;
+  cursor: progress;
+}
+
+.tributo-language-switch:focus-visible,
+.tributo-sidebar-toggle:focus-visible {
+  outline: 2px solid var(--pst-color-primary);
+  outline-offset: 3px;
+}
+
+.bd-sidebar-primary {
+  border-right: 1px solid var(--tributo-border);
+}
+
+.bd-sidebar-primary .tributo-sidebar-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  margin-left: 0;
+  padding: 0;
+  border: 1px solid var(--tributo-border);
+  border-radius: 0.5rem;
+  background: var(--pst-color-on-background);
+  color: var(--pst-color-link);
+}
+
+.bd-sidebar-primary .tributo-sidebar-toggle:hover {
+  border-color: var(--pst-color-link);
+  background: var(--tributo-panel);
+}
+
+.tributo-sidebar-toggle .pst-collapse-sidebar-label {
+  display: none;
+}
+
+.tributo-sidebar-toggle .pst-icon,
+.tributo-sidebar-toggle .tributo-sidebar-icon {
+  height: auto;
+  padding: 0;
+  font-size: 1.4rem;
+  line-height: 1;
+}
+
+.bd-links .tributo-page-sections {
+  margin: 0.25rem 0 0.6rem 0.65rem;
+  padding-left: 0.65rem;
+  border-left: 1px solid var(--tributo-border);
+  list-style: none;
+}
+
+.bd-links .tributo-page-sections ul {
+  padding-left: 0.85rem;
+  list-style: none;
+}
+
+.bd-links .tributo-page-sections a {
+  padding: 0.2rem 0.5rem;
+  font-size: 0.85rem;
+  font-weight: 400;
+  line-height: 1.45;
+}
+
+.bd-links .tributo-page-sections a[aria-current="location"],
+.bd-links .tributo-page-sections a.active {
+  color: var(--pst-color-link);
+  font-weight: 650;
+}
+
+.bd-article div.highlight,
+.bd-article div.highlight pre {
+  border-radius: 0.45rem;
+}
+
+.bd-article div.highlight pre {
+  overflow-x: auto;
+  overflow-wrap: normal;
+  word-break: normal;
+}
+
+.bd-main .bd-content .bd-article-container .bd-article section[id]:target > :is(h1, h2, h3, h4, h5, h6) {
+  background-color: transparent;
+}
+
+.bd-article :is(h1, h2, h3, h4, h5, h6) > a.headerlink {
+  color: var(--pst-color-link);
+  opacity: 0;
+  visibility: visible;
+}
+
+.bd-article :is(h1, h2, h3, h4, h5, h6):hover > a.headerlink,
+.bd-article :is(h1, h2, h3, h4, h5, h6) > a.headerlink:focus-visible {
+  opacity: 1;
+}
+
+.bd-article :is(h1, h2, h3, h4, h5, h6) > a.headerlink:focus-visible {
+  outline: 2px solid var(--pst-color-primary);
+  outline-offset: 2px;
+}
+
+@media (min-width: 992px) {
+  html.tributo-sidebar-collapsed #pst-primary-sidebar {
+    width: 4rem;
+    min-width: 4rem;
+    padding: 1rem 0.75rem;
+  }
+
+  html.tributo-sidebar-collapsed #pst-primary-sidebar .sidebar-primary-item:not(.tributo-sidebar-toggle-item),
+  html.tributo-sidebar-collapsed #pst-primary-sidebar .sidebar-header-items,
+  html.tributo-sidebar-collapsed #pst-primary-sidebar .sidebar-primary-items__end {
+    display: none;
+  }
+
+  html.tributo-sidebar-collapsed #pst-primary-sidebar .sidebar-primary-items__start {
+    margin: 0;
+    padding: 0;
+    border-top: 0;
+  }
+
+  html.tributo-sidebar-collapsed .tributo-sidebar-toggle-item {
+    display: flex;
+    justify-content: center;
+  }
 }
 
 table.docutils {
@@ -42,11 +252,33 @@ code {
   overflow-wrap: anywhere;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --tributo-stable: #56d364;
-    --tributo-beta: #58a6ff;
-    --tributo-alpha: #e3b341;
-    --tributo-internal: #8c959f;
+@media (max-width: 991px) {
+  .tributo-sidebar-toggle-item {
+    display: none;
+  }
+
+  .bd-header .navbar-header-items__start {
+    flex: 1 1 auto;
+  }
+
+  .bd-header .navbar-brand .logo__image {
+    max-height: 2rem;
+  }
+
+  .bd-header .navbar-brand .title {
+    font-size: 1rem;
+  }
+}
+
+@media (max-width: 767px) {
+  .bd-article .pst-scrollable-table-container table {
+    min-width: 36rem;
+  }
+}
+
+@media (forced-colors: active) {
+  .tributo-language-switch,
+  .tributo-sidebar-toggle {
+    border-color: CanvasText;
   }
 }

@@ -1,0 +1,42 @@
+# Simplified Chinese translation of Tributo documentation.
+# Copyright (C) 2026, Tributo Contributors
+msgid ""
+msgstr ""
+"Project-Id-Version: Tributo \n"
+"Report-Msgid-Bugs-To: \n"
+"POT-Creation-Date: 2026-12-03 00:00+0000\n"
+"PO-Revision-Date: 2026-12-03 00:00+0000\n"
+"Last-Translator: Tributo Contributors\n"
+"Language: zh_Hans_CN\n"
+"Language-Team: Tributo Contributors\n"
+"Plural-Forms: nplurals=1; plural=0;\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=utf-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Generated-By: Babel 2.18.0\n"
+
+msgid "Algorithms and training"
+msgstr "算法与训练"
+
+msgid ""
+"Tributo provides a formal, framework-neutral algorithm execution contract. Start with the "
+"released workflows for XGBoost, DNN, positive-unlabeled learning, and X-Learner causal uplift. "
+"Check the support matrix for each implementation and execution profile."
+msgstr "Tributo 提供与框架解耦的算法执行契约。可以从正式版中的 XGBoost、DNN、正例与未标注学习和 X-Learner 因果提升流程入手。查看支持矩阵了解各实现和执行配置。"
+
+msgid "Start with a task"
+msgstr "选择任务"
+
+msgid ""
+"Use the formal `tributo algo run` path for algorithm integrations. Ray Tune trials perform fit "
+"without publishing a production Bundle."
+msgstr "通过正式入口 `tributo algo run` 运行算法。Ray Tune 试验负责拟合，正式 Bundle 由最终训练生成。"
+
+msgid ""
+"See the [generated algorithm matrix](../reference/support-matrix.md#registered-algorithms) for "
+"implementation, topology, profile, and validation evidence. See the generated [Algorithms and "
+"training API](../reference/api/algorithms-training.md) for public signatures and stability "
+"labels."
+msgstr ""
+"在[自动生成的算法矩阵](../reference/support-matrix.md#registered-algorithms)查看实现、拓扑、配置和测试证据。在[算法与训练 "
+"API](../reference/api/algorithms-training.md)查看公开签名和稳定性。"

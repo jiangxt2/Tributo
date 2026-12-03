@@ -4,6 +4,26 @@ Use `WriteGateway` to validate a write and delegate it to the selected native
 engine. This API requires a typed handle produced by ingestion or another
 documented engine boundary.
 
+## Run a complete file or table round-trip
+
+Use the [read and write example](read-data.md#run-a-complete-read-and-write-example)
+for CSV, Parquet, and Iceberg. It creates the input, writes it through the
+gateway, reads the result, and compares all eight rows. The example uses
+`WriteMode.OVERWRITE` on fresh file targets and on a table in a new Iceberg
+catalog.
+
+Generate the input and run the write locally from the installed source release:
+
+```bash
+uv run --locked --no-sync python docs/examples/doc_code/create_quickstart_data.py
+uv run --locked --no-sync python docs/examples/doc_code/local_data.py \
+  tributo-quickstart/input.parquet tributo-quickstart/write-guide-output
+```
+
+Check that the receipt reports `committed=True`. Use a fresh output path for
+this example because it selects overwrite. Read the output Parquet files
+back to verify all eight rows.
+
 ```{literalinclude} ../../examples/doc_code/local_data.py
 :language: python
 :pyobject: write_local_parquet
@@ -22,6 +42,9 @@ descriptor; there is no format-specific compatibility facade that changes that
 boundary.
 
 ## Append a Ray Dataset to ClickHouse
+
+Start with the [database round-trip](#run-a-database-round-trip) to supply a
+Dataset and target table before adapting the request below.
 
 Install the connector selected by the lock with
 `uv sync --locked --no-dev --extra clickhouse`, then use the same
@@ -99,3 +122,46 @@ provided.
 counts can be absent when the native API does not return them. The receipt does
 not promise a fixed fragment count, exclusive create, or an engine-specific
 snapshot unless the binding contract states it.
+
+## Run a database round-trip
+
+Save {download}`database_roundtrip.py <../../examples/doc_code/database_roundtrip.py>`
+and {download}`data_roundtrip.py <../../examples/doc_code/data_roundtrip.py>` in
+the same directory. Use an existing database and a user permitted to create,
+write, and read a sample table. Choose a new table name for each execution.
+The program leaves the table and data available for inspection.
+
+Install the ClickHouse connector, then supply your server's host and database
+when running the example.
+
+```bash
+python -m pip install "tributo[clickhouse]==2.0.0" "ray==2.59.0" "ray-clickhouse==1.2"
+python database_roundtrip.py clickhouse --host clickhouse.example \
+  --database default --table tributo_example
+```
+
+The program creates a MergeTree table, appends eight rows, and reads them
+back with a read-only query. Supply `TRIBUTO_CLICKHOUSE_USER` and
+`TRIBUTO_CLICKHOUSE_PASSWORD` through the environment when required.
+
+Supply reachable Doris FE MySQL and HTTP endpoints when running the example.
+Set `DORIS_BE_HOST` to the backend IP or hostname returned by the FE's
+redirect. Repeat the redirect options for each backend that may receive a
+load.
+
+```bash
+python -m pip install "tributo[mysql]==2.0.0" "ray==2.59.0" "ray-doris==2.0"
+python database_roundtrip.py doris --host doris-fe.example \
+  --database analytics --table tributo_example --mysql-port 9030 --http-port 8030 \
+  --redirect-host "$DORIS_BE_HOST" --redirect-port 8040
+```
+
+The program creates a single-replica Duplicate Key table for the example,
+loads eight rows, and reads them back. Supply `TRIBUTO_DORIS_USER` and
+`TRIBUTO_DORIS_PASSWORD` through the environment when required. The Ray workers
+must be able to reach both the FE and BE endpoints used for Stream Load.
+
+Both commands must report `committed=True; rows_written=8` and
+`Read back 8 rows. IDs and values match.` Use `--profile cluster` when
+submitting the program through Ray Jobs. Make the same code and credentials
+available to the job and workers.

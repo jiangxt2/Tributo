@@ -1,0 +1,37 @@
+# Simplified Chinese translation of Tributo documentation.
+# Copyright (C) 2026, Tributo Contributors
+msgid ""
+msgstr ""
+"Project-Id-Version: Tributo \n"
+"Report-Msgid-Bugs-To: \n"
+"POT-Creation-Date: 2026-12-03 00:00+0000\n"
+"PO-Revision-Date: 2026-12-03 00:00+0000\n"
+"Last-Translator: Tributo Contributors\n"
+"Language: zh_Hans_CN\n"
+"Language-Team: Tributo Contributors\n"
+"Plural-Forms: nplurals=1; plural=0;\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=utf-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Generated-By: Babel 2.18.0\n"
+
+msgid "Inference"
+msgstr "推理"
+
+msgid ""
+"Tributo separates bounded batch inference from long-running online serving. Both paths prefer "
+"validated model bundles over raw model paths."
+msgstr "Tributo 提供有界批量推理和持续运行的在线服务，两条路径都优先使用已验证的模型 Bundle。"
+
+msgid ""
+"Batch inference reads a bounded dataset, reuses the model across batches, and writes predictions "
+"through a result sink. Online inference serves an eligible Bundle through Ray Serve. The [end-to-"
+"end case](../examples/end-to-end.md) compares batch and HTTP predictions from the same model."
+msgstr ""
+"批量推理读取有限的数据集，在多个批次复用模型，并通过结果 sink 写出预测。在线推理用 Ray Serve 部署兼容的 Bundle。[全流程案例](../examples/end-to-"
+"end.md)对比同一模型的批量预测与 HTTP 预测。"
+
+msgid ""
+"See the generated [Inference and serving API](../reference/api/inference-serving.md) for public "
+"signatures and stability labels."
+msgstr "公开签名和稳定性标注见自动生成的[推理和服务 API](../reference/api/inference-serving.md)。"

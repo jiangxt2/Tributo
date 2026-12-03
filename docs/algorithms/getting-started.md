@@ -1,193 +1,32 @@
-# Install and inspect a formal algorithm
+# Install and inspect an algorithm
 
-Tributo includes official algorithm implementations in the `tributo` Wheel.
-The base install exposes lightweight algorithm descriptors; select the runtime
-dependencies for each algorithm with an extra. Third-party algorithm Wheels
-remain supported.
+First-party algorithm descriptors ship in the Tributo Wheel. Select an extra
+to install the runtime dependencies for the algorithm you want to run.
 
-```bash
-python -m pip install "tributo[xgboost-cpu]"
-tributo algo list --json
-```
-
-Use `xgboost` or `xgboost-cpu`, and `xlearner` or `xlearner-cpu`.
-The two XGBoost distributions share an import namespace and must not be
-installed together. The locked `xgboost-cpu` 3.4.1 release provides binary
-wheels for Linux and Windows; use the standard `xgboost` extra on macOS. Other extras are `lightgbm`, `dnn`, `pu`,
-`linear-regression`, `logistic-regression`, `random-forest`, and `kmeans`.
-Multiple compatible extras may be selected together. Base installation and
-catalog discovery do not establish a validated execution profile; check the
-[support matrix](../reference/support-matrix.md).
-
-## Upgrade an existing deployment
-
-Create a clean environment, uninstall the old `tributo-algorithms` distribution,
-and install the same Tributo version and selected dependencies on the Driver and
-all Workers. The old and new packages cannot register the same official IDs.
-Replace `TRIBUTO_PLUGINS=distribution:tributo-algorithms` with the precise
-`group:<group>:<id>` selectors required by the deployment. Include each
-algorithm and every exporter, validator, and model flavor it needs. For example,
-XGBoost with both ONNX and native Bundle roles requires:
-
-```bash
-export TRIBUTO_PLUGINS="group:tributo.algorithms:xgboost.framework_native,group:tributo.exporters:official-xgboost-onnx-v1,group:tributo.exporters:official-xgboost-ubj-v1,group:tributo.validators:official-xgboost-native-runtime-v1,group:tributo.model_flavors:official-xgboost-native-v1"
-```
-
-Remove old official algorithm Wheel declarations from Ray Job configurations;
-retain them for third-party plugins. Prefer a fixed image or an offline
-Wheelhouse containing an already selected dependency closure. To load a legacy
-CatBoost native Bundle, install `tributo[catboost-legacy]`; this provides a
-loader for existing models rather than a CatBoost training implementation.
-
-Old published Bundles retain their original producer metadata. Old training
-checkpoints are not promised to resume across this package migration: finish
-old tasks in their original environment and start a new plan after upgrading.
-Objects serialized with old Python class paths require case-by-case migration.
-
-## Historical source snapshot
-
-The recipe below retains the independently packaged boosting source snapshot.
-Its commands apply to the pinned revisions, rather than the aggregate layout
-above.
-
-### Choose the source and package combination
-
-This recipe binds explicit source revisions because the Core package version
-alone does not identify its APIs. It does not certify the same algorithm
-Wheel against the historical `tributo-1.0.0` tag.
-
-| Component | Source revision | Package version |
+| Algorithm | Installation extra | Tutorial |
 | --- | --- | --- |
-| Tributo Core | `ff0ee58cd37d7288e19747b6de22f48bcd4a49b0` | `1.0.0` |
-| Official boosting package | `71a6a16c3fd3676aba2225a0c528817634927fc7` | `tributo-algorithms-boosting==0.1.0` |
+| XGBoost | `xgboost-cpu` on Linux or `xgboost` on macOS | [XGBoost training](../how-to/training.md#train-xgboost) |
+| DNN | `dnn` | [DNN training](../how-to/training.md#train-a-tabular-dnn) |
+| Positive-unlabeled learning | `pu` | [PU training](../how-to/pu-learning.md) |
+| X-Learner | `xlearner-cpu` on Linux or `xlearner` on macOS | [X-Learner training](../how-to/x-learner.md) |
 
-Installation and descriptor conformance were checked with Python 3.12.12 on
-macOS arm64, Ray 2.55.1, XGBoost 3.4.1, LightGBM 4.7.0, and onnxmltools 1.16.0.
-The package installs both `xgboost` and `lightgbm` catalog entries. These
-checks cover packaging and discovery, not training, model export, inference,
-or a validated cluster profile. See the
-[support matrix](../reference/support-matrix.md) and
-[stability inventory](../STABILITY.md) for execution and compatibility scope.
-
-This fixed historical recipe does not certify the Wheel against the current
-development runtime in the [support matrix](../reference/support-matrix.md).
-Use an algorithm package that explicitly declares
-a compatible Ray requirement before selecting that runtime.
-
-### Build and install the example package
-
-Install uv and an available Python 3.12 interpreter. Run these commands in an
-empty directory outside either source checkout. Fetch both public snapshots:
+For example, from a fresh Linux environment with Python 3.12 run:
 
 ```bash
-TRIBUTO_CORE_REV=ff0ee58cd37d7288e19747b6de22f48bcd4a49b0
-TRIBUTO_ALGORITHMS_REV=71a6a16c3fd3676aba2225a0c528817634927fc7
-
-curl --fail --location \
-  "https://github.com/jiangxt2/Tributo/archive/$TRIBUTO_CORE_REV.tar.gz" \
-  --output core-source.tar.gz
-curl --fail --location \
-  "https://github.com/jiangxt2/tributo-algorithms/archive/$TRIBUTO_ALGORITHMS_REV.tar.gz" \
-  --output algorithms-source.tar.gz
-tar -xzf core-source.tar.gz
-tar -xzf algorithms-source.tar.gz
+python -m pip install "tributo[xgboost-cpu]==2.0.0" "ray==2.59.0" "xgboost-cpu==3.3.0"
+tributo algo list --json
+tributo algo info xgboost
 ```
 
-Build just Core and the boosting package. `--no-sources` avoids local build
-dependency overrides; this path does not require the algorithm workspace's
-editable Core checkout.
+Use the catalog to inspect configuration, available implementations, and
+compatibility. Check the [support matrix](../reference/support-matrix.md) for
+validation evidence and release stability. The 2.0.0 built-in training
+registrations are Alpha.
 
-```bash
-uv build --no-sources --wheel --python 3.12 --out-dir artifacts \
-  "Tributo-$TRIBUTO_CORE_REV"
-uv build --no-sources --wheel --python 3.12 --out-dir artifacts \
-  "tributo-algorithms-$TRIBUTO_ALGORITHMS_REV/packages/boosting"
-shasum -a 256 artifacts/*.whl
-```
+## Upgrade an earlier algorithm deployment
 
-Keep the Wheel digests with the source revisions. A package version does not
-identify the exact built bytes. See the
-[uv package build guide](https://docs.astral.sh/uv/guides/package/) for build
-options.
-
-Export the selected package's locked third-party dependencies. Omitting
-workspace and local packages prevents a developer-only path from entering
-the installation requirements:
-
-```bash
-(
-  cd "tributo-algorithms-$TRIBUTO_ALGORITHMS_REV"
-  uv export --frozen --no-dev --package tributo-algorithms-boosting \
-    --no-emit-workspace --no-emit-local --no-hashes \
-    --output-file ../boosting-requirements.txt
-)
-```
-
-Create an isolated environment and install the reviewed Wheels with those
-constraints:
-
-```bash
-uv venv --python 3.12 .venv
-uv pip install --python .venv/bin/python --constraint boosting-requirements.txt \
-  "artifacts/tributo-1.0.0-py3-none-any.whl[model-export]"
-uv pip install --python .venv/bin/python --constraint boosting-requirements.txt \
-  artifacts/tributo_algorithms_boosting-0.1.0-py3-none-any.whl
-uv pip check --python .venv/bin/python
-```
-
-These commands install dependencies and packages without starting Ray or
-submitting a task. Other platforms need their own dependency and execution
-validation; installation on one platform is not a portability Gate.
-
-## Inspect the installed package
-
-Use the isolated environment directly:
-
-```bash
-.venv/bin/tributo --help
-.venv/bin/tributo algo list --json
-.venv/bin/tributo algo info xgboost
-```
-
-For the current Tributo Wheel, the catalog lists built-in algorithms without
-installing additional Wheels. The historical boosting snapshot exposes only
-its own entries.
-An available entry means discovery succeeded. The `tested`, `supported`, and validated
-profile fields depend on the separate execution evidence model; installing
-or inspecting a package does not update them.
-
-In a Core source environment, use
-`uv run --locked --no-sync tributo algo list --json` instead. Complete all
-required extras syncing before installing external Wheels. A later exact
-sync can remove them; see the [installation guide](../getting-started/installation.md).
-
-## Prepare for execution
-
-A formal request declares the algorithm, operation, profile, worker count,
-bounded input, algorithm configuration, and reviewed resource settings.
-The algorithm configuration supplies its explicit Bundle destination.
-Honor the package's worker range; this XGBoost descriptor requires at least
-two workers. The profile must match the selected runtime and its validation
-evidence.
-
-You can inspect the outer execution request's JSON Schema without executing
-a task:
-
-```bash
-.venv/bin/python -I -c \
-  'import json; from tributo.config import AlgorithmExecutionConfig; print(json.dumps(AlgorithmExecutionConfig.model_json_schema(), indent=2))'
-```
-
-This describes the Core request envelope. Algorithm-specific configuration
-uses the package's declared contracts. The `algo config-schema` and
-`algo validate` commands require an algorithm with a `config_model`; the
-boosting descriptors above do not declare one. For example,
-`algo config-schema xgboost` rejects the request with
-`does not declare a config_model`. Do not treat those commands as a generic
-formal-request validation path.
-
-`tributo algo run --config execution.json` validates while planning and then
-runs or submits work. It is not a dry run. Submit cluster workloads through
-Ray Jobs using compatible algorithm artifacts and the declared runtime
-profile. The [inference guide](../how-to/inference.md) explains the separate
-Bundle consumption path.
+Install the same Tributo version and extras on the driver and all workers.
+Remove the old standalone official `tributo-algorithms` packages to avoid
+duplicate registrations. For a deployment that restricts plug-ins, review
+`TRIBUTO_PLUGINS` for the installed algorithm, exporters, validators, and model
+flavors. Keep existing checkpoints with the version that created them.

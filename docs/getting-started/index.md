@@ -1,19 +1,21 @@
 # Getting started
 
-Choose one execution boundary and follow its guide from start to finish.
+Install Tributo, then use the local quickstart to read and write eight Parquet
+rows through the data gateways.
+
+## Choose an installation
+
+Use the source release for the repository-backed quickstart and its lockfile.
+Use the PyPI package when installing Tributo into an existing Python
+environment. Select the optional dependencies for your data source or model.
 
 ```{toctree}
 :maxdepth: 1
 
 installation
 quickstart
-../how-to/runtime-images
 ```
 
-- Use the local quickstart to validate bounded Ray Data reads and
-  `WriteGateway` Parquet writes without an algorithm Wheel, external storage,
-  or a remote cluster.
-- Use Ray Jobs when a reachable cluster should own the process, logs, status,
-  and cancellation boundary. Continue with the
-  [Ray Jobs guide](../ray-jobs/index.md).
-- Use the component guides after the first successful workflow.
+After the quickstart, use the [data guides](../data/index.md) to choose a
+source or run the [end-to-end case](../examples/end-to-end.md) to train,
+tune, and serve a model.

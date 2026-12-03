@@ -72,6 +72,31 @@ make strict SPHINXBUILD=.docs-venv/bin/sphinx-build
 make spelling SPHINXBUILD=.docs-venv/bin/sphinx-build
 ```
 
+### Build both languages
+
+Translate the user guide through Sphinx gettext catalogs under
+`docs/locale/zh_CN/LC_MESSAGES`. Both languages use the same example files.
+Build both languages under one site root with the same locked environment:
+
+```bash
+make bilingual SPHINXBUILD=.docs-venv/bin/sphinx-build
+```
+
+### Publish release documentation
+
+After the matching GitHub Release and Python package are published, activate
+the tag in Read the Docs and choose it as the default. Each version contains
+English at its root and Simplified Chinese in `zh/`. The header language
+button switches to the counterpart page within that version and preserves
+the reading position. Both languages are included in the same build artifact.
+The Read the Docs build cancels branch, preview, and prerelease-tag builds
+after checkout. CI produces local review artifacts for documentation changes.
+
+For the original 2.0.0 build, keep the compatibility JSON for its header
+picker reachable at `/en/latest/_static/versions.json`. Before retiring the
+development build, route that URL to the release-only JSON and check the
+existing versioned links and default-version page redirects.
+
 ### Build with real imports
 
 Use the same extras as the documentation API CI job. The suite imports the

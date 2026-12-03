@@ -1,0 +1,179 @@
+# Simplified Chinese translation of Tributo documentation.
+# Copyright (C) 2026, Tributo Contributors
+msgid ""
+msgstr ""
+"Project-Id-Version: Tributo \n"
+"Report-Msgid-Bugs-To: \n"
+"POT-Creation-Date: 2026-12-03 00:00+0000\n"
+"PO-Revision-Date: 2026-12-03 00:00+0000\n"
+"Last-Translator: Tributo Contributors\n"
+"Language: zh_Hans_CN\n"
+"Language-Team: Tributo Contributors\n"
+"Plural-Forms: nplurals=1; plural=0;\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=utf-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Generated-By: Babel 2.18.0\n"
+
+msgid "Run an end-to-end classification case"
+msgstr "运行端到端分类案例"
+
+msgid ""
+"Train an XGBoost classifier on generated tabular data. Search two tree depths, publish the "
+"selected model as a Bundle, and compare persisted batch predictions with an HTTP response from "
+"Ray Serve. Use the same program locally, on a multi-node Ray cluster, or in a KubeRay RayJob."
+msgstr ""
+"在生成的表格数据上训练 XGBoost 分类器。搜索两种树深，发布选出的模型 Bundle，并将持久化的批量预测与 Ray Serve 的 HTTP 响应对比。同一程序可用于本地、多节点 Ray"
+" 集群或 KubeRay RayJob。"
+
+msgid "Install the release"
+msgstr "安装正式版"
+
+msgid ""
+"Use Python 3.12 and Tributo 2.0.0. On Linux, install the CPU-only XGBoost extra. Use the standard"
+" XGBoost extra on macOS."
+msgstr "使用 Python 3.12 和 Tributo 2.0.0。Linux 安装 XGBoost CPU 版依赖组，macOS 使用标准 XGBoost 依赖组。"
+
+#, python-brace-format
+msgid ""
+"Save {download}`classification_case.py <doc_code/classification_case.py>` in the current "
+"directory. Every command below uses that file. For a remote Ray runtime, install the same Python "
+"dependencies on the head and workers."
+msgstr ""
+"将 {download}`classification_case.py <doc_code/classification_case.py>` 保存到当前目录。下面的命令都使用该脚本。运行远程 "
+"Ray 时，在 head 和 worker 节点安装相同的 Python 依赖。"
+
+msgid "Run each step locally"
+msgstr "在本地逐步运行"
+
+msgid ""
+"Use a machine with enough resources for two XGBoost training workers, Ray Data, and the Tune "
+"trial. The program creates its own Ray runtime for local steps. Use a new output directory for "
+"each run."
+msgstr "需要足以运行两个 XGBoost worker、Ray Data 和 Tune 试验的机器。程序为本地步骤创建自己的 Ray 运行时。每次运行使用新的输出目录。"
+
+msgid "Step"
+msgstr "步骤"
+
+msgid "What to check"
+msgstr "检查结果"
+
+msgid "Prepare"
+msgstr "准备数据"
+
+msgid ""
+"Four Parquet files for each split. Train and validation each contain 640,000 rows and the test "
+"split contains 128. The two training workers need several physical Parquet blocks."
+msgstr "每个拆分四个 Parquet 文件。训练集和验证集各有 640,000 行，测试集有 128 行。两个训练 worker 需要多个实际 Parquet 数据块。"
+
+msgid "Tune"
+msgstr "调优"
+
+msgid "Both trial depths complete. `best-parameters.json` records the winner by validation log loss."
+msgstr "两种树深的试验均完成。`best-parameters.json` 保存按验证集对数损失选出的最佳参数。"
+
+msgid "Train"
+msgstr "训练"
+
+msgid "`training-result.json` records the Bundle digest, validation metric, and two training workers."
+msgstr "`training-result.json` 保存 Bundle 摘要、验证指标和两个训练 worker 的信息。"
+
+msgid "Predict"
+msgstr "批量预测"
+
+msgid ""
+"`predictions/` contains one prediction per test row. `prediction-result.json` records the write "
+"receipt and holdout accuracy."
+msgstr "`predictions/` 包含每行测试数据的预测。`prediction-result.json` 保存写回执和留出集准确率。"
+
+msgid "Serve"
+msgstr "在线推理"
+
+msgid ""
+"`serving-result.json` records an HTTP response for two examples, with the same probabilities as "
+"the persisted batch output."
+msgstr "`serving-result.json` 保存两个样本的 HTTP 响应，概率与已写出的批量结果一致。"
+
+msgid ""
+"The final step deploys a temporary Ray Serve application, calls it over HTTP, and stops the "
+"application. It uses port 8000. Run all five steps together by passing `all` and a new workspace."
+msgstr "最后一步部署一个临时 Ray Serve 应用，通过 HTTP 调用，然后关闭应用。它使用 8000 端口。传入 `all` 和一个新目录可连续执行全部五个步骤。"
+
+msgid "Submit the case to a Ray cluster"
+msgstr "提交到 Ray 集群"
+
+msgid ""
+"Use a reachable Ray Jobs dashboard and an identical writable shared filesystem mount on the head "
+"and workers. Run the following from a directory containing only the example program. Setting "
+"`--working-dir` uploads that program to Ray Jobs."
+msgstr ""
+"准备可访问的 Ray Jobs dashboard，并在 head 及 worker 节点上挂载同一路径的可写共享文件系统。在只包含示例脚本的目录运行下面的命令。`--working-dir` "
+"会将该脚本上传给 Ray Jobs。"
+
+msgid ""
+"Set `RAY_ADDRESS` to your Ray Jobs endpoint. For a remote dashboard, `127.0.0.1` can be the local"
+" end of a tunnel. Read the outputs from the shared filesystem. Check the two entries in "
+"`execution_receipt.workers` in `training-result.json` for training placement."
+msgstr ""
+"把 `RAY_ADDRESS` 设为你的 Ray Jobs 入口。使用远程 dashboard 时，`127.0.0.1` 可以是隧道的本地端。到共享文件系统读取产物，在 `training-"
+"result.json` 的 `execution_receipt.workers` 中查看两个 worker 的训练位置。"
+
+msgid "Submit the case with KubeRay"
+msgstr "通过 KubeRay 提交"
+
+msgid "See the [Ray Jobs guide](../ray-jobs/index.md) for submission and monitoring."
+msgstr "作业提交和监控见 [Ray Jobs 指南](../ray-jobs/index.md)。"
+
+msgid ""
+"Use a Kubernetes namespace with the KubeRay operator and a read-write shared PersistentVolumeClaim "
+"that can mount on the head and all workers. The manifest expects a claim named "
+"`tributo-classification`. Make the image available to the Kubernetes nodes "
+"and set both Ray container image references to it."
+msgstr ""
+"准备已安装 KubeRay Operator 的 Kubernetes 命名空间，以及可被 head 和全部 worker 读写挂载的 PersistentVolumeClaim。清单使用名为 "
+"`tributo-classification` 的 PVC。使节点可访问镜像，并把两个 Ray 容器的镜像引用设为该镜像。"
+
+#, python-brace-format
+msgid ""
+"Save {download}`classification.Dockerfile <doc_code/classification.Dockerfile>` "
+"and build the release image. Replace `<registry>` with a registry your "
+"Kubernetes nodes can pull from."
+msgstr ""
+"保存 {download}`classification.Dockerfile <doc_code/classification.Dockerfile>` 并构建正式版镜像。将 `<registry>` "
+"替换为 Kubernetes 节点可以拉取镜像的仓库地址。"
+
+msgid ""
+"The Dockerfile pins the Ray base and installs Tributo 2.0.0 with CPU XGBoost. "
+"Use the built image in both container entries in the RayJob manifest."
+msgstr "Dockerfile 固定 Ray 基础镜像并安装 Tributo 2.0.0 和 CPU XGBoost。将生成的镜像填写到 RayJob 清单的两个容器配置中。"
+
+#, python-brace-format
+msgid ""
+"Save {download}`classification_rayjob.yaml <doc_code/classification_rayjob.yaml>` next to the "
+"program. Set the namespace explicitly."
+msgstr "将 {download}`classification_rayjob.yaml <doc_code/classification_rayjob.yaml>` 与脚本放在一起，并明确指定命名空间。"
+
+#, python-brace-format
+msgid ""
+"Check `status.jobStatus` for `SUCCEEDED`. Save "
+"{download}`classification_results.yaml <doc_code/classification_results.yaml>`, "
+"set its image to the same registry image, and print the four result files:"
+msgstr ""
+"检查 `status.jobStatus` 是否为 `SUCCEEDED`。保存 {download}`classification_results.yaml <doc_code/classification_results.yaml>`，"
+"将其中的镜像设为相同的仓库镜像，然后打印四份结果文件。"
+
+msgid ""
+"The result Pod reads the same claim. Read the RayJob submitter logs when "
+"diagnosing a failed job. See the [KubeRay guide](../how-to/kuberay-submission.md) "
+"for submission and cleanup."
+msgstr "结果 Pod 读取同一个 PVC。排查失败时读取 RayJob 提交器日志。提交和清理方法见 [KubeRay 指南](../how-to/kuberay-submission.md)。"
+
+msgid "Interpret the results"
+msgstr "解读结果"
+
+msgid ""
+"Tune selects from the validation split. The accuracy threshold in the example applies only to its"
+" deterministic holdout data. The persisted prediction IDs must cover all test rows exactly once, "
+"and each probability vector must sum to one. The online request uses two rows from the same "
+"holdout and the same model Bundle."
+msgstr "Tune 按验证集选择参数。案例的准确率阈值仅适用于生成的留出集。持久化预测必须覆盖每个测试 ID 恰好一次，每组概率之和应为一。在线请求使用相同留出集中的两行和同一个模型 Bundle。"

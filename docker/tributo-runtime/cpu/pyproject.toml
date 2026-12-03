@@ -36,7 +36,7 @@ dependencies = [
 
 [project.urls]
 Homepage = "https://github.com/jiangxt2/tributo"
-Documentation = "https://tributo.readthedocs.io/en/latest/"
+Documentation = "https://tributo.readthedocs.io/"
 Repository = "https://github.com/jiangxt2/tributo"
 Issues = "https://github.com/jiangxt2/tributo/issues"
 

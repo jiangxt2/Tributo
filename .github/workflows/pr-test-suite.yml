@@ -267,8 +267,8 @@ jobs:
               )
           PY
 
-      - name: Build strict documentation
-        run: make strict SPHINXBUILD=.docs-venv/bin/sphinx-build
+      - name: Build strict bilingual documentation
+        run: make bilingual SPHINXBUILD=.docs-venv/bin/sphinx-build
 
       - name: Check spelling
         run: make spelling SPHINXBUILD=.docs-venv/bin/sphinx-build

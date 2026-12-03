@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from pathlib import Path
 
 import ray
 
@@ -62,8 +63,10 @@ def main() -> None:
 
     ray.init(num_cpus=1, include_dashboard=False, log_to_driver=False)
     try:
-        read_local_parquet(args.input_path)
-        receipt = write_local_parquet(args.input_path, args.output_path)
+        input_path = str(Path(args.input_path).resolve())
+        output_path = str(Path(args.output_path).resolve())
+        read_local_parquet(input_path)
+        receipt = write_local_parquet(input_path, output_path)
         print(receipt)
     finally:
         ray.shutdown()

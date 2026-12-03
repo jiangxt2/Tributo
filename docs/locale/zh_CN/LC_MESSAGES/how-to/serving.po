@@ -1,0 +1,57 @@
+# Simplified Chinese translation of Tributo documentation.
+# Copyright (C) 2026, Tributo Contributors
+msgid ""
+msgstr ""
+"Project-Id-Version: Tributo \n"
+"Report-Msgid-Bugs-To: \n"
+"POT-Creation-Date: 2026-12-03 00:00+0000\n"
+"PO-Revision-Date: 2026-12-03 00:00+0000\n"
+"Last-Translator: Tributo Contributors\n"
+"Language: zh_Hans_CN\n"
+"Language-Team: Tributo Contributors\n"
+"Plural-Forms: nplurals=1; plural=0;\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=utf-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Generated-By: Babel 2.18.0\n"
+
+msgid "Serve an ONNX Bundle"
+msgstr "部署 ONNX Bundle"
+
+msgid ""
+"Deploy a validated ONNX Bundle through Ray Serve. Use the Bundle's named `inference` role. The "
+"runtime checks the model's declared tensor names, types, and shapes before serving it."
+msgstr "通过 Ray Serve 部署经过验证的 ONNX Bundle，并使用具名的 `inference` 角色。运行时在提供服务前检查模型声明的张量名称、类型和形状。"
+
+msgid "Verify an HTTP prediction"
+msgstr "验证一次 HTTP 预测"
+
+msgid ""
+"Complete the [training and prediction steps](../examples/end-to-end.md#run-each-step-locally), "
+"then run:"
+msgstr "完成[训练和预测步骤](../examples/end-to-end.md#run-each-step-locally)，再运行下面的命令。"
+
+msgid ""
+"The program starts the HTTP deployment at `http://127.0.0.1:8000/tributo-example`, posts two rows"
+" from the independent test input, and compares the probability vectors against the saved batch "
+"result. It saves the response and stops the deployment. The response identifies the same Bundle "
+"as the batch run."
+msgstr ""
+"程序在 `http://127.0.0.1:8000/tributo-example` 启动 HTTP 部署，提交独立测试集的两行，并对比 HTTP "
+"概率向量和已保存的批量结果。程序保存响应并关闭部署。响应中的 Bundle 标识与批量运行一致。"
+
+msgid ""
+"Run with `--profile cluster` from a Ray Job to attach to an existing cluster. All serving "
+"replicas need read access to the Bundle. Use the [support matrix](../reference/support-matrix.md"
+"#serving-and-streaming) for transport and model compatibility."
+msgstr ""
+"在 Ray Job 中使用 `--profile cluster` 连接现有集群。所有服务副本都需要读取 Bundle 的权限。协议和模型兼容性见[支持矩阵](../reference"
+"/support-matrix.md#serving-and-streaming)。"
+
+msgid "Migrate the legacy LLM service"
+msgstr "迁移旧版 LLM 服务"
+
+msgid ""
+"Use the current Ray Serve deployment path for new workloads. For the legacy streaming API and "
+"supported replacements, see the [API stability inventory](../STABILITY.md)."
+msgstr "新工作负载使用当前 Ray Serve 部署路径。旧版流式 API 及替代方法见 [API 稳定性清单](../STABILITY.md)。"
