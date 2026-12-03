@@ -1,0 +1,29 @@
+apiVersion: v1
+kind: Pod
+metadata:
+  name: tributo-classification-results
+spec:
+  restartPolicy: Never
+  securityContext:
+    fsGroup: 100
+  containers:
+    - name: results
+      image: tributo-classification:2.0.0
+      command:
+        - python
+        - -c
+        - |
+          import json
+          from pathlib import Path
+          root = Path("/shared/tributo-classifier")
+          for name in ("best-parameters", "training-result", "prediction-result", "serving-result"):
+              print(name)
+              print(json.dumps(json.loads((root / f"{name}.json").read_text()), indent=2))
+      volumeMounts:
+        - name: results
+          mountPath: /shared
+          readOnly: true
+  volumes:
+    - name: results
+      persistentVolumeClaim:
+        claimName: tributo-classification

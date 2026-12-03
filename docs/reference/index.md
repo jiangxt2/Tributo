@@ -1,25 +1,34 @@
 # Reference
 
-Reference pages are generated from source where possible. Python signatures
-come from autodoc, and the complete Click command tree comes from
-sphinx-click.
+Start with the support matrix to check algorithm maturity, formats,
+and execution profiles. Use the guides below to look up interfaces,
+deploy workloads, or extend Tributo.
+
+The support matrix lists data sources, algorithms, Bundle formats, and
+execution profiles alongside their validation status. The stability inventory
+describes the compatibility tier of each annotated public API.
+
+Use [API and CLI](command-and-api.md) for signatures and commands.
+[Deployment and operations](../operations/index.md) covers Ray Jobs, KubeRay,
+runtime images, troubleshooting, and security. The
+[development guide](../developer/index.md) covers extension contracts,
+architecture, and test execution.
 
 ```{toctree}
 :maxdepth: 1
 
-Core API <api/core>
-Data API <api/data>
-Algorithms and training API <api/algorithms-training>
-Model lifecycle API <api/model-lifecycle>
-Inference and serving API <api/inference-serving>
-Extension API <api/extensions>
-../cli
 support-matrix
-../STABILITY
-../api
+API stability inventory <../STABILITY>
+command-and-api
+../operations/index
+../developer/index
 ```
 
-The component pages are generated from source annotations. CI checks the
-complete inventory, imports every documented object in the real project
-environment, compares runtime stability to the source inventory, and rejects
-stale generated pages.
+## Additional guides
+
+```{toctree}
+:maxdepth: 1
+
+../overview/index
+../examples/index
+```

@@ -1,0 +1,53 @@
+# Simplified Chinese translation of Tributo documentation.
+# Copyright (C) 2026, Tributo Contributors
+msgid ""
+msgstr ""
+"Project-Id-Version: Tributo \n"
+"Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
+"POT-Creation-Date: 2026-12-03 00:00+0000\n"
+"PO-Revision-Date: 2026-12-03 00:00+0000\n"
+"Last-Translator: Tributo Contributors\n"
+"Language: zh_Hans_CN\n"
+"Language-Team: Tributo Contributors\n"
+"Plural-Forms: nplurals=1; plural=0;\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=utf-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Generated-By: Babel 2.18.0\n"
+
+msgid "Development and extensions"
+msgstr "扩展与开发"
+
+msgid ""
+"Tributo keeps planning, data movement, execution, and publication contracts separate. New "
+"integrations should implement the relevant protocol instead of adding technology-specific "
+"branches to the CLI or pipelines."
+msgstr "Tributo 为规划、数据读写、执行和发布定义独立契约。新增集成应实现对应协议，避免在 CLI 或流水线中加入特定技术分支。"
+
+msgid ""
+"Review the [architecture guide](../architecture/index.md) before changing framework boundaries, "
+"and the [security guide](../security/index.md) before changing credentials, artifacts, streaming, "
+"or publication behavior. The [test execution policy](testing.md) defines CI-safe, scheduled, "
+"external, and quarantined suites."
+msgstr ""
+"修改框架边界前，请阅读[架构指南](../architecture/index.md)。修改凭据、制品、流式处理或发布行为前，"
+"请查阅[安全指南](../security/index.md)。[测试执行规则](testing.md)说明哪些测试可在 CI 中运行，"
+"以及定时、外部环境和隔离测试的要求。"
+
+msgid "Local checks"
+msgstr "本地检查"
+
+msgid "Install the project development environment:"
+msgstr "安装项目开发环境。"
+
+msgid "Run the normal unit suite:"
+msgstr "运行常规单元测试。"
+
+msgid "Documentation checks"
+msgstr "文档检查"
+
+msgid ""
+"Follow the [documentation build guide](documentation.md#build-the-documentation) for strict HTML, "
+"spelling, real API imports, and external links."
+msgstr ""
+"按[文档构建指南](documentation.md#build-the-documentation)执行严格 HTML 构建、拼写检查、实际 API 导入和外部链接检查。"

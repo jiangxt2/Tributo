@@ -3,6 +3,7 @@
 #   --python-platform x86_64-manylinux_2_28 \
 #   --output-file requirements-doc.lock
 sphinx==8.2.3
+jieba==0.42.1
 myst-parser==4.0.1
 sphinx-click==6.1.0
 pydata-sphinx-theme==0.16.1

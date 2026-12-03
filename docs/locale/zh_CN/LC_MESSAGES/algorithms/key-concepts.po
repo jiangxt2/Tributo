@@ -1,0 +1,73 @@
+# Simplified Chinese translation of Tributo documentation.
+# Copyright (C) 2026, Tributo Contributors
+msgid ""
+msgstr ""
+"Project-Id-Version: Tributo \n"
+"Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
+"POT-Creation-Date: 2026-12-03 00:00+0000\n"
+"PO-Revision-Date: 2026-12-03 00:00+0000\n"
+"Last-Translator: Tributo Contributors\n"
+"Language: zh_Hans_CN\n"
+"Language-Team: Tributo Contributors\n"
+"Plural-Forms: nplurals=1; plural=0;\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=utf-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Generated-By: Babel 2.18.0\n"
+
+msgid "Algorithm key concepts"
+msgstr "算法关键概念"
+
+msgid "Registration and selection"
+msgstr "注册与选择"
+
+msgid ""
+"`AlgorithmRegistration` combines an `AlgorithmSpec`, implementation descriptor, environment "
+"contract, `DistributionSpec`, and default-selection flag. Selection is deterministic. Duplicate "
+"or incompatible candidates fail closed."
+msgstr ""
+"`AlgorithmRegistration` 组合 `AlgorithmSpec`、实现描述、环境契约、`DistributionSpec` "
+"和默认选择标记。选择过程是确定性的，重复或不兼容的候选项会被拒绝。"
+
+msgid "Distribution strategies"
+msgstr "分布式策略"
+
+msgid "Collective algorithms coordinate state across a fixed worker group."
+msgstr "集体式算法在固定 worker 组内协调状态。"
+
+msgid "Framework-native algorithms delegate distribution to a framework such as XGBoost."
+msgstr "框架原生算法将分布式执行交给 XGBoost 等框架。"
+
+msgid "MapReduce algorithms emit bounded partial state and reduce it through a tree."
+msgstr "MapReduce 算法输出有界的局部状态，再通过树形结构归并。"
+
+msgid ""
+"Ray Joblib and arbitrary Ray tasks do not become formal distributed algorithms without a matching"
+" descriptor and receipt contract."
+msgstr "Ray Joblib 或任意 Ray 任务需要匹配的描述和回执契约，才能作为正式分布式算法运行。"
+
+msgid "Input ownership"
+msgstr "输入归属"
+
+msgid ""
+"Input resolution happens before worker execution. A runtime adapter turns the resolved input into"
+" worker payloads. Receipts record worker, node, and shard evidence so a successful result can "
+"prove which data and topology ran."
+msgstr "输入在 worker 执行前解析。运行时适配器将解析后的输入转成 worker 载荷。回执记录 worker、节点和分片证据，用于确认成功运行所使用的数据和拓扑。"
+
+msgid "Training and Bundle publication"
+msgstr "训练与 Bundle 发布"
+
+msgid ""
+"Fit produces a checkpoint or bounded artifact draft. A formal production run publishes a "
+"validated Bundle once. Ray Tune trials are fit-only selection runs; the caller starts a separate "
+"formal run with the chosen parameters."
+msgstr "拟合产生检查点或有界制品草稿。正式运行发布经过验证的 Bundle。Ray Tune 试验只负责拟合和选择，调用方使用选出的参数启动独立正式运行。"
+
+msgid "Training entry"
+msgstr "训练入口"
+
+msgid ""
+"Training enters through a portable `ExecutionRequest` and a registered `DistributionSpec`. The "
+"former `BaseTrainer` lifecycle has been removed."
+msgstr "训练通过可移植的 `ExecutionRequest` 和注册的 `DistributionSpec` 进入执行路径。原 `BaseTrainer` 生命周期已移除。"

@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pyarrow.dataset as ds
 import pyarrow.parquet as pq
+import pytest
 
 from tributo.config import AlgorithmExecutionConfig
 
@@ -46,7 +47,12 @@ def test_quickstart_examples_execute(
     environment["RAY_ACCEL_ENV_VAR_OVERRIDE_ON_ZERO"] = "0"
     environment["RAY_ENABLE_UV_RUN_RUNTIME_ENV"] = "0"
     completed = subprocess.run(
-        [sys.executable, str(script), str(workspace / "input.parquet"), str(target)],
+        [
+            sys.executable,
+            str(script),
+            "tributo-quickstart/input.parquet",
+            "tributo-quickstart/output",
+        ],
         check=True,
         capture_output=True,
         text=True,
@@ -70,3 +76,52 @@ def test_pu_execution_request_is_valid() -> None:
     assert request.worker_count == 2
     assert training["loss"]["class_prior"] == 0.3
     assert training["output"]["bundle_uri"] == "/shared/models/pu-fraud"
+
+
+@pytest.mark.parametrize(
+    "algorithm",
+    [
+        pytest.param("dnn", id="dnn-two-worker-input"),
+        pytest.param("pu", id="pu-positive-and-unlabeled-input"),
+        pytest.param("x_learner", id="uplift-treatment-and-outcome-input"),
+    ],
+)
+def test_generated_algorithm_recipe_has_usable_inputs(
+    algorithm: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    examples = REPOSITORY_ROOT / "docs" / "examples" / "doc_code"
+    monkeypatch.syspath_prepend(str(examples))
+    recipe = runpy.run_path(str(examples / "algorithm_examples.py"))
+    workspace = tmp_path / algorithm
+    recipe["prepare"](workspace, algorithm, recipe["ExecutionProfile"].LOCAL)
+
+    config = AlgorithmExecutionConfig.model_validate_json(
+        (workspace / "execution.json").read_text(encoding="utf-8")
+    )
+    train = pq.read_table(workspace / "train.parquet")
+    test = pq.read_table(workspace / "test.parquet")
+    projected = [*config.input.features, config.input.label]
+
+    assert config.algorithm == algorithm
+    assert config.input.label is not None
+    assert config.worker_count == 2
+    assert set(projected).issubset(train.column_names)
+    assert test.num_rows == 128
+    assert len(set(test["row_id"].to_pylist())) == 128
+    assert set(train["row_id"].to_pylist()).isdisjoint(test["row_id"].to_pylist())
+    if algorithm == "x_learner":
+        assert set(train["treatment"].to_pylist()) == {0, 1}
+        assert set(train["outcome"].to_pylist()) == {0, 1}
+        assert config.algorithm_config["data"]["feature_columns"] == ["usage", "tenure"]
+    else:
+        parts = sorted((workspace / "train.parquet").glob("part-*.parquet"))
+        assert len(parts) == 4
+        assert all(part.stat().st_size > 1024 * 1024 for part in parts)
+        assert set(train[config.input.label].to_pylist()) == {0, 1}
+        if algorithm == "pu":
+            observed = train["confirmed_positive"].to_numpy()
+            actual = train["label"].to_numpy()
+            assert actual[observed == 1].all()
+            assert abs(actual[observed == 0].mean() - 0.5) < 0.01

@@ -2,21 +2,7 @@ name: Deploy Documentation Mirror
 
 on:
   push:
-    branches: [master]
-    paths:
-      - "docs/**"
-      - "src/tributo/**/*.py"
-      - ".github/workflows/docs-deploy.yml"
-      - ".readthedocs.yaml"
-      - "Makefile"
-      - "pyproject.toml"
-      - "requirements-doc.in"
-      - "requirements-doc.lock"
-      - "tools/__init__.py"
-      - "tools/check_docs.py"
-      - "tools/generate_algorithm_support_matrix.py"
-      - "tools/generate_public_api_reference.py"
-      - "uv.lock"
+    tags: ["tributo-*"]
   workflow_dispatch:
 
 permissions:
@@ -31,9 +17,19 @@ concurrency:
 jobs:
   build:
     name: Build docs
+    if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      - name: Require a formal release tag
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          if ! [[ "$RELEASE_TAG" =~ ^tributo-[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Documentation mirror requires a formal release tag."
+            exit 1
+          fi
+
       - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a
 
       - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884
@@ -58,7 +54,7 @@ jobs:
       - name: Build strict Sphinx site
         env:
           TRIBUTO_DOCS_COMMIT: ${{ github.sha }}
-        run: make strict SPHINXBUILD=.docs-venv/bin/sphinx-build
+        run: make bilingual SPHINXBUILD=.docs-venv/bin/sphinx-build
 
       - name: Upload artifact
         uses: actions/upload-pages-artifact@98ef48e41587a300b82de4cf298aa98b57b2faae

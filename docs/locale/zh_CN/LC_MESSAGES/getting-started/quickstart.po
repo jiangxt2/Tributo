@@ -1,0 +1,76 @@
+# Simplified Chinese translation of Tributo documentation.
+# Copyright (C) 2026, Tributo Contributors
+msgid ""
+msgstr ""
+"Project-Id-Version: Tributo \n"
+"Report-Msgid-Bugs-To: \n"
+"POT-Creation-Date: 2026-12-03 00:00+0000\n"
+"PO-Revision-Date: 2026-12-03 00:00+0000\n"
+"Last-Translator: Tributo Contributors\n"
+"Language: zh_Hans_CN\n"
+"Language-Team: Tributo Contributors\n"
+"Plural-Forms: nplurals=1; plural=0;\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=utf-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Generated-By: Babel 2.18.0\n"
+
+msgid "Run the local bounded-data quickstart"
+msgstr "快速读写本地有界数据"
+
+msgid ""
+"Create a local Parquet dataset, read it with the ingestion gateway, and write a copy with the "
+"write gateway. The scripts start a local Ray runtime."
+msgstr "创建本地 Parquet 数据集，通过摄入网关读取，再通过写入网关复制。脚本会启动一个本地 Ray 运行时。"
+
+msgid "Prepare the Core environment"
+msgstr "准备 Core 环境"
+
+msgid ""
+"Follow the [source release setup](installation.md#use-a-source-release) to clone the release "
+"and install its locked dependencies. Run the commands below from the checked-out `Tributo` directory."
+msgstr ""
+"按[源码发布版安装步骤](installation.md#use-a-source-release)克隆发布版本并安装锁定依赖。"
+"在检出的 `Tributo` 目录中运行以下命令。"
+
+msgid "Create the local input"
+msgstr "创建本地输入"
+
+msgid "Run the repository-backed input generator from the source checkout:"
+msgstr "在已检出的源码目录运行仓库中的数据生成器。"
+
+msgid "The script creates `tributo-quickstart/input.parquet` with a deterministic schema and eight rows:"
+msgstr "脚本生成具有固定 schema 和八行数据的 `tributo-quickstart/input.parquet`。"
+
+msgid "create_quickstart_data.py"
+msgstr "create_quickstart_data.py"
+
+msgid "Read and write through Tributo"
+msgstr "通过 Tributo 读写"
+
+msgid ""
+"The example owns a one-CPU local Ray runtime, prints the native schema and read receipt, and "
+"copies the input through `WriteGateway` with overwrite semantics."
+msgstr "示例创建使用一个 CPU 的本地 Ray 运行时，打印原始 schema 和读取回执，并通过 `WriteGateway` 以覆盖模式复制输入。"
+
+msgid "Inspect the result"
+msgstr "检查结果"
+
+msgid ""
+"Confirm that the command prints `committed=True` and that `tributo-quickstart/output` contains "
+"the copied Parquet data. Tributo records the selected Provider, Binding, engine version, and "
+"write evidence without duplicating the data plane owned by Ray Data."
+msgstr ""
+"确认命令打印 `committed=True`，且 `tributo-quickstart/output` 包含复制后的 Parquet 数据。Tributo 记录 "
+"provider、binding、引擎版本和写入证据，数据由 Ray Data 读写。"
+
+msgid "Continue to training and inference"
+msgstr "继续训练与推理"
+
+msgid ""
+"Use the [end-to-end case](../examples/end-to-end.md) to train, tune, and serve a model. Use the "
+"[read guide](../data/user-guides/read-data.md) and [write guide](../data/user-guides/write-"
+"data.md) for storage and connector options."
+msgstr ""
+"参见[全流程案例](../examples/end-to-end.md)训练、调优和部署模型。存储和连接器选项见[读取指南](../data/user-guides/read-"
+"data.md)和[写入指南](../data/user-guides/write-data.md)。"

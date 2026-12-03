@@ -1,0 +1,193 @@
+# Simplified Chinese translation of Tributo documentation.
+# Copyright (C) 2026, Tributo Contributors
+msgid ""
+msgstr ""
+"Project-Id-Version: Tributo \n"
+"Report-Msgid-Bugs-To: \n"
+"POT-Creation-Date: 2026-12-03 12:34+0800\n"
+"PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
+"Last-Translator: Tributo Contributors\n"
+"Language: zh_CN\n"
+"Language-Team: Tributo Contributors\n"
+"Plural-Forms: nplurals=1; plural=0;\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=utf-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Generated-By: Babel 2.18.0\n"
+
+msgid "Data"
+msgstr "数据"
+
+msgid ""
+"The preceding runtime baseline in the [support matrix](../reference/support-matrix.md) passed "
+"focused local/S3 read/write gates on Linux arm64. The statuses below retain the implemented "
+"routes' validation boundaries; these focused checks do not certify every data source or platform "
+"on the new runtime combination."
+msgstr ""
+"[支持矩阵](../reference/support-matrix.md)中的上一运行时基线在 Linux arm64 通过了针对本地和 S3 "
+"的读写验证。下表沿用各路径已验证的范围，其他数据源和环境以各自验证为准。"
+
+msgid ""
+"Tributo has one bounded-ingestion control path, an engine-neutral transform contract, and a "
+"native-write control path. Ray Data or an installed binding owns physical data movement."
+msgstr "Tributo 提供有界摄入控制路径、与引擎无关的转换契约，以及原生写入控制路径。实际数据读写由 Ray Data 或已安装的绑定执行。"
+
+msgid ""
+"The annotated consumer requests, handles, receipts, Gateway APIs, and Transform IR have stable "
+"compatibility guarantees. Individual source routes, modes, options, and native execution behavior"
+" retain the boundaries listed in the support matrix and user guides. Provider and Binding "
+"extension APIs have their own stability levels."
+msgstr ""
+"公开标注的请求、句柄、回执、网关 API 和 Transform IR 有稳定的兼容性承诺。各数据源、写入模式、选项和原生执行行为以支持矩阵和用户指南为准。Provider 与 Binding "
+"扩展 API 有各自的稳定性等级。"
+
+msgid "Start with a task"
+msgstr "选择任务"
+
+msgid ""
+"See the generated [Data API reference](../reference/api/data.md) for every annotated public "
+"object."
+msgstr "全部公开标注的对象见自动生成的[数据 API](../reference/api/data.md)。"
+
+msgid ""
+"The Gateway never silently selects or falls back to another engine. Existing Ray-only loaders are"
+" compatibility adapters over this same path."
+msgstr "网关按请求选择执行引擎。现有 Ray 加载器通过兼容适配器复用同一条路径。"
+
+msgid ""
+"`tributo.data` is the consumer facade: callers use `IngestionRequest`, `IngestionGateway`, typed "
+"handles, receipts, and runtime configuration. `ScanKind` and `SourceCapability` are stable values"
+" in ingestion descriptions. The remaining `scan_plan` types, `engine_binding`, Provider "
+"registries, and native Binding plans are Developer SPI for ingestion extensions and must not be "
+"imported by Training, Inference, or graph algorithms. Historical beta Provider exports remain "
+"only for their documented compatibility window."
+msgstr ""
+"`tributo.data` 是调用入口，提供 `IngestionRequest`、`IngestionGateway`、类型化句柄、回执和运行时配置。`ScanKind` 与 "
+"`SourceCapability` 是摄入描述中的稳定值。其他 `scan_plan` 类型、`engine_binding`、Provider 注册表和原生 Binding "
+"计划适用于摄入扩展。历史 Beta Provider 导出遵循各自公布的兼容周期。"
+
+msgid ""
+"Third-party bounded sources use `ProviderSourceConfig(provider, uri, options)` and may publish a "
+"versioned Provider descriptor through `tributo.ingestion_providers`. Physical Ray implementations"
+" publish Binding descriptors through `tributo.ingestion_bindings`. Provider metadata declares "
+"projection-option and relative-file-URI semantics, so consumer modules never add source-name "
+"branches. `TableScan.storage_format_id` and declarative Binding constraints cover catalog tables "
+"whose storage resolves to Parquet, ORC, or Iceberg. Multiple matching Bindings are an error "
+"unless the request selects `binding_id` explicitly."
+msgstr ""
+"第三方有界数据源使用 `ProviderSourceConfig(provider, uri, options)`，并可通过 `tributo.ingestion_providers` "
+"发布版本化描述。Ray 物理实现通过 `tributo.ingestion_bindings` 发布绑定。Provider 元数据声明投影选项与相对文件 URI "
+"语义。`TableScan.storage_format_id` 与 Binding 约束支持底层为 Parquet、ORC 或 Iceberg 的 catalog "
+"表。存在多个匹配绑定时，在请求中明确指定 `binding_id`。"
+
+msgid "Input status"
+msgstr "输入支持状态"
+
+msgid "Input"
+msgstr "输入"
+
+msgid "Ray Data"
+msgstr "Ray Data"
+
+msgid "Status"
+msgstr "状态"
+
+msgid "Local/S3 Parquet, CSV and Iceberg"
+msgstr "本地和 S3 的 Parquet、CSV 和 Iceberg"
+
+msgid "Native readers"
+msgstr "原生读取器"
+
+msgid "Verified"
+msgstr "已验证"
+
+msgid "PostgreSQL structured table"
+msgstr "PostgreSQL 结构化表"
+
+msgid "Native SQL reader"
+msgstr "原生 SQL 读取器"
+
+msgid "HDFS Parquet/CSV"
+msgstr "HDFS Parquet/CSV"
+
+msgid "Native reader with PyArrow HDFS"
+msgstr "通过 PyArrow HDFS 使用原生读取器"
+
+msgid "Adapted; cluster gate pending"
+msgstr "已有适配，集群验证待完成"
+
+msgid "ClickHouse"
+msgstr "ClickHouse"
+
+msgid "`ray-clickhouse`"
+msgstr "`ray-clickhouse`"
+
+msgid "Adapter only; database conformance pending"
+msgstr "已有适配，数据库契约验证待完成"
+
+msgid "Doris"
+msgstr "Doris"
+
+msgid "`ray-doris`"
+msgstr "`ray-doris`"
+
+msgid "Adapter only"
+msgstr "已有适配"
+
+msgid "HiveServer2 structured table"
+msgstr "HiveServer2 结构化表"
+
+msgid "No built-in route"
+msgstr "使用独立集成"
+
+msgid "Unsupported"
+msgstr "未内置支持"
+
+msgid "Native ORC file"
+msgstr "原生 ORC 文件"
+
+msgid "See the [support matrix](../reference/support-matrix.md) for exact validation boundaries."
+msgstr "每条路径的验证边界见[支持矩阵](../reference/support-matrix.md)。"
+
+msgid ""
+"Credentials belong to runtime configuration. They must not appear in dataset identifiers, logical"
+" plans, receipts, logs, or public errors. Bounded input providers only describe reads; inference "
+"output sinks are selected separately."
+msgstr "凭据由运行时配置。数据集标识、逻辑计划、回执、日志和公开错误只使用不含凭据的信息。有界输入 Provider 描述读取，推理输出通过独立的结果 sink 配置。"
+
+msgid "Lance migration"
+msgstr "Lance 迁移"
+
+msgid ""
+"Tributo no longer provides built-in Lance providers, write bindings, inference sinks, or vector-"
+"index jobs. Existing Lance configurations and the `vector-index` extra require migration. This "
+"includes the `tributo.lance` provider, the `tributo.ray.lance` write binding, `lance-v1` result "
+"sink, `tributo vector` commands, and their public Python types."
+msgstr ""
+"现有 Lance 配置以及 `vector-index` 可选依赖需要迁移，涉及 `tributo.lance` Provider、`tributo.ray.lance` "
+"写入绑定、`lance-v1` 结果 sink、`tributo vector` 命令及其公开 Python 类型。"
+
+msgid ""
+"For Parquet inference, the Python fields `output_mode`, `output_data_storage_version`, and "
+"`output_vector_columns`, and the JSON `output.mode`, `output.data_storage_version`, and "
+"`output.vector_columns` fields remain accepted but are deprecated and ignored. Remove them from "
+"saved configurations; they will be retained for at least two minor releases. Lance output remains"
+" unsupported."
+msgstr ""
+"Parquet 推理仍接受 Python 的 `output_mode`、`output_data_storage_version` 和 `output_vector_columns`，以及 "
+"JSON 的 `output.mode`、`output.data_storage_version` 和 "
+"`output.vector_columns`。这些字段已弃用且不起作用，至少保留两个小版本。请从已保存配置中移除它们。"
+
+msgid ""
+"User-owned Ray jobs may use Ray Data `read_lance` and `Dataset.write_lance`; check the installed "
+"Ray and PyLance versions for compatibility. The legacy inference configuration defaulted to "
+"overwrite, whereas `Dataset.write_lance` defaults to `SaveMode.CREATE`; specify "
+"`SaveMode.OVERWRITE` when overwrite is intended. In Ray 2.59.0 through 2.60.1, filtered Lance "
+"reads can report an incorrect row count and split; use `dataset = dataset.materialize()` before "
+"counting or splitting ([Ray #67227](https://github.com/ray-project/ray/issues/67227)). Vector "
+"indexing and search require a separate Lance-compatible library or service."
+msgstr ""
+"自有 Ray 任务可使用 Ray Data 的 `read_lance` 和 `Dataset.write_lance`，并核对已安装的 Ray 与 PyLance 版本。旧推理配置默认覆盖，而"
+" `Dataset.write_lance` 默认 `SaveMode.CREATE`，需要覆盖时请指定 `SaveMode.OVERWRITE`。Ray 2.59.0 至 2.60.1 "
+"对过滤后的 Lance 读取可能返回不正确的行数或切分结果。计数和切分前执行 `dataset = dataset.materialize()`，见 [Ray "
+"#67227](https://github.com/ray-project/ray/issues/67227)。向量索引和搜索需要独立的 Lance 兼容库或服务。"

@@ -8,6 +8,7 @@ instead of contacting infrastructure during a Read the Docs build.
 
 | Workflow | Source | Verification |
 | --- | --- | --- |
+| Tune, train, and predict with XGBoost | [End-to-end classification case](end-to-end.md) | Compare results across local, Ray Jobs, and KubeRay execution |
 | Prepare the Core local-data quickstart | {download}`create_quickstart_data.py <doc_code/create_quickstart_data.py>` | Input creation and the linked `local_data.py` Ray Data path execute in `tests/docs/test_doc_examples.py` |
 | Read and write local Parquet | {download}`local_data.py <doc_code/local_data.py>` | Executed with Ray Data in a temporary directory by `tests/docs/test_doc_examples.py` |
 | Submit a Ray job | {download}`basic_submission.py <../../examples/basic_submission.py>` | Requires a reachable Ray dashboard; job client contracts have unit and integration coverage |

@@ -1,0 +1,92 @@
+# Simplified Chinese translation of Tributo documentation.
+# Copyright (C) 2026, Tributo Contributors
+msgid ""
+msgstr ""
+"Project-Id-Version: Tributo \n"
+"Report-Msgid-Bugs-To: \n"
+"POT-Creation-Date: 2026-12-03 00:00+0000\n"
+"PO-Revision-Date: 2026-12-03 00:00+0000\n"
+"Last-Translator: Tributo Contributors\n"
+"Language: zh_Hans_CN\n"
+"Language-Team: Tributo Contributors\n"
+"Plural-Forms: nplurals=1; plural=0;\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=utf-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Generated-By: Babel 2.18.0\n"
+
+msgid "Train models on Ray"
+msgstr "在 Ray 上训练模型"
+
+msgid ""
+"A training run reads bounded tabular data, fits the selected algorithm, and publishes a Bundle. "
+"Use the `local` profile to let Tributo own the Ray runtime on one machine. Use the `cluster` "
+"profile inside an existing Ray runtime submitted through Ray Jobs or KubeRay."
+msgstr ""
+"训练读取有界表格数据，拟合所选算法并发布模型 Bundle。使用 `local` 配置时，Tributo 在单机上管理 Ray 运行时。通过 Ray Jobs 或 KubeRay 提交到现有 "
+"Ray 环境时，使用 `cluster` 配置。"
+
+msgid "Train XGBoost"
+msgstr "训练 XGBoost"
+
+msgid ""
+"Follow the [case setup](../examples/end-to-end.md#install-the-release), then use its data and "
+"training steps. Tune first to produce the parameters consumed by the training command."
+msgstr "参照[案例环境配置](../examples/end-to-end.md#install-the-release)，然后执行数据准备和训练步骤。先调优，生成训练命令要读取的参数。"
+
+msgid ""
+"The training request uses ordered numeric features `usage` and `tenure` and an integer binary "
+"label. It binds independent training and validation inputs. The binary classifier selects on "
+"validation log loss and uses two Ray Train workers. Allow enough Parquet blocks to give both "
+"workers input."
+msgstr ""
+"训练请求使用按顺序排列的数值特征 `usage` 和 `tenure`，以及整数二分类标签。训练和验证绑定到独立输入。分类器根据验证集对数损失选择模型，并用两个 Ray Train worker"
+" 训练。准备足够的 Parquet 数据块以保证两个 worker 均能读取数据。"
+
+msgid ""
+"Check `training-result.json` for the validation metric, worker receipt, and Bundle identity. Use "
+"the ONNX `inference` role for the case's batch and HTTP paths. Read the [model support "
+"matrix](../reference/support-matrix.md#bundle-and-inference) for formats and runtime "
+"combinations."
+msgstr ""
+"在 `training-result.json` 查看验证指标、worker 回执和 Bundle 标识。案例的批量推理和 HTTP 服务使用 ONNX `inference` "
+"角色。模型格式和运行时组合见[模型支持矩阵](../reference/support-matrix.md#bundle-and-inference)。"
+
+msgid "Train a tabular DNN"
+msgstr "训练表格 DNN"
+
+#, python-brace-format
+msgid ""
+"Install the `dnn` extra with Tributo 2.0.0 and Ray 2.59.0. Save {download}`algorithm_examples.py "
+"<../examples/doc_code/algorithm_examples.py>` and {download}`classification_case.py "
+"<../examples/doc_code/classification_case.py>` in the same directory."
+msgstr ""
+"使用 Tributo 2.0.0、Ray 2.59.0 和 `dnn` 依赖组。将 {download}`algorithm_examples.py "
+"<../examples/doc_code/algorithm_examples.py>` 和 {download}`classification_case.py "
+"<../examples/doc_code/classification_case.py>` 保存在同一目录。"
+
+msgid ""
+"The generated JSON binds two ordered numeric features to a binary DNN. It sets the layer widths, "
+"batch size, epochs, and learning rate. The search compares two learning rates. Training uses the "
+"selected rate and records the Bundle, configuration, metrics, and worker receipt in "
+"`dnn/training-result.json`. The prediction step reads the ONNX Bundle, binds the `features` "
+"tensor, and writes 128 scores to `dnn/predictions/`."
+msgstr ""
+"生成的 JSON 将两个有序数值特征绑定到二分类 DNN，并配置网络层宽、批大小、训练轮数和学习率。调优比较两个学习率，最终训练使用选中的参数，并将 Bundle、配置、"
+"指标和 worker 回执保存到 `dnn/training-result.json`。推理步骤读取 ONNX Bundle，绑定 `features` 张量，"
+"并向 `dnn/predictions/` 写入 128 个分数。"
+
+msgid "Choose another training task"
+msgstr "查看其他训练任务"
+
+msgid "[Train with confirmed positives and unlabeled data](pu-learning.md)."
+msgstr "[使用确认正例和未标注数据训练](pu-learning.md)。"
+
+msgid "[Train an uplift model with treatment and outcome columns](x-learner.md)."
+msgstr "[使用处理与结果列训练提升模型](x-learner.md)。"
+
+msgid "[Tune hyperparameters](tuning.md) for a compatible algorithm."
+msgstr "为兼容的算法[调优超参数](tuning.md)。"
+
+msgid "[Run the full case on Ray Jobs or KubeRay](../examples/end-to-end.md)."
+msgstr "[在 Ray Jobs 或 KubeRay 中运行全流程案例](../examples/end-to-end.md)。"
