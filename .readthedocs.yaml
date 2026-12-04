@@ -9,10 +9,18 @@ build:
   jobs:
     post_checkout:
       - |
-        if [ "$READTHEDOCS_VERSION_TYPE" != "tag" ] ||
-           ! printf '%s\n' "$READTHEDOCS_GIT_IDENTIFIER" | grep -Eq '^tributo-[0-9]+\.[0-9]+\.[0-9]+$'; then
-          exit 183
+        if [ "$READTHEDOCS_VERSION_TYPE" = "branch" ]; then
+          case "$READTHEDOCS_VERSION:$READTHEDOCS_GIT_IDENTIFIER" in
+            latest:master|latest:origin/master) exit 0 ;;
+            releases-*:releases/*)
+              release_version=${READTHEDOCS_GIT_IDENTIFIER#releases/}
+              if [ "$READTHEDOCS_VERSION" = "releases-$release_version" ] &&
+                 printf "%s\n" "$release_version" | grep -Eq "^[0-9]+[.][0-9]+[.][0-9]+$"; then
+                exit 0
+              fi ;;
+          esac
         fi
+        exit 183
     build:
       html:
         - >-

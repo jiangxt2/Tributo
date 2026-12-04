@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from tributo._common import runtime_env as runtime_env_module
 from tributo._common.runtime_env import DEFAULT_EXCLUDES, build_runtime_env
 from tributo.algorithms.api.artifacts import AlgorithmArtifact
 
@@ -15,6 +16,61 @@ def test_runtime_env_does_not_inject_python_package_paths_by_default() -> None:
     runtime_env = build_runtime_env()
 
     assert "env_vars" not in runtime_env
+
+
+def test_installed_tributo_does_not_upload_the_submitters_project(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "pyproject.toml").write_text(
+        '[project]\nname = "application"\n', encoding="utf-8"
+    )
+    installed = tmp_path / ".venv/lib/python3.12/site-packages/tributo"
+    monkeypatch.setattr(
+        runtime_env_module, "__file__", str(installed / "_common/runtime_env.py")
+    )
+    monkeypatch.chdir(tmp_path)
+
+    runtime_env = build_runtime_env(env_vars={"APP_MODE": "production"})
+
+    assert "working_dir" not in runtime_env
+    assert "py_modules" not in runtime_env
+    assert runtime_env["env_vars"]["APP_MODE"] == "production"
+
+
+def test_working_dir_can_be_supplied_without_tributo_source(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(runtime_env_module, "_source_checkout_root", lambda: None)
+    app_dir = tmp_path / "application"
+    app_dir.mkdir()
+
+    runtime_env = build_runtime_env(working_dir=app_dir, extra_excludes=["private/"])
+
+    assert runtime_env["working_dir"] == str(app_dir)
+    assert runtime_env["excludes"] == ["private/"]
+    assert "py_modules" not in runtime_env
+
+
+def test_working_dir_and_tributo_source_can_be_selected_independently(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "source"
+    package = source / "src" / "tributo"
+    package.mkdir(parents=True)
+    app_dir = tmp_path / "application"
+    app_dir.mkdir()
+
+    runtime_env = build_runtime_env(project_root=source, working_dir=app_dir)
+
+    assert runtime_env["working_dir"] == str(app_dir)
+    assert runtime_env["py_modules"] == [str(package)]
+
+
+def test_invalid_explicit_project_root_is_rejected(tmp_path: Path) -> None:
+    (tmp_path / "tributo").touch()
+
+    with pytest.raises(FileNotFoundError, match="Package directory not found"):
+        build_runtime_env(project_root=tmp_path)
 
 
 def test_runtime_env_preserves_explicit_cluster_pythonpath() -> None:

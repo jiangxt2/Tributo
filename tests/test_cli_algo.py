@@ -245,6 +245,29 @@ class TestAlgoValidate:
 
 
 class TestAlgoRun:
+    @pytest.fixture
+    def run_config(self, tmp_path):
+        config_file = tmp_path / "execution.json"
+        config_file.write_text(
+            json.dumps(
+                {
+                    "algorithm": "multinomial_nb",
+                    "profile": "cluster",
+                    "worker_count": 2,
+                    "input": {
+                        "ingestion": {
+                            "source": {"type": "parquet", "path": "/tmp/data.parquet"},
+                            "engine": "ray",
+                        },
+                        "features": ["f1"],
+                        "label": "label",
+                    },
+                    "algorithm_config": {},
+                }
+            )
+        )
+        return ["algo", "run", "--config", str(config_file)]
+
     def test_run_master_submits_the_same_cluster_workload_through_ray_jobs(
         self, runner, tmp_path
     ) -> None:
@@ -296,10 +319,167 @@ class TestAlgoRun:
         assert submit_kwargs["entrypoint"] == (
             "python -m tributo.cli algo run --config execution.json"
         )
-        assert submit_kwargs["runtime_env"] == {"working_dir": str(tmp_path)}
-        wait_for_job.assert_called_once()
+        assert submit_kwargs["runtime_env"]["working_dir"] == str(tmp_path)
+        diagnostic_id = submit_kwargs["runtime_env"]["env_vars"][
+            "TRIBUTO_ALGO_JOB_DIAGNOSTIC_ID"
+        ]
+        wait_for_job.assert_called_once_with(
+            client, "job-1", timeout=3600.0, diagnostic_id=diagnostic_id
+        )
         assert "Algorithm Job submitted: job-1" in result.output
         assert "job logs" in result.output
+
+    @pytest.mark.parametrize(
+        ("worker_wrapper", "include_codes"),
+        [
+            pytest.param("ray", True, id="ray"),
+            pytest.param("adapter", True, id="adapter"),
+            pytest.param("train-v2", True, id="train-v2"),
+            pytest.param("train-v2", False, id="train-v2-without-codes"),
+        ],
+    )
+    def test_run_forwards_new_doris_diagnostics_from_worker_through_ray_jobs(
+        self, runner, run_config, worker_wrapper: str, include_codes: bool
+    ) -> None:
+        from ray.exceptions import RayTaskError
+        from ray.train.v2.api.exceptions import WorkerGroupError
+
+        from tributo.algorithms.api import AlgorithmExecutionError
+
+        class FutureDorisError(RuntimeError):
+            pass
+
+        class DorisReadError(RuntimeError):
+            pass
+
+        FutureDorisError.__module__ = "ray_doris"
+        DorisReadError.__module__ = "ray_doris"
+        original: RuntimeError
+        if include_codes:
+            original = FutureDorisError("password=example-secret")
+            vars(original).update(
+                diagnostic_code="mysql_describe_failed", mysql_error_code=1146
+            )
+        else:
+            original = DorisReadError("password=example-secret")
+        # Ray's task wrapper retains the public connector cause separately.
+        remote_error = RayTaskError(
+            "read_doris", "Traceback\nexample-secret", original, pid=1, ip="127.0.0.1"
+        )
+        wrapper = AlgorithmExecutionError("Ray input execution failed")
+        wrapper.__cause__ = remote_error
+        failures = {
+            "ray": remote_error,
+            "adapter": wrapper,
+            "train-v2": WorkerGroupError(
+                "Worker error with example-secret",
+                {0: RuntimeError("Peer failed"), 1: remote_error},
+            ),
+        }
+        diagnostic_id = "1" * 32
+        with patch(
+            "tributo.algorithms.composition.build_algorithm_dispatcher"
+        ) as builder:
+            builder.return_value.execute.side_effect = failures[worker_wrapper]
+            driver = runner.invoke(
+                main,
+                run_config,
+                env={"TRIBUTO_ALGO_JOB_DIAGNOSTIC_ID": diagnostic_id},
+            )
+        assert driver.exit_code == 1, driver.output
+
+        with (
+            patch("tributo.cli.TributoClient") as factory,
+            patch(
+                "tributo.cli.uuid.uuid4",
+                return_value=SimpleNamespace(hex=diagnostic_id),
+            ),
+        ):
+            client = factory.return_value
+            client.submit.return_value = "job-1"
+            message = (
+                driver.output
+                + "unrelated log example-secret\n"
+                + f'Tributo algorithm diagnostic {diagnostic_id} {{"message":"example-secret"}}\n'
+            )
+            client._get_status_and_message.return_value = ("FAILED", message)
+            submitter = runner.invoke(
+                main, [*run_config, "--master", "http://ray-head:8265"]
+            )
+        assert submitter.exit_code == 1, submitter.output
+        for result in (driver, submitter):
+            assert f"error_type={type(original).__name__}" in result.output
+            if include_codes:
+                assert "diagnostic_code=mysql_describe_failed" in result.output
+                assert "mysql_error_code=1146" in result.output
+            else:
+                assert "diagnostic_code=" not in result.output
+                assert "mysql_error_code=" not in result.output
+            assert "example-secret" not in result.output
+            if worker_wrapper == "train-v2":
+                assert "stage=execute_worker" in result.output
+        assert "Ray Job job-1 ended with status FAILED" in submitter.output
+        assert diagnostic_id not in submitter.output
+        client._get_status_and_message.assert_called_once_with("job-1")
+        client.get_logs.assert_not_called()
+
+    @pytest.mark.parametrize("status_message", [None, "password=example-secret"])
+    def test_run_preserves_failed_job_without_diagnostic(
+        self, runner, run_config, status_message: str | None
+    ) -> None:
+        with patch("tributo.cli.TributoClient") as factory:
+            client = factory.return_value
+            client.submit.return_value = "job-1"
+            client._get_status_and_message.return_value = ("FAILED", status_message)
+            result = runner.invoke(
+                main, [*run_config, "--master", "http://ray-head:8265"]
+            )
+        assert result.exit_code == 1
+        assert "Ray Job job-1 ended with status FAILED" in result.output
+        assert "retrieve logs" in result.output
+        assert "example-secret" not in result.output
+        client.get_logs.assert_not_called()
+
+    def test_run_no_wait_does_not_request_driver_diagnostics(
+        self, runner, run_config
+    ) -> None:
+        with patch("tributo.cli.TributoClient") as factory:
+            client = factory.return_value
+            client.submit.return_value = "job-1"
+            result = runner.invoke(
+                main, [*run_config, "--master", "http://ray-head:8265", "--no-wait"]
+            )
+        assert result.exit_code == 0, result.output
+        assert "env_vars" not in client.submit.call_args.kwargs["runtime_env"]
+        client.get_status.assert_not_called()
+        client._get_status_and_message.assert_not_called()
+        client.get_logs.assert_not_called()
+
+    def test_run_reports_worker_failed_result_before_missing_receipt(
+        self, runner, run_config
+    ) -> None:
+        from tributo.algorithms.api import AlgorithmExecutionResult, FailureCategory
+
+        with patch(
+            "tributo.algorithms.composition.build_algorithm_dispatcher"
+        ) as builder:
+            builder.return_value.execute.return_value = SimpleNamespace(
+                run_id="run-1",
+                execution=AlgorithmExecutionResult(
+                    status="failed",
+                    failure_category=FailureCategory.INPUT,
+                    error_type="DorisReadError",
+                    error_message="password=example-secret",
+                ),
+                execution_receipt=None,
+            )
+            result = runner.invoke(main, run_config)
+        assert result.exit_code == 1
+        assert "category=input" in result.output
+        assert "error_type=DorisReadError" in result.output
+        assert "run_id=run-1" in result.output
+        assert "ExecutionReceipt" not in result.output
+        assert "example-secret" not in result.output
 
     def test_run_rejects_non_object_execution_json(self, runner, tmp_path) -> None:
         config_file = tmp_path / "execution.json"

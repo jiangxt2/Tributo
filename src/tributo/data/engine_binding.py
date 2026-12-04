@@ -37,7 +37,11 @@ from tributo.data.ingestion import (
     ReadHint,
     ReadOptions,
     TransformDecision,
+    _connector_failure_codes,
+    _explicit_failure_chain,
+    _FailureDiagnostic,
     _raise_after_failed_compilation,
+    _with_failure_diagnostic,
 )
 from tributo.data.refs import _credential_paths
 from tributo.data.scan_plan import (
@@ -66,6 +70,9 @@ BindingCompileStage = Literal[
     "validate_capabilities",
     "classify_transforms",
     "build_native_plan",
+    "read_source",
+    "read_schema",
+    "compile_transforms",
     "wrap_handle",
     "compile",
 ]
@@ -81,6 +88,9 @@ _BINDING_COMPILE_STAGES = frozenset(
         "validate_capabilities",
         "classify_transforms",
         "build_native_plan",
+        "read_source",
+        "read_schema",
+        "compile_transforms",
         "wrap_handle",
         "compile",
     }
@@ -110,6 +120,8 @@ class BindingStageError(Exception):
         exception_type: str,
         diagnostic_code: str | None = None,
         diagnostic: str | None = None,
+        source_diagnostic_code: str | None = None,
+        mysql_error_code: int | None = None,
     ) -> None:
         if stage not in _BINDING_COMPILE_STAGES:
             raise ValueError(f"Unknown binding compile stage {stage!r}")
@@ -126,6 +138,14 @@ class BindingStageError(Exception):
             and _SAFE_DIAGNOSTIC_CODE_RE.fullmatch(diagnostic_code) is None
         ):
             raise ValueError("Binding diagnostic_code must be a safe identifier")
+        if source_diagnostic_code is not None and (
+            _SAFE_DIAGNOSTIC_CODE_RE.fullmatch(source_diagnostic_code) is None
+        ):
+            raise ValueError("Binding source_diagnostic_code must be a safe identifier")
+        if mysql_error_code is not None and (
+            type(mysql_error_code) is not int or not 1 <= mysql_error_code <= 65535
+        ):
+            raise ValueError("Binding MySQL error code must be a protocol integer")
         if diagnostic is not None:
             if (
                 not diagnostic
@@ -141,6 +161,8 @@ class BindingStageError(Exception):
         self.exception_type = exception_type
         self.diagnostic_code = diagnostic_code
         self.diagnostic = diagnostic
+        self.source_diagnostic_code = source_diagnostic_code
+        self.mysql_error_code = mysql_error_code
         message = f"{stage}:{category}:{exception_type}"
         if diagnostic_code is not None:
             message = f"{message} [{diagnostic_code}] {diagnostic}"
@@ -148,7 +170,11 @@ class BindingStageError(Exception):
 
     @classmethod
     def from_exception(
-        cls, stage: BindingCompileStage, exc: Exception
+        cls,
+        stage: BindingCompileStage,
+        exc: Exception,
+        *,
+        source_namespace: str | None = None,
     ) -> "BindingStageError":
         if isinstance(exc, EngineNotAvailableError):
             category: BindingFailureCategory = "engine_not_available"
@@ -158,10 +184,32 @@ class BindingStageError(Exception):
             category = "data_source"
         else:
             category = "unexpected"
+        source_error = (
+            next(
+                (
+                    error
+                    for error in _explicit_failure_chain(exc)
+                    if type(error).__module__.partition(".")[0] == source_namespace
+                ),
+                None,
+            )
+            if source_namespace is not None
+            else None
+        )
+        source_code = None
+        mysql_code = None
+        if source_error is not None:
+            # A connector may expose a new failure type or code without
+            # coordinating an adapter release. Never copy its message or cause.
+            source_code, mysql_code = _connector_failure_codes(source_error)
         return cls(
             stage=stage,
             category=category,
-            exception_type=type(exc).__name__,
+            exception_type=type(
+                source_error if source_error is not None else exc
+            ).__name__,
+            source_diagnostic_code=source_code,
+            mysql_error_code=mysql_code,
         )
 
     @classmethod
@@ -203,7 +251,9 @@ class BindingStageError(Exception):
 
 @DeveloperAPI
 @contextmanager
-def binding_stage(stage: BindingCompileStage) -> Iterator[None]:
+def binding_stage(
+    stage: BindingCompileStage, *, source_namespace: str | None = None
+) -> Iterator[None]:
     """Normalize one binding phase without retaining native exception text."""
     failure: BindingStageError | None = None
     try:
@@ -211,11 +261,16 @@ def binding_stage(stage: BindingCompileStage) -> Iterator[None]:
     except BindingStageError:
         raise
     except Exception as exc:
-        failure = BindingStageError.from_exception(stage, exc)
+        failure = BindingStageError.from_exception(
+            stage, exc, source_namespace=source_namespace
+        )
     if failure is not None:
-        # Raise after leaving the native ``except`` block so ``__context__``
-        # cannot retain the credential-bearing exception object.
-        raise failure
+        try:
+            raise failure from None
+        finally:
+            # contextlib can resume the generator while the caller still has
+            # the native exception active, even after the local handler exits.
+            failure.__context__ = None
 
 
 @DeveloperAPI
@@ -976,11 +1031,27 @@ def _binding_stage_exception(key: BindingKey, error: BindingStageError) -> Tribu
     )
     if error.diagnostic_code is not None:
         message = f"{message} [{error.diagnostic_code}] {error.diagnostic}"
+    if error.source_diagnostic_code is not None:
+        message = f"{message} [source diagnostic: {error.source_diagnostic_code}]"
+    if error.mysql_error_code is not None:
+        message = f"{message} [MySQL error: {error.mysql_error_code}]"
     if error.category == "engine_not_available":
-        return EngineNotAvailableError(message)
-    if error.category == "invalid_configuration":
-        return JobConfigurationError(message)
-    return DataSourceError(message)
+        public_error: TributoError = EngineNotAvailableError(message)
+    elif error.category == "invalid_configuration":
+        public_error = JobConfigurationError(message)
+    else:
+        public_error = DataSourceError(message)
+    return _with_failure_diagnostic(
+        public_error,
+        _FailureDiagnostic(
+            stage=error.stage,
+            category=error.category,
+            error_type=error.exception_type,
+            binding_id=key.binding_id if len(key.binding_id) <= 128 else None,
+            diagnostic_code=error.diagnostic_code or error.source_diagnostic_code,
+            mysql_error_code=error.mysql_error_code,
+        ),
+    )
 
 
 def _is_first_party_binding(

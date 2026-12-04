@@ -2,7 +2,7 @@
 
 Use Python 3.12 or 3.13 and a released Tributo package. The tutorials use
 Tributo 2.0.0 with Ray 2.59.0. API references and capability status follow the
-release selected in the documentation menu.
+version selected in the documentation menu; Development describes current source.
 
 ## Install from PyPI
 
@@ -33,10 +33,11 @@ Ray workers.
 
 ## Use a source release
 
-Use the release tag when you need the repository examples and lockfile.
+Use the 2.0.0 documentation branch for the verified repository examples and
+release lockfile. The software release tag remains `tributo-2.0.0`.
 
 ```bash
-git clone --branch tributo-2.0.0 --depth 1 https://github.com/jiangxt2/Tributo.git
+git clone --branch releases/2.0.0 --depth 1 https://github.com/jiangxt2/Tributo.git
 cd Tributo
 uv sync --locked --no-dev
 uv run --locked --no-sync tributo --help

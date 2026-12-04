@@ -6,16 +6,88 @@ import json
 import os
 import uuid
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import pytest
+from click.testing import CliRunner
 from ray.job_submission import JobStatus, JobSubmissionClient
 
 from tests.support.core_wheel import core_wheel_runtime_env
 from tests.support.xgboost_quality import assert_quality
 from tributo._common import DEFAULT_DASHBOARD_URL
+from tributo.cli import main
 from tributo.training import wait_for_job
 
 pytestmark = [pytest.mark.integration, pytest.mark.slow]
+
+
+@pytest.mark.parametrize("case", ["typed-empty", "unknown-schema"])
+def test_empty_training_input_reaches_ray_job_logs(case: str) -> None:
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    if os.environ.get("TRIBUTO_DOCKER_XGBOOST_QUALITY") != "1":
+        pytest.fail(
+            "XGBoost empty-input regression requires its owned Docker Ray cluster"
+        )
+    wheel = Path(os.environ["TRIBUTO_CORE_WHEEL"])
+    shared = Path(os.environ["TRIBUTO_XGBOOST_QUALITY_RESULT"]).parent
+    client = JobSubmissionClient(DEFAULT_DASHBOARD_URL)
+    with TemporaryDirectory(prefix="xgboost-cli-failure-", dir=shared) as temporary:
+        root = Path(temporary)
+        runtime_env = core_wheel_runtime_env(
+            wheel, env_vars={"RAY_ENABLE_UV_RUN_RUNTIME_ENV": "0"}
+        )
+        runtime_env["working_dir"] = str(root)
+        data_path = root / "training.parquet"
+        pq.write_table(
+            pa.table(
+                {"feature": [1.0, 2.0], "label": [0, 1], "month": [202607, 202607]}
+            ),
+            data_path,
+        )
+        steps = [{"type": "filter_eq", "column": "month", "value": 202608}]
+        if case == "unknown-schema":
+            steps.append({"type": "fill_null", "column": "feature", "value": 0.0})
+        (root / "execution.json").write_text(
+            json.dumps(
+                {
+                    "algorithm": "xgboost",
+                    "profile": "cluster",
+                    "worker_count": 2,
+                    "input": {
+                        "ingestion": {
+                            "source": {"type": "parquet", "path": str(data_path)},
+                            "engine": "ray",
+                            "transforms": {"steps": steps},
+                        },
+                        "features": ["feature"],
+                        "label": "label",
+                    },
+                    "algorithm_config": {
+                        "data": {"label_col": "label"},
+                        "model": {"objective": "binary:logistic"},
+                        "training": {"num_rounds": 1},
+                        "ray": {"storage_path": str(root / "checkpoints")},
+                        "output": {"bundle_uri": str(root / "bundle")},
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+        job_id = client.submit_job(
+            entrypoint="python -m tributo.cli algo run --config execution.json",
+            runtime_env=runtime_env,
+        )
+        result = wait_for_job(client, job_id, timeout=90, poll_interval=1)
+        assert result["status"] == JobStatus.FAILED, result["logs"]
+        logs = CliRunner().invoke(
+            main,
+            ["logs", "--address", DEFAULT_DASHBOARD_URL, job_id],
+        )
+        assert logs.exit_code == 0, logs.output
+        assert "EmptyTrainingInputError: XGBoost train input has 0 rows" in logs.stdout
+        assert "XGBoost train schema is unavailable" not in logs.stdout
 
 
 def test_xgboost_training_and_persisted_predictions_preserve_quality() -> None:

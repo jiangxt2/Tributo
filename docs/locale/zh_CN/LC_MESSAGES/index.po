@@ -42,9 +42,9 @@ msgid "Prepare the environment"
 msgstr "准备环境"
 
 msgid ""
-"Use Python 3.12 or 3.13 and install the released source checkout with its locked dependencies. "
-"This example uses Tributo 2.0.0 and Ray 2.59.0."
-msgstr "使用 Python 3.12 或 3.13，检出正式发布的源码并安装锁定依赖。此示例使用 Tributo 2.0.0 和 Ray 2.59.0。"
+"Use Python 3.12 or 3.13 and install the 2.0.0 documentation branch with its locked dependencies "
+"and verified examples. This example uses Tributo 2.0.0 and Ray 2.59.0."
+msgstr "使用 Python 3.12 或 3.13，检出 2.0.0 文档分支并安装锁定依赖，使用经过验证的示例。此示例使用 Tributo 2.0.0 和 Ray 2.59.0。"
 
 msgid "See the [installation guide](getting-started/installation.md) for PyPI and optional dependencies."
 msgstr "PyPI 安装和可选依赖见[安装指南](getting-started/installation.md)。"

@@ -15,6 +15,10 @@ class AlgorithmConfigurationError(JobConfigurationError):
     """An algorithm declaration or request is invalid."""
 
 
+class EmptyTrainingInputError(AlgorithmConfigurationError):
+    """The prepared training input was read successfully and has zero rows."""
+
+
 @PublicAPI(stability="alpha")
 class AlgorithmResolutionError(JobConfigurationError):
     """A request could not be resolved to one implementation."""

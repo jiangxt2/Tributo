@@ -11,7 +11,7 @@
     const versions = window.tributoVersionData?.versions;
     const selected = versions?.current?.slug;
     const entries = versions?.active?.filter(item =>
-      /^tributo-\d+\.\d+\.\d+$/.test(item.slug)
+      (item.slug === "latest" || /^releases-\d+\.\d+\.\d+$/.test(item.slug))
       && item.urls?.documentation?.startsWith("https://tributo.readthedocs.io/")
     );
     if (!entries?.length || !entries.some(item => item.slug === selected)) return;
@@ -21,7 +21,9 @@
       menu.replaceChildren(...entries.map(item => {
         const option = document.createElement("option");
         option.value = item.urls.documentation;
-        option.textContent = item.slug.replace(/^tributo-/, "");
+        option.textContent = item.slug === "latest"
+          ? (isChinese() ? "开发版" : "Development")
+          : item.slug.replace(/^releases-/, "");
         option.selected = item.slug === selected;
         return option;
       }));
@@ -247,6 +249,10 @@
       });
       updateElements(doc, ".tributo-language-switch", ["href", "lang", "hreflang"]);
       updateElements(doc, ".tributo-version-switch", ["aria-label"]);
+      document.querySelectorAll('.tributo-version-switch option[value$="/en/latest/"]').forEach(option => {
+        option.textContent = isChinese() ? "开发版" : "Development";
+      });
+      updateVersions();
       updateElements(doc, ".navbar-brand", ["href", "title"]);
       updateElements(doc, ".navbar-brand img", ["src", "alt"]);
       updateElements(doc, "form.bd-search", ["action"]);

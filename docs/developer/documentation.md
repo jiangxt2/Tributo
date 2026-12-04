@@ -84,18 +84,19 @@ make bilingual SPHINXBUILD=.docs-venv/bin/sphinx-build
 
 ### Publish release documentation
 
-After the matching GitHub Release and Python package are published, activate
-the tag in Read the Docs and choose it as the default. Each version contains
-English at its root and Simplified Chinese in `zh/`. The header language
-button switches to the counterpart page within that version and preserves
-the reading position. Both languages are included in the same build artifact.
-The Read the Docs build cancels branch, preview, and prerelease-tag builds
-after checkout. CI produces local review artifacts for documentation changes.
+After the matching GitHub Release and Python package are published, maintain
+the version's documentation on a `releases/X.Y.Z` branch based on the software
+release tag. Activate the branch in Read the Docs and build it. For 2.0.0,
+check `/en/releases-2.0.0/` and `/en/releases-2.0.0/zh/` before publishing
+links to the release branch from the development documentation.
 
-For the original 2.0.0 build, keep the compatibility JSON for its header
-picker reachable at `/en/latest/_static/versions.json`. Before retiring the
-development build, route that URL to the release-only JSON and check the
-existing versioned links and default-version page redirects.
+Read the Docs builds `master` as the public development version at
+`/en/latest/`. Each version contains English at its root and Simplified Chinese
+in `zh/`. Use the header language button to open the counterpart page within
+the same version.
+
+Keep `/en/tributo-2.0.0/` accessible for existing links and preserve
+`/en/latest/_static/versions.json` for that site's version picker.
 
 ### Build with real imports
 

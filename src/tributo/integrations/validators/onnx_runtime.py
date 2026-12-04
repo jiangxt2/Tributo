@@ -42,8 +42,11 @@ class ONNXRuntimeValidator:
         onnx_path = artifact.path_for(artifact.descriptor.entrypoint)
 
         try:
+            session_options = ort.SessionOptions()
+            # An explicit thread count disables ORT's automatic CPU affinity.
+            session_options.intra_op_num_threads = 1
             start = time.perf_counter()
-            session = ort.InferenceSession(str(onnx_path))
+            session = ort.InferenceSession(str(onnx_path), sess_options=session_options)
             load_seconds = time.perf_counter() - start
 
             import numpy as np
