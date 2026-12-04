@@ -7,12 +7,15 @@ from __future__ import annotations
 
 import json
 import logging
+import os
+import re
 import shlex
 import sys
 import tempfile
 import time
+import uuid
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Optional
+from typing import IO, TYPE_CHECKING, Any, Optional
 
 import click
 
@@ -22,6 +25,7 @@ from tributo._common.logging import bootstrap_logging
 from tributo._common.reporting.config import ReportingError
 from tributo._common.reporting.session import session_scope
 from tributo.exceptions import (
+    DataSourceError,
     JobConfigurationError,
     JobExecutionError,
     PostPublishCallbackError,
@@ -41,6 +45,10 @@ if TYPE_CHECKING:
     from tributo.algorithms.api import ExecutionRequest
     from tributo.algorithms.spi import InputExecutionContext, InputResolutionContext
     from tributo.config import AlgorithmExecutionConfig
+    from tributo.data.ingestion import _FailureDiagnostic
+
+_ALGORITHM_DIAGNOSTIC_ENV = "TRIBUTO_ALGO_JOB_DIAGNOSTIC_ID"
+_ALGORITHM_DIAGNOSTIC_PREFIX = "Tributo algorithm diagnostic "
 
 
 class _LazyTributoGroup(click.Group):
@@ -221,17 +229,31 @@ def submit(
         sys.exit(1)
 
 
-def _wait_for_job(client: TributoClient, job_id: str, *, timeout: float) -> None:
+def _wait_for_job(
+    client: TributoClient,
+    job_id: str,
+    *,
+    timeout: float,
+    diagnostic_id: str | None = None,
+) -> None:
     """Wait for a submitted Ray Job and fail on non-success terminal states."""
     deadline = time.monotonic() + timeout
     terminal = {"SUCCEEDED", "FAILED", "STOPPED"}
     while time.monotonic() < deadline:
-        status = client.get_status(job_id)
+        if diagnostic_id is None:
+            status, message = client.get_status(job_id), None
+        else:
+            status, message = client._get_status_and_message(job_id)
         if status in terminal:
             if status != "SUCCEEDED":
+                diagnostic = (
+                    _parse_algorithm_job_diagnostic(message, diagnostic_id)
+                    if status == "FAILED" and diagnostic_id is not None
+                    else None
+                )
                 raise JobExecutionError(
                     f"Ray Job {job_id} ended with status {status}; "
-                    "retrieve logs with the logs command"
+                    f"{diagnostic or 'retrieve logs with the logs command'}"
                 )
             click.echo(f"Job {job_id} completed successfully")
             return
@@ -239,6 +261,79 @@ def _wait_for_job(client: TributoClient, job_id: str, *, timeout: float) -> None
     raise JobExecutionError(
         f"Ray Job {job_id} did not reach a terminal state within {timeout:g}s"
     )
+
+
+def _parse_algorithm_job_diagnostic(
+    message: str | None, diagnostic_id: str
+) -> str | None:
+    """Read the driver's validated diagnostic from Ray's bounded failure message."""
+    from pydantic import ValidationError
+
+    from tributo.data.ingestion import _FailureDiagnostic
+
+    if not message:
+        return None
+    prefix = f"{_ALGORITHM_DIAGNOSTIC_PREFIX}{diagnostic_id} "
+    for line in reversed(message.splitlines()):
+        if not line.startswith(prefix) or len(line) > 2048:
+            continue
+        try:
+            return _FailureDiagnostic.model_validate_json(line[len(prefix) :]).format()
+        except ValidationError:
+            continue
+    return None
+
+
+def _diagnose_train_failure(error: BaseException) -> _FailureDiagnostic:
+    """Prefer a diagnosed worker failure, falling back to the lowest-rank failure."""
+    from tributo.data.ingestion import _diagnose_failure
+
+    worker_failures = getattr(error, "worker_failures", {})
+    first_worker = None
+    for rank in sorted(worker_failures):
+        diagnostic = _diagnose_failure(
+            worker_failures[rank], stage="execute_worker", category="execution"
+        )
+        if (
+            diagnostic.stage != "execute_worker"
+            or diagnostic.diagnostic_code is not None
+            or diagnostic.mysql_error_code is not None
+        ):
+            return diagnostic
+        if first_worker is None:
+            first_worker = diagnostic
+    return first_worker or _diagnose_failure(
+        error, stage="execute_worker", category="execution"
+    )
+
+
+def _echo_algorithm_job_result(
+    client: TributoClient, job_id: str, diagnostic_id: str
+) -> None:
+    try:
+        _wait_for_job(client, job_id, timeout=3600.0, diagnostic_id=diagnostic_id)
+        click.echo(client.get_logs(job_id))
+    except JobExecutionError as exc:
+        raise click.ClickException(str(exc)) from exc
+
+
+class _AlgorithmRunFailure(click.ClickException):
+    """Render a local failure and publish bounded metadata to a waiting parent."""
+
+    def __init__(self, message: str, diagnostic: _FailureDiagnostic) -> None:
+        super().__init__(f"{message} ({diagnostic.format()})")
+        self.diagnostic = diagnostic
+
+    def show(self, file: IO[Any] | None = None) -> None:
+        super().show(file)
+        diagnostic_id = os.getenv(_ALGORITHM_DIAGNOSTIC_ENV, "")
+        if re.fullmatch(r"[a-f0-9]{32}", diagnostic_id):
+            click.echo(
+                f"{_ALGORITHM_DIAGNOSTIC_PREFIX}{diagnostic_id} "
+                f"{self.diagnostic.model_dump_json(exclude_none=True)}",
+                file=file,
+                err=True,
+            )
 
 
 @main.command()
@@ -1263,11 +1358,18 @@ def _algorithm_execution_inputs(
 def algo_run(config_path: str, master: str | None, wait: bool) -> None:
     """Run one formal algorithm through a local or attached Ray runtime."""
     from pydantic import ValidationError
+    from ray.exceptions import RayError
+    from ray.train import TrainingFailedError
 
     from tributo._common.immutable import deep_thaw
     from tributo.algorithms.composition import build_algorithm_dispatcher
     from tributo.algorithms.core import LocalRuntimeOptions, RayRuntimeManager
     from tributo.config import AlgorithmExecutionConfig
+    from tributo.data.ingestion import (
+        _diagnose_failure,
+        _diagnostic_error_type,
+        _FailureDiagnostic,
+    )
 
     path = Path(config_path)
     if path.suffix.lower() in {".yaml", ".yml"}:
@@ -1329,17 +1431,49 @@ def algo_run(config_path: str, master: str | None, wait: bool) -> None:
                 else None
             )
         )
-        dispatcher = build_algorithm_dispatcher(runtime_manager=manager)
         try:
+            dispatcher = build_algorithm_dispatcher(runtime_manager=manager)
             result = dispatcher.execute(
                 request,
                 input_context,
                 resolution_context=resolution_context,
             )
-        except TributoError as exc:
-            raise click.ClickException(
-                f"Distributed algorithm execution failed: {type(exc).__name__}: {exc}"
+        except (TributoError, RayError, TrainingFailedError) as exc:
+            category = "execution"
+            if isinstance(exc, JobConfigurationError):
+                category = "configuration"
+            elif isinstance(exc, DataSourceError):
+                category = "input"
+            detail = (
+                "Ray execution error"
+                if isinstance(exc, (RayError, TrainingFailedError))
+                else f"{type(exc).__name__}: {exc}"
+            )
+            diagnostic = (
+                _diagnose_train_failure(exc)
+                if isinstance(exc, TrainingFailedError)
+                else _diagnose_failure(exc, stage="execute", category=category)
+            )
+            raise _AlgorithmRunFailure(
+                f"Distributed algorithm execution failed: {detail}",
+                diagnostic,
             ) from exc
+        if result.execution.status == "failed":
+            failure_category = result.execution.failure_category
+            run_id = result.run_id
+            raise _AlgorithmRunFailure(
+                "Distributed algorithm worker failed",
+                _FailureDiagnostic(
+                    stage="execute_worker",
+                    category=failure_category.value
+                    if failure_category
+                    else "execution",
+                    error_type=_diagnostic_error_type(result.execution.error_type),
+                    run_id=run_id
+                    if re.fullmatch(r"[A-Za-z0-9_-]{1,128}", run_id)
+                    else None,
+                ),
+            )
         receipt = result.execution_receipt
         if receipt is None:
             raise click.ClickException(
@@ -1389,6 +1523,10 @@ def algo_run(config_path: str, master: str | None, wait: bool) -> None:
         entrypoint = (
             f"python -m tributo.cli algo run --config {shlex.quote(remote_config_name)}"
         )
+        diagnostic_id = uuid.uuid4().hex
+        runtime_env: dict[str, Any] = {"working_dir": str(working_directory)}
+        if wait:
+            runtime_env["env_vars"] = {_ALGORITHM_DIAGNOSTIC_ENV: diagnostic_id}
         if target.is_managed:
             with open_job_submission_client(target) as submission_client:
                 client = TributoClient._from_submission_client(
@@ -1397,22 +1535,20 @@ def algo_run(config_path: str, master: str | None, wait: bool) -> None:
                 )
                 job_id = client.submit(
                     entrypoint=entrypoint,
-                    runtime_env={"working_dir": str(working_directory)},
+                    runtime_env=runtime_env,
                 )
                 click.echo(f"Algorithm Job submitted: {job_id}")
                 if wait:
-                    _wait_for_job(client, job_id, timeout=3600.0)
-                    click.echo(client.get_logs(job_id))
+                    _echo_algorithm_job_result(client, job_id, diagnostic_id)
         else:
             client = TributoClient(target.require_jobs_address())
             job_id = client.submit(
                 entrypoint=entrypoint,
-                runtime_env={"working_dir": str(working_directory)},
+                runtime_env=runtime_env,
             )
             click.echo(f"Algorithm Job submitted: {job_id}")
             if wait:
-                _wait_for_job(client, job_id, timeout=3600.0)
-                click.echo(client.get_logs(job_id))
+                _echo_algorithm_job_result(client, job_id, diagnostic_id)
     finally:
         if config_directory is not None:
             config_directory.cleanup()

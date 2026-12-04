@@ -41,6 +41,7 @@ from tributo.algorithms.spi import (
     WorkerInputPayload,
     WorkerInputPayloadSet,
 )
+from tributo.exceptions import TributoError
 from tributo.util.annotations import DeveloperAPI
 
 logger = logging.getLogger(__name__)
@@ -203,20 +204,29 @@ class AlgorithmRunCoordinator:
                     f"algorithm execution cleanup failed: {type(first_error).__name__}"
                 ) from first_error
 
-        execution_receipt = self._execution_receipt(
-            run_id,
-            plan,
-            worker_result,
-        )
-        if (
-            plan.contract_bindings is not None
-            and plan.contract_bindings.coverage is not None
-            and execution_receipt is not None
-        ):
-            validate_contract_value(
-                plan.contract_bindings.coverage,
-                execution_receipt.to_dict(),
+        try:
+            execution_receipt = self._execution_receipt(
+                run_id,
+                plan,
+                worker_result,
             )
+            if (
+                plan.contract_bindings is not None
+                and plan.contract_bindings.coverage is not None
+                and execution_receipt is not None
+            ):
+                validate_contract_value(
+                    plan.contract_bindings.coverage,
+                    execution_receipt.to_dict(),
+                )
+        except TributoError as exc:
+            if worker_result.execution.status != "failed":
+                raise
+            logger.warning(
+                "Execution evidence unavailable after algorithm failure: %s",
+                type(exc).__name__,
+            )
+            execution_receipt = None
         provenance: Mapping[str, object]
         if len(leases) == 1:
             provenance = leases[0][1].provenance

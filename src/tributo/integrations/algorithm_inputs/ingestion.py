@@ -34,6 +34,11 @@ from tributo.data import (
     IngestionRuntimeContext,
     RayDataHandle,
 )
+from tributo.data.ingestion import (
+    _diagnose_failure,
+    _with_failure_diagnostic,
+)
+from tributo.exceptions import EngineNotAvailableError, JobConfigurationError
 from tributo.util.annotations import DeveloperAPI, PublicAPI
 
 INGESTION_RESOLVER_ID = "tributo.ingestion"
@@ -49,6 +54,19 @@ _HANDLE_ADAPTER_REFS = {
     "ray_data": f"{_ADAPTER_MODULE}:prepare_ray_data_input",
 }
 HandleKind = Literal["ray_data"]
+
+
+def _input_failure(message: str, stage: str, cause: Exception) -> AlgorithmInputError:
+    if isinstance(cause, EngineNotAvailableError):
+        category = "engine_not_available"
+    elif isinstance(cause, JobConfigurationError):
+        category = "invalid_configuration"
+    else:
+        category = "input"
+    return _with_failure_diagnostic(
+        AlgorithmInputError(f"{message}: {type(cause).__name__}"),
+        _diagnose_failure(cause, stage=stage, category=category),
+    )
 
 
 @PublicAPI(stability="alpha")
@@ -280,8 +298,8 @@ class IngestionInputResolver:
         try:
             descriptor = self._gateway.describe(request)
         except Exception as exc:
-            raise AlgorithmInputError(
-                f"ingestion request description failed: {type(exc).__name__}"
+            raise _input_failure(
+                "ingestion request description failed", "describe_input", exc
             ) from exc
         if not isinstance(descriptor, IngestionDescriptor):
             raise AlgorithmInputError("IngestionGateway returned an invalid descriptor")
@@ -297,8 +315,8 @@ class IngestionInputResolver:
                 invocation.runtime_context,
             )
         except Exception as exc:
-            raise AlgorithmInputError(
-                f"ingestion request open failed: {type(exc).__name__}"
+            raise _input_failure(
+                "ingestion request open failed", "open_input", exc
             ) from exc
         if not isinstance(result, IngestionOpenResult):
             raise AlgorithmInputError(
@@ -407,8 +425,8 @@ class IngestionInputRuntimeAdapter:
                         )
                     )
             except Exception as exc:
-                raise AlgorithmInputError(
-                    f"Ray Data input sharding failed: {type(exc).__name__}"
+                raise _input_failure(
+                    "Ray Data input sharding failed", "shard_input", exc
                 ) from exc
             payloads = tuple(
                 WorkerInputPayload(
@@ -517,8 +535,8 @@ class _RayTabularBatchInputView:
         except AlgorithmInputError:
             raise
         except Exception as exc:
-            raise AlgorithmInputError(
-                f"Ray Data batch iteration failed: {type(exc).__name__}"
+            raise _input_failure(
+                "Ray Data batch iteration failed", "iterate_input", exc
             ) from exc
 
 
@@ -604,8 +622,8 @@ def prepare_ray_data_input(
     except AlgorithmInputError:
         raise
     except Exception as exc:
-        raise AlgorithmInputError(
-            f"Ray Data input preparation failed: {type(exc).__name__}"
+        raise _input_failure(
+            "Ray Data input preparation failed", "prepare_input", exc
         ) from exc
     _enforce_materialized_row_limit(materialized)
     return _prepared_view(payload, materialized)
