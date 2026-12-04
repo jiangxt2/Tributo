@@ -48,10 +48,17 @@ artifact = AlgorithmArtifact(
 
 job_id = submit_training_job(
     "python train.py",
+    working_dir="./application",
     algorithm_artifact=artifact,
     image_profile=profile,
 )
 ```
+
+For a PyPI installation, the submitter uses the Tributo version installed on
+the cluster. Set `working_dir` to the application directory if `train.py` needs
+to be uploaded. Omit it if the entrypoint is already available on the cluster.
+When developing against a Tributo checkout, use `project_root` to select which
+Tributo source tree to upload as a code override.
 
 The default `image_py_modules` mode validates the Wheel locally and passes it
 to Ray as `runtime_env.py_modules`. Its Core Metadata must contain no
@@ -146,7 +153,7 @@ job_id = submit_training_job(
 )
 ```
 
-In this mode the Bundle is Ray's single `working_dir`, because Ray expands
+In this mode the Bundle supplies Ray's single `working_dir`. Ray expands
 `${RAY_RUNTIME_ENV_CREATE_WORKING_DIR}` relative to that directory. The
 training entrypoint therefore must be present in the selected image or in the
 Bundle itself. Tributo does not silently merge a second project directory into

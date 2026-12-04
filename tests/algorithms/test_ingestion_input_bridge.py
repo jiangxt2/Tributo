@@ -38,6 +38,12 @@ from tributo.data import (
     IngestionRuntimeContext,
     RayDataHandle,
 )
+from tributo.data.ingestion import (
+    _failure_diagnostic,
+    _FailureDiagnostic,
+    _with_failure_diagnostic,
+)
+from tributo.exceptions import DataSourceError
 from tributo.integrations.algorithm_inputs import (
     INGESTION_RESOLVER_ID,
     IngestionInputResolver,
@@ -94,6 +100,35 @@ def test_request_ref_rejects_non_identity_values() -> None:
     )
     with pytest.raises(AlgorithmInputError, match="request key"):
         IngestionRequestRef("https://user:secret@example.test/data")
+
+
+def test_open_preserves_gateway_failure_metadata() -> None:
+    diagnostic = _FailureDiagnostic(
+        stage="read_source",
+        category="unexpected",
+        error_type="DorisConnectError",
+        diagnostic_code="connection_unavailable",
+    )
+    gateway_error = _with_failure_diagnostic(
+        DataSourceError("password=example-secret"), diagnostic
+    )
+
+    class FailingGateway(StubIngestionGateway):
+        def open(
+            self, request: IngestionRequest, runtime_context: object = None
+        ) -> IngestionOpenResult:
+            raise gateway_error
+
+    resolver = _resolver(FailingGateway(_COLUMNS))
+    binding = _binding()
+    values = {binding.reference: ingestion_invocation()}
+    descriptor = resolver.describe(binding, InputResolutionContext(values=values))
+    with pytest.raises(AlgorithmInputError) as captured:
+        resolver.open(binding, descriptor, InputExecutionContext(values=values))
+
+    assert _failure_diagnostic(captured.value) == diagnostic
+    assert captured.value.__cause__ is gateway_error
+    assert "example-secret" not in str(captured.value)
 
 
 def test_invocation_keeps_runtime_context_as_second_positional_argument() -> None:

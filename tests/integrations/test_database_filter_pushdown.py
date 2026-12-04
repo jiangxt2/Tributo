@@ -31,6 +31,7 @@ from tributo.data import (
     FilterRange,
     IngestionRequest,
     Limit,
+    SelectColumns,
     SqlPartitioning,
     SqlSourceConfig,
     TransformPipeline,
@@ -329,6 +330,53 @@ if _DATABASE == "doris":
         with pytest.raises(DataSourceError) as exc_info:
             open_ingestion(IngestionRequest(source=source, engine="ray"))
         assert sql not in str(exc_info.value)
+
+    @pytest.mark.parametrize(
+        ("source_options", "steps", "stage", "error_type"),
+        [
+            ({"port": 1}, (), "read_source", "DorisPlanningError"),
+            (
+                {"columns": ["missing_schema_field"]},
+                (),
+                "read_source",
+                "DorisSchemaError",
+            ),
+            (
+                {},
+                (SelectColumns(columns=("missing_transform_field",)),),
+                "compile_transforms",
+                "ValueError",
+            ),
+        ],
+        ids=["connection", "schema", "transform"],
+    )
+    def test_doris_ingestion_failure_keeps_stage_and_error_type(
+        table: str,
+        source_options: dict[str, Any],
+        steps: tuple[TransformSpec, ...],
+        stage: str,
+        error_type: str,
+    ) -> None:
+        source = SqlSourceConfig(
+            dialect="doris",
+            host="fe",
+            database="tributo_filters",
+            table=table,
+            user="root",
+            **source_options,
+        )
+        request = IngestionRequest(
+            source=source, engine="ray", transforms=TransformPipeline(steps=steps)
+        )
+        with pytest.raises(DataSourceError) as captured:
+            open_ingestion(request)
+
+        assert f"during {stage} " in str(captured.value)
+        assert f"with {error_type}" in str(captured.value)
+        assert "missing_schema_field" not in str(captured.value)
+        assert "missing_transform_field" not in str(captured.value)
+        assert captured.value.__cause__ is None
+        assert captured.value.__context__ is None
 
 
 if _DATABASE == "clickhouse":

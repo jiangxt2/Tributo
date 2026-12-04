@@ -140,6 +140,7 @@ def submit_training_job(
     runtime_target: RuntimeTarget | None = None,
     env_vars: dict[str, str] | None = None,
     project_root: Path | None = None,
+    working_dir: str | Path | None = None,
     extra_excludes: list[str] | None = None,
     run_id: str | None = None,
     attempt_id: str | None = None,
@@ -152,9 +153,10 @@ def submit_training_job(
 ) -> str:
     """Submit a training job via the Ray Jobs API.
 
-    Automatically builds the correct ``runtime_env``, ensuring:
-    - The latest ``tributo`` code is uploaded to the cluster via ``py_modules``;
-    - The entrypoint script is provided via ``working_dir``;
+    Builds the job's ``runtime_env`` using the cluster's Tributo installation
+    by default when submitting from an installed package:
+    - A source checkout can override the installed Tributo through ``py_modules``;
+    - An application directory or archive can provide the entrypoint script;
     - an algorithm Wheel is either code-only with image-provided dependencies
       or installed from a preflighted offline Wheelhouse;
     - package dependencies are not implicitly mixed across Python environments.
@@ -163,7 +165,9 @@ def submit_training_job(
         entrypoint: Entrypoint command, e.g. ``"python examples/xgboost_s3_training.py"``.
         dashboard_url: Ray Dashboard address.
         env_vars: Additional environment variables (training params passed this way).
-        project_root: Project root directory, auto-finds pyproject.toml if None.
+        project_root: Optional Tributo source root for uploading a code override.
+        working_dir: Optional Ray working directory for local application files
+            or a remote archive. An offline Bundle already provides this directory.
         extra_excludes: Additional directories/files to exclude from working_dir.
         run_id: Stable logical run identifier shared by retries.
         attempt_id: Unique attempt identifier; defaults to ``attempt-1``.
@@ -200,6 +204,7 @@ def submit_training_job(
         runtime_target=None,
         env_vars=env_vars,
         project_root=project_root,
+        working_dir=working_dir,
         extra_excludes=extra_excludes,
         run_id=run_id,
         attempt_id=attempt_id,
@@ -220,6 +225,7 @@ def submit_training_job_with_identity(
     runtime_target: RuntimeTarget | None = None,
     env_vars: dict[str, str] | None = None,
     project_root: Path | None = None,
+    working_dir: str | Path | None = None,
     extra_excludes: list[str] | None = None,
     run_id: str | None = None,
     attempt_id: str | None = None,
@@ -230,7 +236,10 @@ def submit_training_job_with_identity(
     environment: EnvironmentSpec | None = None,
     request_digest: str | None = None,
 ) -> RayJobSubmission:
-    """Submit one attempt and return workload-neutral Ray Jobs identity."""
+    """Submit one attempt and return workload-neutral Ray Jobs identity.
+
+    See ``submit_training_job`` for the ``project_root`` and ``working_dir`` options.
+    """
     if runtime_target is not None:
         if runtime_target.execution_mode is RuntimeExecutionMode.LOCAL:
             raise JobConfigurationError(
@@ -257,6 +266,7 @@ def submit_training_job_with_identity(
     )
     runtime_env = build_runtime_env(
         project_root=project_root,
+        working_dir=working_dir,
         env_vars=job_env_vars,
         extra_excludes=extra_excludes,
         algorithm_artifact=algorithm_artifact,
@@ -291,6 +301,7 @@ def submit_training_job_with_retry(
     runtime_target: RuntimeTarget | None = None,
     env_vars: dict[str, str] | None = None,
     project_root: Path | None = None,
+    working_dir: str | Path | None = None,
     extra_excludes: list[str] | None = None,
     run_id: str | None = None,
     metadata: dict[str, str] | None = None,
@@ -313,6 +324,7 @@ def submit_training_job_with_retry(
     and is never retried automatically.
 
     Args:
+        working_dir: Optional Ray working directory, as in ``submit_training_job``.
         timeout: Maximum wait time per attempt. A timeout raises ``TimeoutError``
             and does not submit another attempt.
         retry_classifier: Function deciding whether a failed attempt is
@@ -336,6 +348,7 @@ def submit_training_job_with_retry(
                     runtime_target=None,
                     env_vars=env_vars,
                     project_root=project_root,
+                    working_dir=working_dir,
                     extra_excludes=extra_excludes,
                     run_id=run_id,
                     metadata=metadata,
@@ -367,6 +380,7 @@ def submit_training_job_with_retry(
         attempt_env_vars["TRIBUTO_SUBMISSION_ID"] = submission_id
         runtime_env = build_runtime_env(
             project_root=project_root,
+            working_dir=working_dir,
             env_vars=attempt_env_vars,
             extra_excludes=extra_excludes,
             algorithm_artifact=algorithm_artifact,

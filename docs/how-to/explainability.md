@@ -51,6 +51,9 @@ privacy level, and TTL. NPY loading always uses `allow_pickle=False`.
 
 Use the `tributo explain` command or `submit_explainability_job()` with a JSON
 request. The request is batch-only and must use the Ray ingestion engine.
+With a PyPI installation and Tributo installed on the cluster, submission
+uploads the local JSON request on its own. Use paths or URIs that the cluster
+can access for the inputs and outputs named in the request.
 
 ```json
 {
