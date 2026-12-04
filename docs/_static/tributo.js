@@ -7,6 +7,33 @@
   let sectionLinks = [];
   let sectionFrame = 0;
 
+  function updateVersions() {
+    const versions = window.tributoVersionData?.versions;
+    const selected = versions?.current?.slug;
+    const entries = versions?.active?.filter(item =>
+      /^tributo-\d+\.\d+\.\d+$/.test(item.slug)
+      && item.urls?.documentation?.startsWith("https://tributo.readthedocs.io/")
+    );
+    if (!entries?.length || !entries.some(item => item.slug === selected)) return;
+    const menus = document.querySelectorAll(".tributo-version-switch");
+    if (!menus.length) return;
+    for (const menu of menus) {
+      menu.replaceChildren(...entries.map(item => {
+        const option = document.createElement("option");
+        option.value = item.urls.documentation;
+        option.textContent = item.slug.replace(/^tributo-/, "");
+        option.selected = item.slug === selected;
+        return option;
+      }));
+    }
+    document.documentElement.classList.add("tributo-versions-ready");
+  }
+
+  document.addEventListener("tributo-versions-ready", updateVersions);
+  document.addEventListener("change", event => {
+    if (event.target.matches(".tributo-version-switch")) location.assign(event.target.value);
+  });
+
   const status = document.createElement("div");
   status.className = "tributo-language-status visually-hidden";
   status.setAttribute("role", "status");
@@ -219,6 +246,7 @@
         if (translated) link.textContent = translated.textContent;
       });
       updateElements(doc, ".tributo-language-switch", ["href", "lang", "hreflang"]);
+      updateElements(doc, ".tributo-version-switch", ["aria-label"]);
       updateElements(doc, ".navbar-brand", ["href", "title"]);
       updateElements(doc, ".navbar-brand img", ["src", "alt"]);
       updateElements(doc, "form.bd-search", ["action"]);
@@ -298,6 +326,7 @@
   window.addEventListener("resize", scheduleSectionHighlight);
 
   function initialize() {
+    updateVersions();
     document.body.append(status);
     history.replaceState({ ...history.state, tributoLocale: true }, "", location.href);
     const button = document.getElementById("pst-collapse-sidebar-button");

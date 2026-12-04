@@ -1,5 +1,16 @@
 {% extends "!layout.html" %}
 
+{% block extrahead %}
+  {{ super() }}
+  <meta name="readthedocs-addons-api-version" content="1" />
+  <script>
+    document.addEventListener("readthedocs-addons-data-ready", function (event) {
+      window.tributoVersionData = event.detail.data();
+      document.dispatchEvent(new Event("tributo-versions-ready"));
+    });
+  </script>
+{% endblock %}
+
 {% block body_tag %}
   {# The left navigation tracks headings and refreshes them on a language change. #}
   <body data-default-mode="{{ default_mode }}">
