@@ -8,12 +8,11 @@ order, checkpoint dependencies, state layout and final export Stage.
 
 ## Ray reuse audit
 
-The source audit is based on Ray 2.59.0 and its default Train V2 path. In
-this release `RAY_TRAIN_V2_ENABLED` defaults to true; Tributo does not override
-it to force V1. Source conclusions are based on the `ray-2.59.0`
-implementation and its public annotations, not unversioned latest docs. CI
-also checks dataset assignment and Train V2 contracts on Ray 2.60.0; those
-checks do not certify distributed training on that version.
+Tributo uses the V2 TorchTrainer and configuration types. The training driver
+enables V2 for Ray 2.59.0, and Ray propagates the setting to the controller and
+workers. The source audit uses the `ray-2.59.0` implementation and its public
+annotations. CI also checks dataset assignment and Ray Train contracts on
+Ray 2.60.0. Coverage on that version is limited to those contracts.
 
 | Concern | Ray capability reused | Tributo responsibility |
 |---|---|---|

@@ -321,6 +321,7 @@ def main() -> None:
         ray.init(address="auto")
         try:
             result = _verify(Path(directory))
+            assert os.environ.get("RAY_TRAIN_V2_ENABLED") == "1"
         finally:
             ray.shutdown()
     result.update(

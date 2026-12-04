@@ -105,6 +105,7 @@ def test_xgboost_training_and_persisted_predictions_preserve_quality() -> None:
         env_vars={
             "RAY_ENABLE_UV_RUN_RUNTIME_ENV": "0",
             "RAY_ACCEL_ENV_VAR_OVERRIDE_ON_ZERO": "0",
+            "RAY_TRAIN_V2_ENABLED": "0",
             "TRIBUTO_RUN_ID": run_id,
             "TRIBUTO_XGBOOST_QUALITY_RESULT": str(result_path),
         },

@@ -19,6 +19,7 @@ from tributo.algorithms.api import (
     ResolvedAlgorithmPlan,
 )
 from tributo.algorithms.spi import FrameworkNativeAlgorithm
+from tributo.integrations.algorithm_runtimes.ray_train import enable_ray_train_v2
 
 
 class _EvidenceCollector:
@@ -219,9 +220,10 @@ class DistributedLightGBM(FrameworkNativeAlgorithm):
             )
 
     def validate_environment(self) -> None:
+        enable_ray_train_v2()
         try:
             import lightgbm
-            from ray.train.lightgbm import LightGBMTrainer
+            from ray.train.v2.lightgbm.lightgbm_trainer import LightGBMTrainer
         except ImportError as exc:
             raise AlgorithmConfigurationError(
                 "official LightGBM requires Ray Train; install tributo[lightgbm]"
@@ -257,8 +259,11 @@ class DistributedLightGBM(FrameworkNativeAlgorithm):
         datasets: Mapping[str, object],
     ) -> object:
         import ray
-        from ray.train import RunConfig, ScalingConfig
-        from ray.train.lightgbm import LightGBMTrainer
+
+        enable_ray_train_v2()
+
+        from ray.train.v2.api.config import RunConfig, ScalingConfig
+        from ray.train.v2.lightgbm.lightgbm_trainer import LightGBMTrainer
 
         from tributo.algorithms import validate_worker_environment
 

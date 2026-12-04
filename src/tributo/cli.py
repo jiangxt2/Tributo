@@ -1364,7 +1364,6 @@ def algo_run(config_path: str, master: str | None, wait: bool) -> None:
     """Run one formal algorithm through a local or attached Ray runtime."""
     from pydantic import ValidationError
     from ray.exceptions import RayError
-    from ray.train import TrainingFailedError
 
     from tributo._common.immutable import deep_thaw
     from tributo.algorithms.composition import build_algorithm_dispatcher
@@ -1443,7 +1442,12 @@ def algo_run(config_path: str, master: str | None, wait: bool) -> None:
                 input_context,
                 resolution_context=resolution_context,
             )
-        except (TributoError, RayError, TrainingFailedError) as exc:
+        except Exception as exc:
+            # Let the training runtime select Ray Train before its first import.
+            from ray.train.v2.api.exceptions import TrainingFailedError
+
+            if not isinstance(exc, (TributoError, RayError, TrainingFailedError)):
+                raise
             category = "execution"
             if isinstance(exc, JobConfigurationError):
                 category = "configuration"

@@ -353,6 +353,11 @@ Implement exactly one interface:
 - `FrameworkNativeAlgorithm` when an installed framework owns sharding,
   communication, and consolidated checkpoints.
 
+For a `FrameworkNativeAlgorithm` using Ray Train, `build_trainer()` must create
+a V2 trainer with V2 configuration types. Tributo enables V2 before loading
+the execution factory. Use explicit V2 imports in a factory that can run in a
+Python process where the public Ray Train imports have already been bound.
+
 Inheriting an interface is necessary but not sufficient. The package must also
 publish an immutable `DistributedAlgorithmDescriptor` containing one atomic
 `AlgorithmRegistration`: algorithm identity, implementation references,

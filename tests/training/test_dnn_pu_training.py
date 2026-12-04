@@ -120,6 +120,7 @@ def _submit_torch_recipe_gate_job(
     runtime_env = build_runtime_env(
         env_vars={
             "RAY_ENABLE_UV_RUN_RUNTIME_ENV": "0",
+            "RAY_TRAIN_V2_ENABLED": "0",
             "TRIBUTO_DISTRIBUTED_GATE_PROFILE": "torch-recipe",
             "TRIBUTO_DISTRIBUTED_GATE_ROOT": str(root),
             "TRIBUTO_RUN_ID": submission_id,

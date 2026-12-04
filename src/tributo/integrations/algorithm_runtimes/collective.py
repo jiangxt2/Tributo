@@ -33,6 +33,7 @@ from tributo.algorithms.spi import (
 from tributo.integrations.algorithm_runtimes.portable_metrics import (
     portable_fit_only_metrics,
 )
+from tributo.integrations.algorithm_runtimes.ray_train import enable_ray_train_v2
 from tributo.util.annotations import DeveloperAPI
 
 RAY_TRAIN_COLLECTIVE_RUNTIME_ID = FORMAL_DISTRIBUTED_STRATEGY_CONTRACTS[
@@ -259,6 +260,7 @@ class RayTrainCollectiveRuntime:
             )
         if envelope.cancelled:
             raise AlgorithmExecutionError("collective execution was cancelled")
+        enable_ray_train_v2()
         environment = envelope.plan.environment
         if environment.dependency_alternatives:
             _actual_environment_versions(
@@ -269,8 +271,9 @@ class RayTrainCollectiveRuntime:
         algorithm = _load_algorithm(envelope)
         prepared = _prepare_datasets(envelope)
         try:
-            from ray.train import FailureConfig, RunConfig, ScalingConfig
-            from ray.train.torch import TorchConfig, TorchTrainer
+            from ray.train.torch import TorchConfig
+            from ray.train.v2.api.config import FailureConfig, RunConfig, ScalingConfig
+            from ray.train.v2.torch.torch_trainer import TorchTrainer
 
             from tributo.integrations.algorithm_runtimes.ray_data_config import (
                 ExactCoverageDataConfig,

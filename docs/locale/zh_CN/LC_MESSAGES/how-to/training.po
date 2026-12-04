@@ -26,6 +26,9 @@ msgstr ""
 "训练读取有界表格数据，拟合所选算法并发布模型 Bundle。使用 `local` 配置时，Tributo 在单机上管理 Ray 运行时。通过 Ray Jobs 或 KubeRay 提交到现有 "
 "Ray 环境时，使用 `cluster` 配置。"
 
+msgid "Tributo configures Ray Train automatically for its training algorithms on both profiles."
+msgstr "在这两种运行配置下，Tributo 都会为训练算法自动配置 Ray Train。"
+
 msgid "Train XGBoost"
 msgstr "训练 XGBoost"
 

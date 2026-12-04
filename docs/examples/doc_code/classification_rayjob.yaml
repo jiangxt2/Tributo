@@ -9,7 +9,6 @@ spec:
   entrypointNumCpus: 0
   runtimeEnvYAML: |
     env_vars:
-      RAY_TRAIN_V2_ENABLED: "1"
       PYTHONUNBUFFERED: "1"
   entrypoint: >-
     python /tutorial/classification_case.py all --profile cluster
