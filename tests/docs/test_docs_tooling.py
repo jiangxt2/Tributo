@@ -6,7 +6,9 @@ import ast
 import importlib
 import json
 import os
+import re
 import runpy
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -98,27 +100,34 @@ def test_repository_navigation_matches_ray_style_contract() -> None:
 
 
 @pytest.mark.parametrize(
-    ("kind", "identifier", "expected"),
+    ("kind", "slug", "identifier", "expected"),
     [
-        pytest.param("tag", "tributo-2.0.0", 0, id="release"),
-        pytest.param("tag", "tributo-2.1.0rc1", 183, id="prerelease"),
-        pytest.param("branch", "master", 183, id="development"),
-        pytest.param("external", "123", 183, id="preview"),
-        pytest.param("tag", "unrelated", 183, id="unrelated-tag"),
+        pytest.param("branch", "latest", "master", 0, id="development"),
+        pytest.param("branch", "latest", "origin/master", 0, id="remote-master"),
+        pytest.param("branch", "releases-2.0.0", "releases/2.0.0", 0, id="release"),
+        pytest.param("branch", "releases-2.1.0", "releases/2.0.0", 183, id="mismatch"),
+        pytest.param(
+            "branch", "releases-2.0.0rc1", "releases/2.0.0rc1", 183, id="prerelease"
+        ),
+        pytest.param("branch", "latest", "feature/test", 183, id="wrong-latest"),
+        pytest.param("tag", "tributo-2.0.0", "tributo-2.0.0", 183, id="tag"),
+        pytest.param("external", "123", "123", 183, id="preview"),
     ],
 )
-def test_read_the_docs_publishes_only_release_tags(
-    kind: str, identifier: str, expected: int
+def test_read_the_docs_publishes_latest_and_release_branches(
+    kind: str, slug: str, identifier: str, expected: int
 ) -> None:
     configuration = yaml.safe_load(
         (REPOSITORY_ROOT / ".readthedocs.yaml").read_text(encoding="utf-8")
     )
     guard = configuration["build"]["jobs"]["post_checkout"][0]
+    # Read the Docs wraps the command in single quotes before Docker splits it.
     result = subprocess.run(
-        ["sh", "-ec", guard],
+        shlex.split(f"/bin/sh -c '{guard}'"),
         env={
             **os.environ,
             "READTHEDOCS_VERSION_TYPE": kind,
+            "READTHEDOCS_VERSION": slug,
             "READTHEDOCS_GIT_IDENTIFIER": identifier,
         },
         capture_output=True,
@@ -151,6 +160,12 @@ def test_documentation_mirror_accepts_only_release_tags(
     assert workflow["on"]["push"] == {"tags": ["tributo-*"]}
     build = workflow["jobs"]["build"]
     assert build["if"] == "github.ref_type == 'tag'"
+    sphinx = next(
+        step
+        for step in build["steps"]
+        if step.get("name") == "Build strict Sphinx site"
+    )
+    assert sphinx["env"]["TRIBUTO_DOCS_VERSION"] == "${{ github.ref_name }}"
     guard = next(
         step["run"]
         for step in build["steps"]
@@ -468,6 +483,7 @@ def _load_docs_conf(
         "READTHEDOCS_LANGUAGE",
         "READTHEDOCS_VERSION",
         "READTHEDOCS_VERSION_TYPE",
+        "TRIBUTO_DOCS_VERSION",
     ):
         monkeypatch.delenv(name, raising=False)
     for name, value in environment.items():
@@ -483,6 +499,7 @@ def test_docs_conf_uses_editable_branch_and_canonical_metadata(
         {
             "READTHEDOCS_GIT_IDENTIFIER": "docs/example",
             "READTHEDOCS_VERSION_TYPE": "branch",
+            "READTHEDOCS_VERSION": "latest",
         },
     )
 
@@ -492,7 +509,9 @@ def test_docs_conf_uses_editable_branch_and_canonical_metadata(
     assert config["html_context"]["github_version"] == "docs/example"
     assert config["html_theme_options"]["use_edit_page_button"] is True
     assert "tributo-versions" in config["html_theme_options"]["navbar_persistent"]
-    assert config["html_context"]["current_release"] == "tributo-2.0.0"
+    assert config["html_context"]["current_release"] == "latest"
+    assert config["html_title"] == "Tributo Development"
+    assert config["html_context"]["release_versions"][0]["version"] == "releases-2.0.0"
 
 
 def test_docs_conf_maps_read_the_docs_chinese_locale(
@@ -502,6 +521,41 @@ def test_docs_conf_maps_read_the_docs_chinese_locale(
 
     assert config["language"] == "zh_CN"
     assert config["locale_dirs"] == ["locale"]
+
+
+def test_pages_uses_the_validated_release_tag(monkeypatch: pytest.MonkeyPatch) -> None:
+    read_text = Path.read_text
+    project_file = REPOSITORY_ROOT / "pyproject.toml"
+
+    def release_metadata(path: Path, *args: Any, **kwargs: Any) -> str:
+        content = read_text(path, *args, **kwargs)
+        if path == project_file:
+            return re.sub(
+                r'(?m)^version = "[^"]+"$', 'version = "2.1.0"', content, count=1
+            )
+        return content
+
+    monkeypatch.setattr(Path, "read_text", release_metadata)
+    config = _load_docs_conf(monkeypatch, {"TRIBUTO_DOCS_VERSION": "tributo-2.1.0"})
+    assert config["html_context"]["current_release"] == "releases-2.1.0"
+    assert any(
+        entry["version"] == "releases-2.1.0"
+        for entry in config["html_context"]["release_versions"]
+    )
+
+
+def test_pages_rejects_a_tag_that_does_not_match_package_version(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    with pytest.raises(ValueError, match="Pages tag"):
+        _load_docs_conf(monkeypatch, {"TRIBUTO_DOCS_VERSION": "tributo-99.0.0"})
+
+
+def test_release_branch_must_match_package_version(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    with pytest.raises(ValueError, match="does not match"):
+        _load_docs_conf(monkeypatch, {"READTHEDOCS_VERSION": "releases-99.0.0"})
 
 
 def test_documentation_environment_indexes_chinese_terms() -> None:
@@ -637,7 +691,7 @@ def test_chinese_canonical_url_uses_the_same_release_origin(
                 "READTHEDOCS_CANONICAL_URL": (
                     "https://tributo.readthedocs.io/en/tributo-2.0.0/"
                 ),
-                "READTHEDOCS_VERSION": "tributo-2.0.0",
+                "READTHEDOCS_VERSION": "latest",
             },
             "https://tributo.readthedocs.io/en/tributo-2.0.0/",
             id="rtd-canonical",
@@ -662,14 +716,6 @@ def test_docs_conf_canonical_url_is_independent_of_legacy_manifest(
 
     assert config["html_baseurl"] == expected
     assert config["html_context"]["canonical_url"] == expected
-    if environment.get("READTHEDOCS_VERSION"):
-        assert config["html_context"]["release_versions"] == [
-            {
-                "name": "2.0.0",
-                "version": "tributo-2.0.0",
-                "url": "https://tributo.readthedocs.io/en/tributo-2.0.0/",
-            }
-        ]
 
 
 @pytest.mark.parametrize(

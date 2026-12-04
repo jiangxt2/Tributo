@@ -41,8 +41,7 @@ class ExactCoverageDataConfig(DataConfig):
         )
         locality_hints = worker_node_ids if self._enable_shard_locality else None
         for name, dataset in datasets.items():
-            configured = dataset.copy(dataset)
-            configured.context.execution_options = self._resolve_execution_options(name)
+            configured = self._configured_copy(name, dataset)
             if name in datasets_to_split:
                 splits = configured.streaming_split(
                     world_size,
@@ -56,18 +55,55 @@ class ExactCoverageDataConfig(DataConfig):
                     output[rank][name] = configured.iterator()
         return output
 
+    def _configured_copy(self, name: str, dataset: Dataset) -> Dataset:
+        configured = dataset.copy(dataset)
+        configured.context.execution_options = self._resolve_execution_options(name)
+        return configured
+
 
 @DeveloperAPI
 class TorchRoleDataConfig(ExactCoverageDataConfig):
     """Route Torch roles independently: split_exact roles shard, replicate roles do not."""
 
-    def __init__(self, routes: Mapping[str, object], **kwargs: Any) -> None:
+    def __init__(
+        self,
+        routes: Mapping[str, object],
+        *,
+        train_shards: tuple[Dataset, ...] | None = None,
+        **kwargs: Any,
+    ) -> None:
         split_roles = [
             role
             for role, route in routes.items()
             if getattr(route, "mode", None) == "split_exact"
         ]
         super().__init__(datasets_to_split=split_roles, **kwargs)
+        self._train_shards = train_shards
+
+    def configure(
+        self,
+        datasets: dict[str, Dataset],
+        world_size: int,
+        worker_handles: list[ActorHandle] | None,
+        worker_node_ids: list[NodeIdStr] | None,
+        **kwargs: Any,
+    ) -> list[dict[str, DataIterator]]:
+        if self._train_shards is None:
+            return super().configure(
+                datasets, world_size, worker_handles, worker_node_ids, **kwargs
+            )
+
+        other_roles = dict(datasets)
+        other_roles.pop("train")
+        output = super().configure(
+            other_roles, world_size, worker_handles, worker_node_ids, **kwargs
+        )
+        for assignment, shard in zip(output, self._train_shards, strict=True):
+            configured = self._configured_copy("train", shard)
+            if configured.name is None:
+                configured.set_name("train")
+            assignment["train"] = configured.iterator()
+        return output
 
 
 __all__ = ["ExactCoverageDataConfig", "TorchRoleDataConfig"]

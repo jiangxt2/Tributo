@@ -63,18 +63,24 @@ def main() -> int:
         )
     root = Path(os.environ["TRIBUTO_DISTRIBUTED_GATE_ROOT"])
     rng = random.Random(42)
-    records = {
+    records: dict[str, list[object]] = {
         "f0": [rng.gauss(0.0, 1.0) for _ in range(65)],
         "f1": [rng.gauss(0.0, 1.0) for _ in range(65)],
         "label": [float(index % 3 == 0) for index in range(65)],
     }
     data_path = root / "data"
-    _stage_parquet(
-        str(data_path / "part-0.parquet"), {k: v[:32] for k, v in records.items()}
+    single_input_block = (
+        os.environ.get("TRIBUTO_TORCH_RECIPE_SINGLE_INPUT_BLOCK") == "1"
     )
-    _stage_parquet(
-        str(data_path / "part-1.parquet"), {k: v[32:] for k, v in records.items()}
-    )
+    if single_input_block:
+        _stage_parquet(str(data_path / "part-0.parquet"), records)
+    else:
+        _stage_parquet(
+            str(data_path / "part-0.parquet"), {k: v[:32] for k, v in records.items()}
+        )
+        _stage_parquet(
+            str(data_path / "part-1.parquet"), {k: v[32:] for k, v in records.items()}
+        )
     result = _execute(
         "third_party_binary_linear",
         str(data_path),
@@ -83,7 +89,7 @@ def main() -> int:
         worker_count=2,
         runtime_manager=_BorrowedDockerRayRuntimeManager(),
         expected_rows=65,
-        target_parallelism=2,
+        target_parallelism=1 if single_input_block else 2,
     )
     assert os.environ.get("RAY_TRAIN_V2_ENABLED") == "1"
     print(f"RESULT: {json.dumps([result], sort_keys=True)}")

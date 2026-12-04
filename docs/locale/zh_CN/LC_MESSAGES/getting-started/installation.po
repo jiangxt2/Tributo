@@ -20,8 +20,8 @@ msgstr "安装 Tributo"
 
 msgid ""
 "Use Python 3.12 or 3.13 and a released Tributo package. The tutorials use Tributo 2.0.0 with Ray "
-"2.59.0. API references and capability status follow the release selected in the documentation menu."
-msgstr "使用 Python 3.12 或 3.13，以及正式发布的 Tributo 包。教程使用 Tributo 2.0.0 和 Ray 2.59.0。API 参考和能力状态以文档菜单选择的发布版本为准。"
+"2.59.0. API references and capability status follow the version selected in the documentation menu; Development describes current source."
+msgstr "使用 Python 3.12 或 3.13，以及正式发布的 Tributo 包。教程使用 Tributo 2.0.0 和 Ray 2.59.0。API 参考和能力状态以文档菜单选择的版本为准；开发版描述当前源码。"
 
 msgid "Install from PyPI"
 msgstr "从 PyPI 安装"
@@ -90,8 +90,8 @@ msgstr ""
 msgid "Use a source release"
 msgstr "使用源码发布版"
 
-msgid "Use the release tag when you need the repository examples and lockfile."
-msgstr "如果需要仓库示例和锁文件，请检出正式发布标签。"
+msgid "Use the 2.0.0 documentation branch for the verified repository examples and release lockfile. The software release tag remains `tributo-2.0.0`."
+msgstr "使用 2.0.0 文档分支获取经过验证的仓库示例和发布锁文件。软件发布标签仍为 `tributo-2.0.0`。"
 
 msgid ""
 "Combine all required `--extra` flags in one `uv sync` command. The 2.0.0 lockfile selects Ray "
