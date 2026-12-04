@@ -60,11 +60,11 @@ msgstr "训练表格 DNN"
 
 #, python-brace-format
 msgid ""
-"Install the `dnn` extra with Tributo 2.0.0 and Ray 2.59.0. Save {download}`algorithm_examples.py "
+"Install the `dnn` extra with Tributo 2.1.0 and Ray 2.59.0. Save {download}`algorithm_examples.py "
 "<../examples/doc_code/algorithm_examples.py>` and {download}`classification_case.py "
 "<../examples/doc_code/classification_case.py>` in the same directory."
 msgstr ""
-"使用 Tributo 2.0.0、Ray 2.59.0 和 `dnn` 依赖组。将 {download}`algorithm_examples.py "
+"使用 Tributo 2.1.0、Ray 2.59.0 和 `dnn` 依赖组。将 {download}`algorithm_examples.py "
 "<../examples/doc_code/algorithm_examples.py>` 和 {download}`classification_case.py "
 "<../examples/doc_code/classification_case.py>` 保存在同一目录。"
 

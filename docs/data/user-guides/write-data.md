@@ -135,7 +135,7 @@ Install the ClickHouse connector, then supply your server's host and database
 when running the example.
 
 ```bash
-python -m pip install "tributo[clickhouse]==2.0.0" "ray==2.59.0" "ray-clickhouse==1.2"
+python -m pip install "tributo[clickhouse]==2.1.0" "ray==2.59.0" "ray-clickhouse==1.2"
 python database_roundtrip.py clickhouse --host clickhouse.example \
   --database default --table tributo_example
 ```
@@ -150,7 +150,7 @@ redirect. Repeat the redirect options for each backend that may receive a
 load.
 
 ```bash
-python -m pip install "tributo[mysql]==2.0.0" "ray==2.59.0" "ray-doris==2.0"
+python -m pip install "tributo[mysql]==2.1.0" "ray==2.59.0" "ray-doris==2.0"
 python database_roundtrip.py doris --host doris-fe.example \
   --database analytics --table tributo_example --mysql-port 9030 --http-port 8030 \
   --redirect-host "$DORIS_BE_HOST" --redirect-port 8040

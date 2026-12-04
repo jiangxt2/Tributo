@@ -18,10 +18,10 @@ processing, training, tuning, and inference.
 
 ## Quick start
 
-Install the Tributo 2.0.0 source release with uv and Python 3.12 or 3.13:
+Install the Tributo 2.1.0 source release with uv and Python 3.12 or 3.13:
 
 ```bash
-git clone --branch tributo-2.0.0 --depth 1 https://github.com/jiangxt2/Tributo.git
+git clone --branch tributo-2.1.0 --depth 1 https://github.com/jiangxt2/Tributo.git
 cd Tributo
 uv sync --locked --no-dev
 ```
@@ -38,15 +38,15 @@ print(client.get_status(job_id))
 ```
 
 For local Parquet reads and writes, follow the
-[quickstart](https://tributo.readthedocs.io/page/getting-started/quickstart/).
+[quickstart](https://github.com/jiangxt2/Tributo/blob/tributo-2.1.0/docs/getting-started/quickstart.md).
 
 ## Documentation
 
-- [Documentation home](https://tributo.readthedocs.io/) for release guides and examples.
+- [Documentation home](https://github.com/jiangxt2/Tributo/blob/tributo-2.1.0/docs/index.md) for release guides and examples.
 - [Installation guide](docs/getting-started/installation.md) for PyPI, optional dependencies, and supported Python versions.
 - [Algorithm guide](docs/algorithms/getting-started.md) to select dependencies for the official algorithms included in the wheel.
-- [Support matrix](https://tributo.readthedocs.io/page/reference/support-matrix/) for verified paths, runtime versions, and limitations.
-- [Runtime image guide](https://tributo.readthedocs.io/page/how-to/runtime-images/) for the sealed Ray runtime.
+- [Support matrix](https://github.com/jiangxt2/Tributo/blob/tributo-2.1.0/docs/reference/support-matrix.md) for verified paths, runtime versions, and limitations.
+- [Runtime image guide](https://github.com/jiangxt2/Tributo/blob/tributo-2.1.0/docs/how-to/runtime-images.md) for the sealed Ray runtime.
 - [Architecture](docs/architecture/system-landscape.md) for the boundary between Tributo, Ray, and external systems.
 - [Contributing](CONTRIBUTING.md) for development setup, test selection, and the PR precheck.
 

@@ -37,13 +37,13 @@ for formats and runtime combinations.
 
 ## Train a tabular DNN
 
-Install the `dnn` extra with Tributo 2.0.0 and Ray 2.59.0. Save
+Install the `dnn` extra with Tributo 2.1.0 and Ray 2.59.0. Save
 {download}`algorithm_examples.py <../examples/doc_code/algorithm_examples.py>` and
 {download}`classification_case.py <../examples/doc_code/classification_case.py>`
 in the same directory.
 
 ```bash
-python -m pip install "tributo[dnn]==2.0.0" "ray==2.59.0"
+python -m pip install "tributo[dnn]==2.1.0" "ray==2.59.0"
 python algorithm_examples.py prepare dnn --workspace ./dnn
 python algorithm_examples.py tune dnn --workspace ./dnn
 python algorithm_examples.py train dnn --workspace ./dnn
