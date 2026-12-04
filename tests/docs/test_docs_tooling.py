@@ -637,6 +637,7 @@ def test_chinese_canonical_url_uses_the_same_release_origin(
                 "READTHEDOCS_CANONICAL_URL": (
                     "https://tributo.readthedocs.io/en/tributo-2.0.0/"
                 ),
+                "READTHEDOCS_VERSION": "tributo-2.0.0",
             },
             "https://tributo.readthedocs.io/en/tributo-2.0.0/",
             id="rtd-canonical",
@@ -661,6 +662,14 @@ def test_docs_conf_canonical_url_is_independent_of_legacy_manifest(
 
     assert config["html_baseurl"] == expected
     assert config["html_context"]["canonical_url"] == expected
+    if environment.get("READTHEDOCS_VERSION"):
+        assert config["html_context"]["release_versions"] == [
+            {
+                "name": "2.0.0",
+                "version": "tributo-2.0.0",
+                "url": "https://tributo.readthedocs.io/en/tributo-2.0.0/",
+            }
+        ]
 
 
 @pytest.mark.parametrize(

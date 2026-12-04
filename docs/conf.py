@@ -166,11 +166,16 @@ html_context = {
     "github_version": github_version,
     "doc_path": "docs",
 }
-release_versions = json.loads((DOCS_DIR / "_static" / "versions.json").read_text())
+try:
+    release_versions = json.loads((DOCS_DIR / "_static" / "versions.json").read_text())
+except FileNotFoundError:
+    release_versions = []
 current_release = os.environ.get("READTHEDOCS_VERSION", "")
 if not re.fullmatch(r"tributo-\d+\.\d+\.\d+", current_release):
-    current_release = release_versions[-1]["version"]
-if not any(item["version"] == current_release for item in release_versions):
+    current_release = release_versions[-1]["version"] if release_versions else ""
+if current_release and not any(
+    item["version"] == current_release for item in release_versions
+):
     release_versions.insert(
         0,
         {
