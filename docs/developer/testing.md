@@ -34,7 +34,7 @@ The `xgboost-explainability-dispatch` suite runs through the manual
 [XGBoost Explainability E2E workflow](../../.github/workflows/xgboost-explainability-e2e.yml).
 It uses the existing Docker Ray cluster and a locked XGBoost environment to
 compare persisted exact and approximate attributions with native Booster
-contributions for binary and multiclass models. It reads the published
+contributions for models with two or three classes. It reads the published
 Parquet and receipt, fails on skipped cases, and uploads the JUnit report and
 diagnostics. The 30-minute command budget includes runtime setup and testing.
 The suite remains `manual_external` and uses the same test module as the
