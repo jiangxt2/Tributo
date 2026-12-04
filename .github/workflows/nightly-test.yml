@@ -4,6 +4,11 @@ on:
   schedule:
     - cron: "37 2 * * *"
   workflow_dispatch:
+    inputs:
+      training_runtime_only:
+        description: Run only the scheduled data, training, and runtime suites
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -15,7 +20,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       run_matrix: ${{ steps.plan.outputs.run_matrix }}
-      matrix: ${{ steps.plan.outputs.matrix }}
+      matrix: ${{ steps.training-runtime.outputs.matrix || steps.plan.outputs.matrix }}
     steps:
       - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a
 
@@ -30,6 +35,19 @@ jobs:
           --mode scheduled
           --github-output "$GITHUB_OUTPUT"
           --summary "$GITHUB_STEP_SUMMARY"
+
+      - name: Select data, training, and runtime suites
+        id: training-runtime
+        if: github.event_name == 'workflow_dispatch' && inputs.training_runtime_only
+        env:
+          NIGHTLY_MATRIX: ${{ steps.plan.outputs.matrix }}
+        run: |
+          matrix=$(jq -ce '
+            .include |= map(select(.suite == "scheduled-data-training" or .suite == "scheduled-runtime"))
+            | select(([.include[].suite] | sort) == ["scheduled-data-training", "scheduled-runtime"])
+          ' <<< "$NIGHTLY_MATRIX")
+          printf 'matrix=%s\n' "$matrix" >> "$GITHUB_OUTPUT"
+          printf '\n%s\n' 'Manual run selects scheduled-data-training and scheduled-runtime.' >> "$GITHUB_STEP_SUMMARY"
 
   scheduled-tests:
     name: Scheduled (${{ matrix.suite }})
