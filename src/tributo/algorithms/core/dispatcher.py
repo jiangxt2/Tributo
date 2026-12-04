@@ -26,6 +26,7 @@ from tributo.algorithms.api import (
     WorkerExecutionResult,
     WorkerResources,
 )
+from tributo.algorithms.api.errors import EmptyTrainingInputError
 from tributo.algorithms.core.contracts import validate_contract_value
 from tributo.algorithms.core.planner import AlgorithmPlanner
 from tributo.algorithms.core.runtime import RayRuntimeManager
@@ -181,6 +182,28 @@ class AlgorithmRunCoordinator:
                 except Exception as exc:
                     cleanup_errors.append(exc)
         if primary_error is not None:
+            if isinstance(primary_error, EmptyTrainingInputError):
+                for role, lease in leases:
+                    if role != "train":
+                        continue
+                    receipt = lease.provenance.get("receipt")
+                    decisions = (
+                        receipt.get("transform_decisions", ())
+                        if isinstance(receipt, Mapping)
+                        else ()
+                    )
+                    if isinstance(decisions, (tuple, list)) and any(
+                        isinstance(decision, Mapping)
+                        and isinstance(
+                            transform_type := decision.get("transform_type"), str
+                        )
+                        and transform_type.startswith("filter_")
+                        and decision.get("compiled_result")
+                        in ("pushed", "pushed_and_residual")
+                        for decision in decisions
+                    ):
+                        primary_error.args = (f"{primary_error} after source filters",)
+                    break
             for cleanup_error in cleanup_errors:
                 primary_error.add_note(
                     f"cleanup also failed: {type(cleanup_error).__name__}"
