@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -25,6 +26,7 @@ from tributo.algorithms.api import (
     JoblibEstimatorPolicy,
     ParallelEnsemblePolicy,
     QualifiedReference,
+    ResolvedAlgorithmPlan,
     ResultPolicy,
     RuntimeTopology,
     StateCoordination,
@@ -42,7 +44,12 @@ from tributo.algorithms.input import (
     FakeInputRuntimeAdapter,
     FakeTabularPayload,
 )
-from tributo.algorithms.spi import InputExecutionContext
+from tributo.algorithms.spi import (
+    InputExecutionContext,
+    ResolvedInputLease,
+    RuntimeInputBinding,
+    WorkerInputPayload,
+)
 from tributo.integrations.algorithm_runtimes.iterative_optimization import (
     RayIterativeOptimizationRuntime,
 )
@@ -160,6 +167,7 @@ def _execute(
     config: dict[str, object],
     max_rounds: int = 4,
     resume_from: str | None = None,
+    input_adapter: FakeInputRuntimeAdapter | None = None,
 ):
     registration = _registration(strategy, max_rounds=max_rounds)
     registry = AlgorithmRegistrationRegistry()
@@ -180,7 +188,9 @@ def _execute(
     )
     coordinator = AlgorithmRunCoordinator(
         resolvers={resolver.resolver_id: resolver},
-        input_adapters={resolver.resolver_id: FakeInputRuntimeAdapter()},
+        input_adapters={
+            resolver.resolver_id: input_adapter or FakeInputRuntimeAdapter()
+        },
         runtimes={runtime.runtime_id: runtime},
     )
     return coordinator.execute(
@@ -328,3 +338,35 @@ def test_iterative_checkpoint_resumes_and_rejects_corruption(tmp_path: Path) -> 
             max_rounds=6,
             resume_from=str(checkpoint),
         )
+
+
+@pytest.mark.slow
+def test_iterative_runtime_rejects_short_shard_after_normal_worker_update() -> None:
+    class ShortShardAdapter(FakeInputRuntimeAdapter):
+        def bind(
+            self, lease: ResolvedInputLease, plan: ResolvedAlgorithmPlan
+        ) -> RuntimeInputBinding:
+            binding = super().bind(lease, plan)
+            first, second = binding.payloads
+            assert isinstance(first, WorkerInputPayload)
+            assert isinstance(first.value, FakeTabularPayload)
+            shortened = FakeTabularPayload(
+                {
+                    name: values[:-1]
+                    for name, values in first.value.columns_by_name.items()
+                }
+            )
+            return RuntimeInputBinding((replace(first, value=shortened), second))
+
+    with pytest.raises(AlgorithmExecutionError) as error:
+        _execute(
+            DistributionStrategy.RAY_ITERATIVE_OPTIMIZATION,
+            RayIterativeOptimizationRuntime(),
+            config={"feature_count": 2},
+            input_adapter=ShortShardAdapter(),
+        )
+
+    assert (
+        "iterative round input coverage is incomplete: expected=8, observed=7"
+        in str(error.value.__cause__)
+    )

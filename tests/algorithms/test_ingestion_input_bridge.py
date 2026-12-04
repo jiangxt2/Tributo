@@ -415,3 +415,52 @@ def test_map_reduce_binding_counts_input_before_public_streaming_split() -> None
     finally:
         runtime_binding.close()
         lease.close()
+
+
+def test_iterative_binding_counts_materialized_shards_without_counting_source() -> None:
+    shards = (
+        StubRayDataset({"x0": (0.0, 1.0, 2.0)}),
+        StubRayDataset({"x0": (3.0,)}),
+        StubRayDataset({"x0": ()}),
+    )
+
+    class LazySource:
+        def count(self) -> int:
+            raise AssertionError("iterative binding must not execute a source count")
+
+        def split(self, count: int, *, equal: bool) -> tuple[StubRayDataset, ...]:
+            assert (count, equal) == (len(shards), False)
+            return shards
+
+    lease = ResolvedInputLease(
+        handle=RayDataHandle(cast(Any, LazySource())),
+        provenance={},
+    )
+    plan = cast(
+        ResolvedAlgorithmPlan,
+        SimpleNamespace(
+            runtime=SimpleNamespace(
+                topology=RuntimeTopology.RAY_ITERATIVE_OPTIMIZATION,
+                worker_count=len(shards),
+            ),
+            primary_input_binding=_binding(),
+        ),
+    )
+
+    binding = IngestionInputRuntimeAdapter().bind(lease, plan)
+    try:
+        assert [payload.expected_total_rows for payload in binding.payloads] == [
+            4,
+            4,
+            4,
+        ]
+        assert all(
+            isinstance(payload, WorkerInputPayload)
+            and isinstance(payload.value, RayDataHandle)
+            and payload.value.dataset is shard
+            for payload, shard in zip(binding.payloads, shards, strict=True)
+        )
+        assert [shard.count_calls for shard in shards] == [1, 1, 1]
+    finally:
+        binding.close()
+        lease.close()

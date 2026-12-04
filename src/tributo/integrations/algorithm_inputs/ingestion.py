@@ -398,25 +398,31 @@ class IngestionInputRuntimeAdapter:
             RuntimeTopology.RAY_ITERATIVE_OPTIMIZATION,
         }:
             try:
-                expected_total_rows = lease.handle.dataset.count()
-                if expected_total_rows is not None and (
-                    not isinstance(expected_total_rows, int)
-                    or isinstance(expected_total_rows, bool)
-                    or expected_total_rows < 0
-                ):
-                    raise AlgorithmInputError(
-                        "Ray Data count returned an invalid expected row count"
-                    )
                 partitions: tuple[RayDataHandle | _RayDataIteratorPayload, ...]
                 if plan.runtime.topology is RuntimeTopology.RAY_ITERATIVE_OPTIMIZATION:
-                    partitions = tuple(
-                        RayDataHandle(dataset=dataset)
-                        for dataset in lease.handle.dataset.split(
-                            plan.runtime.worker_count,
-                            equal=False,
-                        )
+                    # The split already materializes the data. Count those same
+                    # shards before dispatch to avoid executing the source twice.
+                    shards = lease.handle.dataset.split(
+                        plan.runtime.worker_count,
+                        equal=False,
                     )
+                    shard_rows = [shard.count() for shard in shards]
+                    if any(type(rows) is not int or rows < 0 for rows in shard_rows):
+                        raise AlgorithmInputError(
+                            "Ray Data shard count returned an invalid row count"
+                        )
+                    expected_total_rows = sum(shard_rows)
+                    partitions = tuple(RayDataHandle(dataset=shard) for shard in shards)
                 else:
+                    expected_total_rows = lease.handle.dataset.count()
+                    if expected_total_rows is not None and (
+                        not isinstance(expected_total_rows, int)
+                        or isinstance(expected_total_rows, bool)
+                        or expected_total_rows < 0
+                    ):
+                        raise AlgorithmInputError(
+                            "Ray Data count returned an invalid expected row count"
+                        )
                     partitions = tuple(
                         _RayDataIteratorPayload(iterator)
                         for iterator in lease.handle.dataset.streaming_split(
