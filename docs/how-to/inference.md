@@ -45,8 +45,11 @@ reads in addition to the configured predictor actors. Before starting streaming
 splits, the executor checks that actors fit and their placement leaves room
 on one node for a read task. Actor startup has a shared 60-second deadline.
 If actors do not start in time, the executor fails the attempt and terminates
-the actors it created. The built-in Doris binding uses its configured
-`ray_remote_args.num_cpus` when it exceeds the default minimum of one CPU.
+the actors it created. Once the actors are ready, Ray has 30 seconds to schedule
+a probe with the CPU requirement of one read task. The probe releases its CPU
+when it finishes. This deadline applies to read admission only. The built-in
+Doris binding uses its configured `ray_remote_args.num_cpus` when it exceeds
+the default minimum of one CPU.
 For a pre-opened Dataset with custom read resources, size the cluster for those
 resources.
 

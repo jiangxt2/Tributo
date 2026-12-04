@@ -22,11 +22,38 @@ from tributo.inference.kernel import KernelBatchPredictor, PredictionKernelFacto
 logger = logging.getLogger(__name__)
 
 _ACTOR_START_TIMEOUT_S = 60.0
+_SOURCE_ADMISSION_TIMEOUT_S = 30.0
 _CLEANUP_TIMEOUT_S = 30.0
 
 
 class InsufficientReadCapacityError(ValueError):
     """Predictor actors leave too little CPU for a source read task."""
+
+
+@ray.remote(max_retries=0)
+def _probe_source_read_capacity() -> None:
+    """Ask Ray to schedule a task with the CPU requirement of one source reader."""
+
+
+def _await_source_read_capacity(source_read_cpus: float) -> None:
+    probe = _probe_source_read_capacity.options(num_cpus=source_read_cpus).remote()
+    try:
+        ray.get(probe, timeout=_SOURCE_ADMISSION_TIMEOUT_S)
+    except BaseException as exc:
+        try:
+            ray.cancel(probe, force=False, recursive=False)
+        except Exception as cancel_error:
+            logger.warning(
+                "Prepared inference read capacity probe cancellation failed (%s)",
+                type(cancel_error).__name__,
+            )
+        if isinstance(exc, ray.exceptions.GetTimeoutError):
+            raise InsufficientReadCapacityError(
+                f"No node scheduled a {source_read_cpus:g} CPU source read probe "
+                f"within {_SOURCE_ADMISSION_TIMEOUT_S:g} seconds after actor startup; "
+                "check available cluster resources or reduce execution.concurrency"
+            ) from None
+        raise
 
 
 class _CancellableShard:
@@ -241,6 +268,7 @@ class PreparedInferenceWorkers:
                 f"{source_read_cpus:g} CPU capacity for source reads; "
                 "reduce execution.concurrency"
             )
+        _await_source_read_capacity(source_read_cpus)
         iterators = dataset.streaming_split(
             len(self.actors), equal=False, locality_hints=actor_nodes
         )

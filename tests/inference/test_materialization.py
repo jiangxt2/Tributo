@@ -6,7 +6,7 @@ from pathlib import Path
 from threading import Event
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 import numpy as np
 import pyarrow as pa
@@ -278,7 +278,12 @@ def test_inference_requires_a_node_that_fits_the_doris_read_task(
         kill.assert_any_call(actor, no_restart=True)
 
 
-def test_actor_start_timeout_releases_owners_before_source_reads() -> None:
+@pytest.mark.parametrize(
+    "actors_ready", [False, True], ids=["actor-start", "source-admission"]
+)
+def test_scheduling_timeout_releases_owners_before_source_reads(
+    actors_ready: bool,
+) -> None:
     plan = _plan()
     plan = plan.model_copy(
         update={
@@ -292,6 +297,8 @@ def test_actor_start_timeout_releases_owners_before_source_reads() -> None:
     actors = [Mock(), Mock()]
     worker = Mock()
     worker.options.return_value.remote.side_effect = actors
+    probe = Mock()
+    probe_ref = probe.options.return_value.remote.return_value
     nodes = [{"Alive": True, "NodeID": "node", "Resources": {"CPU": 4}}]
     with (
         patch(
@@ -301,8 +308,13 @@ def test_actor_start_timeout_releases_owners_before_source_reads() -> None:
         patch("tributo.inference.materialization.ray.nodes", return_value=nodes),
         patch("tributo.inference.materialization.ray.remote", return_value=worker),
         patch(
-            "tributo.inference.materialization.ray.get", side_effect=GetTimeoutError
+            "tributo.inference.materialization.ray.get",
+            side_effect=[["node", "node"], GetTimeoutError()]
+            if actors_ready
+            else [GetTimeoutError()],
         ) as get,
+        patch("tributo.inference.materialization._probe_source_read_capacity", probe),
+        patch("tributo.inference.materialization.ray.cancel") as cancel,
         patch("tributo.inference.materialization.ray.kill") as kill,
     ):
         executor = RayMapBatchesExecutor(inputs, kernel_factory=_Factory())
@@ -310,12 +322,21 @@ def test_actor_start_timeout_releases_owners_before_source_reads() -> None:
 
     assert result.status == "failed" and result.failure is not None
     assert result.failure.error_type == "InsufficientReadCapacityError"
-    get.assert_called_once_with(
-        [actor.node_id.remote.return_value for actor in actors], timeout=60
-    )
+    expected_calls = [
+        call([actor.node_id.remote.return_value for actor in actors], timeout=60)
+    ]
+    if actors_ready:
+        probe.options.assert_called_once_with(num_cpus=1.0)
+        expected_calls.append(call(probe_ref, timeout=30))
+        cancel.assert_called_once_with(probe_ref, force=False, recursive=False)
+    else:
+        probe.options.assert_not_called()
+        cancel.assert_not_called()
+    assert get.call_args_list == expected_calls
     assert kill.call_count == len(actors)
     for actor in actors:
         kill.assert_any_call(actor, no_restart=True)
+        actor.prepare.remote.assert_not_called()
         actor.close.remote.assert_not_called()
     dataset.streaming_split.assert_not_called()
     assert inputs.opened.cancel_calls == 1
@@ -479,6 +500,7 @@ def test_fractional_cpu_rounding_keeps_a_whole_reader_cpu_available() -> None:
         options=lambda **kwargs: SimpleNamespace(remote=lambda *args: actor)
     )
     source = SimpleNamespace(streaming_split=lambda *args, **kwargs: [object()] * 20)
+    probe = Mock()
     with (
         patch(
             "tributo.inference.materialization.ray.cluster_resources",
@@ -489,14 +511,16 @@ def test_fractional_cpu_rounding_keeps_a_whole_reader_cpu_available() -> None:
             return_value=[{"Alive": True, "NodeID": "node", "Resources": {"CPU": 2}}],
         ),
         patch("tributo.inference.materialization.ray.remote", return_value=worker),
+        patch("tributo.inference.materialization._probe_source_read_capacity", probe),
         patch(
             "tributo.inference.materialization.ray.get",
-            side_effect=[["node"] * 20, [(1, 10, 1)] * 20],
-        ),
+            side_effect=[["node"] * 20, None, [(1, 10, 1)] * 20],
+        ) as get,
     ):
         workers = PreparedInferenceWorkers()
         workers.prepare(source, plan, _Factory(), {})
     assert workers.rows == 20 and workers.size_bytes == 200
+    assert get.call_args == call(["prepare-ref"] * 20)
 
 
 def test_prediction_is_generated_only_when_next_batch_is_requested(
