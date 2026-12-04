@@ -322,24 +322,9 @@ def test_model_export_external_suite_owns_minio_lifecycle() -> None:
     suite = _suite("model-export-cluster")
     compose = _COMPOSE.read_text(encoding="utf-8")
 
-    runner = _MODEL_EXPORT_RUNNER.read_text(encoding="utf-8")
-    full_condition = 'if [[ "${SUITE}" == "full" ]]; then'
-    common_block, separator, full_tail = runner.partition(full_condition)
-    assert separator
-    full_block, separator, _ = full_tail.partition("\nfi")
-    assert separator
-
     assert suite["tier"] == "manual_external"
     assert suite["entrypoint"] == ["./scripts/run_model_export_it.sh"]
     assert "run_model_export_it.sh" not in workflow
-    for full_only_path in (
-        "tests/integration/test_export_s3.py",
-        "tests/integration/test_minio_compat.py",
-    ):
-        assert full_only_path not in common_block
-        assert full_block.count(full_only_path) == 1
-        assert runner.count(full_only_path) == 1
-    assert '-m "s3_contract or minio_compat"' in full_block
     assert "http://minio:9000/minio/health/live" in compose
 
 
@@ -355,33 +340,7 @@ def test_postgresql_external_contract_keeps_an_immutable_component_pin() -> None
     )
 
 
-def test_model_export_runner_is_isolated_and_cleans_its_own_project() -> None:
+def test_model_export_runner_delegates_to_the_owned_lifecycle() -> None:
     runner = _MODEL_EXPORT_RUNNER.read_text(encoding="utf-8")
-
-    assert "tributo-model-export-it-$(date +%Y%m%d%H%M%S)-$$" in runner
-    assert "prepare-runtime --profile data-ingestion" in runner
-    assert "--detach --no-build --pull never --wait" in runner
-    assert "cache_dir=/workspace/tributo-work/cache/pytest-model-export" in runner
-    assert "BASELINE_CAPTURED=0" in runner
-    assert "COMPOSE_TOUCHED=0" in runner
-    assert 'if [[ "${COMPOSE_TOUCHED}" -eq 1 ]]' in runner
-    assert 'if [[ "${BASELINE_CAPTURED}" -eq 1 ]]' in runner
-    assert "Concurrent container change:" in runner
-    assert "Other Docker activity changed pre-existing containers" in runner
-    assert "trap cleanup EXIT" in runner
-    assert "down --volumes --remove-orphans" in runner
-    assert "label=com.docker.compose.project=${PROJECT_NAME}" in runner
-    assert "TRIBUTO_IT_TOOL_IMAGE" not in runner
-    assert 'TRIBUTO_IT_MINIO_IMAGE="${MINIO_IMAGE%%@*}"' in runner
-    assert "prepare-infrastructure --profile data-ingestion" in runner
-    assert "create-source-snapshot" in runner
-    assert "test_it_component_versions.py" in runner
-    assert "--collect-only" in runner
-    assert "--preflight-only" in runner
-    assert "walking-skeleton" not in runner
-    assert 'TRIBUTO_IT_SOURCE_ROOT="${PREFLIGHT_SOURCE}"' in runner
-    assert runner.index("create-source-snapshot") < runner.index("command -v docker")
-    assert "-u HTTP_PROXY" in runner
-    assert "-u http_proxy" in runner
-    assert "docker system prune" not in runner
-    assert "docker container prune" not in runner
+    assert 'tools/tributo_it.py run-model-export "$@"' in runner
+    assert "docker" not in runner

@@ -1,0 +1,64 @@
+# Simplified Chinese translation of Tributo documentation.
+# Copyright (C) 2026, Tributo Contributors
+msgid ""
+msgstr ""
+"Project-Id-Version: Tributo \n"
+"Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
+"POT-Creation-Date: 2026-12-03 00:00+0000\n"
+"PO-Revision-Date: 2026-12-03 00:00+0000\n"
+"Last-Translator: Tributo Contributors\n"
+"Language: zh_Hans_CN\n"
+"Language-Team: Tributo Contributors\n"
+"Plural-Forms: nplurals=1; plural=0;\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=utf-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Generated-By: Babel 2.18.0\n"
+
+msgid "Data key concepts"
+msgstr "数据关键概念"
+
+msgid "Bounded ingestion"
+msgstr "有界摄入"
+
+msgid ""
+"`IngestionRequest` selects a source and an engine. The gateway produces a logical scan, resolves "
+"one compatible binding, and returns a typed `RayDataHandle` with an `IngestionPlanReceipt`."
+msgstr "`IngestionRequest` 选择数据源和执行引擎。网关生成逻辑扫描，选择一个兼容绑定，并返回带 `IngestionPlanReceipt` 的类型化 `RayDataHandle`。"
+
+msgid ""
+"The gateway never silently falls back to a different engine. Consumers that require Ray Data must"
+" request Ray explicitly."
+msgstr "需要 Ray Data 的调用方应在请求中显式选择 Ray。网关按请求选择绑定。"
+
+msgid "Portable transforms"
+msgstr "可移植转换"
+
+msgid ""
+"`TransformPipeline` describes the subset that Tributo can compile for Ray Data. The selected "
+"engine still owns expression execution. Provider pushdown and a residual transform are different "
+"facts and appear separately in planning evidence."
+msgstr "`TransformPipeline` 描述 Tributo 能编译到 Ray Data 的转换子集。表达式由所选引擎执行。Provider 下推和剩余转换分别记录在规划证据中。"
+
+msgid "Native writing"
+msgstr "原生写入"
+
+msgid ""
+"`WriteRequest` identifies an engine, target kind, destination, write mode, and bounded options. "
+"`WriteGateway` selects a matching native binding and returns a credential-free `WriteReceipt`. "
+"The binding delegates to an engine API such as `ray.data.Dataset.write_parquet`."
+msgstr ""
+"`WriteRequest` 指定引擎、目标类型、地址、写入模式和有界选项。`WriteGateway` 选择匹配的原生绑定，返回不含凭据的 `WriteReceipt`。绑定通过 "
+"`ray.data.Dataset.write_parquet` 等引擎 API 执行写入。"
+
+msgid "Tributo does not implement file, fragment, transaction, manifest, or commit writers."
+msgstr "文件、fragment、事务、manifest 和 commit 的数据面写入由原生引擎实现。"
+
+msgid "Credential ownership"
+msgstr "凭据归属"
+
+msgid ""
+"Logical requests, references, receipts, logs, and errors remain credential-free. Resolve "
+"credentials in the runtime domain that uses them. Do not copy source credentials into a model "
+"repository or result sink."
+msgstr "在实际使用凭据的运行时域中解析认证。逻辑请求、引用、回执、日志和错误使用不含凭据的信息。模型仓库和结果 sink 分别使用各自的存储认证。"

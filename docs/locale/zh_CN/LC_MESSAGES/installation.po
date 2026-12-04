@@ -1,0 +1,27 @@
+# Simplified Chinese translation of Tributo documentation.
+# Copyright (C) 2026, Tributo Contributors
+msgid ""
+msgstr ""
+"Project-Id-Version: Tributo \n"
+"Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
+"POT-Creation-Date: 2026-12-03 00:00+0000\n"
+"PO-Revision-Date: 2026-12-03 00:00+0000\n"
+"Last-Translator: Tributo Contributors\n"
+"Language: zh_Hans_CN\n"
+"Language-Team: Tributo Contributors\n"
+"Plural-Forms: nplurals=1; plural=0;\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=utf-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Generated-By: Babel 2.18.0\n"
+
+msgid "Installation compatibility page"
+msgstr "安装兼容页"
+
+msgid ""
+"Installation guidance moved to the component-based getting-started section. Continue with "
+"[Install Tributo](getting-started/installation.md)."
+msgstr "安装指南已移到按组件组织的快速开始章节。请继续阅读[安装 Tributo](getting-started/installation.md)。"
+
+msgid "This compatibility page preserves the published `/installation/` URL."
+msgstr "本兼容页保留已发布的 `/installation/` 地址。"

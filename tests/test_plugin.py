@@ -80,6 +80,89 @@ def test_resolves_only_exact_requested_hook(monkeypatch: pytest.MonkeyPatch) -> 
     assert plugin.resolve_hook_plugin("hook-v1") is _Hook
 
 
+@pytest.mark.parametrize(
+    ("discover", "identity_attribute", "extra_attributes", "records_diagnostics"),
+    [
+        pytest.param(
+            plugin.discover_source_provider_plugins,
+            "provider_id",
+            {"trainer_type": "custom", "priority": 1},
+            True,
+            id="source",
+        ),
+        pytest.param(
+            plugin.discover_validator_plugins,
+            "validator_id",
+            {"options_model": _Options},
+            True,
+            id="validator",
+        ),
+        pytest.param(
+            plugin.discover_flavor_plugins,
+            "flavor_id",
+            {
+                "supported_formats": ("custom",),
+                "batch_supported": True,
+                "serveable": True,
+                "security_mode": "safe",
+                "signature_required": True,
+                "required_dependencies": (),
+                "load": lambda: None,
+            },
+            False,
+            id="flavor",
+        ),
+        pytest.param(
+            plugin.discover_model_factory_plugins,
+            "architecture_id",
+            {},
+            False,
+            id="factory",
+        ),
+    ],
+)
+def test_class_discovery_preserves_filtering_identity_and_failure_isolation(
+    monkeypatch: pytest.MonkeyPatch,
+    discover: Any,
+    identity_attribute: str,
+    extra_attributes: dict[str, Any],
+    records_diagnostics: bool,
+) -> None:
+    valid = type(
+        "Valid",
+        (),
+        {"api_version": 1, identity_attribute: "valid-v1", **extra_attributes},
+    )
+    wrong_version = type("WrongVersion", (valid,), {"api_version": 2})
+    entries = [
+        _EntryPointStub("valid-v1", "example:Valid", valid),
+        _EntryPointStub("broken-v1", "example:Broken", ImportError("unavailable")),
+        _EntryPointStub("mismatch-v1", "example:Valid", valid),
+        _EntryPointStub("wrong-version-v1", "example:WrongVersion", wrong_version),
+        _EntryPointStub("disabled-v1", "example:Disabled", RuntimeError("disabled")),
+    ]
+    monkeypatch.setattr(plugin, "_iter_entry_points", lambda group: iter(entries))
+    monkeypatch.setenv("TRIBUTO_PLUGINS", ",".join(ep.name for ep in entries[:-1]))
+    diagnostics = []
+    discovered = (
+        discover(diagnostics=diagnostics) if records_diagnostics else discover()
+    )
+    assert discovered == [valid]
+    assert entries[-1].load_calls == 0
+    if records_diagnostics:
+        assert [item.entry_point_name for item in diagnostics] == [
+            "broken-v1",
+            "mismatch-v1",
+            "wrong-version-v1",
+        ]
+        assert diagnostics[0].error_type == "ImportError"
+        assert (
+            diagnostics[1].reason
+            == f"Entry-point name 'mismatch-v1' != {identity_attribute} 'valid-v1'"
+        )
+        assert diagnostics[2].reason == "Unsupported api_version 2"
+
+
 def test_unknown_disabled_and_load_failure_are_configuration_errors(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

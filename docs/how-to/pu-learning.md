@@ -1,112 +1,42 @@
 # Train with positive-unlabeled data
 
-Train classifiers when you have confirmed positive examples and an unlabeled
-population, as in fraud detection, churn prediction, and identity resolution.
+Use PU learning when a label of `1` marks a confirmed positive and `0` marks an
+unlabeled row. The example samples confirmed positives separately and draws
+unlabeled examples from a population with 50% positive prevalence.
 
-## Why PU learning
+## Prepare the environment and input
 
-In many real-world scenarios, you have:
-
-- A small set of **confirmed positives**, such as known fraud cases.
-- A large set of **unlabeled** samples that are not confirmed negatives.
-
-Standard supervised learning treats the unlabeled population as negative,
-which produces biased models. PU learning estimates risk without making that
-assumption.
-
-## Run formal distributed PU training
-
-Use one execution envelope for the formal collective implementation:
-
-```{literalinclude} ../examples/doc_code/pu_execution.json
-:language: json
-:caption: pu_execution.json
-```
-
-Run the request on a local Ray runtime:
+Use Python 3.12 and save
+{download}`algorithm_examples.py <../examples/doc_code/algorithm_examples.py>`
+and {download}`classification_case.py <../examples/doc_code/classification_case.py>`
+in the same directory.
 
 ```bash
-tributo algo run --config pu_execution.json
+python -m pip install "tributo[pu]==2.0.0" "ray==2.59.0"
+export RAY_TRAIN_V2_ENABLED=1
+python algorithm_examples.py prepare pu --workspace ./pu
 ```
 
-The formal PU implementation uses the shared DNN/PyTorch DDP kernel. It splits
-positive and unlabeled rows into global stratified train and validation
-datasets before Ray Train shards each split. Risk and metrics are reduced
-across workers, and rank zero owns the checkpoint. Every positive and unlabeled
-split must contain enough rows to give each requested worker a non-empty shard.
-Invalid input fails before training.
+The generated JSON binds `usage` and `tenure` to the model features and
+`confirmed_positive` to the training label. It selects the `nnpu` loss and
+sets a class prior of `0.5` for that unlabeled population. On your data, set
+the prior to an estimate of positive prevalence in the unlabeled population. Check that
+each worker and training batch receives confirmed positives and unlabeled rows.
 
-The `kubernetes` profile uses the same envelope inside an existing KubeRay
-RayJob. Only the `local` profile accepts `local_runtime`.
+## Train and predict
 
-## Choose a loss
-
-| Loss | Description | When to use |
-|---|---|---|
-| `nnpu` | Non-negative PU learning loss. More stable, recommended default. | Most cases. |
-| `upu` | Unbiased PU learning loss. Can produce negative loss values. | When prior is accurately known. |
-
-Each optimization batch must contain both confirmed-positive and unlabeled
-examples. The canonical PU adapter enforces this through the shared DNN/PU
-kernel's deterministic paired sampler. Direct callers of `PULoss` must enforce
-the same invariant; otherwise the loss fails closed instead of producing a
-biased partial risk.
-When validation is enabled, Tributo shuffles and proportionally splits P and U
-separately before worker assignment. Both classes must therefore have enough
-rows for every worker in both resulting splits. Set `training.val_size` to `0`
-when validation must be disabled for a very small dataset.
-
-## Set the class prior
-
-An explicit `pu.class_prior` must be in the open interval `(0, 1)`. It is the
-estimated proportion of true positives in the population, not the fraction of
-observed labeled rows. When `class_prior_method="label_frequency"` is selected
-and the explicit value is omitted, Tributo computes the observed-label
-frequency with a global reduction. Callers should use this method only when its
-domain assumption is valid.
-
-The standalone helpers in `tributo.training.priors` can support an upstream
-estimation workflow. Their result must be reviewed and passed explicitly to
-the trainer. The compatibility field `class_prior_method` records provenance;
-it does not trigger estimation during training. A non-default legacy value
-emits a migration warning, but the explicit `class_prior` remains the only
-value used by the loss.
-
-```{warning}
-Do not use the raw labeled-positive frequency unless the labeling mechanism
-makes that value a defensible population prior.
+```bash
+python algorithm_examples.py tune pu --workspace ./pu
+python algorithm_examples.py train pu --workspace ./pu
+python algorithm_examples.py predict pu --workspace ./pu
 ```
 
-## Interpret metrics
+Inspect the execution receipt and PU training metrics in
+`pu/training-result.json` before using the Bundle. The search compares two
+learning rates, and final training uses the selected rate.
+Batch inference binds the ordered `features` input and writes the model
+`output` scores to `pu/predictions/`. The example reads those results back and
+checks for one finite score per test row.
 
-The formal and compatibility training kernels report the following facts
-through Ray Train and in the final result:
-
-| Metric | Description |
-|---|---|
-| `epoch` | Completed training epoch. |
-| `train_loss` | Complete training-split uPU risk or Eq. 6 nnPU risk. |
-| `train_optimization_objective` | Algorithm 1 optimization surrogate used for backpropagation. It can differ from `train_loss` in the nnPU correction region. |
-| `train_observed_label_accuracy` | Diagnostic agreement with the observed positive/unlabeled indicator. It is not population classification accuracy. |
-| `train_acc` | Deprecated compatibility alias for `train_observed_label_accuracy`; it is not population classification accuracy. |
-| `val_loss` | Complete validation-split uPU risk or Eq. 6 nnPU risk, when validation is enabled. |
-| `val_observed_label_accuracy` | Validation diagnostic against observed indicators, when validation is enabled. |
-| `val_acc` | Deprecated compatibility alias for `val_observed_label_accuracy`, when validation is enabled. |
-| `class_prior` | Explicit population positive-class prior used by the loss. |
-
-Standard accuracy is not a valid quality measure for PU learning. Tributo also
-provides standalone post-training evaluation helpers:
-
-| Metric | Description |
-|---|---|
-| `pu_precision` | Precision adjusted for the unlabeled set. |
-| `pu_recall` | Recall against known positives. |
-| `pu_f1` | Harmonic mean of PU precision and recall. |
-| `pu_auc` | Area under the PU-ROC curve. |
-
-These `pu_*` metrics are provided by the official tabular algorithm package.
-
-## See also
-
-- Tributo built-in tabular-torch module: PU prior estimation, metrics,
-  and the distributed algorithm recipe.
+For models trained with a fitted transformation, follow the
+[batch input preparation rules](inference.md#bundle-aware-request).

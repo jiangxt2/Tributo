@@ -152,11 +152,11 @@ real-model tests. Transformers 5.x export requires PyTorch 2.11 or newer, while
 the shared PyTorch extra retains its lower minimum for 4.x compatibility. The
 general `hf` extra does not impose these exporter-specific bounds.
 
-The ONNX entries describe execution of validated tensors. DNN/PU Bundle
-publication includes digest-protected preprocessing state, and
-`IdentityPredictor` consumes it for raw-feature online inference. In v1.0.0,
-batch inference requires callers to bind already-preprocessed
-tensors; it does not apply DNN/PU preprocessing implicitly.
+For DNN/PU artifacts without fitted preprocessing state, bind
+already-preprocessed columns in batch requests. Artifacts with fitted state
+require an explicit `raw` or `prepared` mode and support batch inference only.
+See [batch inference](../how-to/inference.md#bundle-aware-request) for the input
+bindings and digest requirements.
 
 ## Serving and streaming
 
@@ -181,7 +181,7 @@ tensors; it does not apply DNN/PU preprocessing implicitly.
 
 | Capability | Status | Boundary |
 | --- | --- | --- |
-| Full Tributo runtime image for CPU validation | Alpha, current image gate unverified | Supports explicit Linux `arm64`/`amd64` targets, defaulting to the native host architecture. Python 3.12, Ray 2.59.0, locked connector packages and the runtime extras listed in `tools/tributo-runtime-full.json` are locked. The selected extras do not include the built-in algorithm extras; the Linux arm64 CPU export does not contain XGBoost. A preceding image passed the Linux arm64 CPU gate, but the current image and native `amd64` execution remain unverified. Linux PyTorch resolution may include transitive CUDA/NVIDIA distributions, but no GPU support is claimed |
+| Full Tributo runtime image for CPU validation | Alpha, Linux arm64 CPU gate verified | Supports explicit Linux `arm64`/`amd64` targets, defaulting to the native host architecture. Python 3.12, Ray 2.59.0, locked connector packages and the runtime extras listed in `tools/tributo-runtime-full.json` are locked. The selected extras do not include the built-in algorithm extras; the Linux arm64 CPU export does not contain XGBoost. The Linux arm64 image passed dependency checks, imports, manifest sealing and the Ray Jobs worker probe. PyG, DoWhy and EconML are selected by application images. Native `amd64` execution remains unverified. Linux PyTorch resolution may include transitive CUDA/NVIDIA distributions, but no GPU support is claimed |
 | Custom connector wheelhouse variant | Alpha, optional extension | An external wheelhouse remains available for packages outside the locked connector set, for optional image extensions; it does not change the Tributo lockfile |
 | Runtime image attestation | Alpha | `manifest.json`, `image-profile.json`, normalized distribution inventory, and sealed `org.tributo.manifest-sha256` label |
 | Runtime image Ray Jobs gate | Alpha, validation gate | Requires a unique two-node Docker Ray cluster on a native host architecture; verifies driver/worker imports, Ray Data, Jobs API submission, and the source connector package presence. `linux/amd64` requires a matching native host |

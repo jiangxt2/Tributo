@@ -12,12 +12,11 @@ def test_algorithm_installation_documents_builtin_extras() -> None:
     documentation = (_ROOT / "docs/algorithms/getting-started.md").read_text(
         encoding="utf-8"
     )
-    current, historical = documentation.split("## Historical source snapshot", 1)
-    assert "tributo[xgboost-cpu]" in current
-    assert "`xlearner-cpu`" in current
-    assert "uninstall the old `tributo-algorithms`" in current
-    assert "not promised to resume" in current
-    assert "71a6a16c3fd3676aba2225a0c528817634927fc7" in historical
+    assert "tributo[xgboost-cpu]==2.0.0" in documentation
+    assert "`xlearner-cpu`" in documentation
+    assert "`dnn`" in documentation
+    assert "`pu`" in documentation
+    assert "old standalone official `tributo-algorithms`" in documentation
 
 
 def test_distributed_example_uses_x_learner_contract() -> None:

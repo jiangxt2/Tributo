@@ -101,6 +101,7 @@ def test_dockerfiles_and_compose_consume_the_version_contract() -> None:
 
     assert profile["base_image"] == versions["RAY_IMAGE"]
     assert profile["dependency_mode"] == "host-uv-export"
+    assert profile["torch_cpu"] is True
     assert profile["uv_version"] == versions["UV_VERSION"]
     assert profile["minio_image"] == versions["MINIO_IMAGE"]
     assert profile["postgres_image"] == versions["POSTGRES_IMAGE"]

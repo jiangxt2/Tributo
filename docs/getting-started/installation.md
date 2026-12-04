@@ -1,118 +1,52 @@
 # Install Tributo
 
-Tributo supports Python 3.12 and 3.13. Install the smallest dependency set for
-your workload.
+Use Python 3.12 or 3.13 and a released Tributo package. The tutorials use
+Tributo 2.0.0 with Ray 2.59.0. API references and capability status follow the
+version selected in the documentation menu; Development describes current source.
 
-## Choose a source revision
-
-Tributo 2.0.0 is distributed through PyPI and GitHub Releases. To install
-the source release, clone its tag and use its committed lock file:
-
-```bash
-git clone --branch tributo-2.0.0 --depth 1 https://github.com/jiangxt2/Tributo.git
-cd Tributo
-```
-
-Use the documentation and lock file from the same checkout. The profiles below
-describe this documentation's source tree. See the
-[version policy](../architecture/version-policy.md) for development and release
-versions.
-
-The development source requires Ray 2.59.0 or newer. Connector extras
-declare minimum stable versions: `ray-doris>=2.0` and `ray-clickhouse>=1.2`. These packages are available on
-PyPI. The committed `uv.lock` selects their exact versions and hashes for the
-development, CI, and image environment. Use the locked `uv sync` commands
-below to reproduce that environment.
-
-The locked runtime image and integration baseline use Ray 2.59.0. Ray 2.60.0
-is also checked against Core public APIs, binding contracts, and Train dataset
-assignment in CI; this is not a distributed execution certification. The
-currently locked `ray-clickhouse` 1.2 and `ray-doris` 2.0
-releases each require Ray earlier than 2.60. Environments using these releases
-cannot combine Ray 2.60.0 with the `clickhouse`, `mysql`, `doris-flight`,
-or `training` extras. The algorithm artifact ImageProfile
-preflight remains limited to the locked Ray baseline. Bindings record installed
-versions and retain driver/worker consistency checks.
-Each connector maintains its own Ray compatibility requirements. The
-minimums describe supported starting versions, not an automatic promise that
-every newer connector release has been validated. New releases do not
-automatically raise the minimums or update the lock.
-
-Official algorithms are included in the same Wheel. Select their runtime
-extras as described in the [algorithm installation guide](../algorithms/getting-started.md).
-
-## Install the core package
-
-For an isolated PyPI installation, use a separate directory and virtual
-environment:
+## Install from PyPI
 
 ```bash
 python -m venv .venv
-.venv/bin/python -m pip install "tributo==2.0.0"
-.venv/bin/tributo --help
+source .venv/bin/activate
+python -m pip install "tributo==2.0.0" "ray==2.59.0"
+tributo --help
 ```
 
-For the selected source checkout, use its committed lockfile:
+The core install includes Ray Jobs, Ray Data, Ray Tune, Ray Serve, and ONNX
+Runtime. Choose additional dependencies for your task.
+
+| Task | Extra |
+| --- | --- |
+| CSV, Parquet, and Iceberg workflows | `data` for optional table-format dependencies |
+| ClickHouse and Doris via Ray Data | `clickhouse` or `mysql` |
+| PostgreSQL reads | `postgresql` |
+| XGBoost and X-Learner training | `xgboost-cpu` and `xlearner-cpu` on Linux, or `xgboost` and `xlearner` on macOS |
+| DNN and PU training | `dnn` or `pu` |
+| Submit to Kubernetes using the Tributo adapter | `kuberay` |
+| Optional BayesOpt search | `tune` |
+
+On Linux, for example, install `tributo[xgboost-cpu]==2.0.0`. The CPU-only and
+full XGBoost packages share an import namespace. Choose one distribution for
+each environment. Install the same release and task extras on the driver and
+Ray workers.
+
+## Use a source release
+
+Use the 2.0.0 documentation branch for the verified repository examples and
+release lockfile. The software release tag remains `tributo-2.0.0`.
 
 ```bash
+git clone --branch releases/2.0.0 --depth 1 https://github.com/jiangxt2/Tributo.git
+cd Tributo
 uv sync --locked --no-dev
 uv run --locked --no-sync tributo --help
 ```
 
-The core package includes the Ray Jobs client, Ray Data, Ray Serve, Ray Tune,
-Pydantic, ONNX Runtime, PyArrow, pandas, and S3 filesystem support.
+Combine all required `--extra` flags in one `uv sync` command. The 2.0.0 lockfile
+selects Ray 2.59.0, `ray-clickhouse==1.2`, and `ray-doris==2.0` for their
+respective extras. Check the [support matrix](../reference/support-matrix.md)
+for dependencies and execution evidence.
 
-## Select optional capabilities
-
-| Workload | Installation |
-| --- | --- |
-| Ray Data table formats | `uv sync --locked --no-dev --extra data` |
-| PostgreSQL ingestion | `uv sync --locked --no-dev --extra postgresql` |
-| ClickHouse via Ray Data | `uv sync --locked --no-dev --extra clickhouse` |
-| Doris via Ray Data | `uv sync --locked --no-dev --extra mysql` |
-| Doris Flight via Ray Data | `uv sync --locked --no-dev --extra doris-flight` |
-| Training data, export, and storage profile | `uv sync --locked --no-dev --extra training` |
-| BayesOpt search for Ray Tune | `uv sync --locked --no-dev --extra tune` |
-| Explainability | `uv sync --locked --no-dev --extra explainability` |
-| Torch model export | `uv sync --locked --no-dev --extra model-export-torch` |
-| Hugging Face sources/exporters | `uv sync --locked --no-dev --extra model-export-hf` |
-| gRPC serving | `uv sync --locked --no-dev --extra grpc` |
-| Opt-in lifecycle log reporting (Alpha) | `uv sync --locked --no-dev --extra log-reporting` |
-
-Each row is an installation profile. `uv sync` reconciles the environment to
-the selected extras, so combine multiple workloads in one command by providing
-all required `--extra` flags together.
-
-An extra installs dependencies. It does not turn a protocol, adapter, or
-reserved problem type into a verified implementation. Check the
-[support matrix](../reference/support-matrix.md) before deployment. Ray Tune
-itself is included by the core Ray dependency; the `tune` extra adds the
-optional BayesOpt search implementation. In this locked checkout, the `clickhouse` extra installs the
-shared ClickHouse driver and locked `ray-clickhouse==1.2` for the
-explicit Ray read/write route. `mysql`
-installs `ray-doris==2.0`, while `doris-flight` adds
-its Flight dependencies.
-
-The `training` extra aggregates Core data, export, and storage dependencies.
-Install the relevant algorithm extra separately, for example
-`tributo[xgboost-cpu]` or `tributo[pu]`. See the
-[algorithm installation guide](../algorithms/getting-started.md) for the full
-list and migration instructions. External algorithm Wheels remain supported.
-
-## Add development dependencies
-
-```bash
-uv sync --locked --extra dev
-uv run --locked --no-sync tributo --help
-```
-
-Follow [CONTRIBUTING](https://github.com/jiangxt2/Tributo/blob/master/CONTRIBUTING.md)
-for hooks and test selection. Use the
-[documentation guide](../developer/documentation.md) for the separate build
-environment. Add the algorithm extras you need when syncing the development
-environment.
-
-## Use JSON configuration
-
-Tributo rejects `.yaml` and `.yml` configuration files. Use JSON for persisted
-job, algorithm, inference, and explainability requests.
+Use JSON for saved Tributo requests. A KubeRay manifest uses Kubernetes YAML to
+configure the Ray cluster and launch the JSON-based workload.

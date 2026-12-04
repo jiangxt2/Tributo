@@ -366,22 +366,45 @@ def test_checkpoint_evaluation_returns_metrics_and_preserves_bundle_models(
         bundle_id=result.outputs["bundle_id"],
         manifest_sha256=result.outputs["manifest_sha256"],
     )
-    reader = BundleReader()
-    for role in ("native", "inference"):
-        with reader.open_artifact(ref, role=role) as artifact:
-            if role == "native":
-                model = OfficialXGBoostNativeFlavor().load(
-                    artifact, role="native", architecture_id="xgboost"
+    batch = {"feature": features[:, 0], "id": np.arange(len(features))}
+    for role, flavor in (
+        ("native", "official-xgboost-native-v1"),
+        ("inference", "onnx-runtime-v1"),
+    ):
+        predictor = BundleBatchPredictor(
+            ResolvedModelSelection(
+                bundle_ref=ref,
+                role=role,
+                flavor_id=flavor,
+                source_provenance="tributo-bundle",
+            ),
+            InputBindingSpec(
+                tensors=(
+                    TensorInputBinding(
+                        tensor_name="float_input",
+                        columns=("feature",),
+                        dtype="float32",
+                    ),
+                ),
+                passthrough_columns=("id",),
+            ),
+            OutputBindingSpec(
+                tensors=(
+                    TensorOutputBinding(
+                        tensor_name="probabilities",
+                        column="probabilities",
+                        semantic="probability",
+                    ),
                 )
-                actual = model.predict({"float_input": features})["probabilities"][:, 1]
-            else:
-                session = onnxruntime.InferenceSession(
-                    str(artifact.entrypoint_path), providers=["CPUExecutionProvider"]
-                )
-                actual = session.run(None, {session.get_inputs()[0].name: features})[1][
-                    :, 1
-                ]
-            np.testing.assert_allclose(actual, expected, rtol=1e-6, atol=1e-7)
+            ),
+        )
+        try:
+            output = predictor(batch)
+        finally:
+            predictor.close()
+        np.testing.assert_array_equal(output["id"], batch["id"])
+        probabilities = output["probabilities"][:, 1]
+        np.testing.assert_allclose(probabilities, expected, rtol=1e-6, atol=1e-7)
 
 
 @pytest.mark.parametrize(
@@ -571,7 +594,7 @@ class _Dataset:
         )
         self.columns: list[str] = []
 
-    def schema(self) -> pa.Schema:
+    def schema(self, fetch_if_missing: bool = True) -> pa.Schema | None:
         return self.schema_value
 
     def select_columns(self, columns: list[str]) -> _Dataset:
@@ -610,6 +633,53 @@ def test_binding_rejects_missing_validation_and_incompatible_schema() -> None:
         _algorithm(_config()).bind_datasets(
             {"train": train, "validation": _Dataset(pa.string())}
         )
+
+
+@pytest.mark.parametrize(
+    ("rows", "has_schema", "message"),
+    [
+        pytest.param(0, False, "XGBoost train input has 0 rows", id="empty"),
+        pytest.param(0, True, "XGBoost train input has 0 rows", id="typed-empty"),
+        pytest.param(
+            1, False, "XGBoost train schema is unavailable", id="missing-schema"
+        ),
+        pytest.param(1, True, None, id="discovered-schema"),
+    ],
+)
+def test_unknown_train_schema_uses_one_bounded_probe(
+    rows: int, has_schema: bool, message: str | None
+) -> None:
+    from unittest.mock import Mock
+
+    train = Mock()
+    train.schema.return_value = None
+    datasets = {"train": train, "validation": _Dataset()}
+    sample = train.limit.return_value.materialize.return_value
+    sample.count.return_value = rows
+    sample.schema.return_value = _Dataset().schema() if has_schema else None
+
+    if message is None:
+        result = _algorithm(_config()).bind_datasets(datasets)
+        assert result["train"] is train.select_columns.return_value
+    else:
+        with pytest.raises(AlgorithmConfigurationError, match=message):
+            _algorithm(_config()).bind_datasets(datasets)
+        train.select_columns.assert_not_called()
+    train.limit.assert_called_once_with(1)
+    train.limit.return_value.materialize.assert_called_once_with()
+    train.count.assert_not_called()
+
+
+def test_train_probe_keeps_the_read_exception() -> None:
+    from unittest.mock import Mock
+
+    train = Mock()
+    train.schema.return_value = None
+    failure = RuntimeError("source read failed")
+    train.limit.return_value.materialize.side_effect = failure
+    with pytest.raises(RuntimeError) as error:
+        _algorithm(_config()).bind_datasets({"train": train, "validation": _Dataset()})
+    assert error.value is failure
 
 
 def test_lossless_data_config_routes_both_roles_and_copies_execution_options() -> None:

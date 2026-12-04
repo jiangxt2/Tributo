@@ -1,0 +1,122 @@
+# Simplified Chinese translation of Tributo documentation.
+# Copyright (C) 2026, Tributo Contributors
+msgid ""
+msgstr ""
+"Project-Id-Version: Tributo \n"
+"Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
+"POT-Creation-Date: 2026-12-03 00:00+0000\n"
+"PO-Revision-Date: 2026-12-03 00:00+0000\n"
+"Last-Translator: Tributo Contributors\n"
+"Language: zh_Hans_CN\n"
+"Language-Team: Tributo Contributors\n"
+"Plural-Forms: nplurals=1; plural=0;\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=utf-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Generated-By: Babel 2.18.0\n"
+
+msgid "Troubleshooting"
+msgstr "故障排查"
+
+msgid "The CLI cannot reach Ray"
+msgstr "CLI 无法连接 Ray"
+
+msgid "Confirm that the dashboard endpoint is reachable from the CLI host:"
+msgstr "确认 CLI 所在机器可以访问 dashboard 入口。"
+
+msgid ""
+"The HTTP dashboard address is different from a Ray Client address. Tributo job management uses "
+"the Ray Jobs API."
+msgstr "HTTP dashboard 地址与 Ray Client 地址不同。Tributo 作业管理使用 Ray Jobs API。"
+
+msgid "A configuration file is rejected"
+msgstr "配置文件被拒绝"
+
+msgid ""
+"Tributo accepts JSON and rejects files ending in `.yaml` or `.yml`. Convert the configuration to "
+"JSON and validate that field names match the relevant Pydantic model."
+msgstr "Tributo 接受 JSON。将 `.yaml` 或 `.yml` 配置转换为 JSON，并检查字段名称是否匹配相应 Pydantic 模型。"
+
+msgid "An optional module cannot be imported"
+msgstr "可选模块无法导入"
+
+msgid "From the source checkout, sync the extra associated with the feature:"
+msgstr "在源码目录同步该功能的可选依赖组。"
+
+msgid ""
+"Missing optional dependencies should fail with an installation hint. Do not install every extra "
+"by default in a production image."
+msgstr "可选依赖缺失时应返回安装提示。生产镜像选择任务所需的依赖组。"
+
+msgid "A job works locally but fails on the cluster"
+msgstr "作业本地运行正常但集群失败"
+
+msgid ""
+"The Ray worker environment is distinct from the submitting process. Include the package and "
+"runtime dependencies in the Ray `runtime_env`, or build them into the cluster image. Tributo's "
+"shared runtime environment builder does not derive `site-packages` paths from the submitting host"
+" or implicitly combine multiple Python environments through `PYTHONPATH`. An explicitly "
+"configured, cluster-visible `PYTHONPATH` remains supported for compatibility. Avoid passing "
+"credentials in URIs or log messages."
+msgstr ""
+"Ray worker 环境与提交进程的环境不同。通过 Ray `runtime_env` 分发包及运行依赖，或将其安装进集群镜像。运行环境构建器使用集群可访问的依赖。显式配置的、集群可见的 "
+"`PYTHONPATH` 仍可用于兼容已有工作流。URI 和日志中应避免包含凭据。"
+
+msgid "S3 access fails"
+msgstr "S3 访问失败"
+
+msgid ""
+"Prefer workload identity or environment-based credentials. If a storage profile is required, "
+"ensure it is available to the Ray workers. Dataset references and bundle manifests must remain "
+"credential-free."
+msgstr "优先使用工作负载身份或环境凭据。如果指定存储配置，确认 Ray worker 可以解析它。数据集引用和 Bundle manifest 使用不含凭据的信息。"
+
+msgid "PU training rejects a distributed configuration"
+msgstr "PU 训练拒绝分布式配置"
+
+msgid ""
+"The formal `pu` algorithm uses the same Ray Train/PyTorch DDP kernel as DNN and accepts multiple "
+"workers. It fails closed when a shard cannot provide both positive and unlabeled observations for"
+" globally coordinated PU batches, when the requested resources are unavailable, or when multi-"
+"worker BatchNorm is enabled. Reduce the worker count, provide enough examples of both observed "
+"classes, or disable `model.use_batch_norm`."
+msgstr ""
+"正式 `pu` 算法与 DNN 共用 Ray Train/PyTorch DDP 内核，支持多个 worker。全局 PU 批次要求分片可同时提供正例与未标注数据，还需满足资源要求。多 "
+"worker 时关闭 BatchNorm，或减小 worker 数并增加两类观测样本。通过 `model.use_batch_norm` 控制 BatchNorm。"
+
+msgid "A bundle cannot be loaded"
+msgstr "无法加载 Bundle"
+
+msgid "Check:"
+msgstr "依次检查以下项目。"
+
+msgid "the manifest exists at the canonical bundle URI;"
+msgstr "规范 Bundle URI 下存在 manifest。"
+
+msgid "every artifact digest matches the manifest;"
+msgstr "每个制品的摘要与 manifest 一致。"
+
+msgid "the requested role points to an existing artifact;"
+msgstr "请求的角色指向已存在的制品。"
+
+msgid "the artifact flavor has a registered loader;"
+msgstr "制品 flavor 已注册相应加载器。"
+
+msgid "the process has access to the matching storage profile."
+msgstr "进程可以解析相应存储配置并访问模型。"
+
+msgid ""
+"Native XGBoost JSON and UBJ artifacts use the registered `xgboost-native-v1` loader. Safetensors,"
+" PT2, Hugging Face ONNX, and quantized artifacts remain fail-closed until a matching safe runtime"
+" passes its compatibility gate."
+msgstr ""
+"原生 XGBoost JSON 和 UBJ 使用已注册的 `xgboost-native-v1` 加载器。Safetensors、PT2、Hugging Face ONNX "
+"及量化制品进入安全执行路径前，需要对应运行时完成兼容性验证。"
+
+msgid "Documentation fails only without mocks"
+msgstr "文档只在关闭 mock 时失败"
+
+msgid ""
+"Follow [Build with real imports](../developer/documentation.md#build-with-real-imports) to "
+"reproduce the CI import environment and check the generated HTML."
+msgstr "按照[真实导入构建](../developer/documentation.md#build-with-real-imports)复现 CI 的导入环境并检查生成的 HTML。"

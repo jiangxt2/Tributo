@@ -367,7 +367,7 @@ Plugin groups also discovered:
 | ExportSourceProvider ≠ DataSourceProvider | `exporting/protocols.py` vs `data/provider.py` | The distinct names and ownership prevent model-checkpoint conversion from leaking into data ingestion |
 | ONNX Runtime and native XGBoost have first-party runtime flavors | `exporting/runtime.py` | Safetensors and PT2 are readable Bundle artifacts without executable loaders; raw UBJ/JSON load only through the explicit `xgboost-native-v1` flavor |
 | Hook delivery is in-process | `exporting/dispatch.py` | A committed Bundle survives Hook failure, but cross-process retry/recovery needs the separately scoped Outbox design |
-| Transform pushdown optimization has no benchmark evidence; alpha Bindings classify current ETL as residual | `data/transform_compiler.py` | D4 remains NO-GO for pushdown claims |
-| HDFS, ClickHouse, and Doris have incomplete delivery evidence | Bindings and external packages | Keep them at adapted/unsupported status until their real-infrastructure gates pass; built-in Hive reads are unsupported |
+| ClickHouse and Doris bindings push down supported leading filters | `data/bindings/ray_clickhouse.py`, `data/bindings/ray_doris.py` | Single-node tests verify this path. Remaining transform steps run in Ray Data. D4 performance, broader reads, and multi-node execution require separate evidence |
+| HDFS has a Ray Data adapter with a pending cluster gate | `data/bindings/ray_hdfs.py` | See the [support matrix](../reference/support-matrix.md#data) for verified paths. Built-in Hive reads are unsupported |
 
 <!-- END -->

@@ -21,6 +21,7 @@ from tributo.inference.kernel import KernelBatchPredictor, PredictionKernelFacto
 
 logger = logging.getLogger(__name__)
 
+_ACTOR_START_TIMEOUT_S = 60.0
 _CLEANUP_TIMEOUT_S = 30.0
 
 
@@ -210,7 +211,17 @@ class PreparedInferenceWorkers:
         )
         for _ in range(plan.execution.concurrency):
             self.actors.append(worker.remote(plan, factory, constructor_options))
-        actor_nodes = ray.get([actor.node_id.remote() for actor in self.actors])
+        try:
+            actor_nodes = ray.get(
+                [actor.node_id.remote() for actor in self.actors],
+                timeout=_ACTOR_START_TIMEOUT_S,
+            )
+        except ray.exceptions.GetTimeoutError:
+            raise InsufficientReadCapacityError(
+                "Prepared inference actors did not start within "
+                f"{_ACTOR_START_TIMEOUT_S:g} seconds; "
+                "check available cluster resources or reduce execution.concurrency"
+            ) from None
         allocated: dict[str, float] = {}
         for node_id in actor_nodes:
             allocated[node_id] = (

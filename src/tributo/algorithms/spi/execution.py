@@ -208,6 +208,13 @@ class FrameworkNativeAlgorithm(ABC):
     def bind_datasets(self, datasets: Mapping[str, object]) -> Mapping[str, object]:
         """Bind canonical datasets without driver materialization."""
 
+    @staticmethod
+    def _empty_training_input_error() -> AlgorithmConfigurationError:
+        """Build the diagnostic for a verified empty training input."""
+        return AlgorithmConfigurationError(
+            "framework-native training Dataset must be non-empty"
+        )
+
     @abstractmethod
     def build_trainer(
         self,

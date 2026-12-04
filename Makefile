@@ -5,12 +5,13 @@ BUILDDIR ?= docs/_build
 HTMLDIR ?= $(BUILDDIR)/html
 SPHINXOPTS ?=
 
-.PHONY: help docs-check html strict spelling linkcheck api-smoke api-reference rtd clean
+.PHONY: help docs-check html strict bilingual spelling linkcheck api-smoke api-reference rtd clean
 
 help:
 	@echo "html        Build the Sphinx site"
 	@echo "docs-check  Validate generated references, navigation, CLI, style, and examples"
 	@echo "strict      Rebuild with warnings and missing references as errors"
+	@echo "bilingual   Build English and Chinese under one site root"
 	@echo "spelling    Check documentation spelling"
 	@echo "linkcheck   Check external links"
 	@echo "api-smoke   Import documented APIs and inspect the CLI tree"
@@ -30,6 +31,12 @@ docs-check:
 strict:
 	$(SPHINXBUILD) -b dirhtml -a -E -n -W --keep-going -j auto \
 		"$(SOURCEDIR)" "$(HTMLDIR)" $(SPHINXOPTS)
+
+bilingual:
+	$(MAKE) strict HTMLDIR="$(HTMLDIR)" \
+		SPHINXOPTS="$(SPHINXOPTS) -D language=en"
+	$(MAKE) strict HTMLDIR="$(HTMLDIR)/zh" \
+		SPHINXOPTS="$(SPHINXOPTS) -D language=zh_CN"
 
 spelling:
 	TRIBUTO_DOCS_SKIP_INTERSPHINX=1 $(SPHINXBUILD) \
@@ -52,8 +59,7 @@ api-reference:
 rtd: docs-check
 	@test -n "$(HTMLDIR)" || \
 		{ echo "HTMLDIR must point to the Read the Docs output directory"; exit 2; }
-	$(SPHINXBUILD) -b dirhtml -a -E -n -W --keep-going -j auto \
-		"$(SOURCEDIR)" "$(HTMLDIR)" $(SPHINXOPTS)
+	$(MAKE) bilingual HTMLDIR="$(HTMLDIR)"
 
 clean:
 	$(SPHINXBUILD) -M clean "$(SOURCEDIR)" "$(BUILDDIR)"

@@ -1,0 +1,42 @@
+# Simplified Chinese translation of Tributo documentation.
+# Copyright (C) 2026, Tributo Contributors
+msgid ""
+msgstr ""
+"Project-Id-Version: Tributo \n"
+"Report-Msgid-Bugs-To: \n"
+"POT-Creation-Date: 2026-12-03 00:00+0000\n"
+"PO-Revision-Date: 2026-12-03 00:00+0000\n"
+"Last-Translator: Tributo Contributors\n"
+"Language: zh_Hans_CN\n"
+"Language-Team: Tributo Contributors\n"
+"Plural-Forms: nplurals=1; plural=0;\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=utf-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Generated-By: Babel 2.18.0\n"
+
+msgid "Model lifecycle"
+msgstr "模型生命周期"
+
+msgid ""
+"Formal trainer output flows through the bundle export service. A bundle contains validated "
+"artifacts, manifests, digests, schema signatures, roles, and source provenance."
+msgstr "正式训练的产物通过 Bundle 导出服务发布。Bundle 包含经过验证的制品、清单、摘要、schema 签名、角色和来源信息。"
+
+msgid ""
+"Bundle publication in v1.0.0 supports local paths, `file://` URIs, and S3. Third-party hooks can "
+"consume publication events through the plugin contract."
+msgstr "v1.0.0 支持向本地路径、`file://` URI 和 S3 发布 Bundle。第三方 Hook 可通过插件契约接收发布事件。"
+
+msgid ""
+"The availability of an exporter does not imply that every runtime can load its format. Unified "
+"serving requires a registered flavor and loader."
+msgstr "导出格式与运行时能力分别声明。统一在线服务需要已注册的 flavor 及对应加载器。"
+
+msgid ""
+"See the [support matrix](../reference/support-matrix.md) for supported export, publication, and "
+"runtime combinations. See the generated [Model lifecycle API](../reference/api/model-"
+"lifecycle.md) for public signatures and stability labels."
+msgstr ""
+"导出、发布和运行时组合见[支持矩阵](../reference/support-matrix.md)。公开签名和稳定性标注见自动生成的[模型生命周期 API](../reference/api"
+"/model-lifecycle.md)。"

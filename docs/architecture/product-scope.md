@@ -69,12 +69,13 @@ Dataset, Ray Data, Iceberg, and database-specific distributed
 connectors: Tributo describes *what* to read; an installed engine or Binding
 owns file discovery, decoding, SQL, split planning, transport, and batch loops.
 
-The bounded-ingestion implementation has Ray Data Conformance evidence for
-Local/S3 Parquet and CSV, Local/S3 Iceberg, and PostgreSQL. Built-in Hive table reads are unsupported.
-HDFS has a Ray Data adapter but still requires its cluster gate. ClickHouse and
-Doris have optional thin adapters for independent engine packages but remain
-unsupported until those packages pass real-infrastructure tests. A
-configuration enum or adapter alone is never a support claim.
+Ray Data Conformance covers local/S3 Parquet and CSV, local/S3 Iceberg, and
+PostgreSQL. Optional ClickHouse and Doris bindings delegate reads to native
+connectors. Single-node tests with both databases verify pushdown for supported
+filters. Broader read coverage and multi-node Conformance have separate gates.
+HDFS has a Ray Data adapter with a pending cluster gate. Built-in Hive table
+reads are unsupported. See the [support matrix](../reference/support-matrix.md#data)
+for the evidence and limits of each path.
 
 The narrow `tributo.ingestion_bindings` entry-point group discovers versioned
 descriptors only. It has no plugin lifecycle, dependency installation, third

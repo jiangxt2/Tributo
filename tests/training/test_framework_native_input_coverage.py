@@ -12,6 +12,7 @@ from typing import Any, cast
 import pytest
 from ray.job_submission import JobStatus, JobSubmissionClient
 
+from tests.support.core_wheel import core_wheel_runtime_env
 from tributo._common import DEFAULT_DASHBOARD_URL
 from tributo.training import wait_for_job
 
@@ -66,15 +67,14 @@ def test_framework_native_roles_are_counted_on_ray_cluster(
         )
 
     run_id = f"framework-native-coverage-{uuid.uuid4().hex}"
-    runtime_env = {
-        "working_dir": "/workspace/tributo-src",
-        "py_modules": [str(core_wheel)],
-        "env_vars": {
+    runtime_env = core_wheel_runtime_env(
+        core_wheel,
+        env_vars={
             "RAY_ENABLE_UV_RUN_RUNTIME_ENV": "0",
             "RAY_ACCEL_ENV_VAR_OVERRIDE_ON_ZERO": "0",
             "TRIBUTO_RUN_ID": run_id,
         },
-    }
+    )
     job_id = job_client.submit_job(
         entrypoint="python tests/training/jobs/framework_native_input_coverage_job.py",
         runtime_env=runtime_env,

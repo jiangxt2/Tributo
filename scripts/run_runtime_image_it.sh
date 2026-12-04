@@ -62,7 +62,7 @@ if [[ -n "${TRIBUTO_IMAGE_PLATFORM:-}" ]]; then
 fi
 "${BUILD_COMMAND[@]}"
 
-runtime_platform="$(python -c 'import json, sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["platform"])' "$OUTPUT_DIR/image/manifest.json")"
+runtime_platform="$(uv run --locked --no-sync python -c 'import json, sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["platform"])' "$OUTPUT_DIR/image/manifest.json")"
 case "$runtime_platform" in
     linux/amd64|linux/arm64) ;;
     *)
@@ -73,7 +73,7 @@ esac
 export TRIBUTO_RUNTIME_PLATFORM="$runtime_platform"
 
 docker_compose --project-name "$PROJECT" --file "$COMPOSE_FILE" up \
-    --detach --wait --wait-timeout 180
+    --detach --no-build --pull never --wait --wait-timeout 180
 docker_compose --project-name "$PROJECT" --file "$COMPOSE_FILE" exec --no-TTY ray-head \
     ray job submit \
     --address http://127.0.0.1:8265 \

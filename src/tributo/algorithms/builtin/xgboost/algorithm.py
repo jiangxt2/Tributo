@@ -22,6 +22,7 @@ from tributo.algorithms.api import (
     QualifiedReference,
     ResolvedAlgorithmPlan,
 )
+from tributo.algorithms.api.errors import EmptyTrainingInputError
 from tributo.algorithms.builtin.xgboost.contracts import (
     XGBoostInputValidator,
     _checkpoint_evaluation_config,
@@ -100,6 +101,7 @@ def _train_loop(config: dict[str, Any]) -> None:
     actual = validate_worker_environment(config["expected_environment_spec"])
     if actual != config["expected_environment_versions"]:
         raise AlgorithmExecutionError("XGBoost worker environment differs from driver")
+    import numpy as np
     import xgboost
     from ray import train
     from ray.train import Checkpoint
@@ -176,7 +178,9 @@ def _train_loop(config: dict[str, Any]) -> None:
                 if not frame.empty:
                     self.has_rows = True
                     input_data(
-                        data=frame[feature_names].to_numpy(),
+                        data=frame[feature_names].to_numpy(
+                            dtype=np.float32, na_value=np.nan
+                        ),
                         label=frame[label_name].to_numpy(),
                     )
                     return True
@@ -500,6 +504,10 @@ class DistributedXGBoost(FrameworkNativeAlgorithm):
             materialization_path(self.plan.algorithm_config.get("data", {})) is not None
         )
 
+    @staticmethod
+    def _empty_training_input_error() -> AlgorithmConfigurationError:
+        return EmptyTrainingInputError("XGBoost train input has 0 rows")
+
     def bind_datasets(self, datasets: Mapping[str, object]) -> Mapping[str, object]:
         try:
             XGBoostInputValidator().validate(
@@ -543,7 +551,13 @@ class DistributedXGBoost(FrameworkNativeAlgorithm):
             if role not in datasets:
                 continue
             dataset = cast(Any, datasets[role])
-            schema = dataset.schema()
+            schema = dataset.schema(fetch_if_missing=role != "train")
+            if schema is None and role == "train":
+                # Reuse one bounded read for both the row and schema checks.
+                sample = dataset.limit(1).materialize()
+                if sample.count() == 0:
+                    raise self._empty_training_input_error()
+                schema = sample.schema(fetch_if_missing=False)
             if schema is None:
                 raise AlgorithmConfigurationError(
                     f"XGBoost {role} schema is unavailable"

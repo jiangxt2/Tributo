@@ -17,6 +17,7 @@ from ray.tune.schedulers import (
     PopulationBasedTraining,
     PopulationBasedTrainingReplay,
 )
+from ray.tune.search import ConcurrencyLimiter, Searcher
 
 from tributo._common.immutable import deep_thaw
 from tributo._common.reporting.session import (
@@ -190,6 +191,9 @@ class PortableTuneRunner:
     for native Tune configuration. Supply a Ray ``RunConfig`` to ``run``.
     Pass scheduler objects rather than strings. For XGBoost intermediate
     reports, set ``progress_attr`` and configure ASHA's ``time_attr`` to match.
+    Torch trials reserve one CPU for the Tune driver. Ray Train reserves the
+    workers separately. The Torch strategy runs one trial at a time and
+    accepts the default search algorithm or a Ray ``Searcher`` with a limit of one.
     """
 
     def __init__(
@@ -376,23 +380,39 @@ class PortableTuneRunner:
 
         distribution = self._descriptor.registration.distribution_spec
         assert distribution is not None
-        resources = (
-            self._request.resources_per_worker or distribution.resources_per_worker
-        )
-        worker_bundle = {
-            "CPU": resources.num_cpus,
-            "GPU": resources.num_gpus,
-            **dict(resources.custom),
-        }
-        if resources.memory_bytes is not None:
-            worker_bundle["memory"] = resources.memory_bytes
-        placement = PlacementGroupFactory(
-            [
-                {"CPU": 1},
-                *[worker_bundle for _ in range(self._request.worker_count)],
-            ],
-            strategy="SPREAD",
-        )
+        bundles: list[dict[str, float]] = [{"CPU": 1}]
+        if distribution.strategy is DistributionStrategy.RAY_TRAIN_TORCH:
+            # Multiple Tune drivers could starve Ray Train's worker groups.
+            if tune_config.max_concurrent_trials not in (None, 1):
+                raise JobConfigurationError(
+                    "portable Torch Tune requires max_concurrent_trials=1 or None"
+                )
+            search_alg = tune_config.search_alg
+            if isinstance(search_alg, ConcurrencyLimiter):
+                if search_alg.max_concurrent != 1:
+                    raise JobConfigurationError(
+                        "portable Torch Tune requires ConcurrencyLimiter(max_concurrent=1)"
+                    )
+                tune_config.max_concurrent_trials = None
+            elif search_alg is None or isinstance(search_alg, Searcher):
+                tune_config.max_concurrent_trials = 1
+            else:
+                raise JobConfigurationError(
+                    "portable Torch Tune requires the default search algorithm or a Ray Searcher"
+                )
+        else:
+            resources = (
+                self._request.resources_per_worker or distribution.resources_per_worker
+            )
+            worker_bundle = {
+                "CPU": resources.num_cpus,
+                "GPU": resources.num_gpus,
+                **dict(resources.custom),
+            }
+            if resources.memory_bytes is not None:
+                worker_bundle["memory"] = resources.memory_bytes
+            bundles.extend(worker_bundle for _ in range(self._request.worker_count))
+        placement = PlacementGroupFactory(bundles, strategy="SPREAD")
         from ray import tune as ray_tune
 
         trainable = ray_tune.with_resources(self._trainable(), placement)

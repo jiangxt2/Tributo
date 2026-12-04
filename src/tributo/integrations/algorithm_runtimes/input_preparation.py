@@ -4,19 +4,29 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable, Mapping
-from concurrent.futures import ThreadPoolExecutor
-from contextvars import copy_context
 from types import MappingProxyType
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
+import ray
 from ray.train.v2.api.callback import UserCallback
 from ray.train.v2.api.config import RunConfig
 from ray.train.v2.api.data_parallel_trainer import DataParallelTrainer
 from ray.util.queue import Empty, Queue
+from ray.util.scheduling_strategies import NodeAffinitySchedulingStrategy
 
 from tributo.algorithms.api import AlgorithmConfigurationError, AlgorithmExecutionError
 
+if TYPE_CHECKING:
+    from ray.actor import ActorHandle
+
 logger = logging.getLogger(__name__)
+_CANCEL_GRACE_S = 5.0
+
+
+@ray.remote(num_cpus=0, max_retries=0, max_calls=1)
+def _run_fit(fit: Callable[[], Any]) -> Any:
+    """Run fit in a dedicated process that owns its Ray Train controller."""
+    return fit()
 
 
 class _PreparedInputReport(UserCallback):
@@ -131,29 +141,53 @@ class PreparedInputReporting:
     def fit(self, fit: Callable[[], Any]) -> Any:
         if self._events is None:
             raise RuntimeError("preparation reporting has not started")
-        context = copy_context()
-        with ThreadPoolExecutor(max_workers=1) as executor:
-            future = executor.submit(context.run, fit)
-            try:
-                while not future.done() and not self._delivered:
-                    try:
-                        event = self._events.get(timeout=0.1)
-                    except Empty:
-                        continue
-                    self._accept(event)
-                result = future.result()
-                if not self._delivered:
-                    raise AlgorithmExecutionError(
-                        "Trainer finished without reporting prepared input counts"
-                    )
-                return result
-            except BaseException:
-                self._release(False)
+        fit_ref = _run_fit.options(
+            scheduling_strategy=NodeAffinitySchedulingStrategy(
+                ray.get_runtime_context().get_node_id(), soft=False
+            )
+        ).remote(fit)
+        reported = False
+        try:
+            while not self._delivered:
+                if ray.wait([fit_ref], timeout=0, fetch_local=False)[0]:
+                    break
                 try:
-                    future.result()
-                except BaseException:
-                    pass
-                raise
+                    event = self._events.get(timeout=0.1)
+                except Empty:
+                    continue
+                reported = True
+                self._accept(event)
+            result = ray.get(fit_ref)
+            if not self._delivered:
+                raise AlgorithmExecutionError(
+                    "Trainer finished without reporting prepared input counts"
+                )
+            return result
+        except BaseException as exc:
+            self._stop_fit(
+                fit_ref, reject_report=reported and isinstance(exc, Exception)
+            )
+            raise
+
+    def _stop_fit(self, fit_ref: ray.ObjectRef, *, reject_report: bool) -> None:
+        if reject_report and not self._released and self.acknowledgements is not None:
+            try:
+                # Submit the same batch operation as Queue.put_nowait_batch
+                # without waiting on the queue actor during error handling.
+                queue_actor = cast("ActorHandle", self.acknowledgements.actor)
+                queue_actor.put_nowait_batch.remote([False] * self._worker_count)
+                if ray.wait([fit_ref], timeout=_CANCEL_GRACE_S, fetch_local=False)[0]:
+                    return
+            except Exception as exc:
+                logger.warning(
+                    "Input preparation rejection failed (%s)", type(exc).__name__
+                )
+        try:
+            ray.cancel(fit_ref, force=True, recursive=True)
+            if not ray.wait([fit_ref], timeout=_CANCEL_GRACE_S, fetch_local=False)[0]:
+                logger.warning("Training task did not acknowledge cancellation in time")
+        except Exception as exc:
+            logger.warning("Training task cancellation failed (%s)", type(exc).__name__)
 
     def close(self) -> None:
         for channel in (self._events, self.acknowledgements):

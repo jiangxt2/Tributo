@@ -1,4 +1,5 @@
-# Developer guide
+(developer-guide)=
+# Development and extensions
 
 Tributo keeps planning, data movement, execution, and publication contracts
 separate. New integrations should implement the relevant protocol instead of
@@ -16,6 +17,7 @@ and quarantined suites.
 documentation
 ../architecture/index
 ../integrations/index
+../how-to/custom-distributed-algorithms
 testing
 ```
 

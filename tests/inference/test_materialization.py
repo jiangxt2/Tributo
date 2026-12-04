@@ -11,6 +11,7 @@ from unittest.mock import Mock, patch
 import numpy as np
 import pyarrow as pa
 import pytest
+from ray.exceptions import GetTimeoutError
 
 from tests.inference.test_executor import (
     _BoundSink,
@@ -275,6 +276,49 @@ def test_inference_requires_a_node_that_fits_the_doris_read_task(
     for actor in actors:
         actor.close.remote.assert_not_called()
         kill.assert_any_call(actor, no_restart=True)
+
+
+def test_actor_start_timeout_releases_owners_before_source_reads() -> None:
+    plan = _plan()
+    plan = plan.model_copy(
+        update={
+            "execution": plan.execution.model_copy(
+                update={"concurrency": 2, "materialization": InputMaterialization()}
+            )
+        }
+    )
+    dataset = Mock()
+    inputs = _Inputs(dataset)
+    actors = [Mock(), Mock()]
+    worker = Mock()
+    worker.options.return_value.remote.side_effect = actors
+    nodes = [{"Alive": True, "NodeID": "node", "Resources": {"CPU": 4}}]
+    with (
+        patch(
+            "tributo.inference.materialization.ray.cluster_resources",
+            return_value={"CPU": 4},
+        ),
+        patch("tributo.inference.materialization.ray.nodes", return_value=nodes),
+        patch("tributo.inference.materialization.ray.remote", return_value=worker),
+        patch(
+            "tributo.inference.materialization.ray.get", side_effect=GetTimeoutError
+        ) as get,
+        patch("tributo.inference.materialization.ray.kill") as kill,
+    ):
+        executor = RayMapBatchesExecutor(inputs, kernel_factory=_Factory())
+        result = executor.execute_bound(plan, _BoundSink(_Sink(), plan.result_sink))
+
+    assert result.status == "failed" and result.failure is not None
+    assert result.failure.error_type == "InsufficientReadCapacityError"
+    get.assert_called_once_with(
+        [actor.node_id.remote.return_value for actor in actors], timeout=60
+    )
+    assert kill.call_count == len(actors)
+    for actor in actors:
+        kill.assert_any_call(actor, no_restart=True)
+        actor.close.remote.assert_not_called()
+    dataset.streaming_split.assert_not_called()
+    assert inputs.opened.cancel_calls == 1
 
 
 def test_cancellation_does_not_wait_for_a_blocked_split_reader() -> None:

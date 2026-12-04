@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import signal
 import threading
 import time
 from dataclasses import dataclass
@@ -73,10 +74,20 @@ def _source(metadata: dict[str, Any]) -> IngestionRequest:
     )
 
 
-def _counted_train_loop(config: dict[str, Any], *, root: str, case: str) -> None:
+def _counted_train_loop(
+    config: dict[str, Any], *, root: str, case: str, expected_rows: int
+) -> None:
     import xgboost
 
     from tributo.algorithms.builtin.xgboost.algorithm import _train_loop
+
+    if case == "train-cancel":
+        node = ray.get_runtime_context().get_node_id()
+        (Path(root) / f"blocked-train-{node}.json").write_text(
+            json.dumps({"node": node, "pid": os.getpid()})
+        )
+        threading.Event().wait(90)
+        raise AssertionError("Training worker was not cancelled")
 
     native_fit = xgboost.train
 
@@ -84,7 +95,7 @@ def _counted_train_loop(config: dict[str, Any], *, root: str, case: str) -> None
         marker = Path(root) / f"stats-{case}.json"
         assert marker.exists()
         data = json.loads(marker.read_text())
-        assert data["rows"] == {"train": 500000}
+        assert data["rows"] == {"train": expected_rows}
         (Path(root) / f"fit-{case}-{os.uname().nodename}.json").write_text(
             json.dumps({"time": time.time(), "pid": os.getpid()})
         )
@@ -94,15 +105,56 @@ def _counted_train_loop(config: dict[str, Any], *, root: str, case: str) -> None
         _train_loop(config)
 
 
-def _train(
-    root: Path, ingestion: IngestionRequest, rows: int, *, reject: bool = False
-) -> None:
+def _interrupt_blocked_training(root: Path, stopped: threading.Event) -> None:
+    deadline = time.monotonic() + 60
+    while not stopped.wait(0.05):
+        if (
+            len(list(root.glob("blocked-train-*.json"))) == 2
+            or time.monotonic() >= deadline
+        ):
+            os.kill(os.getpid(), signal.SIGINT)
+            return
+
+
+def _assert_training_workers_exited(root: Path) -> None:
+    from ray.util.scheduling_strategies import NodeAffinitySchedulingStrategy
+
+    workers = [json.loads(p.read_text()) for p in root.glob("blocked-train-*.json")]
+    assert len(workers) == 2 and len({w["node"] for w in workers}) == 2
+
+    @ray.remote(num_cpus=0)
+    def is_alive(pid: int) -> bool:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return False
+        return True
+
+    deadline = time.monotonic() + 20
+    while time.monotonic() < deadline:
+        refs = [
+            is_alive.options(
+                scheduling_strategy=NodeAffinitySchedulingStrategy(
+                    w["node"], soft=False
+                )
+            ).remote(w["pid"])
+            for w in workers
+        ]
+        if not any(ray.get(refs, timeout=max(0, deadline - time.monotonic()))):
+            return
+        time.sleep(0.1)
+    raise AssertionError(f"Cancelled training still has live workers: {workers}")
+
+
+def _train(root: Path, ingestion: IngestionRequest, rows: int, *, case: str) -> None:
     from functools import partial
 
     from tributo.algorithms.builtin.xgboost import algorithm
 
-    case = "train-reject" if reject else "train"
-    algorithm._train_loop = partial(_counted_train_loop, root=str(root), case=case)
+    reject = case == "train-reject"
+    algorithm._train_loop = partial(
+        _counted_train_loop, root=str(root), case=case, expected_rows=rows
+    )
     inputs = {"train": IngestionInputInvocation(request=ingestion)}
     request = ExecutionRequest(
         algorithm_request=AlgorithmRequest(
@@ -150,18 +202,38 @@ def _train(
         if reject:
             raise RuntimeError("INJECTED_COUNT_REJECTION")
 
+    stopped = threading.Event()
+    interrupter = None
+    if case == "train-cancel":
+        interrupter = threading.Thread(
+            target=_interrupt_blocked_training, args=(root, stopped), daemon=True
+        )
+        interrupter.start()
     try:
         result = build_algorithm_dispatcher().execute(
             request,
             InputExecutionContext(inputs, on_input_prepared=prepared),
             resolution_context=InputResolutionContext(values=inputs),
         )
+    except KeyboardInterrupt:
+        if case != "train-cancel":
+            raise
+        assert not (root / f"stats-{case}.json").exists()
+        assert not list(root.glob(f"fit-{case}-*.json"))
+        _assert_training_workers_exited(root)
+        print("RESULT", json.dumps({"cancelled_before_report": True}), flush=True)
+        return
     except RuntimeError as exc:
         if not reject or "INJECTED_COUNT_REJECTION" not in str(exc):
             raise
         assert not list(root.glob(f"fit-{case}-*.json"))
         print("RESULT", json.dumps({"callback_rejected": True}), flush=True)
         return
+    finally:
+        stopped.set()
+        if interrupter is not None:
+            interrupter.join()
+    assert case != "train-cancel", "interrupted training returned a result"
     assert not reject, "rejected input reached training"
     assert result.execution.status == "succeeded"
     receipt = result.execution_receipt
@@ -454,6 +526,7 @@ def main() -> None:
         "--case",
         choices=[
             "train",
+            "train-cancel",
             "train-reject",
             "native-tensor",
             "named-index",
@@ -480,12 +553,12 @@ def main() -> None:
     ingestion = _source(metadata)
     if args.case in {"native-tensor", "named-index"}:
         _arrow_input(args.root, args.case)
-    elif args.case in {"train", "train-reject"}:
+    elif args.case in {"train", "train-reject", "train-cancel"}:
         _train(
             args.root,
             ingestion,
             metadata["expected_rows"],
-            reject=args.case == "train-reject",
+            case=args.case,
         )
     else:
         _infer(args.root, args.case, ingestion, metadata)

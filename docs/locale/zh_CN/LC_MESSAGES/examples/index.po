@@ -1,0 +1,102 @@
+# Simplified Chinese translation of Tributo documentation.
+# Copyright (C) 2026, Tributo Contributors
+msgid ""
+msgstr ""
+"Project-Id-Version: Tributo \n"
+"Report-Msgid-Bugs-To: \n"
+"POT-Creation-Date: 2026-12-03 00:00+0000\n"
+"PO-Revision-Date: 2026-12-03 00:00+0000\n"
+"Last-Translator: Tributo Contributors\n"
+"Language: zh_Hans_CN\n"
+"Language-Team: Tributo Contributors\n"
+"Plural-Forms: nplurals=1; plural=0;\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=utf-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Generated-By: Babel 2.18.0\n"
+
+msgid "Examples"
+msgstr "示例"
+
+msgid ""
+"Repository-backed examples use one of three verification levels. Local setup examples execute in "
+"the unit suite. Every root `examples/*.py` cluster example is syntax-compiled in the docs gate "
+"and relies on the named integration gate for runtime evidence. External-service examples state "
+"their prerequisite instead of contacting infrastructure during a Read the Docs build."
+msgstr "仓库示例具有不同的验证范围。本地设置示例在单测中执行。根目录 `examples/*.py` 中的集群示例通过文档语法检查，并由对应集成套件提供运行证据。外部服务示例说明环境前置要求。"
+
+msgid "Workflow"
+msgstr "工作流"
+
+msgid "Source"
+msgstr "源文件"
+
+msgid "Verification"
+msgstr "验证"
+
+msgid "Tune, train, and predict with XGBoost"
+msgstr "使用 XGBoost 调优、训练和预测"
+
+msgid "[End-to-end classification case](end-to-end.md)"
+msgstr "[全流程分类案例](end-to-end.md)"
+
+msgid "Compare results across local, Ray Jobs, and KubeRay execution"
+msgstr "对比本地、Ray Jobs 和 KubeRay 的运行结果"
+
+msgid "Prepare the Core local-data quickstart"
+msgstr "准备 Core 本地快速开始"
+
+#, python-brace-format
+msgid "{download}`create_quickstart_data.py <doc_code/create_quickstart_data.py>`"
+msgstr "{download}`create_quickstart_data.py <doc_code/create_quickstart_data.py>`"
+
+msgid ""
+"Input creation and the linked `local_data.py` Ray Data path execute in "
+"`tests/docs/test_doc_examples.py`"
+msgstr "`tests/docs/test_doc_examples.py` 生成输入并执行 `local_data.py` 的 Ray Data 路径。"
+
+msgid "Read and write local Parquet"
+msgstr "读写本地 Parquet"
+
+#, python-brace-format
+msgid "{download}`local_data.py <doc_code/local_data.py>`"
+msgstr "{download}`local_data.py <doc_code/local_data.py>`"
+
+msgid "Executed with Ray Data in a temporary directory by `tests/docs/test_doc_examples.py`"
+msgstr "`tests/docs/test_doc_examples.py` 使用 Ray Data 和临时目录验证。"
+
+msgid "Submit a Ray job"
+msgstr "提交 Ray 作业"
+
+#, python-brace-format
+msgid "{download}`basic_submission.py <../../examples/basic_submission.py>`"
+msgstr "{download}`basic_submission.py <../../examples/basic_submission.py>`"
+
+msgid "Requires a reachable Ray dashboard; job client contracts have unit and integration coverage"
+msgstr "需要可访问的 Ray dashboard。单测和集成测试覆盖作业客户端契约。"
+
+msgid "Run batch inference"
+msgstr "运行批量推理"
+
+#, python-brace-format
+msgid "{download}`batch_inference.py <../../examples/batch_inference.py>`"
+msgstr "{download}`batch_inference.py <../../examples/batch_inference.py>`"
+
+msgid "Requires Ray, a model, and input data; the inference Gate supplies runtime evidence"
+msgstr "需要 Ray、模型和输入数据。推理集成套件提供运行证据。"
+
+msgid "Serve an ONNX model"
+msgstr "部署 ONNX 模型"
+
+#, python-brace-format
+msgid "{download}`serve_onnx_model.py <../../examples/serve_onnx_model.py>`"
+msgstr "{download}`serve_onnx_model.py <../../examples/serve_onnx_model.py>`"
+
+msgid "Requires Ray Serve and a model; serving contracts have targeted tests"
+msgstr "需要 Ray Serve 和模型。服务契约有定向测试。"
+
+msgid ""
+"The documentation workflow does not rerun Docker, database, S3, or remote cluster Gates for "
+"prose-only changes. It preserves their source-aligned example paths and runs the existing static "
+"and real-import checks."
+msgstr "仅修改文字时，文档工作流运行静态检查和真实导入检查。涉及 Docker、数据库、S3 或远程集群的运行证据由对应套件提供。"

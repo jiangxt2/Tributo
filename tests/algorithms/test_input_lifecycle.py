@@ -13,9 +13,11 @@ from tributo.algorithms.api import (
     AlgorithmInputError,
     AlgorithmOperation,
     AlgorithmRegistration,
+    FailureCategory,
     ResolvedAlgorithmPlan,
     WorkerExecutionResult,
 )
+from tributo.algorithms.api.errors import EmptyTrainingInputError
 from tributo.algorithms.core import (
     AlgorithmDispatcher,
     AlgorithmPlanner,
@@ -80,6 +82,19 @@ class _InvalidResultRuntime(_SuccessfulRuntime):
     def execute(self, envelope: RuntimeExecutionEnvelope) -> WorkerExecutionResult:
         del envelope
         return cast(WorkerExecutionResult, object())
+
+
+class _FailedResultRuntime(_SuccessfulRuntime):
+    def execute(self, envelope: RuntimeExecutionEnvelope) -> WorkerExecutionResult:
+        return WorkerExecutionResult(
+            execution=AlgorithmExecutionResult(
+                status="failed",
+                failure_category=FailureCategory.INPUT,
+                error_type="DorisReadError",
+                error_message="worker did not complete input",
+            ),
+            actual_versions={},
+        )
 
 
 class _CloseFailingBinding(RuntimeInputBinding):
@@ -212,6 +227,47 @@ def test_preparation_observer_rejects_a_runtime_without_worker_preparation(
     assert not observed
 
 
+@pytest.mark.parametrize(
+    ("compiled_result", "suffix"),
+    [("pushed", " after source filters"), ("residual", ""), (None, "")],
+)
+def test_coordinator_only_reports_source_filters_when_supported_by_receipt(
+    binary_columns, compiled_result, suffix
+) -> None:
+    class EmptyRuntime(_SuccessfulRuntime):
+        def execute(self, envelope: RuntimeExecutionEnvelope) -> WorkerExecutionResult:
+            raise EmptyTrainingInputError("XGBoost train input has 0 rows")
+
+    class Resolver(FakeInputResolver):
+        def open(self, binding, descriptor, context) -> ResolvedInputLease:
+            lease = super().open(binding, descriptor, context)
+            if compiled_result is not None:
+                lease.provenance = {
+                    "receipt": {
+                        "transform_decisions": [
+                            {
+                                "transform_type": "filter_eq",
+                                "compiled_result": compiled_result,
+                            }
+                        ],
+                    },
+                }
+            return lease
+
+    with pytest.raises(EmptyTrainingInputError) as failure:
+        _dispatcher(EmptyRuntime(), resolver=Resolver()).execute(
+            formal_request(request_for("external_function", AlgorithmOperation.FIT)),
+            InputExecutionContext(
+                {
+                    "binary-fixture": FakeInputInvocation(
+                        FakeTabularPayload(binary_columns)
+                    )
+                }
+            ),
+        )
+    assert str(failure.value) == f"XGBoost train input has 0 rows{suffix}"
+
+
 def test_coordinator_uses_one_run_identity_for_runtime_and_result(
     binary_columns: dict[str, tuple[object, ...]],
 ) -> None:
@@ -247,6 +303,22 @@ def test_coordinator_cancels_lease_and_preserves_primary_failure(
 
     assert calls == ["cancelled"]
     assert "cleanup also failed: RuntimeError" in exc.value.__notes__
+
+
+def test_coordinator_preserves_worker_failure_without_execution_receipt(
+    binary_columns: dict[str, tuple[object, ...]],
+) -> None:
+    result = _dispatcher(_FailedResultRuntime()).execute(
+        formal_request(request_for("external_function", AlgorithmOperation.FIT)),
+        InputExecutionContext(
+            {"binary-fixture": FakeInputInvocation(FakeTabularPayload(binary_columns))}
+        ),
+    )
+
+    assert result.execution.failure_category is FailureCategory.INPUT
+    assert result.execution.error_type == "DorisReadError"
+    assert result.execution.error_message == "worker did not complete input"
+    assert result.execution_receipt is None
 
 
 def test_coordinator_still_closes_lease_when_binding_cleanup_fails(

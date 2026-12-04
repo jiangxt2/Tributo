@@ -87,7 +87,16 @@ EXCLUDED_DIRECTORY_NAMES = {
     "logs",
 }
 EXCLUDED_FILE_NAMES = {".coverage", ".pypirc", "id_rsa", "id_ed25519"}
-PROJECT_PREFIXES = frozenset({"tributo-ingestion", "tributo-hdfs-ingestion"})
+PROJECT_PREFIXES = frozenset(
+    {
+        "tributo-ingestion",
+        "tributo-hdfs-ingestion",
+        "tributo-model-export",
+        "tributo-model-export-it",
+        "tributo-tune-it",
+        "tributo-algorithm-contract-it",
+    }
+)
 DIGEST_REFERENCE_PATTERN = re.compile(r"^.+:[^/@]+@sha256:[0-9a-f]{64}$")
 LOCAL_RUNTIME_BASE_IMAGE = LOCAL_BASE_IMAGE
 LOCAL_RUNTIME_UV_IMAGE = "tributo-uv:0.11.23"
@@ -2067,9 +2076,11 @@ def _project_version_in_service(env: dict[str, str], service: str) -> str:
     return result.stdout.strip()
 
 
-def _run_streamed(command: Sequence[str], env: dict[str, str], log_path: Path) -> None:
+def _run_streamed(
+    command: Sequence[str], env: dict[str, str], log_path: Path, *, append: bool = False
+) -> None:
     print(f"+ {shlex.join(command)}", flush=True)
-    with log_path.open("w", encoding="utf-8") as log_file:
+    with log_path.open("a" if append else "w", encoding="utf-8") as log_file:
         process = subprocess.Popen(
             list(command),
             cwd=ROOT,
@@ -2082,11 +2093,20 @@ def _run_streamed(command: Sequence[str], env: dict[str, str], log_path: Path) -
             process.kill()
             process.wait()
             raise TributoITError("integration-test process stdout pipe is unavailable")
-        for line in process.stdout:
-            sys.stdout.write(line)
-            sys.stdout.flush()
-            log_file.write(line)
-        return_code = process.wait()
+        try:
+            for line in process.stdout:
+                sys.stdout.write(line)
+                sys.stdout.flush()
+                log_file.write(line)
+            return_code = process.wait()
+        except BaseException:
+            process.terminate()
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+            raise
     if return_code != 0:
         raise TributoITError(
             f"integration test failed with exit code {return_code}; log={log_path}"
@@ -2120,40 +2140,81 @@ def _validate_project(project: str, prefix: str = "tributo-ingestion") -> None:
         )
 
 
-def _run_docker_ray_suite(
+@dataclass(frozen=True)
+class DockerRaySuite:
+    """Prepared Compose project shared by the owned Docker Ray suites."""
+
+    env: dict[str, str]
+    runtime: PreparedRuntime
+    log_dir: Path
+    test_log: Path
+    service_log: Path
+    extra_files: tuple[Path, ...] = ()
+
+    def command(self, *args: str) -> list[str]:
+        files = [arg for path in self.extra_files for arg in ("--file", str(path))]
+        return _compose_args(*files, *args)
+
+
+def _write_docker_diagnostics(directory: Path, phase: str) -> None:
+    for name, command in (
+        ("images", ["docker", "image", "ls", "--all", "--no-trunc"]),
+        ("dangling-images", ["docker", "image", "ls", "--filter", "dangling=true"]),
+        ("docker-df", ["docker", "system", "df"]),
+    ):
+        result = _run(command)
+        (directory / f"{phase}-{name}.txt").write_text(result.stdout, encoding="utf-8")
+
+
+@contextmanager
+def docker_ray_suite(
     profile: RuntimeProfile,
     *,
     project_prefix: str,
-    test_module: str,
-    display_name: str,
+    project: str | None = None,
     enable_postgresql: bool = False,
     enable_clickhouse: bool = False,
     enable_hdfs: bool = False,
-) -> None:
-    """Run one module on the shared isolated Ray/MinIO lifecycle."""
-    project = os.environ.get("COMPOSE_PROJECT_NAME") or _default_project(project_prefix)
+    log_dir: Path | None = None,
+    environment: dict[str, str] | None = None,
+    extra_files: tuple[Path, ...] = (),
+    start_args: tuple[str, ...] = (),
+) -> Iterator[DockerRaySuite]:
+    """Prepare an isolated Ray cluster and always verify its scoped cleanup."""
+    project = (
+        project
+        or os.environ.get("COMPOSE_PROJECT_NAME")
+        or _default_project(project_prefix)
+    )
     _validate_project(project, project_prefix)
     platform = docker_platform()
     registry = os.environ.get("TRIBUTO_IT_RUNTIME_REGISTRY")
     allow_build = os.environ.get("TRIBUTO_IT_ALLOW_LOCAL_BUILD", "1") == "1"
-    log_dir = Path(os.environ.get("TRIBUTO_IT_LOG_DIR", "/tmp/tributo-it-logs"))
+    explicit_log_dir = log_dir is not None
+    log_dir = log_dir or Path(
+        os.environ.get("TRIBUTO_IT_LOG_DIR", "/tmp/tributo-it-logs")
+    )
     log_dir.mkdir(parents=True, exist_ok=True)
-    test_log = log_dir / f"{project}-test.log"
-    service_log = log_dir / f"{project}-services.log"
+    test_log = log_dir / ("tests.log" if explicit_log_dir else f"{project}-test.log")
+    service_log = log_dir / (
+        "services.log" if explicit_log_dir else f"{project}-services.log"
+    )
     if any(_project_resource_ids(project).values()):
         raise TributoITError(
             f"refusing to take over existing Compose project resources: {project}"
         )
     images_before = _capture_image_diagnostic_baseline()
     containers_before = _capture_container_diagnostic_baseline()
+    _write_docker_diagnostics(log_dir, f"{project}-baseline")
 
     env: dict[str, str] | None = None
+    suite: DockerRaySuite | None = None
     primary_error: BaseException | None = None
     cleanup_errors: list[str] = []
     previous_handlers: dict[signal.Signals, Any] = {}
 
     def _interrupt(signum: int, _frame: object) -> None:
-        raise KeyboardInterrupt(f"received signal {signum}")
+        raise SystemExit(128 + signum)
 
     for signum in (signal.SIGINT, signal.SIGTERM):
         previous_handlers[signum] = signal.signal(signum, _interrupt)
@@ -2213,7 +2274,15 @@ def _run_docker_ray_suite(
             clickhouse_image=clickhouse_image,
             hdfs_image=hdfs_image,
         )
-        config = resolved_compose_config(env)
+        env.update(environment or {})
+        env["OMP_NUM_THREADS"] = "1"
+        env["RAY_ACCEL_ENV_VAR_OVERRIDE_ON_ZERO"] = "0"
+        suite = DockerRaySuite(
+            env, prepared, log_dir, test_log, service_log, extra_files
+        )
+        config = json.loads(
+            _run(suite.command("config", "--format", "json"), env=env).stdout
+        )
         validate_compose_contract(
             config,
             prepared,
@@ -2224,12 +2293,13 @@ def _run_docker_ray_suite(
             hdfs_image=hdfs_image,
         )
         _run(
-            _compose_args(
+            suite.command(
                 "up",
                 "--detach",
                 "--no-build",
                 "--pull",
                 "never",
+                *start_args,
             ),
             env=env,
             capture_output=False,
@@ -2239,7 +2309,6 @@ def _run_docker_ray_suite(
         _wait_for_services(env)
         if enable_postgresql:
             _wait_for_completed_service(env, "postgres-test")
-        before_ids = _service_ids(env)
         head_digest = _snapshot_digest_in_service(env, "ray-head")
         worker_digest = _snapshot_digest_in_service(env, "ray-worker")
         if head_digest != worker_digest:
@@ -2271,39 +2340,26 @@ def _run_docker_ray_suite(
             f"tributo=={expected_project_version}",
             flush=True,
         )
-        _run_streamed(
-            _compose_args(
-                "exec",
-                "-T",
-                "--env",
-                "TRIBUTO_DOCKER_RAY_TEST=1",
-                "ray-head",
-                "python",
-                "-m",
-                test_module,
-            ),
-            env,
-            test_log,
-        )
-        after_ids = _service_ids(env)
-        if after_ids != before_ids:
-            raise TributoITError(
-                "long-running containers were recreated during the suite: "
-                f"before={before_ids}, after={after_ids}"
-            )
+        yield suite
     except BaseException as exc:
         primary_error = exc
     finally:
         for signum, handler in previous_handlers.items():
             signal.signal(signum, handler)
-        if env is not None:
+        if suite is not None:
             try:
                 _collect_logs(env, service_log)
             except BaseException as exc:
                 cleanup_errors.append(str(exc))
             try:
+                current = _image_inspect(suite.runtime.identity.local_tag)
+                if current is None or current.get("Id") != suite.runtime.image_id:
+                    raise TributoITError("required runtime image identity changed")
+            except BaseException as exc:
+                cleanup_errors.append(str(exc))
+            try:
                 _run(
-                    _compose_args(
+                    suite.command(
                         "down",
                         "--volumes",
                         "--remove-orphans",
@@ -2322,15 +2378,62 @@ def _run_docker_ray_suite(
             cleanup_errors.append(str(exc))
         _report_external_container_activity(project, containers_before)
         _report_new_image_artifacts(project, images_before)
+        try:
+            _write_docker_diagnostics(log_dir, f"{project}-final")
+        except Exception as exc:
+            cleanup_errors.append(str(exc))
 
     if primary_error is not None or cleanup_errors:
         messages = []
         if primary_error is not None:
             messages.append(f"test lifecycle failed: {primary_error}")
         messages.extend(f"cleanup contract failed: {error}" for error in cleanup_errors)
+        if primary_error is not None and not isinstance(primary_error, Exception):
+            print("\n".join(messages), file=sys.stderr)
+            raise primary_error
         raise TributoITError("\n".join(messages)) from primary_error
+
+
+def _run_docker_ray_suite(
+    profile: RuntimeProfile,
+    *,
+    project_prefix: str,
+    test_module: str,
+    display_name: str,
+    enable_postgresql: bool = False,
+    enable_clickhouse: bool = False,
+    enable_hdfs: bool = False,
+) -> None:
+    with docker_ray_suite(
+        profile,
+        project_prefix=project_prefix,
+        enable_postgresql=enable_postgresql,
+        enable_clickhouse=enable_clickhouse,
+        enable_hdfs=enable_hdfs,
+    ) as suite:
+        before_ids = _service_ids(suite.env)
+        _run_streamed(
+            suite.command(
+                "exec",
+                "-T",
+                "--env",
+                "TRIBUTO_DOCKER_RAY_TEST=1",
+                "ray-head",
+                "python",
+                "-m",
+                test_module,
+            ),
+            suite.env,
+            suite.test_log,
+        )
+        after_ids = _service_ids(suite.env)
+        if after_ids != before_ids:
+            raise TributoITError(
+                "long-running containers were recreated during the suite: "
+                f"before={before_ids}, after={after_ids}"
+            )
     print(
-        f"{display_name} Docker IT passed; logs: {test_log}, {service_log}",
+        f"{display_name} Docker IT passed; logs: {suite.test_log}, {suite.service_log}",
         flush=True,
     )
 
@@ -2571,6 +2674,15 @@ def _parser() -> argparse.ArgumentParser:
     )
     filter_parser.add_argument("--log-dir", type=Path)
 
+    model_parser = subparsers.add_parser("run-model-export")
+    model_parser.add_argument("--suite", choices=("ci", "full"), default="full")
+    model_parser.add_argument("--preflight-only", action="store_true")
+    subparsers.add_parser("run-tune")
+    algorithm_parser = subparsers.add_parser("run-algorithm-contract")
+    algorithm_parser.add_argument(
+        "--suite", choices=("all", "train-tune", "xgboost-quality"), default="all"
+    )
+
     hdfs_parser = subparsers.add_parser("run-hdfs-ingestion")
     hdfs_parser.add_argument("--profile", default="data-ingestion-hdfs")
 
@@ -2599,6 +2711,21 @@ def main(argv: Sequence[str] | None = None) -> int:
                 owner_gid=args.owner_gid,
             )
             print(digest)
+            return 0
+
+        if args.command in {"run-model-export", "run-tune", "run-algorithm-contract"}:
+            from tools.compose_suite_it import (
+                run_algorithm_contract,
+                run_model_export,
+                run_tune,
+            )
+
+            if args.command == "run-model-export":
+                run_model_export(args.suite, preflight_only=args.preflight_only)
+            elif args.command == "run-tune":
+                run_tune()
+            else:
+                run_algorithm_contract(args.suite)
             return 0
 
         if args.command == "run-data-ingestion":
@@ -2691,4 +2818,5 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    sys.modules["tools.tributo_it"] = sys.modules[__name__]
     raise SystemExit(main())

@@ -296,6 +296,7 @@ def run(
     head_memory: str = "4Gi",
     worker_cpus: int = 1,
     worker_memory: str = "2Gi",
+    release_wheel: Path | None = None,
 ) -> None:
     log_dir = log_dir.resolve()
     run_id = uuid.uuid4().hex[:16]
@@ -432,18 +433,21 @@ def run(
             f"{guard_directory}{os.pathsep}{docker_env.get('PATH', '')}"
         )
         try:
-            _run(
-                [
-                    "uv",
-                    "build",
-                    "--wheel",
-                    "--no-python-downloads",
-                    "--out-dir",
-                    str(wheels),
-                    str(ROOT),
-                ],
-                env=env,
-            )
+            if release_wheel is None:
+                _run(
+                    [
+                        "uv",
+                        "build",
+                        "--wheel",
+                        "--no-python-downloads",
+                        "--out-dir",
+                        str(wheels),
+                        str(ROOT),
+                    ],
+                    env=env,
+                )
+            else:
+                shutil.copy2(release_wheel, wheels)
             base_id = _run(
                 ["docker", "image", "inspect", "--format", "{{.Id}}", base_image],
                 env=docker_env,
@@ -588,10 +592,13 @@ def run(
                 "no:cacheprovider",
                 "-q",
                 f"--junitxml={log_dir / 'pytest.xml'}",
-                "tests/integration/test_kuberay_job.py",
             ]
-            if scenario != "all":
-                test_command.extend(["-k", scenario])
+            if scenario == "documentation":
+                test_command.append("tests/integration/test_documentation_rayjob.py")
+            else:
+                test_command.append("tests/integration/test_kuberay_job.py")
+                if scenario != "all":
+                    test_command.extend(["-k", scenario])
             test_log = log_dir / "pytest.log"
             try:
                 with test_log.open("w", encoding="utf-8") as output:
@@ -972,9 +979,14 @@ def run_local(log_dir: Path) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base-image", help="pre-existing Tributo IT dependency image")
+    parser.add_argument(
+        "--release-wheel", type=Path, help="local Tributo release Wheel"
+    )
     parser.add_argument("--log-dir", required=True, type=Path)
     parser.add_argument(
-        "--scenario", choices=("local", "workers-2", "workers-3", "all"), default="all"
+        "--scenario",
+        choices=("local", "workers-2", "workers-3", "documentation", "all"),
+        default="all",
     )
     parser.add_argument("--head-cpus", type=int, default=1)
     parser.add_argument("--head-memory", default="4Gi")
@@ -985,6 +997,12 @@ def main() -> None:
         parser.error("head and worker CPU counts must be positive integers")
     if args.scenario != "local" and not args.base_image:
         parser.error("--base-image is required for Kind scenarios")
+    if args.scenario == "documentation" and args.release_wheel is None:
+        parser.error("--release-wheel is required for the documentation scenario")
+    if args.release_wheel is not None and (
+        args.release_wheel.suffix != ".whl" or not args.release_wheel.is_file()
+    ):
+        parser.error("--release-wheel must identify an existing Wheel file")
     if args.scenario != "local":
         from kubernetes.utils.quantity import parse_quantity
 
@@ -1015,6 +1033,7 @@ def main() -> None:
             head_memory=args.head_memory,
             worker_cpus=args.worker_cpus,
             worker_memory=args.worker_memory,
+            release_wheel=args.release_wheel,
         )
 
 

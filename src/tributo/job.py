@@ -202,6 +202,16 @@ class TributoClient:
             logger.error("Failed to get job status: %s", e)
             raise JobExecutionError(f"Failed to get job status: {e}") from e
 
+    def _get_status_and_message(self, job_id: str) -> tuple[str, str | None]:
+        """Get a Job's terminal status and diagnostic message in one request."""
+        try:
+            job = self._get_client().get_job_info(job_id)
+        except Exception as exc:
+            raise JobExecutionError(
+                f"Failed to get status for Ray Job {job_id}: {type(exc).__name__}"
+            ) from exc
+        return job.status.value, job.message
+
     def get_logs(self, job_id: str) -> str:
         """Get logs for a submitted job.
 

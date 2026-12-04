@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import logging
 import os
+from collections.abc import Callable
 from dataclasses import dataclass
 from importlib.metadata import entry_points
 from inspect import Parameter, signature
@@ -37,7 +38,6 @@ from tributo.exporting.models import PluginLoadDiagnostic
 from tributo.exporting.protocols import (
     ExportSourceProvider,
     ExportValidator,
-    ModelExporter,
     ModelFactory,
 )
 from tributo.util.annotations import PublicAPI
@@ -384,107 +384,90 @@ def _validate_api_version(obj: Any, expected: int) -> bool:
     return av == expected
 
 
-def discover_exporter_plugins(
+def _discover_class_plugins(
+    group: str,
+    identity_attribute: str,
+    class_issue: Callable[[Any], tuple[str, str | None] | None],
     diagnostics: list[PluginLoadDiagnostic] | None = None,
 ) -> list[Any]:
-    """Discover third-party exporters registered as ``tributo.exporters``.
-
-    Each entry point must point to a ``ModelExporter`` class with
-    ``api_version == 2``.  When *diagnostics* (a list) is provided,
-    import/type/api-version/name failures are appended to it so they can
-    be queried via ``ExportRegistry.diagnostics()``.
-    """
+    """Load independently validated classes in deterministic entry-point order."""
     enabled = _get_enabled_plugins()
     classes: list[Any] = []
-
-    for ep in _iter_entry_points("tributo.exporters"):
-        if not _entry_point_enabled(ep, "tributo.exporters", enabled):
-            logger.debug(
-                "Skipping exporter plugin %r (not in TRIBUTO_PLUGINS)", ep.name
-            )
+    for ep in _iter_entry_points(group):
+        if not _entry_point_enabled(ep, group, enabled):
+            logger.debug("Skipping %s plugin %r", group, ep.name)
             continue
         try:
             cls = ep.load()
         except Exception as exc:
             logger.warning(
-                "Failed to load exporter plugin %r (%s)",
+                "Failed to load %s plugin %r (%s)",
+                group,
                 ep.name,
                 ep.value,
                 exc_info=True,
             )
             _record_diagnostic(
                 diagnostics,
-                "tributo.exporters",
+                group,
                 ep.name,
                 f"Failed to load entry point: {exc}",
-                error_type=type(exc).__name__,
+                type(exc).__name__,
             )
             continue
-
-        if not isinstance(cls, type):
-            logger.warning(
-                "Exporter plugin %r is not a ModelExporter (got %r); skipping.",
-                ep.name,
-                cls,
-            )
-            _record_diagnostic(
-                diagnostics,
-                "tributo.exporters",
-                ep.name,
-                f"Not a ModelExporter class (got {cls!r})",
-                error_type=type(cls).__name__,
-            )
+        issue = class_issue(cls)
+        if issue is not None:
+            reason, error_type = issue
+            logger.warning("%s plugin %r: %s; skipping", group, ep.name, reason)
+            _record_diagnostic(diagnostics, group, ep.name, reason, error_type)
             continue
-        if not _validate_api_version(cls, 2):
-            logger.warning(
-                "Exporter plugin %r has unsupported api_version "
-                "(got %r, expected 2); skipping.",
-                ep.name,
-                getattr(cls, "api_version", None),
+        identity = getattr(cls, identity_attribute)
+        if ep.name != identity:
+            reason = (
+                f"Entry-point name {ep.name!r} != {identity_attribute} {identity!r}"
             )
-            _record_diagnostic(
-                diagnostics,
-                "tributo.exporters",
-                ep.name,
-                "Unsupported ModelExporter api_version "
-                f"{getattr(cls, 'api_version', None)!r}; expected 2",
-            )
+            logger.warning("%s; skipping", reason)
+            _record_diagnostic(diagnostics, group, ep.name, reason)
             continue
-        missing_attrs = _missing_exporter_attributes(cls)
-        if missing_attrs:
-            logger.warning(
-                "Exporter plugin %r is missing ModelExporter v2 attributes %s; "
-                "skipping.",
-                ep.name,
-                missing_attrs,
-            )
-            _record_diagnostic(
-                diagnostics,
-                "tributo.exporters",
-                ep.name,
-                "Missing ModelExporter v2 attributes: " + ", ".join(missing_attrs),
-            )
-            continue
-        exporter_cls = cast(type[ModelExporter], cls)
-        if ep.name != exporter_cls.exporter_id:
-            logger.warning(
-                "Exporter plugin entry-point name %r != exporter_id %r; skipping.",
-                ep.name,
-                exporter_cls.exporter_id,
-            )
-            _record_diagnostic(
-                diagnostics,
-                "tributo.exporters",
-                ep.name,
-                "Entry-point name "
-                f"{ep.name!r} != exporter_id {exporter_cls.exporter_id!r}",
-            )
-            continue
-
-        classes.append(exporter_cls)
-        logger.info("Discovered exporter plugin %r (%s)", ep.name, ep.value)
-
+        classes.append(cls)
+        logger.info("Discovered %s plugin %r (%s)", group, ep.name, ep.value)
     return classes
+
+
+def _class_plugin_issue(
+    cls: Any,
+    contract_name: str,
+    conforms: Callable[[type[Any]], bool],
+) -> tuple[str, str | None] | None:
+    if not (isinstance(cls, type) and conforms(cls)):
+        return f"Not an {contract_name} subclass (got {cls!r})", type(cls).__name__
+    if not _validate_api_version(cls, 1):
+        return f"Unsupported api_version {getattr(cls, 'api_version', None)!r}", None
+    return None
+
+
+def _exporter_plugin_issue(cls: Any) -> tuple[str, str | None] | None:
+    if not isinstance(cls, type):
+        return f"Not a ModelExporter class (got {cls!r})", type(cls).__name__
+    if not _validate_api_version(cls, 2):
+        return (
+            "Unsupported ModelExporter api_version "
+            f"{getattr(cls, 'api_version', None)!r}; expected 2",
+            None,
+        )
+    missing = _missing_exporter_attributes(cls)
+    if missing:
+        return "Missing ModelExporter v2 attributes: " + ", ".join(missing), None
+    return None
+
+
+def discover_exporter_plugins(
+    diagnostics: list[PluginLoadDiagnostic] | None = None,
+) -> list[Any]:
+    """Discover ModelExporter v2 classes and record import or contract failures."""
+    return _discover_class_plugins(
+        "tributo.exporters", "exporter_id", _exporter_plugin_issue, diagnostics
+    )
 
 
 def _missing_exporter_attributes(cls: type) -> tuple[str, ...]:
@@ -623,264 +606,45 @@ def _looks_like_factory(cls: type) -> TypeGuard[type[ModelFactory]]:
 def discover_source_provider_plugins(
     diagnostics: list[PluginLoadDiagnostic] | None = None,
 ) -> list[Any]:
-    """Discover third-party source providers as ``tributo.source_providers``.
-
-    When *diagnostics* (a list) is provided, load/type/api-version/name
-    failures are appended for ``SourceProviderRegistry.diagnostics()``.
-    """
-
-    enabled = _get_enabled_plugins()
-    classes: list[Any] = []
-
-    for ep in _iter_entry_points("tributo.source_providers"):
-        if not _entry_point_enabled(ep, "tributo.source_providers", enabled):
-            logger.debug("Skipping source provider plugin %r", ep.name)
-            continue
-        try:
-            cls = ep.load()
-        except Exception as exc:
-            logger.warning(
-                "Failed to load source provider plugin %r (%s)",
-                ep.name,
-                ep.value,
-                exc_info=True,
-            )
-            _record_diagnostic(
-                diagnostics,
-                "tributo.source_providers",
-                ep.name,
-                f"Failed to load entry point: {exc}",
-                error_type=type(exc).__name__,
-            )
-            continue
-
-        if not (isinstance(cls, type) and _looks_like_source_provider(cls)):
-            logger.warning(
-                "Source provider plugin %r is not an ExportSourceProvider subclass (got %r); skipping.",
-                ep.name,
-                cls,
-            )
-            _record_diagnostic(
-                diagnostics,
-                "tributo.source_providers",
-                ep.name,
-                f"Not an ExportSourceProvider subclass (got {cls!r})",
-                error_type=type(cls).__name__,
-            )
-            continue
-        if not _validate_api_version(cls, 1):
-            logger.warning(
-                "Source provider plugin %r unsupported api_version (got %r); skipping.",
-                ep.name,
-                getattr(cls, "api_version", None),
-            )
-            _record_diagnostic(
-                diagnostics,
-                "tributo.source_providers",
-                ep.name,
-                f"Unsupported api_version {getattr(cls, 'api_version', None)!r}",
-            )
-            continue
-        if ep.name != cls.provider_id:
-            logger.warning(
-                "Source provider entry-point name %r != provider_id %r; skipping.",
-                ep.name,
-                cls.provider_id,
-            )
-            _record_diagnostic(
-                diagnostics,
-                "tributo.source_providers",
-                ep.name,
-                f"Entry-point name {ep.name!r} != provider_id {cls.provider_id!r}",
-            )
-            continue
-
-        classes.append(cls)
-        logger.info("Discovered source provider plugin %r (%s)", ep.name, ep.value)
-
-    return classes
+    """Discover ExportSourceProvider v1 classes and record loading failures."""
+    return _discover_class_plugins(
+        "tributo.source_providers",
+        "provider_id",
+        lambda cls: _class_plugin_issue(
+            cls, "ExportSourceProvider", _looks_like_source_provider
+        ),
+        diagnostics,
+    )
 
 
 def discover_validator_plugins(
     diagnostics: list[PluginLoadDiagnostic] | None = None,
 ) -> list[Any]:
-    """Discover third-party validators as ``tributo.validators``.
-
-    When *diagnostics* (a list) is provided, load/type/api-version/name
-    failures are appended for ``ValidatorRegistry.diagnostics()``.
-    """
-
-    enabled = _get_enabled_plugins()
-    classes: list[Any] = []
-
-    for ep in _iter_entry_points("tributo.validators"):
-        if not _entry_point_enabled(ep, "tributo.validators", enabled):
-            logger.debug("Skipping validator plugin %r", ep.name)
-            continue
-        try:
-            cls = ep.load()
-        except Exception as exc:
-            logger.warning(
-                "Failed to load validator plugin %r (%s)",
-                ep.name,
-                ep.value,
-                exc_info=True,
-            )
-            _record_diagnostic(
-                diagnostics,
-                "tributo.validators",
-                ep.name,
-                f"Failed to load entry point: {exc}",
-                error_type=type(exc).__name__,
-            )
-            continue
-
-        if not (isinstance(cls, type) and _looks_like_validator(cls)):
-            logger.warning(
-                "Validator plugin %r is not an ExportValidator subclass (got %r); skipping.",
-                ep.name,
-                cls,
-            )
-            _record_diagnostic(
-                diagnostics,
-                "tributo.validators",
-                ep.name,
-                f"Not an ExportValidator subclass (got {cls!r})",
-                error_type=type(cls).__name__,
-            )
-            continue
-        if not _validate_api_version(cls, 1):
-            logger.warning(
-                "Validator plugin %r unsupported api_version (got %r); skipping.",
-                ep.name,
-                getattr(cls, "api_version", None),
-            )
-            _record_diagnostic(
-                diagnostics,
-                "tributo.validators",
-                ep.name,
-                f"Unsupported api_version {getattr(cls, 'api_version', None)!r}",
-            )
-            continue
-        if ep.name != cls.validator_id:
-            logger.warning(
-                "Validator entry-point name %r != validator_id %r; skipping.",
-                ep.name,
-                cls.validator_id,
-            )
-            _record_diagnostic(
-                diagnostics,
-                "tributo.validators",
-                ep.name,
-                f"Entry-point name {ep.name!r} != validator_id {cls.validator_id!r}",
-            )
-            continue
-
-        classes.append(cls)
-        logger.info("Discovered validator plugin %r (%s)", ep.name, ep.value)
-
-    return classes
+    """Discover ExportValidator v1 classes and record loading failures."""
+    return _discover_class_plugins(
+        "tributo.validators",
+        "validator_id",
+        lambda cls: _class_plugin_issue(cls, "ExportValidator", _looks_like_validator),
+        diagnostics,
+    )
 
 
 def discover_flavor_plugins() -> list[Any]:
-    """Discover third-party model flavors as ``tributo.model_flavors``.
-
-    Each entry point must point to a ``ModelFlavor`` subclass with a
-    ``flavor_id`` class variable and ``api_version == 1``.
-    """
-
-    enabled = _get_enabled_plugins()
-    classes: list[Any] = []
-
-    for ep in _iter_entry_points("tributo.model_flavors"):
-        if not _entry_point_enabled(ep, "tributo.model_flavors", enabled):
-            logger.debug("Skipping flavor plugin %r", ep.name)
-            continue
-        try:
-            cls = ep.load()
-        except Exception:
-            logger.warning(
-                "Failed to load flavor plugin %r (%s)", ep.name, ep.value, exc_info=True
-            )
-            continue
-
-        if not (isinstance(cls, type) and _looks_like_flavor(cls)):
-            logger.warning(
-                "Flavor plugin %r is not a ModelFlavor subclass (got %r); skipping.",
-                ep.name,
-                cls,
-            )
-            continue
-        if not _validate_api_version(cls, 1):
-            logger.warning(
-                "Flavor plugin %r unsupported api_version (got %r); skipping.",
-                ep.name,
-                getattr(cls, "api_version", None),
-            )
-            continue
-
-        fid = getattr(cls, "flavor_id", None)
-        if ep.name != fid:
-            logger.warning(
-                "Flavor entry-point name %r != flavor_id %r; skipping.",
-                ep.name,
-                fid,
-            )
-            continue
-
-        classes.append(cls)
-        logger.info("Discovered flavor plugin %r (%s)", ep.name, ep.value)
-
-    return classes
+    """Discover ModelFlavor v1 classes registered as tributo.model_flavors."""
+    return _discover_class_plugins(
+        "tributo.model_flavors",
+        "flavor_id",
+        lambda cls: _class_plugin_issue(cls, "ModelFlavor", _looks_like_flavor),
+    )
 
 
 def discover_model_factory_plugins() -> list[Any]:
-    """Discover third-party model factories as ``tributo.model_factories``."""
-
-    enabled = _get_enabled_plugins()
-    classes: list[Any] = []
-
-    for ep in _iter_entry_points("tributo.model_factories"):
-        if not _entry_point_enabled(ep, "tributo.model_factories", enabled):
-            logger.debug("Skipping model factory plugin %r", ep.name)
-            continue
-        try:
-            cls = ep.load()
-        except Exception:
-            logger.warning(
-                "Failed to load model factory plugin %r (%s)",
-                ep.name,
-                ep.value,
-                exc_info=True,
-            )
-            continue
-
-        if not (isinstance(cls, type) and _looks_like_factory(cls)):
-            logger.warning(
-                "Model factory plugin %r is not a ModelFactory subclass (got %r); skipping.",
-                ep.name,
-                cls,
-            )
-            continue
-        if not _validate_api_version(cls, 1):
-            logger.warning(
-                "Model factory plugin %r unsupported api_version (got %r); skipping.",
-                ep.name,
-                getattr(cls, "api_version", None),
-            )
-            continue
-        if ep.name != cls.architecture_id:
-            logger.warning(
-                "Model factory entry-point name %r != architecture_id %r; skipping.",
-                ep.name,
-                cls.architecture_id,
-            )
-            continue
-
-        classes.append(cls)
-        logger.info("Discovered model factory plugin %r (%s)", ep.name, ep.value)
-
-    return classes
+    """Discover ModelFactory v1 classes registered as tributo.model_factories."""
+    return _discover_class_plugins(
+        "tributo.model_factories",
+        "architecture_id",
+        lambda cls: _class_plugin_issue(cls, "ModelFactory", _looks_like_factory),
+    )
 
 
 def discover_bundle_repository_plugins() -> list[Any]:

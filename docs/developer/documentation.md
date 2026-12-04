@@ -27,11 +27,6 @@ The repository style gate enforces objective heading rules. Spelling and strict
 Sphinx builds cover the remaining automated rules. Review prose for
 voice, tense, precision, and unsupported claims.
 
-See the upstream [Ray documentation guide](https://docs.ray.io/en/latest/ray-contribute/docs.html),
-[writing style guide](https://docs.ray.io/en/latest/ray-contribute/writing-style.html),
-[API policy](https://docs.ray.io/en/latest/ray-contribute/api-policy.html), and
-[code snippet guide](https://docs.ray.io/en/latest/ray-contribute/writing-code-snippets.html).
-
 ## Document every public API
 
 Every top-level object annotated Stable, Beta, or Alpha must appear in the API
@@ -76,6 +71,32 @@ make docs-check PYTHON=.docs-venv/bin/python
 make strict SPHINXBUILD=.docs-venv/bin/sphinx-build
 make spelling SPHINXBUILD=.docs-venv/bin/sphinx-build
 ```
+
+### Build both languages
+
+Translate the user guide through Sphinx gettext catalogs under
+`docs/locale/zh_CN/LC_MESSAGES`. Both languages use the same example files.
+Build both languages under one site root with the same locked environment:
+
+```bash
+make bilingual SPHINXBUILD=.docs-venv/bin/sphinx-build
+```
+
+### Publish release documentation
+
+After the matching GitHub Release and Python package are published, maintain
+the version's documentation on a `releases/X.Y.Z` branch based on the software
+release tag. Activate the branch in Read the Docs and build it. For 2.0.0,
+check `/en/releases-2.0.0/` and `/en/releases-2.0.0/zh/` before publishing
+links to the release branch from the development documentation.
+
+Read the Docs builds `master` as the public development version at
+`/en/latest/`. Each version contains English at its root and Simplified Chinese
+in `zh/`. Use the header language button to open the counterpart page within
+the same version.
+
+Keep `/en/tributo-2.0.0/` accessible for existing links and preserve
+`/en/latest/_static/versions.json` for that site's version picker.
 
 ### Build with real imports
 

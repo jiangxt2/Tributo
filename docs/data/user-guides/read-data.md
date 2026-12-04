@@ -2,7 +2,50 @@
 
 Use the ingestion gateway when a workflow needs Ray Data input.
 
+## Run a complete read and write example
+
+Use Python 3.12 and the published Tributo 2.0.0 package. Save
+{download}`data_roundtrip.py <../../examples/doc_code/data_roundtrip.py>` in an
+empty working directory. The program creates eight rows, writes them through
+`WriteGateway`, then reads them through `open_ingestion` and checks every
+value.
+
+```bash
+python -m pip install "tributo[data]==2.0.0" "ray==2.59.0" "pyiceberg[sql-sqlite]"
+python data_roundtrip.py files --output ./file-example
+python data_roundtrip.py iceberg --output ./iceberg-example
+```
+
+The file example creates separate Parquet and CSV directories. The Iceberg
+example creates a SQL catalog backed by SQLite and a local warehouse. Each
+format must print `Read back 8 rows. IDs and values match.` Use a new output
+path for every run.
+
+Choose an unused prefix in an S3 bucket that you can read and write, then run
+the same file example.
+
+```bash
+python data_roundtrip.py files --output s3://your-bucket/tributo-example
+```
+
+Provide AWS credentials through the runtime's IAM identity or its environment.
+Set `AWS_REGION` for the bucket. For an S3-compatible service, set
+`S3_ENDPOINT` to its HTTP(S) endpoint. A cluster submission uses
+`--profile cluster`, and its workers must share the same storage access.
+
 ## Read local Parquet with Ray Data
+
+From the installed source release, generate example data and run the local
+read and copy:
+
+```bash
+uv run --locked --no-sync python docs/examples/doc_code/create_quickstart_data.py
+uv run --locked --no-sync python docs/examples/doc_code/local_data.py \
+  tributo-quickstart/input.parquet tributo-quickstart/data-guide-output
+```
+
+Check the printed schema for `message_count`, `call_duration`, and `label`.
+The quickstart includes the [expected write result](../../getting-started/quickstart.md#inspect-the-result).
 
 ```{literalinclude} ../../examples/doc_code/local_data.py
 :language: python
@@ -21,12 +64,18 @@ and the `tributo.daft_to_ray` adapter are no longer available. Check the
 selected Ray binding's capabilities: for example, the PostgreSQL binding
 rejects parallel shard requirements and supports a single read.
 
-## Choose a source
+## Choose a source and verify the read
 
 Use built-in source models for Parquet, CSV, Iceberg, and structured SQL paths.
 Use `ProviderSourceConfig` for a versioned third-party provider. Check the
 [support matrix](../../reference/support-matrix.md) because adapter discovery
 alone is not verification evidence.
+
+For cloud files, set the path to an existing `s3://` object or prefix and give
+the Ray workers access through their runtime identity or a named storage
+profile. Use `CsvSourceConfig` to set CSV options and `IcebergSourceConfig` to
+select a catalog and table. Inspect the schema and read actual rows inside
+the open result's lifetime.
 
 Built-in Hive reads have been removed. Configurations using the `tributo.hive`
 provider or `hive` alias and the `hive-ray` installation extra must be replaced
@@ -34,6 +83,10 @@ by a separately installed integration. A future Ray Data `read_hive` integration
 requires a separate review of the released API and compatibility.
 
 ## Read a Doris table with Ray Data
+
+The [database round-trip example](write-data.md#run-a-database-round-trip)
+creates a real table, writes sample rows, and verifies the read using the
+same gateway. Use it first when setting up the connection.
 
 Install the `mysql` extra for the Ray Doris Binding, then use the Doris-only
 typed read options:

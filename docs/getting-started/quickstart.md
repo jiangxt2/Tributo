@@ -1,15 +1,13 @@
 # Run the local bounded-data quickstart
 
-This Core-only workflow creates a local Parquet dataset, reads it through the
-bounded-ingestion Gateway on Ray Data, and writes a native Parquet copy
-through the bounded-write Gateway. It does not require an external
-algorithm Wheel, S3, Docker, or a remote cluster.
+Create a local Parquet dataset, read it with the ingestion gateway, and
+write a copy with the write gateway. The scripts start a local Ray runtime.
 
 ## Prepare the Core environment
 
-```bash
-uv sync --locked --no-dev
-```
+Follow the [source release setup](installation.md#use-a-source-release)
+to clone the release and install its locked dependencies. Run the commands
+below from the checked-out `Tributo` directory.
 
 ## Create the local input
 
@@ -47,15 +45,8 @@ Confirm that the command prints `committed=True` and that
 the selected Provider, Binding, engine version, and write evidence without
 duplicating the data plane owned by Ray Data.
 
-## Continue to algorithms and clusters
+## Continue to training and inference
 
-Install the appropriate algorithm extra before following the
-[formal algorithm guide](../algorithms/getting-started.md). Use the
-[Ray Jobs and cluster guide](../ray-jobs/index.md) when a cluster should own
-execution; do not replace that boundary with Ray Client.
-
-## Continue learning
-
-- Read the [data concepts](../data/key-concepts.md).
-- Learn how to [read bounded data](../data/user-guides/read-data.md).
-- Learn how to [write bounded data](../data/user-guides/write-data.md).
+Use the [end-to-end case](../examples/end-to-end.md) to train, tune, and serve a
+model. Use the [read guide](../data/user-guides/read-data.md) and
+[write guide](../data/user-guides/write-data.md) for storage and connector options.

@@ -14,8 +14,12 @@ Ray Jobs is the primary path for training, inference, Tune, Explainability and
 detached workloads. Ray Client (`ray://`) is an interactive compatibility path,
 not a replacement for long-running Ray Train or Ray Tune submissions.
 
-Use the [Python API](../api.md) for `TributoClient` and `JobConfig`, or the
+Use the [core API](../reference/api/core.md) for `TributoClient` and `JobConfig`, or the
 [CLI reference](../cli.md) for job-management commands.
+
+For a complete runnable submission, follow the
+[Ray Jobs case](../examples/end-to-end.md#submit-the-case-to-a-ray-cluster).
+It includes the job command, worker-visible paths, and the output checks.
 
 ```{toctree}
 :maxdepth: 1

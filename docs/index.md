@@ -1,41 +1,69 @@
-# Tributo
+# Getting started
 
-Use Tributo to prepare data, train models, publish bundles, and run inference
-on Ray.
+Read and write a small Parquet dataset with Tributo, then continue to
+training, tuning, and inference on Ray.
 
-## Choose a starting point
+## Prepare the environment
 
-- [Install Tributo](getting-started/installation.md) with only the extras your
-  workload needs.
-- [Run the local quickstart](getting-started/quickstart.md) to read a Parquet
-  dataset and write a copy through Tributo's data gateways.
-- [Submit work to a Ray cluster](ray-jobs/index.md) through Ray Jobs.
-- Check the [support matrix](reference/support-matrix.md) before selecting a
-  production path.
+Use Python 3.12 or 3.13 and install the 2.0.0 documentation branch with its
+locked dependencies and verified examples. This example uses Tributo 2.0.0
+and Ray 2.59.0.
 
-## Explore the components
+```bash
+git clone --branch releases/2.0.0 --depth 1 https://github.com/jiangxt2/Tributo.git
+cd Tributo
+uv sync --locked --no-dev
+```
 
-| Component | What you can do |
-| --- | --- |
-| Data | Plan bounded reads, run portable transforms, and delegate native writes to Ray Data |
-| Algorithms and training | Run distributed XGBoost, X-Learner causal uplift, DNN, PU, and Ray Tune workflows |
-| Model lifecycle | Export, validate, publish, read, and govern model Bundles |
-| Inference and serving | Run Bundle-backed batch inference, explainability jobs, and Ray Serve transports |
+See the [installation guide](getting-started/installation.md) for PyPI and
+optional dependencies.
+
+## Create the input
+
+Generate a Parquet dataset containing eight rows with `message_count`,
+`call_duration`, and `label` columns.
+
+```bash
+uv run --locked --no-sync python \
+  docs/examples/doc_code/create_quickstart_data.py
+```
+
+The script writes `tributo-quickstart/input.parquet` in the current directory.
+
+## Read and write the data
+
+Run the local example to read the dataset through the ingestion gateway and
+write a Parquet copy through `WriteGateway`. The script starts a one-CPU Ray
+runtime and prints the schema and receipts.
+
+```bash
+uv run --locked --no-sync python \
+  docs/examples/doc_code/local_data.py \
+  tributo-quickstart/input.parquet \
+  tributo-quickstart/output
+```
+
+## Check the result
+
+Confirm that the write receipt contains `committed=True` and that
+`tributo-quickstart/output` contains the copied Parquet data. The write uses
+overwrite mode. Use a new directory if the output path contains data you need.
+
+## Continue with a task
+
+- [Read and write data](data/index.md), including files and databases.
+- [Train a model](how-to/training.md) and [tune its hyperparameters](how-to/tuning.md).
+- [Run batch inference](how-to/inference.md) or [serve an ONNX Bundle](how-to/serving.md).
+- [Run the full case](examples/end-to-end.md) locally, on Ray Jobs, or on KubeRay.
 
 ```{toctree}
 :hidden:
 :maxdepth: 4
 
-Overview <overview/index>
 Getting started <getting-started/index>
-Examples <examples/index>
 Data <data/index>
-Algorithms and training <algorithms/index>
-Model lifecycle <model-lifecycle/index>
-Inference and serving <inference/index>
+Training and tuning <algorithms/index>
+Inference <inference/index>
+End-to-end case <examples/end-to-end>
 Reference <reference/index>
-Ray clusters <ray-jobs/index>
-Operations <operations/index>
-Developer guides <developer/index>
-Security <security/index>
 ```

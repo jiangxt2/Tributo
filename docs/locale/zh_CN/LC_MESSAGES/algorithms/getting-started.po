@@ -1,0 +1,94 @@
+# Simplified Chinese translation of Tributo documentation.
+# Copyright (C) 2026, Tributo Contributors
+msgid ""
+msgstr ""
+"Project-Id-Version: Tributo \n"
+"Report-Msgid-Bugs-To: \n"
+"POT-Creation-Date: 2026-12-03 00:00+0000\n"
+"PO-Revision-Date: 2026-12-03 00:00+0000\n"
+"Last-Translator: Tributo Contributors\n"
+"Language: zh_Hans_CN\n"
+"Language-Team: Tributo Contributors\n"
+"Plural-Forms: nplurals=1; plural=0;\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=utf-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Generated-By: Babel 2.18.0\n"
+
+msgid "Install and inspect an algorithm"
+msgstr "安装并查看算法"
+
+msgid ""
+"First-party algorithm descriptors ship in the Tributo Wheel. Select an extra to install the "
+"runtime dependencies for the algorithm you want to run."
+msgstr "Tributo Wheel 包含第一方算法描述。选择相应的可选依赖组，安装运行算法所需的依赖。"
+
+msgid "Algorithm"
+msgstr "算法"
+
+msgid "Installation extra"
+msgstr "可选依赖组"
+
+msgid "Tutorial"
+msgstr "教程"
+
+msgid "XGBoost"
+msgstr "XGBoost"
+
+msgid "`xgboost-cpu` on Linux or `xgboost` on macOS"
+msgstr "Linux 使用 `xgboost-cpu`，macOS 使用 `xgboost`。"
+
+msgid "[XGBoost training](../how-to/training.md#train-xgboost)"
+msgstr "[XGBoost 训练](../how-to/training.md#train-xgboost)"
+
+msgid "DNN"
+msgstr "DNN"
+
+msgid "`dnn`"
+msgstr "`dnn`"
+
+msgid "[DNN training](../how-to/training.md#train-a-tabular-dnn)"
+msgstr "[DNN 训练](../how-to/training.md#train-a-tabular-dnn)"
+
+msgid "Positive-unlabeled learning"
+msgstr "正例与未标注学习"
+
+msgid "`pu`"
+msgstr "`pu`"
+
+msgid "[PU training](../how-to/pu-learning.md)"
+msgstr "[PU 训练](../how-to/pu-learning.md)"
+
+msgid "X-Learner"
+msgstr "X-Learner"
+
+msgid "`xlearner-cpu` on Linux or `xlearner` on macOS"
+msgstr "Linux 使用 `xlearner-cpu`，macOS 使用 `xlearner`。"
+
+msgid "[X-Learner training](../how-to/x-learner.md)"
+msgstr "[X-Learner 训练](../how-to/x-learner.md)"
+
+msgid "For example, from a fresh Linux environment with Python 3.12 run:"
+msgstr "例如，在新的 Linux Python 3.12 环境运行下面的命令。"
+
+msgid ""
+"Use the catalog to inspect configuration, available implementations, and compatibility. Check the"
+" [support matrix](../reference/support-matrix.md) for validation evidence and release stability. "
+"The 2.0.0 built-in training registrations are Alpha."
+msgstr "通过算法目录查看配置、可用实现和兼容性。参见[支持矩阵](../reference/support-matrix.md)查看验证证据和稳定性。2.0.0 内置的训练注册项为 Alpha。"
+
+msgid "Upgrade an earlier algorithm deployment"
+msgstr "升级较早的算法部署"
+
+msgid ""
+"Install the same Tributo version and extras on the driver and all workers. Remove the old "
+"standalone official `tributo-algorithms` packages to avoid duplicate registrations. For a "
+"deployment that restricts plug-ins, review `TRIBUTO_PLUGINS` for the installed algorithm, "
+"exporters, validators, and model flavors. Keep existing checkpoints with the version that created"
+" them."
+msgstr ""
+"在驱动端和所有 worker 上安装相同的 Tributo 版本和依赖组。移除原先独立发行的第一方 `tributo-algorithms` 包，避免重复注册。对于限制插件的环境，检查 "
+"`TRIBUTO_PLUGINS` 是否涵盖已安装的算法、导出器、验证器和模型 flavor。已有检查点继续使用创建它的版本。"
+
+msgid "For XGBoost with ONNX and native Bundle roles, enable these plug-ins:"
+msgstr "对于同时使用 ONNX 和原生 Bundle 角色的 XGBoost，启用以下插件："
