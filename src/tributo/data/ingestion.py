@@ -28,6 +28,7 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    PrivateAttr,
     field_serializer,
     field_validator,
     model_validator,
@@ -80,6 +81,7 @@ class _FailureDiagnostic(BaseModel):
     diagnostic_code: str | None = Field(default=None, pattern=r"^[a-z][a-z0-9_]{0,63}$")
     mysql_error_code: int | None = Field(default=None, ge=1, le=65535)
     run_id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{1,128}$")
+    _from_connector: bool = PrivateAttr(default=False)
 
     def format(self) -> str:
         """Render only validated identifiers and protocol error codes."""
@@ -151,13 +153,15 @@ def _diagnose_failure(
             return diagnostic
         if type(failure).__module__.partition(".")[0] == "ray_doris":
             code, mysql_code = _connector_failure_codes(failure)
-            return _FailureDiagnostic(
+            diagnostic = _FailureDiagnostic(
                 stage=stage,
                 category=category,
                 error_type=_diagnostic_error_type(type(failure).__name__),
                 diagnostic_code=code,
                 mysql_error_code=mysql_code,
             )
+            diagnostic._from_connector = True
+            return diagnostic
     return _FailureDiagnostic(
         stage=stage,
         category=category,

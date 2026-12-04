@@ -329,9 +329,17 @@ class TestAlgoRun:
         assert "Algorithm Job submitted: job-1" in result.output
         assert "job logs" in result.output
 
-    @pytest.mark.parametrize("worker_wrapper", ["ray", "adapter", "train-v2"])
+    @pytest.mark.parametrize(
+        ("worker_wrapper", "include_codes"),
+        [
+            pytest.param("ray", True, id="ray"),
+            pytest.param("adapter", True, id="adapter"),
+            pytest.param("train-v2", True, id="train-v2"),
+            pytest.param("train-v2", False, id="train-v2-without-codes"),
+        ],
+    )
     def test_run_forwards_new_doris_diagnostics_from_worker_through_ray_jobs(
-        self, runner, run_config, worker_wrapper: str
+        self, runner, run_config, worker_wrapper: str, include_codes: bool
     ) -> None:
         from ray.exceptions import RayTaskError
         from ray.train.v2.api.exceptions import WorkerGroupError
@@ -341,11 +349,19 @@ class TestAlgoRun:
         class FutureDorisError(RuntimeError):
             pass
 
+        class DorisReadError(RuntimeError):
+            pass
+
         FutureDorisError.__module__ = "ray_doris"
-        original = FutureDorisError("password=example-secret")
-        vars(original).update(
-            diagnostic_code="mysql_describe_failed", mysql_error_code=1146
-        )
+        DorisReadError.__module__ = "ray_doris"
+        original: RuntimeError
+        if include_codes:
+            original = FutureDorisError("password=example-secret")
+            vars(original).update(
+                diagnostic_code="mysql_describe_failed", mysql_error_code=1146
+            )
+        else:
+            original = DorisReadError("password=example-secret")
         # Ray's task wrapper retains the public connector cause separately.
         remote_error = RayTaskError(
             "read_doris", "Traceback\nexample-secret", original, pid=1, ip="127.0.0.1"
@@ -392,9 +408,13 @@ class TestAlgoRun:
             )
         assert submitter.exit_code == 1, submitter.output
         for result in (driver, submitter):
-            assert "error_type=FutureDorisError" in result.output
-            assert "diagnostic_code=mysql_describe_failed" in result.output
-            assert "mysql_error_code=1146" in result.output
+            assert f"error_type={type(original).__name__}" in result.output
+            if include_codes:
+                assert "diagnostic_code=mysql_describe_failed" in result.output
+                assert "mysql_error_code=1146" in result.output
+            else:
+                assert "diagnostic_code=" not in result.output
+                assert "mysql_error_code=" not in result.output
             assert "example-secret" not in result.output
             if worker_wrapper == "train-v2":
                 assert "stage=execute_worker" in result.output

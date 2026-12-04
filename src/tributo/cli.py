@@ -295,7 +295,8 @@ def _diagnose_train_failure(error: BaseException) -> _FailureDiagnostic:
             worker_failures[rank], stage="execute_worker", category="execution"
         )
         if (
-            diagnostic.stage != "execute_worker"
+            diagnostic._from_connector
+            or diagnostic.stage != "execute_worker"
             or diagnostic.diagnostic_code is not None
             or diagnostic.mysql_error_code is not None
         ):
