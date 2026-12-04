@@ -8,6 +8,7 @@ import json
 import os
 import re
 import runpy
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -120,8 +121,9 @@ def test_read_the_docs_publishes_latest_and_release_branches(
         (REPOSITORY_ROOT / ".readthedocs.yaml").read_text(encoding="utf-8")
     )
     guard = configuration["build"]["jobs"]["post_checkout"][0]
+    # Read the Docs wraps the command in single quotes before Docker splits it.
     result = subprocess.run(
-        ["sh", "-ec", guard],
+        shlex.split(f"/bin/sh -c '{guard}'"),
         env={
             **os.environ,
             "READTHEDOCS_VERSION_TYPE": kind,
