@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 from importlib.metadata import version as package_version
 from pathlib import Path
@@ -249,6 +250,222 @@ class TestSubmitCommand:
             ],
         )
         assert result.exit_code != 0
+
+
+class TestInferCommand:
+    """Tests for submitting JSON batch inference requests."""
+
+    @pytest.fixture
+    def config_file(self, tmp_path):
+        path = tmp_path / "inference.json"
+        path.write_text(
+            json.dumps(
+                {
+                    "model": {
+                        "kind": "bundle",
+                        "uri": "s3://models/fraud",
+                        "role": "inference",
+                    },
+                    "input": {
+                        "source": {
+                            "type": "sql",
+                            "dialect": "doris",
+                            "host": "doris-fe",
+                            "database": "analytics",
+                            "table": "events",
+                        },
+                        "engine": "ray",
+                    },
+                    "input_binding": {
+                        "tensors": [
+                            {"tensor_name": "features", "columns": ["usage", "tenure"]}
+                        ]
+                    },
+                    "output_binding": {
+                        "tensors": [
+                            {
+                                "tensor_name": "output",
+                                "column": "score",
+                                "semantic": "score",
+                            }
+                        ]
+                    },
+                    "result_sink": {
+                        "sink_id": "parquet-v1",
+                        "uri": "s3://results/predictions",
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+        return path
+
+    def test_submits_typed_request_and_prints_id(self, runner, config_file):
+        from tributo.inference import InferenceRequest
+
+        with patch(
+            "tributo.inference.submit_inference_request", return_value="infer-123"
+        ) as submit:
+            result = runner.invoke(
+                main,
+                [
+                    "infer",
+                    "--config",
+                    str(config_file),
+                    "--master",
+                    "https://ray-head:8265/",
+                ],
+            )
+
+        assert result.exit_code == 0, result.output
+        assert result.stdout == "infer-123\n"
+        submit.assert_called_once()
+        (inference_request,) = submit.call_args.args
+        assert isinstance(inference_request, InferenceRequest)
+        assert inference_request.model.uri == "s3://models/fraud"
+        assert inference_request.input.source.dialect == "doris"
+        assert inference_request.input.source.table == "events"
+        assert inference_request.input_binding.projected_columns() == (
+            "usage",
+            "tenure",
+        )
+        assert inference_request.result_sink.uri == "s3://results/predictions"
+        assert submit.call_args.kwargs == {"dashboard_url": "https://ray-head:8265"}
+
+    @pytest.mark.parametrize(
+        ("module_dir", "has_project", "ships_source"),
+        [
+            pytest.param("site-packages", False, False, id="wheel"),
+            pytest.param(".venv/site-packages", True, False, id="wheel-in-project"),
+            pytest.param("src", True, True, id="source-checkout"),
+        ],
+    )
+    def test_submits_with_runtime_for_installation_layout(
+        self,
+        runner,
+        config_file,
+        tmp_path,
+        monkeypatch,
+        module_dir,
+        has_project,
+        ships_source,
+    ):
+        from tributo._common import runtime_env
+
+        if has_project:
+            (tmp_path / "pyproject.toml").write_text(
+                '[project]\nname = "tributo"\n', encoding="utf-8"
+            )
+            (tmp_path / "src" / "tributo").mkdir(parents=True)
+        module_file = tmp_path / module_dir / "tributo" / "_common" / "runtime_env.py"
+        module_file.parent.mkdir(parents=True, exist_ok=True)
+        monkeypatch.setattr(runtime_env, "__file__", str(module_file))
+
+        config = json.loads(config_file.read_text(encoding="utf-8"))
+        config["model"] = {"kind": "predictor", "factory": "example:predict"}
+        config["input"]["source"] = {
+            "type": "parquet",
+            "path": "s3://input/events.parquet",
+        }
+        config_file.write_text(json.dumps(config), encoding="utf-8")
+
+        with patch("tributo.inference.job_runner._get_submission_client") as client:
+            result = runner.invoke(
+                main,
+                ["infer", "--config", str(config_file), "--master", "http://ray:8265"],
+            )
+
+        assert result.exit_code == 0, result.output
+        client.return_value.submit_job.assert_called_once()
+        submission = client.return_value.submit_job.call_args.kwargs
+        assert result.stdout.strip() == submission["submission_id"]
+        job_runtime = submission["runtime_env"]
+        plan = json.loads(
+            base64.urlsafe_b64decode(
+                job_runtime["env_vars"]["TRIBUTO_INFERENCE_PLAN_B64"]
+            )
+        )
+        assert plan["submission_id"] == submission["submission_id"]
+        assert plan["model"]["factory"] == "example:predict"
+        if ships_source:
+            assert job_runtime["working_dir"] == str(tmp_path)
+            assert job_runtime["py_modules"] == [str(tmp_path / "src" / "tributo")]
+        else:
+            assert "working_dir" not in job_runtime
+            assert "py_modules" not in job_runtime
+
+    @pytest.mark.parametrize(
+        ("content", "diagnostic"),
+        [
+            pytest.param("{", "request (json_invalid)", id="malformed-json"),
+            pytest.param("{}", "input (missing)", id="missing-field"),
+            pytest.param(
+                '{"model":{"kind":"synthetic-secret"}}',
+                "model (union_tag_invalid)",
+                id="invalid-discriminator",
+            ),
+        ],
+    )
+    def test_invalid_json_request_does_not_submit(
+        self, runner, config_file, content, diagnostic
+    ):
+        config_file.write_text(content, encoding="utf-8")
+        with patch("tributo.inference.submit_inference_request") as submit:
+            result = runner.invoke(
+                main,
+                ["infer", "--config", str(config_file), "--master", "http://ray:8265"],
+            )
+
+        assert result.exit_code == 1, result.output
+        assert diagnostic in result.stderr
+        assert "synthetic-secret" not in result.output
+        submit.assert_not_called()
+
+    def test_rejects_plaintext_doris_credentials(self, runner, config_file):
+        config = json.loads(config_file.read_text(encoding="utf-8"))
+        config["input"]["source"]["password"] = "synthetic-secret"
+        config_file.write_text(json.dumps(config), encoding="utf-8")
+        with patch("tributo.inference.submit_inference_request") as submit:
+            result = runner.invoke(
+                main,
+                ["infer", "--config", str(config_file), "--master", "http://ray:8265"],
+            )
+
+        assert result.exit_code == 1, result.output
+        assert "request (value_error)" in result.stderr
+        assert "synthetic-secret" not in result.output
+        submit.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "master", ["local", "ray://ray-head:10001", "managed://provider/cluster.json"]
+    )
+    def test_rejects_targets_without_an_existing_jobs_endpoint(
+        self, runner, config_file, master
+    ):
+        with patch("tributo.inference.submit_inference_request") as submit:
+            result = runner.invoke(
+                main, ["infer", "--config", str(config_file), "--master", master]
+            )
+
+        assert result.exit_code == 2, result.output
+        assert "expected an HTTP(S) endpoint" in result.stderr
+        submit.assert_not_called()
+
+    def test_submission_failure_redacts_credentials(self, runner, config_file):
+        with patch(
+            "tributo.inference.submit_inference_request",
+            side_effect=RuntimeError(
+                "Ray Jobs rejected the request token=synthetic-secret"
+            ),
+        ):
+            result = runner.invoke(
+                main,
+                ["infer", "--config", str(config_file), "--master", "http://ray:8265"],
+            )
+
+        assert result.exit_code == 1, result.output
+        assert "Ray Jobs rejected the request token=<redacted>" in result.stderr
+        assert "synthetic-secret" not in result.output
 
 
 # --- status ---
