@@ -285,6 +285,68 @@ def logs(address: str, job_id: str):
         sys.exit(1)
 
 
+@main.command()
+@click.option(
+    "--config",
+    required=True,
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    help="Path to a batch inference request JSON file",
+)
+@click.option(
+    "--master",
+    required=True,
+    help="HTTP(S) endpoint of an existing Ray Jobs cluster",
+)
+def infer(config: Path, master: str) -> None:
+    """Submit a batch inference request to Ray Jobs and print its submission ID."""
+    from pydantic import ValidationError
+
+    from tributo.inference import InferenceRequest, submit_inference_request
+    from tributo.inference._credential_safety import safe_exception_summary
+
+    if config.suffix.lower() in {".yaml", ".yml"}:
+        raise click.ClickException("Use an inference request JSON file.")
+    try:
+        dashboard_url = RuntimeTarget.from_master(master).require_jobs_address()
+    except JobConfigurationError:
+        raise click.BadParameter(
+            "expected an HTTP(S) endpoint for an existing Ray Jobs cluster",
+            param_hint="--master",
+        ) from None
+
+    try:
+        request = InferenceRequest.model_validate_json(config.read_bytes())
+    except OSError as exc:
+        raise click.ClickException(
+            f"Unable to read inference request JSON ({type(exc).__name__})."
+        ) from None
+    except ValidationError as exc:
+        # Display only schema-defined names and codes. Errors may quote input.
+        details = []
+        for error in exc.errors(
+            include_url=False, include_context=False, include_input=False
+        ):
+            location = error["loc"]
+            field = (
+                location[0]
+                if location and location[0] in InferenceRequest.model_fields
+                else "request"
+            )
+            details.append(f"{field} ({error['type']})")
+        report = "\n".join(details)
+        raise click.ClickException(
+            f"Invalid inference request JSON.\n{report}"
+        ) from None
+
+    try:
+        submission_id = submit_inference_request(request, dashboard_url=dashboard_url)
+    except Exception as exc:
+        raise click.ClickException(
+            f"Inference submission failed: {safe_exception_summary(exc)}"
+        ) from None
+    click.echo(submission_id)
+
+
 @main.command("explain")
 @click.option(
     "--config",

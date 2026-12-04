@@ -68,6 +68,7 @@ def find_project_root(start: Path | None = None) -> Path:
 def build_runtime_env(
     *,
     project_root: Path | None = None,
+    allow_installed_package: bool = False,
     package_name: str = "tributo",
     extra_excludes: list[str] | None = None,
     extra_py_modules: list[str | Path] | None = None,
@@ -98,6 +99,9 @@ def build_runtime_env(
     Args:
         project_root: Project root directory. When ``None``, walks up to find
             ``pyproject.toml`` automatically.
+        allow_installed_package: When no project root is supplied and the
+            running package is installed from a wheel, use the package already
+            installed in the Ray runtime.
         package_name: Package name to upload for priority override, defaults to
             ``tributo``.
         extra_excludes: Additional directories/files to exclude (glob patterns).
@@ -142,30 +146,40 @@ def build_runtime_env(
             "runtime_pip_packages cannot be combined with algorithm_artifact"
         )
 
-    if project_root is None:
+    root = project_root
+    if root is None:
         try:
             root = find_project_root()
         except FileNotFoundError as exc:
-            raise FileNotFoundError(
-                "project_root is required when Tributo is not running from a "
-                "source checkout containing pyproject.toml"
-            ) from exc
-    else:
-        root = project_root
-    src_pkg = root / "src" / package_name
-    if not src_pkg.exists():
-        # Compat with flat layout (package directly under root)
-        src_pkg = root / package_name
+            if not allow_installed_package:
+                raise FileNotFoundError(
+                    "project_root is required when Tributo is not running from a "
+                    "source checkout containing pyproject.toml"
+                ) from exc
 
-    if not src_pkg.exists():
-        raise FileNotFoundError(
-            f"Package directory not found: tried {root / 'src' / package_name} "
-            f"and {root / package_name}"
-        )
-
-    excludes = list(DEFAULT_EXCLUDES)
-    if extra_excludes:
-        excludes.extend(extra_excludes)
+    runtime_env: dict[str, Any] = {}
+    modules = [str(module) for module in extra_py_modules or ()]
+    if root is not None:
+        src_pkg = root / "src" / package_name
+        if not src_pkg.exists():
+            # Compat with flat layout (package directly under root)
+            src_pkg = root / package_name
+        # An installed wheel may live in a venv under an unrelated project.
+        if (
+            project_root is not None
+            or not allow_installed_package
+            or Path(__file__).resolve().is_relative_to(src_pkg.resolve())
+        ):
+            if not src_pkg.exists():
+                raise FileNotFoundError(
+                    f"Package directory not found: tried {root / 'src' / package_name} "
+                    f"and {root / package_name}"
+                )
+            runtime_env["working_dir"] = str(root)
+            runtime_env["excludes"] = [*DEFAULT_EXCLUDES, *(extra_excludes or ())]
+            modules.insert(0, str(src_pkg))
+    if modules:
+        runtime_env["py_modules"] = modules
 
     merged_env_vars: dict[str, str] = {}
     if env_vars:
@@ -180,14 +194,6 @@ def build_runtime_env(
         if paths:
             merged_env_vars["PYTHONPATH"] = ":".join(paths)
 
-    runtime_env: dict[str, Any] = {
-        "working_dir": str(root),
-        "excludes": excludes,
-        "py_modules": [
-            str(src_pkg),
-            *(str(module) for module in extra_py_modules or ()),
-        ],
-    }
     if merged_env_vars:
         runtime_env["env_vars"] = merged_env_vars
     if runtime_pip_packages:
@@ -244,7 +250,7 @@ def build_runtime_env(
         runtime_env["env_vars"] = merged_env_vars
     logger.debug(
         "Built runtime_env: py_module_count=%d, has_pip=%s, env_var_count=%d",
-        len(runtime_env["py_modules"]),
+        len(runtime_env.get("py_modules", ())),
         "pip" in runtime_env,
         len(merged_env_vars),
     )

@@ -29,6 +29,65 @@ selected sink. For Ray Jobs and KubeRay, use the
 [cluster steps](../examples/end-to-end.md#submit-the-case-to-a-ray-cluster)
 with worker-visible storage for data, models, and results.
 
+## Submit a JSON request to Ray Jobs
+
+`tributo infer` accepts an [InferenceRequest](../reference/api/inference-serving.md)
+JSON file and submits it to an existing Ray cluster. This example reads a Doris
+table, invokes a Bundle whose tensors are named `features` and `output`, and
+writes scores to Parquet. Save it as `inference.json` and set the URIs, table,
+column names, and tensor names for your workload.
+
+```json
+{
+  "model": {
+    "kind": "bundle",
+    "uri": "s3://models/fraud",
+    "role": "inference"
+  },
+  "input": {
+    "engine": "ray",
+    "source": {
+      "type": "sql",
+      "dialect": "doris",
+      "host": "doris-fe.example",
+      "database": "analytics",
+      "table": "events"
+    }
+  },
+  "input_binding": {
+    "tensors": [
+      {"tensor_name": "features", "columns": ["usage", "tenure"], "dtype": "float32"}
+    ]
+  },
+  "output_binding": {
+    "tensors": [{"tensor_name": "output", "column": "score", "semantic": "score"}]
+  },
+  "result_sink": {
+    "sink_id": "parquet-v1",
+    "uri": "s3://results/predictions"
+  }
+}
+```
+
+Use Tributo's `mysql` extra for the Doris binding. Set `TRIBUTO_DORIS_USER` and
+`TRIBUTO_DORIS_PASSWORD` in the Ray job environment when the table requires
+authentication. Keep credentials out of the JSON file. Give the submitting
+process access to read the Bundle and give the Ray runtime access to read the
+Bundle and write the results.
+
+When submitting from a wheel installation, install the same Tributo version
+and required extras in the Ray runtime. Reference files by URI or by absolute
+paths visible to the processes that access them.
+
+The command prints the submission ID once Ray accepts the job. Use that ID to
+check the job's status and read its logs.
+
+```bash
+submission_id=$(tributo infer --config inference.json --master http://ray-head:8265)
+tributo status --address http://ray-head:8265 "$submission_id"
+tributo logs --address http://ray-head:8265 "$submission_id"
+```
+
 ## Supply preprocessing when required
 
 Archive the input column order with the model. A Bundle with fitted
