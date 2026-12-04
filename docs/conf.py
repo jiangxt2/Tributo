@@ -123,7 +123,8 @@ nitpick_ignore_regex = [
 ]
 
 html_theme = "pydata_sphinx_theme"
-html_title = f"Tributo {version}"
+is_development = os.environ.get("READTHEDOCS_VERSION") == "latest"
+html_title = "Tributo Development" if is_development else f"Tributo {version}"
 html_baseurl = os.environ.get(
     "READTHEDOCS_CANONICAL_URL",
     documentation_url,
@@ -167,19 +168,46 @@ html_context = {
     "doc_path": "docs",
 }
 try:
-    release_versions = json.loads((DOCS_DIR / "_static" / "versions.json").read_text())
+    legacy_versions = json.loads((DOCS_DIR / "_static" / "versions.json").read_text())
 except FileNotFoundError:
-    release_versions = []
-current_release = os.environ.get("READTHEDOCS_VERSION", "")
-if not re.fullmatch(r"tributo-\d+\.\d+\.\d+", current_release):
-    current_release = release_versions[-1]["version"] if release_versions else ""
-if current_release and not any(
-    item["version"] == current_release for item in release_versions
+    legacy_versions = []
+release_versions = [
+    {
+        "name": item["name"],
+        "version": f"releases-{match.group(1)}",
+        "url": f"{documentation_url}en/releases-{match.group(1)}/",
+    }
+    for item in legacy_versions
+    if (match := re.fullmatch(r"tributo-(\d+\.\d+\.\d+)", item["version"]))
+]
+current_release = os.environ.get("READTHEDOCS_VERSION") or os.environ.get(
+    "TRIBUTO_DOCS_VERSION", ""
+)
+tag = re.fullmatch(r"tributo-(\d+\.\d+\.\d+)", current_release)
+if tag:
+    if os.environ.get("TRIBUTO_DOCS_VERSION") and release != tag.group(1):
+        raise ValueError(f"Pages tag {tag.group(1)} does not match {release}")
+    current_release = f"releases-{tag.group(1)}"
+if not re.fullmatch(r"releases-\d+\.\d+\.\d+|latest", current_release):
+    current_release = (
+        f"releases-{release}" if re.fullmatch(r"\d+\.\d+\.\d+", release) else "latest"
+    )
+if current_release.startswith("releases-"):
+    selected_version = current_release.removeprefix("releases-")
+    if os.environ.get("READTHEDOCS_VERSION", "").startswith("releases-"):
+        if release != selected_version:
+            raise ValueError(
+                f"Documentation version {selected_version} does not match {release}"
+            )
+if (
+    current_release
+    and not any(item["version"] == current_release for item in release_versions)
+    and current_release != "latest"
 ):
     release_versions.insert(
         0,
         {
-            "name": current_release.removeprefix("tributo-"),
+            "name": current_release.removeprefix("releases-"),
             "version": current_release,
             "url": f"{documentation_url}en/{current_release}/",
         },
@@ -205,6 +233,8 @@ def configure_locale(app, config):
     del app
     if config.language == "zh_CN" and config.html_baseurl:
         config.html_baseurl = config.html_baseurl.rstrip("/") + "/zh/"
+    if config.language == "zh_CN" and is_development:
+        config.html_title = "Tributo 开发版"
     config.html_context["canonical_url"] = config.html_baseurl
 
 
@@ -219,6 +249,7 @@ def add_page_context(app, pagename, templatename, context, doctree):
     context["language_switch_lang"] = "en" if chinese else "zh-CN"
     context["language_switch_label"] = "English" if chinese else "简体中文"
     context["version_switch_label"] = "选择版本" if chinese else "Select version"
+    context["development_label"] = "开发版" if chinese else "Development"
     context["navigation_label"] = "文档导航" if chinese else "Documentation"
 
     navigation = BeautifulSoup(

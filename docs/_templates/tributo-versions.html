@@ -1,4 +1,5 @@
 <select class="tributo-version-switch" aria-label="{{ version_switch_label }}">
+  <option value="https://tributo.readthedocs.io/en/latest/"{% if current_release == 'latest' %} selected{% endif %}>{{ development_label }}</option>
   {% for item in release_versions %}
   <option value="{{ item.url }}"{% if item.version == current_release %} selected{% endif %}>{{ item.name }}</option>
   {% endfor %}

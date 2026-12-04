@@ -54,6 +54,7 @@ jobs:
       - name: Build strict Sphinx site
         env:
           TRIBUTO_DOCS_COMMIT: ${{ github.sha }}
+          TRIBUTO_DOCS_VERSION: ${{ github.ref_name }}
         run: make bilingual SPHINXBUILD=.docs-venv/bin/sphinx-build
 
       - name: Upload artifact
