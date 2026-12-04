@@ -466,6 +466,7 @@ def _load_docs_conf(
         "READTHEDOCS_CANONICAL_URL",
         "READTHEDOCS_GIT_IDENTIFIER",
         "READTHEDOCS_LANGUAGE",
+        "READTHEDOCS_VERSION",
         "READTHEDOCS_VERSION_TYPE",
     ):
         monkeypatch.delenv(name, raising=False)
@@ -490,8 +491,8 @@ def test_docs_conf_uses_editable_branch_and_canonical_metadata(
     assert config["html_baseurl"] == documentation_url
     assert config["html_context"]["github_version"] == "docs/example"
     assert config["html_theme_options"]["use_edit_page_button"] is True
-    assert "version-switcher" not in config["html_theme_options"]["navbar_end"]
-    assert "switcher" not in config["html_theme_options"]
+    assert "tributo-versions" in config["html_theme_options"]["navbar_persistent"]
+    assert config["html_context"]["current_release"] == "tributo-2.0.0"
 
 
 def test_docs_conf_maps_read_the_docs_chinese_locale(

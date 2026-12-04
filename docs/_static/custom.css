@@ -100,6 +100,22 @@ html[data-theme="dark"] {
   white-space: nowrap;
 }
 
+.tributo-version-switch {
+  min-height: 2.1rem;
+  max-width: 9rem;
+  padding: 0.25rem 0.5rem;
+  border: 1px solid var(--tributo-border);
+  border-radius: 0.4rem;
+  background: var(--pst-color-on-background);
+  color: var(--pst-color-link);
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+html.tributo-versions-ready readthedocs-flyout {
+  display: none !important;
+}
+
 .tributo-language-status:not(.visually-hidden) {
   position: fixed;
   top: 4.5rem;

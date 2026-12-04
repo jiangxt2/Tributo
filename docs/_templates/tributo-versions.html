@@ -1,0 +1,5 @@
+<select class="tributo-version-switch" aria-label="{{ version_switch_label }}">
+  {% for item in release_versions %}
+  <option value="{{ item.url }}"{% if item.version == current_release %} selected{% endif %}>{{ item.name }}</option>
+  {% endfor %}
+</select>

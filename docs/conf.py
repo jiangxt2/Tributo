@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import importlib
+import json
 import os
+import re
 import sys
 import tomllib
 from pathlib import Path
@@ -139,7 +141,7 @@ html_theme_options = {
     "show_toc_level": 2,
     "use_edit_page_button": not is_external_preview,
     "navbar_center": [],
-    "navbar_persistent": ["language-switcher", "search-button"],
+    "navbar_persistent": ["tributo-versions", "language-switcher", "search-button"],
     "navbar_end": ["theme-switcher", "navbar-icon-links"],
     "secondary_sidebar_items": [],
     "footer_start": ["copyright"],
@@ -164,6 +166,20 @@ html_context = {
     "github_version": github_version,
     "doc_path": "docs",
 }
+release_versions = json.loads((DOCS_DIR / "_static" / "versions.json").read_text())
+current_release = os.environ.get("READTHEDOCS_VERSION", "")
+if not re.fullmatch(r"tributo-\d+\.\d+\.\d+", current_release):
+    current_release = release_versions[-1]["version"]
+if not any(item["version"] == current_release for item in release_versions):
+    release_versions.insert(
+        0,
+        {
+            "name": current_release.removeprefix("tributo-"),
+            "version": current_release,
+            "url": f"{documentation_url}en/{current_release}/",
+        },
+    )
+html_context.update(release_versions=release_versions, current_release=current_release)
 
 linkcheck_anchors = False
 linkcheck_retries = 2
@@ -197,6 +213,7 @@ def add_page_context(app, pagename, templatename, context, doctree):
     context["language_switch_href"] = relative_uri(current_uri, target_uri)
     context["language_switch_lang"] = "en" if chinese else "zh-CN"
     context["language_switch_label"] = "English" if chinese else "简体中文"
+    context["version_switch_label"] = "选择版本" if chinese else "Select version"
     context["navigation_label"] = "文档导航" if chinese else "Documentation"
 
     navigation = BeautifulSoup(
