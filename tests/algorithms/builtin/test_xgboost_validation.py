@@ -20,6 +20,7 @@ from ray.train import Checkpoint
 from tributo.algorithms.api import (
     AlgorithmConfigurationError,
     AlgorithmExecutionError,
+    ExecutionProfile,
     InputBinding,
     InputBindingSet,
     QualifiedReference,
@@ -31,6 +32,7 @@ from tributo.algorithms.builtin.xgboost.algorithm import (
 )
 from tributo.algorithms.builtin.xgboost.contracts import (
     XGBoostConfigValidator,
+    XGBoostCoverageValidator,
     XGBoostInputValidator,
     XGBoostOutputValidator,
     _validate_training_metadata,
@@ -585,6 +587,56 @@ def test_input_contract_rejects_incompatible_validation(
     payload["bindings"][1][field] = value
     with pytest.raises(ValueError):
         XGBoostInputValidator().validate(payload)
+
+
+def test_xgboost_allows_one_worker_for_local_and_cluster_execution() -> None:
+    distribution = XGBOOST_DESCRIPTOR.registration.distribution_spec
+    assert distribution is not None
+    assert distribution.supports(ExecutionProfile.LOCAL, 1)
+    assert distribution.supports(ExecutionProfile.CLUSTER, 1)
+    assert distribution.distributed_min_workers == 2
+
+
+@pytest.mark.parametrize(
+    "worker_count,distributed",
+    [
+        pytest.param(1, False, id="single-worker"),
+        pytest.param(2, True, id="distributed"),
+    ],
+)
+def test_coverage_accepts_complete_execution(
+    worker_count: int, distributed: bool
+) -> None:
+    evidence = {
+        "requested_worker_count": worker_count,
+        "input_complete": True,
+        "distributed": distributed,
+    }
+    assert XGBoostCoverageValidator().validate(evidence) == evidence
+
+
+@pytest.mark.parametrize(
+    "worker_count,input_complete,distributed,error",
+    [
+        pytest.param(1, False, False, "input coverage", id="incomplete-single-worker"),
+        pytest.param(2, False, True, "input coverage", id="incomplete-multi-worker"),
+        pytest.param(
+            2, True, False, "distributed coverage", id="unproven-multi-worker"
+        ),
+        pytest.param(True, True, False, "distributed coverage", id="invalid-count"),
+    ],
+)
+def test_coverage_rejects_incomplete_or_unproven_execution(
+    worker_count: int | bool, input_complete: bool, distributed: bool, error: str
+) -> None:
+    with pytest.raises(ValueError, match=error):
+        XGBoostCoverageValidator().validate(
+            {
+                "requested_worker_count": worker_count,
+                "input_complete": input_complete,
+                "distributed": distributed,
+            }
+        )
 
 
 class _Dataset:

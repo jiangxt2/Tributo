@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import hashlib
 import time
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+from contextlib import nullcontext
 from dataclasses import dataclass
 from typing import Any
 
@@ -33,6 +34,7 @@ from tributo.algorithms.spi import (
 )
 from tributo.integrations.algorithm_runtimes.decomposition import (
     actual_versions,
+    assigned_resources,
     codec_payload,
     execution_result,
     load_algorithm,
@@ -44,6 +46,7 @@ from tributo.util.annotations import DeveloperAPI
 RAY_JOBLIB_ESTIMATOR_RUNTIME_ID = FORMAL_DISTRIBUTED_STRATEGY_CONTRACTS[
     DistributionStrategy.RAY_JOBLIB_ESTIMATOR
 ].runtime_id
+_MAX_MODEL_BYTES = 64 * 1024 * 1024
 
 
 @dataclass(frozen=True)
@@ -55,6 +58,17 @@ class _JoblibFitResult:
     task_id: str
     job_id: str
     fit_operations: tuple[str, ...]
+    single_worker: WorkerExecutionEvidence | None
+
+
+def _worker_options(plan: ResolvedAlgorithmPlan) -> dict[str, Any]:
+    return {
+        "num_cpus": plan.runtime.num_cpus,
+        "num_gpus": plan.runtime.num_gpus,
+        "memory": plan.runtime.memory_bytes,
+        "resources": dict(plan.runtime.custom_resources),
+        "scheduling_strategy": "SPREAD",
+    }
 
 
 def _policy(plan: ResolvedAlgorithmPlan) -> JoblibEstimatorPolicy:
@@ -116,6 +130,84 @@ def _validate_parallelism_contract(
     return normalized
 
 
+def _fit_prepared_estimator(
+    plan: ResolvedAlgorithmPlan,
+    recipe: JoblibEstimatorRecipe,
+    fit: Callable[..., object],
+    arguments: tuple[tuple[object, ...], dict[str, object]],
+    run_id: str,
+    rows: int,
+    operations: tuple[str, ...],
+    versions: Mapping[str, str] | None = None,
+) -> _JoblibFitResult:
+    """Fit, bound the model and finish the result in the same process."""
+    single_worker = plan.runtime.worker_count == 1
+    if single_worker:
+        versions = actual_versions(plan)
+
+    from joblib import parallel_backend
+    from ray.util.joblib import register_ray
+
+    if not single_worker:
+        register_ray()
+    try:
+        backend = (
+            nullcontext()
+            if single_worker
+            else parallel_backend(
+                "ray",
+                n_jobs=plan.runtime.worker_count,
+                ray_remote_args=_worker_options(plan),
+            )
+        )
+        with backend:
+            fitted = fit(*arguments[0], **arguments[1])
+    except Exception as exc:
+        raise AlgorithmExecutionError(
+            f"Joblib estimator fit failed: {type(exc).__name__}"
+        ) from exc
+
+    model = recipe.extract_model(fitted)
+    _, model_digest = codec_payload(
+        recipe.model_codec(), model, max_bytes=_MAX_MODEL_BYTES
+    )
+    identity = runtime_identity()
+    worker = None
+    if single_worker:
+        task_id = identity["task_id"]
+        worker_id = identity["worker_id"]
+        worker = WorkerExecutionEvidence(
+            worker_id=worker_id,
+            node_id=identity["node_id"],
+            rank=0,
+            world_size=1,
+            shard_id=hashlib.sha256(
+                f"joblib:{task_id}:{worker_id}".encode("utf-8")
+            ).hexdigest(),
+            resources=assigned_resources(),
+            rows_processed=rows,
+            input_rows={plan.input_bindings.primary_role: rows},
+        )
+    return _JoblibFitResult(
+        execution=execution_result(
+            model=model,
+            plan=plan,
+            run_id=run_id,
+            metrics={"row_count": rows},
+        ),
+        actual_versions=versions if versions is not None else actual_versions(plan),
+        model_digest=model_digest,
+        row_count=rows,
+        task_id=identity["task_id"],
+        job_id=identity["job_id"],
+        fit_operations=operations,
+        single_worker=worker,
+    )
+
+
+_fit_single_worker = ray.remote(max_retries=0)(_fit_prepared_estimator)
+
+
 @ray.remote(num_cpus=0, max_retries=0)
 def _fit_estimator(
     plan: ResolvedAlgorithmPlan,
@@ -126,9 +218,6 @@ def _fit_estimator(
     versions = (
         actual_versions(plan) if plan.environment.dependency_alternatives else None
     )
-    from joblib import parallel_backend
-    from ray.util.joblib import register_ray
-
     policy = _policy(plan)
     recipe = load_algorithm(plan, JoblibEstimatorRecipe, artifacts)
     operations = _validate_parallelism_contract(recipe, policy)
@@ -163,45 +252,17 @@ def _fit_estimator(
             raise AlgorithmConfigurationError(
                 "Joblib fit_arguments must return (tuple, mapping)"
             )
-        register_ray()
-        try:
-            with parallel_backend(
-                "ray",
-                n_jobs=plan.runtime.worker_count,
-                ray_remote_args={
-                    "num_cpus": plan.runtime.num_cpus,
-                    "num_gpus": plan.runtime.num_gpus,
-                    "memory": plan.runtime.memory_bytes,
-                    "resources": dict(plan.runtime.custom_resources),
-                    "scheduling_strategy": "SPREAD",
-                },
-            ):
-                fitted = fit(*arguments[0], **dict(arguments[1]))
-        except Exception as exc:
-            raise AlgorithmExecutionError(
-                f"Joblib estimator fit failed: {type(exc).__name__}"
-            ) from exc
-        model = recipe.extract_model(fitted)
-        _, model_digest = codec_payload(
-            recipe.model_codec(),
-            model,
-            max_bytes=64 * 1024 * 1024,
-        )
-        identity = runtime_identity()
-        execution = execution_result(
-            model=model,
-            plan=plan,
-            run_id=run_id,
-            metrics={"row_count": rows},
-        )
-        return _JoblibFitResult(
-            execution=execution,
-            actual_versions=versions if versions is not None else actual_versions(plan),
-            model_digest=model_digest,
-            row_count=rows,
-            task_id=identity["task_id"],
-            job_id=identity["job_id"],
-            fit_operations=operations,
+        fit_arguments = (arguments[0], dict(arguments[1]))
+        if plan.runtime.worker_count == 1:
+            # Ray Data must finish reading before the fit holds its CPUs.
+            result: _JoblibFitResult = ray.get(
+                _fit_single_worker.options(**_worker_options(plan)).remote(
+                    plan, recipe, fit, fit_arguments, run_id, rows, operations
+                )
+            )
+            return result
+        return _fit_prepared_estimator(
+            plan, recipe, fit, fit_arguments, run_id, rows, operations, versions
         )
     finally:
         prepared.close()
@@ -211,6 +272,9 @@ def _joblib_workers(
     plan: ResolvedAlgorithmPlan,
     result: _JoblibFitResult,
 ) -> tuple[tuple[WorkerExecutionEvidence, ...], int]:
+    if result.single_worker is not None:
+        return (result.single_worker,), 0
+
     from ray.util import state
 
     deadline = time.monotonic() + 10.0
@@ -317,7 +381,11 @@ class RayJoblibEstimatorRuntime:
                     "bounded": True,
                     "global_model_digest": result.model_digest,
                     "details": {
-                        "execution_capability": "estimator_internal_parallel",
+                        "execution_capability": (
+                            "single_worker"
+                            if result.single_worker is not None
+                            else "estimator_internal_parallel"
+                        ),
                         "fit_operations": ",".join(result.fit_operations),
                         "exactness": policy.exactness.value,
                         "joblib_task_count": task_count,

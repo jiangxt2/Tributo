@@ -6,14 +6,19 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
+from unittest.mock import Mock
 
 import lightgbm
 import numpy as np
+import pandas as pd
+import pyarrow as pa
 import pytest
+import ray.train
+import ray.train.lightgbm
 from ray.train import Checkpoint
 
 from tributo.algorithms.api import ResolvedAlgorithmPlan
-from tributo.algorithms.builtin.lightgbm.lightgbm import export_result
+from tributo.algorithms.builtin.lightgbm.lightgbm import _train_loop, export_result
 from tributo.algorithms.builtin.lightgbm.lightgbm_contracts import (
     LightGBMConfigValidator,
 )
@@ -55,6 +60,42 @@ def test_lightgbm_config_requires_bounded_training_namespaces() -> None:
                 "model": {"unsupported": 1},
                 "output": {"bundle_uri": "file:///tmp/model"},
                 "ray": {"storage_path": "/tmp/ray"},
+            }
+        )
+
+
+def test_lightgbm_worker_accepts_arrow_numeric_columns(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class DatasetConstructed(Exception):
+        """Stop after the native library consumes the input."""
+
+    def inspect_training_input(
+        params: dict[str, Any], dataset: lightgbm.Dataset, **_: Any
+    ) -> None:
+        dataset.construct()
+        assert dataset.num_data() == 4
+        np.testing.assert_array_equal(dataset.get_label(), [0, 0, 1, 1])
+        raise DatasetConstructed
+
+    shard = Mock()
+    shard.materialize.return_value.to_pandas.return_value = pa.table(
+        {"x": [-2.0, None, 1.0, 2.0], "label": [0, 0, 1, 1]}
+    ).to_pandas(types_mapper=pd.ArrowDtype)
+    monkeypatch.setattr("tributo.algorithms.validate_worker_environment", lambda _: {})
+    monkeypatch.setattr(ray.train, "get_dataset_shard", lambda _: shard)
+    monkeypatch.setattr(ray.train.lightgbm, "get_network_params", dict)
+    monkeypatch.setattr(lightgbm, "train", inspect_training_input)
+
+    with pytest.raises(DatasetConstructed):
+        _train_loop(
+            {
+                "expected_environment_spec": None,
+                "expected_environment_versions": {},
+                "feature_names": ["x"],
+                "label_name": "label",
+                "params": {},
+                "num_boost_round": 1,
             }
         )
 

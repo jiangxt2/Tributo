@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+from unittest.mock import Mock
+
 import pytest
 
 from tributo.algorithms import AlgorithmBuilder
 from tributo.algorithms.api import (
+    AlgorithmDependencyError,
+    AlgorithmExecutionError,
     DistributionSpec,
     DistributionStrategy,
     EnvironmentSpec,
@@ -20,6 +24,7 @@ from tributo.algorithms.api import (
     WorkerRange,
     WorkerResources,
 )
+from tributo.integrations.algorithm_runtimes import joblib_estimator
 
 from .conftest import make_spec
 
@@ -113,6 +118,44 @@ def test_joblib_builder_selects_full_dataset_runtime() -> None:
         registration.distribution_spec.input_distribution
         is InputDistribution.FULL_DATASET
     )
+
+
+def test_joblib_single_fit_validates_the_worker_environment_first() -> None:
+    plan = Mock(
+        runtime=Mock(worker_count=1),
+        environment=EnvironmentSpec(
+            environment_id="tests.joblib",
+            dependencies=("tributo-missing-worker-dependency==1.0.0",),
+        ),
+    )
+    fit = Mock()
+    with pytest.raises(
+        AlgorithmDependencyError, match="tributo-missing-worker-dependency"
+    ):
+        joblib_estimator._fit_prepared_estimator(
+            plan, Mock(), fit, ((), {}), "run-1", 1, ("fit",)
+        )
+    fit.assert_not_called()
+
+
+def test_joblib_single_fit_checks_model_bound_before_export(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    plan = Mock(
+        runtime=Mock(worker_count=1),
+        environment=EnvironmentSpec(environment_id="tests.joblib"),
+    )
+    recipe = Mock()
+    recipe.model_codec.return_value.dumps.return_value = b"model"
+    exporter = Mock()
+    monkeypatch.setattr(joblib_estimator, "_MAX_MODEL_BYTES", 1)
+    monkeypatch.setattr(joblib_estimator, "execution_result", exporter)
+
+    with pytest.raises(AlgorithmExecutionError, match="codec payload exceeds"):
+        joblib_estimator._fit_prepared_estimator(
+            plan, recipe, Mock(), ((), {}), "run-1", 1, ("fit",)
+        )
+    exporter.assert_not_called()
 
 
 def test_ensemble_and_iterative_builders_select_distinct_runtimes() -> None:

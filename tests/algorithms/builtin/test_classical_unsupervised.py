@@ -16,6 +16,9 @@ from tributo.algorithms.builtin.classical.kmeans import DistributedKMeans
 from tributo.algorithms.builtin.classical.kmeans_descriptor import (
     KMEANS_DESCRIPTOR,
 )
+from tributo.algorithms.builtin.classical.unsupervised_contracts import (
+    UnlabeledDenseInputValidator,
+)
 from tributo.algorithms.builtin.classical.unsupervised_exporter import (
     _kmeans_onnx,
 )
@@ -97,6 +100,22 @@ def test_kmeans_honors_max_iter_round_limit() -> None:
     )
     state = algorithm.apply_update(state, update, 0)
     assert algorithm.should_stop(state, algorithm.evaluate_round(state, update, 0), 0)
+
+
+def test_kmeans_rejects_sample_weights_during_planning() -> None:
+    with pytest.raises(ValueError, match="KMeans does not support sample weights"):
+        UnlabeledDenseInputValidator().validate(
+            {
+                "bindings": [
+                    {
+                        "name": "train",
+                        "feature_names": ["x0"],
+                        "sample_weight_name": "weight",
+                    }
+                ],
+                "descriptors": {"train": {}},
+            }
+        )
 
 
 def test_removed_minibatch_variant_is_rejected() -> None:
