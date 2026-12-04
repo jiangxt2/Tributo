@@ -586,6 +586,105 @@ def test_clickhouse_append_round_trip_and_native_receipt() -> None:
         client.close()
 
 
+def test_clickhouse_iterative_shards_use_one_source_scan() -> None:
+    """Count and consume the real ClickHouse shards without replaying the read."""
+    from types import SimpleNamespace
+    from typing import cast
+
+    import clickhouse_connect
+
+    from tributo.algorithms.api import (
+        InputBinding,
+        ResolvedAlgorithmPlan,
+        RuntimeTopology,
+    )
+    from tributo.algorithms.spi import ResolvedInputLease, WorkerInputPayload
+    from tributo.data import SqlPartitioning, SqlSourceConfig
+    from tributo.integrations.algorithm_inputs import (
+        INGESTION_RESOLVER_ID,
+        IngestionInputRuntimeAdapter,
+    )
+
+    _configure_cluster()
+    assert ray.__version__ == RAY_VERSION
+    table = f"tributo_iterative_it_{uuid.uuid4().hex}"
+    row_count = 19
+    client = clickhouse_connect.get_client(
+        host="clickhouse",
+        port=8123,
+        database="tributo",
+        username="tributo",
+        password=os.environ["TRIBUTO_CLICKHOUSE_PASSWORD"],
+    )
+    client.command(
+        f"CREATE TABLE {table} (id Int64) ENGINE = MergeTree "
+        "PARTITION BY id % 2 ORDER BY id"
+    )
+    try:
+        client.insert(table, [(idx,) for idx in range(row_count)])
+        request = IngestionRequest(
+            engine="ray",
+            source=SqlSourceConfig(
+                dialect="clickhouse",
+                host="clickhouse",
+                database="tributo",
+                table=table,
+                user="tributo",
+                partitioning=SqlPartitioning(mode="auto", num_partitions=2),
+            ),
+        )
+        plan = cast(
+            ResolvedAlgorithmPlan,
+            SimpleNamespace(
+                runtime=SimpleNamespace(
+                    topology=RuntimeTopology.RAY_ITERATIVE_OPTIMIZATION,
+                    worker_count=2,
+                ),
+                primary_input_binding=InputBinding(
+                    name="train",
+                    resolver_id=INGESTION_RESOLVER_ID,
+                    reference="training",
+                    feature_names=("id",),
+                ),
+            ),
+        )
+        with ExitStack() as stack:
+            opened = stack.enter_context(open_ingestion(request))
+            lease = ResolvedInputLease(handle=opened.handle, provenance={})
+            stack.callback(lease.close)
+            binding = IngestionInputRuntimeAdapter().bind(lease, plan)
+            stack.callback(binding.close)
+            assert [payload.expected_total_rows for payload in binding.payloads] == [
+                row_count,
+                row_count,
+            ]
+
+            shards = []
+            for payload in binding.payloads:
+                assert isinstance(payload, WorkerInputPayload)
+                assert isinstance(payload.value, RayDataHandle)
+                shards.append(_consume_exact_shard.remote(payload.value.dataset))
+            observed = ray.get(shards)
+            assert all(observed)
+            assert sorted(value for shard in observed for value in shard) == list(
+                range(row_count)
+            )
+
+        client.command("SYSTEM FLUSH LOGS")
+        queries = client.query(
+            "SELECT count(), sum(result_rows) FROM system.query_log "
+            "WHERE type = 'QueryFinish' AND query_kind = 'Select' "
+            "AND has(tables, {table:String}) AND result_rows > 0",
+            parameters={"table": f"tributo.{table}"},
+        ).result_rows
+        # Two disjoint partition reads together produce the one full result set.
+        assert queries == [(2, row_count)], queries
+        print(f"ClickHouse partition queries and returned rows: {queries}")
+    finally:
+        client.command(f"DROP TABLE IF EXISTS {table}")
+        client.close()
+
+
 @ray.remote(num_cpus=0.5)
 def _consume_exact_shard(iterator: Any) -> list[int]:
     return [int(row["id"]) for row in iterator.iter_rows()]
@@ -651,5 +750,6 @@ if __name__ == "__main__":
     test_local_parquet_conformance_on_ray_cluster()
     test_s3_parquet_conformance_on_ray_cluster_and_minio()
     test_clickhouse_append_round_trip_and_native_receipt()
+    test_clickhouse_iterative_shards_use_one_source_scan()
     test_exact_coverage_and_batch_inference_on_audited_ray()
     print("Ray ingestion conformance passed")
