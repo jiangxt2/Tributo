@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import logging
 import shlex
+import shutil
+import tempfile
+from contextlib import ExitStack
 from pathlib import Path
 
 from ray.job_submission import JobSubmissionClient
@@ -26,7 +29,7 @@ def submit_explainability_job(
     env_vars: dict[str, str] | None = None,
     project_root: Path | None = None,
 ) -> str:
-    """Submit a strict-JSON explainability request to the Ray Jobs API."""
+    """Submit a JSON request, uploading a local file when using installed Tributo."""
     if runtime_target is not None:
         if runtime_target.execution_mode is RuntimeExecutionMode.LOCAL:
             raise JobConfigurationError(
@@ -37,19 +40,30 @@ def submit_explainability_job(
                 "managed runtime targets require a lifecycle-aware explainability runner"
             )
         dashboard_url = runtime_target.require_jobs_address()
-    if Path(config_path).suffix.lower() in {".yaml", ".yml"}:
+    config = Path(config_path)
+    if config.suffix.lower() in {".yaml", ".yml"}:
         raise ValueError("YAML config is no longer supported; please use JSON")
     runtime_env = build_runtime_env(project_root=project_root, env_vars=env_vars)
-    submission_id = generate_submission_id("explain", str(Path(config_path).resolve()))
-    entrypoint = "python -m tributo.explainability.batch_job --config " + shlex.quote(
-        config_path
-    )
+    submission_id = generate_submission_id("explain", str(config.resolve()))
     client = JobSubmissionClient(dashboard_url)
-    job_id = client.submit_job(
-        entrypoint=entrypoint,
-        runtime_env=runtime_env,
-        submission_id=submission_id,
-    )
+    with ExitStack() as stack:
+        if "working_dir" not in runtime_env and config.is_file():
+            staging_dir = Path(
+                stack.enter_context(
+                    tempfile.TemporaryDirectory(prefix="tributo-explain-")
+                )
+            )
+            shutil.copyfile(config, staging_dir / "request.json")
+            runtime_env["working_dir"] = str(staging_dir)
+            config_path = "request.json"
+        job_id = client.submit_job(
+            entrypoint=(
+                "python -m tributo.explainability.batch_job --config "
+                + shlex.quote(config_path)
+            ),
+            runtime_env=runtime_env,
+            submission_id=submission_id,
+        )
     logger.info("Submitted explainability job %s", job_id)
     return job_id
 

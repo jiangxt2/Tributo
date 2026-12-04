@@ -903,12 +903,17 @@ def test_offline_wheelhouse_requires_image_pip(tmp_path: Path) -> None:
         prepare_algorithm_distribution(artifact, profile)
 
 
+@pytest.mark.parametrize("from_checkout", [True, False], ids=["checkout", "installed"])
 def test_build_runtime_env_orders_core_extension_and_code_wheel(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, from_checkout: bool
 ) -> None:
     wheel = _write_wheel(tmp_path, "demo-algorithm")
     artifact = AlgorithmArtifact(source=str(wheel))
     extension_module = tmp_path / "execution-driver.whl"
+    if not from_checkout:
+        monkeypatch.setattr(
+            "tributo._common.runtime_env._source_checkout_root", lambda: None
+        )
 
     runtime_env = build_runtime_env(
         algorithm_artifact=artifact,
@@ -916,14 +921,45 @@ def test_build_runtime_env_orders_core_extension_and_code_wheel(
         extra_py_modules=[extension_module],
     )
 
-    assert len(runtime_env["py_modules"]) == 3
-    assert Path(runtime_env["py_modules"][0]).name == "tributo"
     assert runtime_env["py_modules"][-2:] == [str(extension_module), str(wheel)]
-    working_dir = Path(runtime_env["working_dir"])
-    assert (working_dir / "pyproject.toml").is_file()
+    if from_checkout:
+        assert len(runtime_env["py_modules"]) == 3
+        assert Path(runtime_env["py_modules"][0]).name == "tributo"
+        working_dir = Path(runtime_env["working_dir"])
+        assert (working_dir / "pyproject.toml").is_file()
+    else:
+        assert len(runtime_env["py_modules"]) == 2
+        assert "working_dir" not in runtime_env
 
 
+@pytest.mark.parametrize("from_checkout", [True, False], ids=["checkout", "installed"])
 def test_build_runtime_env_uses_bundle_as_working_dir_for_offline_mode(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, from_checkout: bool
+) -> None:
+    root = _bundle(tmp_path / "bundle")
+    artifact = AlgorithmArtifact(
+        source=str(root),
+        mode=ArtifactDistributionMode.OFFLINE_WHEELHOUSE,
+    )
+    if not from_checkout:
+        monkeypatch.setattr(
+            "tributo._common.runtime_env._source_checkout_root", lambda: None
+        )
+
+    runtime_env = build_runtime_env(
+        algorithm_artifact=artifact,
+        image_profile=_profile(),
+    )
+
+    assert runtime_env["working_dir"] == str(root)
+    if from_checkout:
+        assert len(runtime_env["py_modules"]) == 1
+    else:
+        assert "py_modules" not in runtime_env
+    assert runtime_env["pip"]["pip_check"] is True
+
+
+def test_build_runtime_env_rejects_conflicting_offline_working_directory(
     tmp_path: Path,
 ) -> None:
     root = _bundle(tmp_path / "bundle")
@@ -932,14 +968,12 @@ def test_build_runtime_env_uses_bundle_as_working_dir_for_offline_mode(
         mode=ArtifactDistributionMode.OFFLINE_WHEELHOUSE,
     )
 
-    runtime_env = build_runtime_env(
-        algorithm_artifact=artifact,
-        image_profile=_profile(),
-    )
-
-    assert runtime_env["working_dir"] == str(root)
-    assert len(runtime_env["py_modules"]) == 1
-    assert runtime_env["pip"]["pip_check"] is True
+    with pytest.raises(ValueError, match="working_dir cannot be combined"):
+        build_runtime_env(
+            working_dir=tmp_path,
+            algorithm_artifact=artifact,
+            image_profile=_profile(),
+        )
 
 
 def test_offline_wheelhouse_rejects_missing_transitive_dependency(
