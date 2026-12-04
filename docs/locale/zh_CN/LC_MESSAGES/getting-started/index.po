@@ -1,0 +1,38 @@
+# Simplified Chinese translation of Tributo documentation.
+# Copyright (C) 2026, Tributo Contributors
+msgid ""
+msgstr ""
+"Project-Id-Version: Tributo 2.0.0\n"
+"Report-Msgid-Bugs-To: \n"
+"POT-Creation-Date: 2026-12-03 19:03+0800\n"
+"PO-Revision-Date: 2026-12-03 00:00+0000\n"
+"Last-Translator: Tributo Contributors\n"
+"Language: zh_Hans_CN\n"
+"Language-Team: Tributo Contributors\n"
+"Plural-Forms: nplurals=1; plural=0;\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=utf-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Generated-By: Babel 2.18.0\n"
+
+msgid "Getting started"
+msgstr "快速开始"
+
+msgid ""
+"Install Tributo, then use the local quickstart to read and write eight Parquet rows through the "
+"data gateways."
+msgstr "安装 Tributo 后，按本地快速开始指南，通过数据网关读写八行 Parquet 数据。"
+
+msgid "Choose an installation"
+msgstr "选择安装方式"
+
+msgid ""
+"Use the source release for the repository-backed quickstart and its lockfile. Use the PyPI "
+"package when installing Tributo into an existing Python environment. Select the optional "
+"dependencies for your data source or model."
+msgstr "使用源码发布版可以运行仓库内的快速开始示例并使用其锁文件。向已有 Python 环境安装时可选择 PyPI 版本。按数据源和模型需要选择可选依赖。"
+
+msgid ""
+"After the quickstart, use the [data guides](../data/index.md) to choose a source or run the [end-"
+"to-end case](../examples/end-to-end.md) to train, tune, and serve a model."
+msgstr "完成快速开始后，可以查阅[数据指南](../data/index.md)选择数据源，也可以运行[全流程案例](../examples/end-to-end.md)，训练、调优和部署模型。"

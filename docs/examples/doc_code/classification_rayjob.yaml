@@ -1,0 +1,75 @@
+apiVersion: ray.io/v1
+kind: RayJob
+metadata:
+  name: tributo-classification
+spec:
+  submissionMode: K8sJobMode
+  shutdownAfterJobFinishes: true
+  preRunningDeadlineSeconds: 180
+  entrypointNumCpus: 0
+  runtimeEnvYAML: |
+    env_vars:
+      RAY_TRAIN_V2_ENABLED: "1"
+      PYTHONUNBUFFERED: "1"
+  entrypoint: >-
+    python /tutorial/classification_case.py all --profile cluster
+    --workspace /shared/tributo-classifier
+  rayClusterSpec:
+    rayVersion: "2.59.0"
+    headGroupSpec:
+      rayStartParams:
+        num-cpus: "1"
+        object-store-memory: "536870912"
+      template:
+        spec:
+          securityContext:
+            fsGroup: 100
+          volumes: &volumes
+            - name: case-code
+              configMap:
+                name: tributo-classification-code
+            - name: case-data
+              persistentVolumeClaim:
+                claimName: tributo-classification
+          containers:
+            - name: ray-head
+              image: tributo-classification:2.0.0
+              imagePullPolicy: IfNotPresent
+              resources:
+                requests:
+                  cpu: "500m"
+                  memory: 2Gi
+                limits:
+                  cpu: "1"
+                  memory: 7Gi
+              volumeMounts: &mounts
+                - name: case-code
+                  mountPath: /tutorial
+                  readOnly: true
+                - name: case-data
+                  mountPath: /shared
+    workerGroupSpecs:
+      - groupName: workers
+        replicas: 2
+        minReplicas: 2
+        maxReplicas: 2
+        rayStartParams:
+          num-cpus: "3"
+          object-store-memory: "536870912"
+        template:
+          spec:
+            securityContext:
+              fsGroup: 100
+            volumes: *volumes
+            containers:
+              - name: ray-worker
+                image: tributo-classification:2.0.0
+                imagePullPolicy: IfNotPresent
+                resources:
+                  requests:
+                    cpu: "2"
+                    memory: 2Gi
+                  limits:
+                    cpu: "3"
+                    memory: 6Gi
+                volumeMounts: *mounts

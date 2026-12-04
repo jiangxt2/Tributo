@@ -1,0 +1,75 @@
+# Simplified Chinese translation of Tributo documentation.
+# Copyright (C) 2026, Tributo Contributors
+msgid ""
+msgstr ""
+"Project-Id-Version: Tributo \n"
+"Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
+"POT-Creation-Date: 2026-12-03 00:00+0000\n"
+"PO-Revision-Date: 2026-12-03 00:00+0000\n"
+"Last-Translator: Tributo Contributors\n"
+"Language: zh_Hans_CN\n"
+"Language-Team: Tributo Contributors\n"
+"Plural-Forms: nplurals=1; plural=0;\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=utf-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Generated-By: Babel 2.18.0\n"
+
+msgid "Model lifecycle key concepts"
+msgstr "模型生命周期关键概念"
+
+msgid "Bundle as the exchange boundary"
+msgstr "通过 Bundle 交换模型"
+
+msgid ""
+"A Bundle contains artifacts, a manifest, digests, typed signatures, roles, source provenance, and"
+" lineage. Training, batch inference, serving, and explainability exchange immutable Bundle "
+"references rather than live framework objects."
+msgstr "Bundle 包含制品、清单、摘要、类型化签名、角色、来源信息和血缘。训练、批量推理、在线服务和解释任务通过不可变 Bundle 引用交换模型。"
+
+msgid "Export planning"
+msgstr "导出规划"
+
+msgid ""
+"`ExportPlanner` builds a directed graph without cycles for requested targets and required "
+"intermediate formats. Each node runs in an isolated staging directory. Validators inspect "
+"structure, signatures, runtime compatibility, or round-trip behavior before publication."
+msgstr "`ExportPlanner` 为所需目标与必要中间格式构建有向无环图。每个节点在独立暂存目录运行。发布前，验证器检查结构、签名、运行时兼容性或回环行为。"
+
+msgid ""
+"Required target failure fails the export. Optional target failure can produce a partial result. A"
+" blocked target records why its dependency did not complete."
+msgstr "必需目标失败会使导出失败。可选目标失败可以生成部分结果。被阻塞目标记录依赖未完成的原因。"
+
+msgid "Publication and reading"
+msgstr "发布与读取"
+
+msgid ""
+"The publisher commits artifacts before the manifest. Local and `file://` destinations use local "
+"publication; S3 uses manifest-last publication, leases, idempotency, and alias compare-and-set. "
+"HDFS publication is not implemented."
+msgstr "发布器先提交制品，再提交 manifest。本地路径和 `file://` 使用本地发布，S3 使用 manifest-last 发布、租约、幂等和别名比较交换。HDFS 发布需要后续存储实现。"
+
+msgid ""
+"`BundleReader` validates the manifest, artifact digests, resource limits, flavor, safe-mode "
+"policy, and typed signatures before returning content."
+msgstr "`BundleReader` 返回内容前校验 manifest、制品摘要、资源限制、flavor、安全模式策略及类型化签名。"
+
+msgid "Runtime flavors"
+msgstr "运行时 flavor"
+
+msgid ""
+"Exported formats and executable formats are separate capabilities. The safe unified runtime "
+"supports `onnx-runtime-v1` and `xgboost-native-v1`. Other exported formats remain readable but "
+"fail closed in batch or serving until a matching loader passes its compatibility gate."
+msgstr ""
+"导出能力与执行能力分别声明。安全统一运行时支持 `onnx-runtime-v1` 和 `xgboost-"
+"native-v1`。其他格式可通过读取器验证和读取，进入批量或在线运行时前还需对应加载器通过兼容性验证。"
+
+msgid "External integrations"
+msgstr "外部集成"
+
+msgid ""
+"Publication events and model importers use explicit plugin contracts. The Bundle manifest remains"
+" the source of truth for artifact readability."
+msgstr "发布事件和模型导入器通过显式插件契约扩展。Bundle manifest 是判断制品可读取性的事实来源。"

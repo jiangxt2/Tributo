@@ -1,0 +1,945 @@
+# Simplified Chinese translation of Tributo documentation.
+# Copyright (C) 2026, Tributo Contributors
+msgid ""
+msgstr ""
+"Project-Id-Version: Tributo \n"
+"Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
+"POT-Creation-Date: 2026-12-03 00:00+0000\n"
+"PO-Revision-Date: 2026-12-03 00:00+0000\n"
+"Last-Translator: Tributo Contributors\n"
+"Language: zh_Hans_CN\n"
+"Language-Team: Tributo Contributors\n"
+"Plural-Forms: nplurals=1; plural=0;\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=utf-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Generated-By: Babel 2.18.0\n"
+
+msgid "Support matrix"
+msgstr "支持矩阵"
+
+msgid ""
+"The preceding Ray 2.59.0 source revision passed installation, targeted contracts, focused "
+"local/S3 checks, exact-row coverage, SDK batch prediction and the full CPU runtime image gate on "
+"Linux arm64. Connector requirements declare minimum stable versions; the lock selects exact PyPI "
+"versions and hashes. Other algorithm and platform combinations retain their separate validation "
+"requirements; the route statuses below describe existing Ray paths, and the Daft-removal change "
+"requires its own validation."
+msgstr ""
+"上一 Ray 2.59.0 源码版本在 Linux arm64 上通过安装、定向契约、本地与 S3 读写、精确行覆盖、SDK 批量预测和完整 CPU "
+"运行时镜像验证。连接器声明最低稳定版本，锁文件选择准确的 PyPI 版本和摘要。其他算法与平台组合遵循各自的验证要求，下表描述已有 Ray 路径的支持范围。"
+
+msgid "This page distinguishes implemented paths from extension contracts and prototypes."
+msgstr "本页列出已实现的路径、扩展契约和原型及其各自的支持范围。"
+
+msgid ""
+"Capability status is independent from GitHub Actions placement. A real environment Gate may "
+"provide support evidence while remaining an external validation; `ci/test-suites.json` is "
+"authoritative for execution tier and automation eligibility."
+msgstr "能力状态与 GitHub Actions 的执行位置分别管理。真实环境测试可提供支持证据，同时作为外部验证运行。执行层级和是否允许自动运行以 `ci/test-suites.json` 为准。"
+
+msgid "Validation evidence"
+msgstr "验证证据"
+
+msgid "Area"
+msgstr "领域"
+
+msgid "Implementation and configuration"
+msgstr "实现与配置"
+
+msgid "Bounded CI evidence"
+msgstr "有界 CI 证据"
+
+msgid "External environment evidence"
+msgstr "外部环境证据"
+
+msgid "Bounded ingestion"
+msgstr "有界摄入"
+
+msgid "Data Gateway, Provider/Binding descriptors, and engine options"
+msgstr "数据网关、Provider/Binding 描述和引擎选项"
+
+msgid "`unit`, `unit-integration-contracts`, and the ephemeral `s3-contract` suite"
+msgstr "`unit`、`unit-integration-contracts` 和临时 `s3-contract` 套件"
+
+msgid "`data-ingestion-cluster`"
+msgstr "`data-ingestion-cluster`"
+
+msgid "Ray ClickHouse/Doris filter pushdown"
+msgstr "Ray ClickHouse/Doris 过滤下推"
+
+msgid "Leading supported structured filters forwarded through the native connectors"
+msgstr "通过原生连接器转发支持的连续前置结构化过滤"
+
+msgid ""
+"Owned `database-filter` suite and `database-filter-gate`; verified single-node CI on Linux "
+"`amd64` with real ClickHouse and Doris"
+msgstr "`database-filter` 套件和 `database-filter-gate`，在 Linux `amd64` 单节点 CI 中使用真实 ClickHouse 和 Doris 验证"
+
+msgid "Local single-node Docker Ray proof: ClickHouse single/partition/range; Doris MySQL/Flight"
+msgstr "本地单节点 Docker Ray 验证，覆盖 ClickHouse 单次读取、物理分区和范围拆分，以及 Doris MySQL/Flight"
+
+msgid "Model export and Bundle publication"
+msgstr "模型导出和 Bundle 发布"
+
+msgid "Export planner, exporters, validators, publisher, and storage profiles"
+msgstr "导出规划器、导出器、验证器、发布器及存储配置"
+
+msgid "`unit`, `unit-integration-contracts`, and `s3-contract`"
+msgstr "`unit`、`unit-integration-contracts` 和 `s3-contract`"
+
+msgid "`model-export-cluster`"
+msgstr "`model-export-cluster`"
+
+msgid "Batch and online inference"
+msgstr "批量与在线推理"
+
+msgid "Inference plans, model flavors, sinks, and serving configuration"
+msgstr "推理计划、模型 flavor、结果 sink 和服务配置"
+
+msgid "`unit` and `unit-integration-contracts`"
+msgstr "`unit` 和 `unit-integration-contracts`"
+
+msgid "`inference-cluster`"
+msgstr "`inference-cluster`"
+
+msgid "Tune and explainability"
+msgstr "调优与可解释性"
+
+msgid "Capability declarations and typed job configuration"
+msgstr "能力声明和类型化作业配置"
+
+msgid "`unit` contracts"
+msgstr "`unit` 契约"
+
+msgid "`tune-cluster` and `explainability-cluster`"
+msgstr "`tune-cluster` 和 `explainability-cluster`"
+
+msgid "Lifecycle log reporting (Alpha)"
+msgstr "生命周期日志上报（Alpha）"
+
+msgid ""
+"Explicit reporting session or switch, managed/external OTLP HTTP logs pipeline and Doris probe "
+"readback"
+msgstr "显式上报会话或开关、托管或外部 OTLP HTTP 日志管线，以及 Doris 探针读回"
+
+msgid "`unit` reporting configuration, real SDK protocol, environment and lifecycle contracts"
+msgstr "`unit` 覆盖上报配置、真实 SDK 协议、环境及生命周期契约"
+
+msgid "`log-reporting-cluster`; see [ownership and boundaries](../operations/log-reporting.md)"
+msgstr "`log-reporting-cluster`，参见[归属与边界](../operations/log-reporting.md)"
+
+msgid "Distributed algorithms"
+msgstr "分布式算法"
+
+msgid "Core descriptors, execution profiles, and portable receipts"
+msgstr "Core 描述、执行配置和可移植回执"
+
+msgid "Algorithm-specific Ray Jobs Gates"
+msgstr "各算法的 Ray Jobs 验证"
+
+msgid "Full runtime image for CPU validation"
+msgstr "完整 CPU 验证运行时镜像"
+
+msgid ""
+"Pinned Ray base, host uv export, locked first-party extras, Alpha import closure, and "
+"`ImageProfile` attestation"
+msgstr "固定 Ray 基础镜像、宿主 uv 导出、锁定第一方依赖组、Alpha 导入闭包和 `ImageProfile` 证明"
+
+msgid "`runtime-image`"
+msgstr "`runtime-image`"
+
+msgid ""
+"External suite names describe required evidence, not GitHub Actions jobs. Quarantined serving, "
+"streaming, and legacy standalone tests do not count as capability evidence until their lifecycle "
+"and reliability conditions are repaired."
+msgstr "外部套件名称表示所需运行证据。隔离中的在线服务、流式及旧独立测试在修复生命周期和可靠性问题后才能提供能力证据。"
+
+msgid ""
+"For distributed algorithms, compatible profiles are declared by the static contract. Official "
+"implementations are distributed in the Tributo Wheel; third-party implementations remain "
+"supported through the plugin SPI. Unit and package tests do not certify a multi-node execution "
+"profile. Historical cluster evidence remains specific to the exact Wheel, Core version, and "
+"runtime profile that produced it. Kubernetes remains an external substrate managed by KubeRay or "
+"another Ray platform, not a Tributo profile or control plane."
+msgstr ""
+"分布式算法通过静态契约声明兼容的执行配置。第一方实现在 Tributo Wheel 中提供，第三方通过插件 SPI 接入。单测和包测试覆盖相应边界，多节点执行依赖集群证据。历史结果绑定产生它的 "
+"Wheel、Core 版本和运行时配置。Kubernetes 由 KubeRay 或其他 Ray 平台管理。"
+
+msgid "Data"
+msgstr "数据"
+
+msgid "Capability"
+msgstr "能力"
+
+msgid "Status"
+msgstr "状态"
+
+msgid "Boundary"
+msgstr "适用范围"
+
+msgid "Canonical source configuration and DatasetRef identity"
+msgstr "规范数据源配置和 DatasetRef 标识"
+
+msgid "Stable"
+msgstr "Stable"
+
+msgid ""
+"Existing JSON shapes, fields, defaults, projection, and identity version 1; "
+"Provider/Gateway/Binding execution and provider-private options keep their own contracts"
+msgstr "现有 JSON 形状、字段、默认值、投影和身份版本 1。Provider/Gateway/Binding 执行及 provider 私有选项有各自契约。"
+
+msgid "Local/S3 Parquet and CSV reads"
+msgstr "读取本地与 S3 Parquet、CSV"
+
+msgid "Verified"
+msgstr "已验证"
+
+msgid "Native Ray Data handle through one Gateway"
+msgstr "统一网关返回原生 Ray Data 句柄"
+
+msgid "Local/S3 Iceberg reads"
+msgstr "读取本地与 S3 Iceberg"
+
+msgid ""
+"Built-in bindings use PyIceberg `>=0.11.1,<0.12.0` with `PyArrowFileIO`; Ray may push "
+"`row_filter` into the scan, and empty-table schema is preserved from Iceberg metadata; broader "
+"Catalog/delete-file matrix remains gated"
+msgstr ""
+"内置绑定使用 PyIceberg `>=0.11.1,<0.12.0` 和 `PyArrowFileIO`。Ray 可将 `row_filter` 下推扫描，空表 schema 从 "
+"Iceberg 元数据保留。更广泛的 Catalog 和 delete-file 组合需单独验证。"
+
+msgid "PostgreSQL structured table reads"
+msgstr "读取 PostgreSQL 结构化表"
+
+msgid "Ray uses a single public SQL read and fails closed on parallel shard requirements"
+msgstr "Ray 使用一次公开 SQL 读取，遇到并行分片要求时拒绝执行。"
+
+msgid "ClickHouse query reads"
+msgstr "ClickHouse 查询读取"
+
+msgid "Ray adapter"
+msgstr "Ray 适配器"
+
+msgid ""
+"Trusted single read-only SELECT/WITH query via `SqlSourceConfig.sql` and `ray-clickhouse`; query "
+"transforms remain in Ray"
+msgstr "通过 `SqlSourceConfig.sql` 和 `ray-clickhouse` 执行可信的单条只读 SELECT/WITH，后续转换在 Ray 中执行。"
+
+msgid "Doris SQL query reads"
+msgstr "Doris SQL 查询读取"
+
+msgid ""
+"Trusted single read-only SQL via `SqlSourceConfig.sql` and `ray-doris>=2.0`; query transforms "
+"remain in Ray. JOIN, empty schema, and error cases passed against Doris 4.0.6 with `ray-"
+"doris==2.0`"
+msgstr ""
+"通过 `SqlSourceConfig.sql` 和 `ray-doris>=2.0` 执行可信的单条只读 SQL，后续转换在 Ray 中执行。Doris 4.0.6 和 `ray-"
+"doris==2.0` 已覆盖 JOIN、空 schema 和错误场景。"
+
+msgid "HDFS Parquet/CSV reads"
+msgstr "读取 HDFS Parquet/CSV"
+
+msgid "Adapter only"
+msgstr "已有适配"
+
+msgid "Ray binding exists; real HDFS/JVM/worker gate is pending"
+msgstr "已有 Ray binding，真实 HDFS、JVM 和 worker 验证待完成。"
+
+msgid "ClickHouse reads"
+msgstr "读取 ClickHouse"
+
+msgid "Ray filter path verified on one node"
+msgstr "单节点过滤路径已验证"
+
+msgid ""
+"Locked `ray-clickhouse==1.2` owns single, physical-partition, integer-range reads and bounded "
+"Arrow blocks. ClickHouse 26.8.1.2041 single-node tests verify actual filtered SQL and native "
+"output; broader read and multi-node Conformance remain separate"
+msgstr ""
+"锁定的 `ray-clickhouse==1.2` 实现单次、物理分区、整数范围读取及有界 Arrow 块。ClickHouse 26.8.1.2041 单节点测试验证过滤 SQL "
+"和原生输出。更广泛的读取与多节点契约需单独验证。"
+
+msgid "Doris reads"
+msgstr "读取 Doris"
+
+msgid ""
+"Locked `ray-doris==2.0` MySQL/Flight reads passed Doris 4.0.6 single-node filter tests. Tablet "
+"planning remains connector-owned"
+msgstr "锁定的 `ray-doris==2.0` MySQL/Flight 读取通过 Doris 4.0.6 单节点过滤测试。Tablet 规划由连接器负责。"
+
+msgid "Ray ClickHouse/Doris filter transforms"
+msgstr "Ray ClickHouse/Doris 过滤转换"
+
+msgid "Restricted exact pushdown verified"
+msgstr "受限的精确下推已验证"
+
+msgid ""
+"Only the supported leading filter prefix is forwarded; original ordinals remain in receipts and "
+"unsupported steps retain ordered Ray execution. Integer, boolean, finite Float64 scalar and text "
+"equality/IN support is detailed in the [read guide](../data/user-guides/read-data.md); Decimal, "
+"Float32, temporal and string ordering comparisons remain residual. Ray 2.59.0 can fail on Unicode"
+" residual filters; see the read guide for the known limitation"
+msgstr ""
+"仅转发已支持的连续前置过滤，回执保留原始序号，其余步骤按原顺序交给 Ray。整数、布尔、有限 Float64 标量和文本相等/IN 的范围见[读取指南](../data/user-guides"
+"/read-data.md)。Decimal、Float32、时间及字符串排序比较留在 Ray。Ray 2.59.0 对含 Unicode 的剩余过滤有已知限制。"
+
+msgid "HiveServer2 structured table reads"
+msgstr "HiveServer2 结构化表读取"
+
+msgid "Unsupported"
+msgstr "未支持"
+
+msgid ""
+"The built-in Hive Provider and Binding have been removed. Future Ray Data Hive integration "
+"requires a separate compatibility assessment."
+msgstr "内置 Hive Provider 和 Binding 已移除，后续 Ray Data Hive 集成需要单独评估兼容性。"
+
+msgid "Native ORC file reads"
+msgstr "原生 ORC 文件读取"
+
+msgid "Tributo does not implement an ORC reader."
+msgstr "当前没有 Tributo ORC 读取器。"
+
+msgid "Third-party ingestion Provider/Binding SPI"
+msgstr "第三方摄入 Provider/Binding SPI"
+
+msgid "Implemented"
+msgstr "已实现"
+
+msgid ""
+"Installed packages use `tributo.ingestion_providers` plus `tributo.ingestion_bindings`; bad "
+"plugins are isolated, duplicate routes never replace built-ins, and Binding selection can "
+"constrain filesystem, catalog, and storage format"
+msgstr ""
+"已安装的包通过 `tributo.ingestion_providers` 和 `tributo.ingestion_bindings` 注册。无效插件单独隔离，重复路由会被拒绝。Binding"
+" 选择可约束文件系统、catalog 和存储格式。"
+
+msgid "Native bounded writes"
+msgstr "原生有界写入"
+
+msgid ""
+"Basic local/S3 native round-trips are implemented through `WriteGateway` for Ray Parquet, CSV, "
+"and Iceberg. The optional Ray ClickHouse binding delegates append-only writes and native row/byte"
+" receipts to `ray-clickhouse==1.2`; real-database Tributo Conformance remains required. The Ray "
+"Doris binding delegates existing-table `load`, `upsert` and `partial_update` to `ray-doris==2.0`;"
+" supported operations depend on the target table model. Mode support comes from the selected "
+"native Binding capability. Existing-target `CREATE`, missing-target `APPEND`, schema evolution, "
+"and empty writes remain provider-owned, are not general Tributo guarantees"
+msgstr ""
+"Ray Parquet、CSV 和 Iceberg 通过 `WriteGateway` 实现基本本地与 S3 往返。可选 ClickHouse binding 将追加写和原生行/字节回执交给 "
+"`ray-clickhouse==1.2`，真实数据库 Tributo 契约仍需验证。Doris binding 将现有表的 `load`、`upsert` 和 `partial_update`"
+" 交给 `ray-doris==2.0`，支持操作取决于表模型。模式由原生 Binding 能力声明。已有目标的 `CREATE`、目标缺失的 `APPEND`、schema 演进和空写入遵循 "
+"provider 自身语义。"
+
+msgid ""
+"Tributo owns control-plane validation only; Ray Data or a native integration owns data-plane "
+"writes"
+msgstr "Tributo 负责控制面校验，Ray Data 或原生集成负责数据面写入。"
+
+msgid "Custom Hugging Face Predictor"
+msgstr "自定义 Hugging Face Predictor"
+
+msgid "User-provided Ray Data/Jobs extension point"
+msgstr "用户提供的 Ray Data/Jobs 扩展点"
+
+msgid ""
+"Tokenization, task semantics, output interpretation, pooling, normalization, and metadata remain "
+"user-owned"
+msgstr "Tokenizer、任务语义、输出解释、池化、归一化和元数据由用户 Predictor 提供。"
+
+msgid "Database inference sinks"
+msgstr "数据库推理结果 sink"
+
+msgid ""
+"`DataWriteResultSink` routes generic targets through `WriteGateway`, including the ClickHouse and"
+" Doris bindings when installed. End-to-end inference to Doris remains unverified. Tributo does "
+"not implement a database-specific ResultSink, Distributed-table routing, or exactly-once "
+"semantics"
+msgstr ""
+"`DataWriteResultSink` 经 `WriteGateway` 路由到通用目标，包括已安装的 ClickHouse 和 Doris binding。推理到 Doris "
+"的端到端流程待验证。数据库专用 ResultSink、Distributed 表路由和 exactly-once 需要对应能力支持。"
+
+msgid "Ray transform contract"
+msgstr "Ray 转换契约"
+
+msgid "Stable API"
+msgstr "Stable API"
+
+msgid ""
+"Portable bounded ETL subset with Ray Conformance; execution follows the documented Ray and "
+"connector limitations"
+msgstr "经过 Ray 契约验证的有界 ETL 子集，执行遵循已公布的 Ray 及连接器限制。"
+
+msgid "File glob empty-match behavior"
+msgstr "文件 glob 无匹配项的行为"
+
+msgid "Engine-defined"
+msgstr "由引擎定义"
+
+msgid "Tributo delegates discovery; exception type and timing follow the selected Ray reader"
+msgstr "Tributo 委托引擎发现文件，异常类型与时机遵循所选 Ray 读取器。"
+
+msgid "Bounded SQL empty result"
+msgstr "有界 SQL 空结果"
+
+msgid "Valid"
+msgstr "有效"
+
+msgid ""
+"Ingestion returns an empty native handle; Training, Inference, or another consumer decides "
+"whether empty input is acceptable"
+msgstr "摄入返回原生空句柄，由训练、推理或其他调用方判断是否接受空输入。"
+
+msgid "Training"
+msgstr "训练"
+
+msgid "Registered algorithms"
+msgstr "已注册算法"
+
+msgid "Algorithm"
+msgstr "算法"
+
+msgid "Lifecycle"
+msgstr "生命周期"
+
+msgid "Stability"
+msgstr "稳定性"
+
+msgid "Availability"
+msgstr "可用性"
+
+msgid "Tested"
+msgstr "经过测试"
+
+msgid "Supported"
+msgstr "支持状态"
+
+msgid "Execution"
+msgstr "操作"
+
+msgid "Implementations"
+msgstr "实现"
+
+msgid "Topology"
+msgstr "拓扑"
+
+msgid "Distribution"
+msgstr "分布方式"
+
+msgid "Compatible profiles"
+msgstr "兼容配置"
+
+msgid "Validated profiles"
+msgstr "已验证配置"
+
+msgid "Input views"
+msgstr "输入视图"
+
+msgid "Limitations"
+msgstr "限制"
+
+msgid "<code>dnn</code>"
+msgstr "<code>dnn</code>"
+
+msgid "<code>ready</code>"
+msgstr "<code>ready</code>"
+
+msgid "<code>alpha</code>"
+msgstr "<code>alpha</code>"
+
+msgid "<code>available</code>"
+msgstr "<code>available</code>"
+
+msgid "<code>no</code>"
+msgstr "<code>no</code>"
+
+msgid "<code>fit</code>"
+msgstr "<code>fit</code>"
+
+msgid "<code>tributo.official.tabular_torch.dnn</code>"
+msgstr "<code>tributo.official.tabular_torch.dnn</code>"
+
+msgid "<code>ray_train_torch</code>"
+msgstr "<code>ray_train_torch</code>"
+
+msgid "<code>cluster</code>, <code>local</code>"
+msgstr "<code>cluster</code>, <code>local</code>"
+
+msgid "—"
+msgstr "—"
+
+msgid "<code>ray_data</code>"
+msgstr "<code>ray_data</code>"
+
+msgid "<code>kmeans</code>"
+msgstr "<code>kmeans</code>"
+
+msgid "<code>tributo.official.classical.kmeans.iterative</code>"
+msgstr "<code>tributo.official.classical.kmeans.iterative</code>"
+
+msgid "<code>ray_iterative_optimization</code>"
+msgstr "<code>ray_iterative_optimization</code>"
+
+msgid "<code>lightgbm</code>"
+msgstr "<code>lightgbm</code>"
+
+msgid "<code>tributo.official.boosting.lightgbm</code>"
+msgstr "<code>tributo.official.boosting.lightgbm</code>"
+
+msgid "<code>framework_native</code>"
+msgstr "<code>framework_native</code>"
+
+msgid "<code>linear_regression</code>"
+msgstr "<code>linear_regression</code>"
+
+msgid "<code>tributo.official.linear_regression.squared_l2</code>"
+msgstr "<code>tributo.official.linear_regression.squared_l2</code>"
+
+msgid "<code>logistic_regression</code>"
+msgstr "<code>logistic_regression</code>"
+
+msgid "<code>tributo.official.logistic_regression.binary_l2</code>"
+msgstr "<code>tributo.official.logistic_regression.binary_l2</code>"
+
+msgid "<code>pu</code>"
+msgstr "<code>pu</code>"
+
+msgid "<code>tributo.official.tabular_torch.pu</code>"
+msgstr "<code>tributo.official.tabular_torch.pu</code>"
+
+msgid "<code>random_forest</code>"
+msgstr "<code>random_forest</code>"
+
+msgid ""
+"<code>tributo.official.random_forest.joblib</code>, "
+"<code>tributo.official.random_forest.native_ensemble</code>"
+msgstr ""
+"<code>tributo.official.random_forest.joblib</code>, "
+"<code>tributo.official.random_forest.native_ensemble</code>"
+
+msgid "<code>ray_joblib_estimator</code>, <code>ray_parallel_ensemble</code>"
+msgstr "<code>ray_joblib_estimator</code>, <code>ray_parallel_ensemble</code>"
+
+msgid "<code>x_learner</code>"
+msgstr "<code>x_learner</code>"
+
+msgid "<code>tributo.official.causal_xlearner.xgboost</code>"
+msgstr "<code>tributo.official.causal_xlearner.xgboost</code>"
+
+msgid "<code>xgboost</code>"
+msgstr "<code>xgboost</code>"
+
+msgid "<code>tributo.official.boosting.xgboost</code>"
+msgstr "<code>tributo.official.boosting.xgboost</code>"
+
+msgid ""
+"Official algorithm descriptors are distributed in the Tributo Wheel. Install the corresponding "
+"extra before execution; see the [algorithm installation guide](../algorithms/getting-started.md)."
+msgstr "第一方算法描述在 Tributo Wheel 中提供。执行前安装相应可选依赖组，参见[算法安装指南](../algorithms/getting-started.md)。"
+
+msgid "Training infrastructure and planned capabilities"
+msgstr "训练基础设施与规划能力"
+
+msgid "Ray Tune"
+msgstr "Ray Tune"
+
+msgid "Alpha"
+msgstr "Alpha"
+
+msgid "Portable, capability-gated algorithms only"
+msgstr "通过能力声明校验的可移植算法"
+
+msgid "Portable distributed execution"
+msgstr "可移植分布式执行"
+
+msgid ""
+"Explicit collective, framework-native, and bounded tree-MapReduce strategies; owned local and "
+"attached cluster profiles share one contract"
+msgstr "显式集体式、框架原生和有界树形 MapReduce 策略。自有本地与外部集群共用同一契约。"
+
+msgid "Constrained algorithm descriptor SPI"
+msgstr "受约束算法描述 SPI"
+
+msgid ""
+"Trusted packages from the selected image or a validated Job artifact; no arbitrary dependency "
+"resolution, isolation, hot reload, or PluginManager lifecycle"
+msgstr "选定镜像或经过验证的 Job 制品中的可信包。依赖解析、隔离、热更新和 PluginManager 生命周期需由其他系统提供。"
+
+msgid "Algorithm Wheel distribution"
+msgstr "算法 Wheel 分发"
+
+msgid ""
+"Image Profiles plus code-only `py_modules` Wheels by default; opt-in offline Wheelhouse installs "
+"use `--no-index`, an attested manifest, and the existing entry-point registry. No online "
+"dependency resolution or untrusted-code sandbox is provided"
+msgstr ""
+"默认使用 Image Profile 和仅含代码的 `py_modules` Wheel。显式选择离线 Wheelhouse 安装时使用 `--no-index`、经过证明的 manifest "
+"及现有 entry-point 注册表。环境应提供已选定的可信依赖闭包。"
+
+msgid "Graph training"
+msgstr "图训练"
+
+msgid "Alpha Core data path"
+msgstr "Alpha Core 数据路径"
+
+msgid ""
+"Core provides partitioned Ray graph reads and seed mini-batches for static homogeneous node "
+"tasks; no built-in PyG/DGL trainer"
+msgstr "Core 为静态同构图节点任务提供分区 Ray 图读取和 seed 小批次。PyG/DGL trainer 需通过扩展提供。"
+
+msgid "X-Learner causal estimation"
+msgstr "X-Learner 因果估计"
+
+msgid "Alpha, conformance-tested"
+msgstr "Alpha，已通过契约测试"
+
+msgid ""
+"Binary treatment/outcome, numeric tabular features, deterministic 5-fold cross-fitting over five "
+"native Ray Train XGBoost stages, causal report, and batch CATE inference; the previously recorded"
+" priority multi-node result is version-specific, and the built-in Wheel requires its own "
+"validation"
+msgstr ""
+"二元处理和结果、数值表格特征、五个 Ray Train XGBoost 阶段组成的确定性五折交叉拟合、因果报告及批量 CATE 推理。历史多节点结果绑定具体版本，内置 Wheel "
+"需要相应运行证据。"
+
+msgid ""
+"The tabular DNN, PU, and XGBoost implementations use formal distributed registrations included in"
+" Tributo, with optional runtime dependencies. Graph neural networks, Transformers, and `RLlib` "
+"policies do not yet have built-in trainers. The CLI algorithm catalog and this matrix are "
+"generated from the same Registry projection."
+msgstr ""
+"表格 DNN、PU 和 XGBoost 使用 Tributo 内置的正式分布式注册及可选运行依赖。图神经网络、Transformers 和 `RLlib` 策略需通过外部 trainer "
+"扩展。CLI 算法目录与本矩阵来自同一 Registry 投影。"
+
+msgid "Bundle and inference"
+msgstr "Bundle 与推理"
+
+msgid "Local and `file://` bundle publication"
+msgstr "本地及 `file://` Bundle 发布"
+
+msgid ""
+"Core Publisher/repository contracts, immutable identity, manifest and digest validation; "
+"Explainability and Hook extensions retain their own levels"
+msgstr "Core 发布器与仓库契约、不可变身份、manifest 和摘要校验。可解释性和 Hook 扩展保持各自稳定性。"
+
+msgid "S3 bundle publication"
+msgstr "S3 Bundle 发布"
+
+msgid "Core Publisher/repository contracts, manifest-last, leases, idempotency, and alias compare-and-set"
+msgstr "Core 发布器与仓库契约、manifest-last、租约、幂等和别名比较交换。"
+
+msgid "Bundle manifest/artifact reading and integrity"
+msgstr "Bundle manifest、制品读取与完整性"
+
+msgid ""
+"BundleReader, schema-v1 fields, exact committed bytes, digest/identity checks, bounded "
+"materialization, and context lifetime; extension payload semantics are independent"
+msgstr "BundleReader、schema-v1 字段、已提交的准确字节、摘要与身份校验、有界物化和上下文生命周期。扩展载荷有各自语义。"
+
+msgid "HDFS bundle publication"
+msgstr "HDFS Bundle 发布"
+
+msgid "Not implemented"
+msgstr "待实现"
+
+msgid "Storage backend extension"
+msgstr "存储后端扩展"
+
+msgid "ONNX Bundle model loading and prediction"
+msgstr "ONNX Bundle 模型加载与预测"
+
+msgid ""
+"BundleModelLoader/Runtime and onnx-runtime-v1 only: named tensors, typed signatures, "
+"integrity/security gates, and reader-resource lifetime; transport and orchestration levels are "
+"separate"
+msgstr "BundleModelLoader/Runtime 和 onnx-runtime-v1 的具名张量、类型化签名、完整性与安全校验及读取资源生命周期。传输和编排分别标注成熟度。"
+
+msgid "Ray Data batch inference"
+msgstr "Ray Data 批量推理"
+
+msgid "Beta"
+msgstr "Beta"
+
+msgid "Actor-based model reuse"
+msgstr "基于 actor 的模型复用"
+
+msgid "Batch output to local/S3 Parquet"
+msgstr "将批量结果写入本地或 S3 Parquet"
+
+msgid "Database sinks are separate"
+msgstr "数据库 sink 有独立支持范围"
+
+msgid "Batch explainability"
+msgstr "批量可解释性"
+
+msgid ""
+"Optional SHAP adapter over a declared Bundle role; batch-only Ray ingestion and bounded Parquet "
+"results"
+msgstr "通过声明的 Bundle 角色使用可选 SHAP 适配器，以 Ray 摄入和有界 Parquet 结果完成批量执行。"
+
+msgid ""
+"Artifact capabilities are independent. \"Readable\" means `BundleReader` can verify and expose "
+"the artifact; it does not imply that Tributo can execute it."
+msgstr "制品能力分别声明。“可读取”表示 `BundleReader` 能验证并返回制品，执行能力还需对应运行时支持。"
+
+msgid "Flavor"
+msgstr "Flavor"
+
+msgid "Exportable"
+msgstr "可导出"
+
+msgid "Bundle readable"
+msgstr "Bundle 可读取"
+
+msgid "Batch inference"
+msgstr "批量推理"
+
+msgid "Online serving"
+msgstr "在线服务"
+
+msgid "Native attribution"
+msgstr "原生归因"
+
+msgid "`onnx-runtime-v1`"
+msgstr "`onnx-runtime-v1`"
+
+msgid "Yes"
+msgstr "是"
+
+msgid "No"
+msgstr "否"
+
+msgid ""
+"Typed signature and safe ONNX Runtime loader; model-agnostic attribution requires an explicit "
+"reference"
+msgstr "类型化签名和安全的 ONNX Runtime 加载器。模型无关归因需要显式参考数据。"
+
+msgid "`xgboost-native-v1`"
+msgstr "`xgboost-native-v1`"
+
+msgid "Conditional TreeSHAP"
+msgstr "满足条件时支持 TreeSHAP"
+
+msgid ""
+"Canonical `ubj` and `xgboost-json` formats share this safe Booster runtime; runtime validation "
+"proves prediction parity and eligible tree models prove exact margin reconstruction"
+msgstr "规范 `ubj` 与 `xgboost-json` 共用安全 Booster 运行时。验证预测一致性，符合条件的树模型还验证原始 margin 的精确重建。"
+
+msgid "`x-learner-v1`"
+msgstr "`x-learner-v1`"
+
+msgid ""
+"Fixed five-Booster X-Learner composition with named CATE/component outputs and integer quadrant "
+"codes"
+msgstr "固定的五 Booster X-Learner 组合，具有具名 CATE、分量输出和整数象限编码。"
+
+msgid "`report`"
+msgstr "`report`"
+
+msgid "JSON causal report role; readable but non-executable"
+msgstr "JSON 因果报告角色，可读取，作为报告使用。"
+
+msgid "`safetensors-v1`"
+msgstr "`safetensors-v1`"
+
+msgid "Weights-only; no trusted architecture loader"
+msgstr "仅有权重，可信架构加载器待实现。"
+
+msgid "`torch-export-v1`"
+msgstr "`torch-export-v1`"
+
+msgid "PT2 loader and version/device contract are pending"
+msgstr "PT2 加载器及版本、设备契约待实现。"
+
+msgid "`hf-onnx-v1`"
+msgstr "`hf-onnx-v1`"
+
+msgid "Dedicated runtime compatibility gate is pending"
+msgstr "独立运行时兼容性验证待完成。"
+
+msgid "`onnx-int8-v1`"
+msgstr "`onnx-int8-v1`"
+
+msgid "Quantized numerical compatibility gate is pending"
+msgstr "量化后的数值兼容性验证待完成。"
+
+msgid ""
+"Executable decisions come from the plugin-derived capability registry. The frozen support matrix "
+"remains a compatibility/documentation view and is not used by inference core to branch on model "
+"formats."
+msgstr "执行决策来自插件生成的能力注册表。固定支持矩阵用于兼容性和文档展示，推理核心按已绑定运行时执行。"
+
+msgid ""
+"The `hf-onnx-v1` exporter defaults to ONNX opset 18 and rejects output whose actual opset differs"
+" from the requested value. It retains the Transformers 4.x export path and uses the experimental "
+"Transformers 5 exporter where its API is available; 5.19.0 is the tested 5.x baseline. For the "
+"5.x exporter, supply representative named tensor inputs through `ExportSource.sample_inputs` when"
+" a text sample cannot be inferred safely. The 4.x path continues to use the preprocessor and "
+"retains its dependency security risks. External tensor files are included in the artifact."
+msgstr ""
+"`hf-onnx-v1` 默认导出 ONNX opset 18，并拒绝实际 opset 与请求值不符的结果。保留 Transformers 4.x 路径，在可用时使用实验性的 "
+"Transformers 5 导出器。已测试的 5.x 基线是 5.19.0。如果无法安全推导文本样本，在 5.x 导出时通过 `ExportSource.sample_inputs` "
+"提供代表性的具名张量输入。4.x 路径使用原预处理器并保留其依赖安全风险。外部张量文件包含在制品中。"
+
+msgid ""
+"The `model-export-hf` extra permits Transformers 4.40+ within 4.x and 5.19 through 5.22; the "
+"5.20–5.22 exporter API was inspected but not exercised in the real-model tests. Transformers 5.x "
+"export requires PyTorch 2.11 or newer, while the shared PyTorch extra retains its lower minimum "
+"for 4.x compatibility. The general `hf` extra does not impose these exporter-specific bounds."
+msgstr ""
+"`model-export-hf` 允许 Transformers 4.40 及以上的 4.x 和 5.19 至 5.22。5.20–5.22 导出器 API "
+"已检查，真实模型测试覆盖范围以对应版本证据为准。Transformers 5.x 导出需要 PyTorch 2.11 及以上，共用 PyTorch 依赖组保留兼容 4.x 的较低版本下限。普通 "
+"`hf` 依赖组沿用自己的范围。"
+
+msgid ""
+"For DNN/PU artifacts without fitted preprocessing state, bind already-preprocessed columns in "
+"batch requests. Artifacts with fitted state require an explicit `raw` or `prepared` mode and "
+"support batch inference only. See [batch inference](../how-to/inference.md#bundle-aware-request) "
+"for the input bindings and digest requirements."
+msgstr ""
+"未携带拟合预处理状态的 DNN/PU 制品需要预先转换好的输入列。携带拟合状态时，显式指定 `raw` 或 `prepared`，该路径用于批量推理。输入绑定和摘要要求见[批量推理"
+"](../how-to/inference.md#bundle-aware-request)。"
+
+msgid "Serving and streaming"
+msgstr "服务与流式接口"
+
+msgid "ONNX HTTP serving"
+msgstr "ONNX HTTP 服务"
+
+msgid "Ray Serve"
+msgstr "Ray Serve"
+
+msgid "gRPC serving"
+msgstr "gRPC 服务"
+
+msgid "Install the `grpc` extra"
+msgstr "安装 `grpc` 可选依赖组"
+
+msgid "Configuration and compatibility"
+msgstr "配置与兼容性"
+
+msgid "Contract"
+msgstr "契约"
+
+msgid "Python"
+msgstr "Python"
+
+msgid "`>=3.12,<3.14`"
+msgstr "`>=3.12,<3.14`"
+
+msgid "Configuration files"
+msgstr "配置文件"
+
+msgid "JSON"
+msgstr "JSON"
+
+msgid "YAML configuration"
+msgstr "YAML 配置"
+
+msgid "Rejected"
+msgstr "拒绝"
+
+msgid "Public stability source"
+msgstr "公开稳定性来源"
+
+msgid "`@PublicAPI` and the stability inventory"
+msgstr "`@PublicAPI` 和稳定性清单"
+
+msgid "Versioning"
+msgstr "版本策略"
+
+msgid "Semantic Versioning"
+msgstr "语义化版本"
+
+msgid "Third-party Provider `normalize()+open()`"
+msgstr "第三方 Provider `normalize()+open()`"
+
+msgid ""
+"Independent Provider SPI retained; canonical Gateway requires `plan()` plus `EngineBinding`, and "
+"does not fallback or emit the removed adapter warning"
+msgstr "保留独立 Provider SPI。规范网关需要 `plan()` 和 `EngineBinding`。"
+
+msgid "Third-party bounded source"
+msgstr "第三方有界来源"
+
+msgid ""
+"`ProviderSourceConfig` plus versioned Provider/Binding descriptors; no consumer-module source "
+"branches"
+msgstr "`ProviderSourceConfig` 和版本化 Provider/Binding 描述。调用模块通过公共契约接入数据源。"
+
+msgid "Runtime images"
+msgstr "运行时镜像"
+
+msgid "Full Tributo runtime image for CPU validation"
+msgstr "用于 CPU 验证的完整 Tributo 运行时镜像"
+
+msgid "Alpha, Linux arm64 CPU gate verified"
+msgstr "Alpha，Linux arm64 CPU 验证已通过"
+
+msgid ""
+"Supports explicit Linux `arm64`/`amd64` targets, defaulting to the native host architecture. "
+"Python 3.12, Ray 2.59.0, locked connector packages and the runtime extras listed in `tools"
+"/tributo-runtime-full.json` are locked. The selected extras do not include the built-in algorithm"
+" extras; the Linux arm64 CPU export does not contain XGBoost. The Linux arm64 image passed "
+"dependency checks, imports, manifest sealing and the Ray Jobs worker probe. PyG, DoWhy and EconML"
+" are selected by application images. Native `amd64` execution remains unverified. Linux PyTorch "
+"resolution may include transitive CUDA/NVIDIA distributions, but no GPU support is claimed"
+msgstr ""
+"支持显式 Linux `arm64` 和 `amd64`，默认选择宿主原生架构。Python 3.12、Ray 2.59.0、连接器及 `tools/tributo-runtime-"
+"full.json` 中的依赖组均锁定版本。所选依赖组不包含内置算法依赖，Linux arm64 CPU 导出中没有 XGBoost。Linux arm64 "
+"镜像通过依赖检查、导入、manifest 封口和 Ray Jobs worker 探针。应用镜像可选择 PyG、DoWhy 和 EconML。原生 `amd64` 执行待验证。Linux "
+"PyTorch 依赖闭包可能含传递 CUDA/NVIDIA 包，GPU 需要独立验证。"
+
+msgid "Custom connector wheelhouse variant"
+msgstr "自定义连接器 Wheelhouse 变体"
+
+msgid "Alpha, optional extension"
+msgstr "Alpha，可选扩展"
+
+msgid ""
+"An external wheelhouse remains available for packages outside the locked connector set, for "
+"optional image extensions; it does not change the Tributo lockfile"
+msgstr "可通过外部 Wheelhouse 扩展锁定集合以外的包。变体使用镜像自己的证明，Tributo 锁文件保持依赖基线。"
+
+msgid "Runtime image attestation"
+msgstr "运行时镜像证明"
+
+msgid ""
+"`manifest.json`, `image-profile.json`, normalized distribution inventory, and sealed `org.tributo"
+".manifest-sha256` label"
+msgstr "`manifest.json`、`image-profile.json`、规范化发行包清单和封口的 `org.tributo.manifest-sha256` 标签"
+
+msgid "Runtime image Ray Jobs gate"
+msgstr "运行时镜像 Ray Jobs 验证"
+
+msgid "Alpha, validation gate"
+msgstr "Alpha 验证套件"
+
+msgid ""
+"Requires a unique two-node Docker Ray cluster on a native host architecture; verifies "
+"driver/worker imports, Ray Data, Jobs API submission, and the source connector package presence. "
+"`linux/amd64` requires a matching native host"
+msgstr ""
+"在原生架构宿主上创建独立的双节点 Docker Ray 集群，验证驱动和 worker 导入、Ray Data、Jobs API 提交及来源连接器。`linux/amd64` "
+"验证需要相应原生宿主。"
+
+msgid "GPU runtime image"
+msgstr "GPU 运行时镜像"
+
+msgid ""
+"The Linux dependency closure may contain transitive CUDA/NVIDIA distributions from PyTorch, but "
+"no GPU driver, scheduling, NCCL, or GPU compatibility contract has been validated"
+msgstr "Linux 依赖闭包可能含 PyTorch 的传递 CUDA/NVIDIA 包。GPU 驱动、调度、NCCL 和兼容性需要独立验证。"
+
+msgid "For symbol-level compatibility promises, consult the [API stability inventory](../STABILITY.md)."
+msgstr "符号级兼容性承诺见 [API 稳定性清单](../STABILITY.md)。"
+
+msgid "The ONNX entries describe execution of validated tensors. DNN/PU Bundle publication includes digest-protected preprocessing state, and `IdentityPredictor` consumes it for raw-feature online inference. In v1.0.0, batch inference requires callers to bind already-preprocessed tensors; it does not apply DNN/PU preprocessing implicitly."
+msgstr "ONNX 条目描述已校验张量的执行。DNN/PU Bundle 发布包含受摘要保护的预处理状态，`IdentityPredictor` 在原始特征在线推理时使用该状态。在 v1.0.0 中，批量推理要求调用方提供已经预处理的张量，不会隐式执行 DNN/PU 预处理。"
+
+msgid "Alpha, current image gate unverified"
+msgstr "Alpha，当前镜像门禁尚未验证"
+
+msgid "Supports explicit Linux `arm64`/`amd64` targets, defaulting to the native host architecture. Python 3.12, Ray 2.59.0, locked connector packages and the runtime extras listed in `tools/tributo-runtime-full.json` are locked. The selected extras do not include the built-in algorithm extras; the Linux arm64 CPU export does not contain XGBoost. A preceding image passed the Linux arm64 CPU gate, but the current image and native `amd64` execution remain unverified. Linux PyTorch resolution may include transitive CUDA/NVIDIA distributions, but no GPU support is claimed"
+msgstr "支持显式指定 Linux `arm64`/`amd64` 目标，默认使用本机架构。锁定 Python 3.12、Ray 2.59.0、连接器包及 `tools/tributo-runtime-full.json` 中列出的运行时依赖组。所选依赖组不包含内置算法依赖；Linux arm64 CPU 依赖导出不包含 XGBoost。之前的镜像通过了 Linux arm64 CPU 门禁，但当前镜像和原生 `amd64` 执行尚未验证。Linux PyTorch 依赖可能间接包含 CUDA/NVIDIA 包，但不声明 GPU 支持。"

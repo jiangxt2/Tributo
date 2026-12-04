@@ -1,0 +1,10 @@
+{% set collapse_label = "收起目录" if language.startswith("zh") else "Collapse navigation" %}
+<button id="pst-collapse-sidebar-button"
+        class="tributo-sidebar-toggle pst-js-only"
+        type="button"
+        aria-expanded="true"
+        aria-controls="pst-primary-sidebar"
+        aria-label="{{ collapse_label }}"
+        title="{{ collapse_label }}">
+  <span class="tributo-sidebar-icon" aria-hidden="true">‹</span>
+</button>

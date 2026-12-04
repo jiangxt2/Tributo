@@ -1,0 +1,107 @@
+# Simplified Chinese translation of Tributo documentation.
+# Copyright (C) 2026, Tributo Contributors
+msgid ""
+msgstr ""
+"Project-Id-Version: Tributo \n"
+"Report-Msgid-Bugs-To: \n"
+"POT-Creation-Date: 2026-12-03 00:00+0000\n"
+"PO-Revision-Date: 2026-12-03 00:00+0000\n"
+"Last-Translator: Tributo Contributors\n"
+"Language: zh_Hans_CN\n"
+"Language-Team: Tributo Contributors\n"
+"Plural-Forms: nplurals=1; plural=0;\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=utf-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Generated-By: Babel 2.18.0\n"
+
+msgid "Install Tributo"
+msgstr "安装 Tributo"
+
+msgid ""
+"Use Python 3.12 or 3.13 and a released Tributo package. The tutorials use Tributo 2.0.0 with Ray "
+"2.59.0. API references and capability status follow the version selected in the documentation menu; Development describes current source."
+msgstr "使用 Python 3.12 或 3.13，以及正式发布的 Tributo 包。教程使用 Tributo 2.0.0 和 Ray 2.59.0。API 参考和能力状态以文档菜单选择的版本为准；开发版描述当前源码。"
+
+msgid "Install from PyPI"
+msgstr "从 PyPI 安装"
+
+msgid ""
+"The core install includes Ray Jobs, Ray Data, Ray Tune, Ray Serve, and ONNX Runtime. Choose "
+"additional dependencies for your task."
+msgstr "核心安装包含 Ray Jobs、Ray Data、Ray Tune、Ray Serve 和 ONNX Runtime。根据任务选择其他依赖。"
+
+msgid "Task"
+msgstr "任务"
+
+msgid "Extra"
+msgstr "可选依赖组"
+
+msgid "CSV, Parquet, and Iceberg workflows"
+msgstr "CSV、Parquet 和 Iceberg"
+
+msgid "`data` for optional table-format dependencies"
+msgstr "表格式的可选依赖使用 `data`"
+
+msgid "ClickHouse and Doris via Ray Data"
+msgstr "通过 Ray Data 使用 ClickHouse 和 Doris"
+
+msgid "`clickhouse` or `mysql`"
+msgstr "`clickhouse` 或 `mysql`"
+
+msgid "PostgreSQL reads"
+msgstr "读取 PostgreSQL"
+
+msgid "`postgresql`"
+msgstr "`postgresql`"
+
+msgid "XGBoost and X-Learner training"
+msgstr "训练 XGBoost 和 X-Learner"
+
+msgid "`xgboost-cpu` and `xlearner-cpu` on Linux, or `xgboost` and `xlearner` on macOS"
+msgstr "Linux 使用 `xgboost-cpu` 和 `xlearner-cpu`，macOS 使用 `xgboost` 和 `xlearner`。"
+
+msgid "DNN and PU training"
+msgstr "训练 DNN 和 PU"
+
+msgid "`dnn` or `pu`"
+msgstr "`dnn` 或 `pu`"
+
+msgid "Submit to Kubernetes using the Tributo adapter"
+msgstr "通过 Tributo 适配器提交至 Kubernetes"
+
+msgid "`kuberay`"
+msgstr "`kuberay`"
+
+msgid "Optional BayesOpt search"
+msgstr "可选的 BayesOpt 搜索"
+
+msgid "`tune`"
+msgstr "`tune`"
+
+msgid ""
+"On Linux, for example, install `tributo[xgboost-cpu]==2.0.0`. The CPU-only and full XGBoost "
+"packages share an import namespace. Choose one distribution for each environment. Install the "
+"same release and task extras on the driver and Ray workers."
+msgstr ""
+"例如在 Linux 安装 `tributo[xgboost-cpu]==2.0.0`。CPU 版和完整版 XGBoost 共用导入命名空间，每个环境选择其中一种。驱动端和所有 Ray "
+"worker 应安装相同版本和依赖组。"
+
+msgid "Use a source release"
+msgstr "使用源码发布版"
+
+msgid "Use the 2.0.0 documentation branch for the verified repository examples and release lockfile. The software release tag remains `tributo-2.0.0`."
+msgstr "使用 2.0.0 文档分支获取经过验证的仓库示例和发布锁文件。软件发布标签仍为 `tributo-2.0.0`。"
+
+msgid ""
+"Combine all required `--extra` flags in one `uv sync` command. The 2.0.0 lockfile selects Ray "
+"2.59.0, `ray-clickhouse==1.2`, and `ray-doris==2.0` for their respective extras. Check the "
+"[support matrix](../reference/support-matrix.md) for dependencies and execution evidence."
+msgstr ""
+"在同一条 `uv sync` 命令中指定全部所需的 `--extra`。2.0.0 锁文件为相应依赖组选择 Ray 2.59.0、`ray-clickhouse==1.2` 和 `ray-"
+"doris==2.0`。依赖和运行验证见[支持矩阵](../reference/support-matrix.md)。"
+
+msgid ""
+"Use JSON for saved Tributo requests. A KubeRay manifest uses Kubernetes YAML to configure the Ray"
+" cluster and launch the JSON-based workload."
+msgstr "使用 JSON 保存 Tributo 请求。KubeRay 清单使用 Kubernetes YAML 配置 Ray 集群并启动基于 JSON 的工作负载。"

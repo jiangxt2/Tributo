@@ -12,9 +12,10 @@ key-concepts
 ../how-to/explainability
 ```
 
-Batch inference uses Ray Data batch transforms and actor reuse. Online
-inference uses Ray Serve HTTP, gRPC, or Server-Sent Events. Explainability is a
-separate batch operation with its own result and operation receipt.
+Batch inference reads a bounded dataset, reuses the model across batches, and
+writes predictions through a result sink. Online inference serves an eligible
+Bundle through Ray Serve. The [end-to-end case](../examples/end-to-end.md)
+compares batch and HTTP predictions from the same model.
 
 See the generated
 [Inference and serving API](../reference/api/inference-serving.md) for public

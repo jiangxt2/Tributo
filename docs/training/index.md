@@ -1,3 +1,7 @@
+---
+orphan: true
+---
+
 # Training guides
 
 Tributo executes registered algorithms through Ray and publishes validated
