@@ -487,6 +487,11 @@ class DistributedXGBoost(FrameworkNativeAlgorithm):
         config: Mapping[str, Any],
         datasets: Mapping[str, object],
     ) -> object:
+        from tributo.algorithms import validate_worker_environment
+        from tributo.algorithms.builtin.xgboost.dependency import validate_xgboost
+
+        expected_environment = validate_xgboost()
+        expected_versions = validate_worker_environment(self.plan.environment)
         enable_ray_train_v2()
 
         # Initialize Ray's XGBoost package before importing its V2 backend.
@@ -494,12 +499,6 @@ class DistributedXGBoost(FrameworkNativeAlgorithm):
         from ray.train.v2.api.config import RunConfig, ScalingConfig
         from ray.train.v2.xgboost.config import XGBoostConfig
         from ray.train.v2.xgboost.xgboost_trainer import XGBoostTrainer
-
-        from tributo.algorithms import validate_worker_environment
-        from tributo.algorithms.builtin.xgboost.dependency import validate_xgboost
-
-        expected_environment = validate_xgboost()
-        expected_versions = validate_worker_environment(self.plan.environment)
 
         data = cast(Mapping[str, Any], config.get("data", {}))
         model = dict(cast(Mapping[str, Any], config.get("model", {})))
