@@ -412,7 +412,7 @@ def _from_jsonable(value: Any) -> Any:
 @PublicAPI(stability="beta")
 def checkpoint_config(resume: ResumeConfig) -> Any:
     """Build Ray's retention configuration without importing Ray eagerly."""
-    from ray.train import CheckpointConfig
+    from ray.train.v2.api.config import CheckpointConfig
 
     return CheckpointConfig(num_to_keep=resume.num_to_keep)
 

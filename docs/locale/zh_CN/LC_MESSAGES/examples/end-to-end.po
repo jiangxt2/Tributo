@@ -40,9 +40,6 @@ msgstr "Linux："
 msgid "On Apple Silicon (macOS 12+):"
 msgstr "Apple Silicon（macOS 12+）："
 
-msgid "Enable Ray Train V2 on either platform:"
-msgstr "两个平台都需要启用 Ray Train V2："
-
 #, python-brace-format
 msgid ""
 "Save {download}`classification_case.py <doc_code/classification_case.py>` in the current "

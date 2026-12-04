@@ -12,7 +12,6 @@ in the same directory. On Linux run:
 
 ```bash
 python -m pip install "tributo[xlearner-cpu]==2.0.0" "ray==2.59.0" "xgboost-cpu==3.3.0"
-export RAY_TRAIN_V2_ENABLED=1
 python algorithm_examples.py prepare x_learner --workspace ./uplift
 ```
 

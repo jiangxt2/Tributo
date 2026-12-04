@@ -27,12 +27,6 @@ On Apple Silicon (macOS 12+):
 python -m pip install "tributo[xgboost]==2.0.0" "ray==2.59.0" "xgboost==3.3.0"
 ```
 
-Enable Ray Train V2 on either platform:
-
-```bash
-export RAY_TRAIN_V2_ENABLED=1
-```
-
 Save {download}`classification_case.py <doc_code/classification_case.py>` in the
 current directory. Every command below uses that file. For a remote Ray
 runtime, install the same Python dependencies on the head and workers.
@@ -71,8 +65,7 @@ only the example program. Setting `--working-dir` uploads that program to Ray Jo
 
 ```bash
 export RAY_ADDRESS=http://127.0.0.1:8265
-ray job submit --address "$RAY_ADDRESS" --working-dir . \
-  --runtime-env-json '{"env_vars":{"RAY_TRAIN_V2_ENABLED":"1"}}' -- \
+ray job submit --address "$RAY_ADDRESS" --working-dir . -- \
   python classification_case.py all --profile cluster \
   --workspace /shared/tributo-classifier
 ```

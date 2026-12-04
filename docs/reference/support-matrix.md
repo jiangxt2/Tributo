@@ -95,6 +95,7 @@ the corresponding extra before execution; see the
 | Capability | Status | Boundary |
 | --- | --- | --- |
 | Ray Tune | Alpha | Portable, capability-gated algorithms only |
+| Ray Train runtime | V2 | Tributo selects V2 for the Ray Train-backed algorithms it launches |
 | Portable distributed execution | Alpha | Explicit collective, framework-native, and bounded tree-MapReduce strategies; owned local and attached cluster profiles share one contract |
 | Constrained algorithm descriptor SPI | Alpha | Trusted packages from the selected image or a validated Job artifact; no arbitrary dependency resolution, isolation, hot reload, or PluginManager lifecycle |
 | Algorithm Wheel distribution | Alpha | Image Profiles plus code-only `py_modules` Wheels by default; opt-in offline Wheelhouse installs use `--no-index`, an attested manifest, and the existing entry-point registry. No online dependency resolution or untrusted-code sandbox is provided |

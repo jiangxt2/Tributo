@@ -261,22 +261,19 @@ def test_recipe_worker_reports_typed_checkpoint_and_exact_coverage(
 
 
 @pytest.mark.parametrize(
-    ("returns_worker_value", "mixed_empty_shard"),
+    "mixed_empty_shard",
     [
-        pytest.param(True, True, id="v2-recovers-mixed-empty-shard"),
-        pytest.param(True, False, id="v2-keeps-nonempty-shards"),
-        pytest.param(False, False, id="v1-keeps-nonempty-shards"),
-        pytest.param(False, True, id="v1-rejects-mixed-empty-shard"),
+        pytest.param(True, id="recover-mixed-empty-shard"),
+        pytest.param(False, id="keep-nonempty-shards"),
     ],
 )
 def test_torch_stage_repartitions_only_after_empty_shard_signal(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
-    returns_worker_value: bool,
     mixed_empty_shard: bool,
 ) -> None:
     from ray.air.result import Result as TrainV1Result
-    from ray.train.v2.api.result import Result as TrainV2Result
+    from ray.train.v2.torch import torch_trainer as v2_torch_trainer
 
     from tributo.algorithms.api import (
         AlgorithmOperation,
@@ -357,15 +354,14 @@ def test_torch_stage_repartitions_only_after_empty_shard_signal(
     class StageFitComplete(Exception):
         pass
 
-    class FitResultV1:
+    class FitResult:
+        def __init__(self, return_value: bool | None) -> None:
+            self.return_value = return_value
+
         @property
         def metrics(self) -> dict[str, float]:
             # Stop where Runtime hands the successful fit to checkpoint handling.
             raise StageFitComplete
-
-    class FitResultV2(FitResultV1):
-        def __init__(self, return_value: bool | None) -> None:
-            self.return_value = return_value
 
     fit_configs: list[bool] = []
     reports = Mock()
@@ -402,28 +398,23 @@ def test_torch_stage_repartitions_only_after_empty_shard_signal(
                 if mixed_empty_shard and len(fit_configs) == 1
                 else None
             )
-            return FitResultV2(worker_value) if returns_worker_value else FitResultV1()
+            return FitResult(worker_value)
 
         return SimpleNamespace(fit=fit)
 
-    monkeypatch.setattr(ray_train_torch, "TorchTrainer", build_trainer)
-    monkeypatch.setattr(
-        ray.train, "Result", TrainV2Result if returns_worker_value else TrainV1Result
-    )
-    if mixed_empty_shard and not returns_worker_value:
-        with pytest.raises(AlgorithmExecutionError, match="one batch on every rank"):
-            RayTrainTorchRuntime().execute(envelope)
-    else:
-        with pytest.raises(StageFitComplete):
-            RayTrainTorchRuntime().execute(envelope)
+    # The driver may have loaded the public Ray Train V1 aliases earlier.
+    monkeypatch.setattr(ray.train, "Result", TrainV1Result)
+    monkeypatch.setattr(v2_torch_trainer, "TorchTrainer", build_trainer)
+    with pytest.raises(StageFitComplete):
+        RayTrainTorchRuntime().execute(envelope)
 
     reports.assert_not_called()
-    if mixed_empty_shard and returns_worker_value:
+    if mixed_empty_shard:
         assert fit_configs == [True, False]
         train.materialize.assert_called_once_with()
         train.split_at_indices.assert_called_once_with([2])
     else:
-        assert fit_configs == [returns_worker_value]
+        assert fit_configs == [True]
         train.materialize.assert_not_called()
         train.split_at_indices.assert_not_called()
 

@@ -5,6 +5,9 @@ publishes a Bundle. Use the `local` profile to let Tributo own the Ray runtime
 on one machine. Use the `cluster` profile inside an existing Ray runtime
 submitted through Ray Jobs or KubeRay.
 
+Tributo configures Ray Train automatically for its training algorithms on both
+profiles.
+
 ## Train XGBoost
 
 Follow the [case setup](../examples/end-to-end.md#install-the-release), then use
@@ -41,7 +44,6 @@ in the same directory.
 
 ```bash
 python -m pip install "tributo[dnn]==2.0.0" "ray==2.59.0"
-export RAY_TRAIN_V2_ENABLED=1
 python algorithm_examples.py prepare dnn --workspace ./dnn
 python algorithm_examples.py tune dnn --workspace ./dnn
 python algorithm_examples.py train dnn --workspace ./dnn

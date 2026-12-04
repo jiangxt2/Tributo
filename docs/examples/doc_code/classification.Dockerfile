@@ -7,8 +7,7 @@ RUN python -m venv /opt/tributo/.venv && chown -R 1000:100 /opt/tributo
 USER 1000:100
 ENV PATH="/opt/tributo/.venv/bin:${PATH}" \
     PYTHONUNBUFFERED=1 \
-    PYTHONDONTWRITEBYTECODE=1 \
-    RAY_TRAIN_V2_ENABLED=1
+    PYTHONDONTWRITEBYTECODE=1
 
 ARG PIP_NO_INDEX=0
 ARG PIP_FIND_LINKS

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import sys
 from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, cast
@@ -44,6 +45,7 @@ from tributo.exceptions import BundleExportError
 from tributo.integrations.algorithm_runtimes.portable_metrics import (
     portable_fit_only_metrics,
 )
+from tributo.integrations.algorithm_runtimes.ray_train import enable_ray_train_v2
 from tributo.util.annotations import DeveloperAPI
 
 FRAMEWORK_NATIVE_RUNTIME_ID = FORMAL_DISTRIBUTED_STRATEGY_CONTRACTS[
@@ -625,6 +627,7 @@ class FrameworkNativeRuntime:
                 raise AlgorithmDependencyError(
                     f"{exc}; install either tributo[{extra}] or tributo[{extra}-cpu]"
                 ) from exc
+        enable_ray_train_v2()
         algorithm = _algorithm(envelope)
         algorithm.validate_environment()
         input_adapter = _load_reference(envelope.plan.runtime.worker_input_adapter_ref)
@@ -669,6 +672,13 @@ class FrameworkNativeRuntime:
                 plan.algorithm_config,
                 datasets,
             )
+            legacy_module = sys.modules.get("ray.train.base_trainer")
+            legacy_trainer = getattr(legacy_module, "BaseTrainer", None)
+            if isinstance(legacy_trainer, type) and isinstance(trainer, legacy_trainer):
+                raise AlgorithmConfigurationError(
+                    "framework-native Ray Train plugins must build a Ray Train V2 "
+                    "Trainer with V2 configuration types"
+                )
             if distribution.result_policy is ResultPolicy.FIT_ONLY:
                 from tributo.training.portable_tune import _trial_reporter
 

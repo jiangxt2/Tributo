@@ -13,7 +13,6 @@ in the same directory.
 
 ```bash
 python -m pip install "tributo[pu]==2.0.0" "ray==2.59.0"
-export RAY_TRAIN_V2_ENABLED=1
 python algorithm_examples.py prepare pu --workspace ./pu
 ```
 

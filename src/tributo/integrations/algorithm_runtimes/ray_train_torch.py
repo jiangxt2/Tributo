@@ -93,6 +93,7 @@ from tributo.integrations.algorithm_runtimes.graph_partition import (
 from tributo.integrations.algorithm_runtimes.portable_metrics import (
     portable_fit_only_metrics,
 )
+from tributo.integrations.algorithm_runtimes.ray_train import enable_ray_train_v2
 from tributo.util.annotations import DeveloperAPI
 
 RAY_TRAIN_TORCH_RUNTIME_ID = FORMAL_DISTRIBUTED_STRATEGY_CONTRACTS[
@@ -1930,6 +1931,7 @@ class RayTrainTorchRuntime:
             raise AlgorithmConfigurationError(
                 "Torch Policy does not support external recovery"
             )
+        enable_ray_train_v2()
         implementation = _load_torch_implementation(plan)
         identity = _identity(plan, run_id, run_id, policy.execution_plan.final_stage_id)
         context = TorchRuntimeContext(
@@ -2021,6 +2023,7 @@ class RayTrainTorchRuntime:
         base = envelope
         if base.cancelled:
             raise AlgorithmExecutionError("Torch execution was cancelled")
+        enable_ray_train_v2()
         environment = base.plan.environment
         if environment.dependency_alternatives:
             _actual_environment_versions(
@@ -2275,8 +2278,13 @@ class RayTrainTorchRuntime:
                         ) from exc
                     train_config["adapter_config"] = dict(adapter_config)
                     loop = ray_torch_adapter_train_loop_per_worker
-                from ray.train import FailureConfig, Result, RunConfig, ScalingConfig
-                from ray.train.torch import TorchConfig, TorchTrainer
+                from ray.train.torch import TorchConfig
+                from ray.train.v2.api.config import (
+                    FailureConfig,
+                    RunConfig,
+                    ScalingConfig,
+                )
+                from ray.train.v2.torch.torch_trainer import TorchTrainer
 
                 from tributo.integrations.algorithm_runtimes.ray_data_config import (
                     TorchRoleDataConfig,
@@ -2295,10 +2303,8 @@ class RayTrainTorchRuntime:
                 if current_policy():
                     train_config["_core_reporting_policy"] = current_policy()
                 routes = {route.role: route for route in policy.dataset_routing}
-                # Ray selects the Result class for the active Train API at import time.
                 rebalance_empty_train = (
-                    hasattr(Result, "return_value")
-                    and isinstance(implementation, TorchRecipe)
+                    isinstance(implementation, TorchRecipe)
                     and len(stages) == 1
                     and policy.graph_input is None
                     and stage.input_roles[0] == "train"
@@ -2332,6 +2338,7 @@ class RayTrainTorchRuntime:
                 last_result = build_trainer(
                     dataset_config=TorchRoleDataConfig(routes)
                 ).fit()
+                # The V2 result carries the recovery signal from rank zero.
                 if rebalance_empty_train and last_result.return_value is True:
                     logger.warning(
                         "Repartitioning Torch training rows after a mixed empty shard"

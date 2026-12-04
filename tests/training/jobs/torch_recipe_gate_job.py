@@ -91,6 +91,7 @@ def main() -> int:
         expected_rows=65,
         target_parallelism=1 if single_input_block else 2,
     )
+    assert os.environ.get("RAY_TRAIN_V2_ENABLED") == "1"
     print(f"RESULT: {json.dumps([result], sort_keys=True)}")
     ray.shutdown()
     return 0

@@ -31,6 +31,7 @@ from tributo.algorithms.builtin.xgboost.contracts import (
 )
 from tributo.algorithms.builtin.xgboost.data_config import CompleteCoverageDataConfig
 from tributo.algorithms.spi import FrameworkNativeAlgorithm
+from tributo.integrations.algorithm_runtimes.ray_train import enable_ray_train_v2
 
 _XGBOOST_BATCH_ROWS = 65_536
 
@@ -392,30 +393,19 @@ class DistributedXGBoost(FrameworkNativeAlgorithm):
             )
 
     def validate_environment(self) -> None:
+        enable_ray_train_v2()
         try:
             from tributo.algorithms.builtin.xgboost.dependency import validate_xgboost
 
             validate_xgboost()
             import xgboost
-            from ray.train.xgboost import XGBoostTrainer
+            from ray.train.v2.xgboost.xgboost_trainer import XGBoostTrainer
         except ImportError as exc:
             raise AlgorithmConfigurationError(
                 "official XGBoost requires xgboost and Ray Train"
             ) from exc
         if not xgboost.__version__ or XGBoostTrainer is None:
             raise AlgorithmConfigurationError("XGBoost environment is invalid")
-        training = self.plan.algorithm_config.get("training", {})
-        if training.get("checkpoint_interval_rounds", 0):
-            try:
-                from ray.train import UserCallback
-            except ImportError as exc:
-                raise AlgorithmConfigurationError(
-                    "XGBoost recovery requires Ray Train V2"
-                ) from exc
-            if UserCallback is None:
-                raise AlgorithmConfigurationError(
-                    "XGBoost recovery requires Ray Train V2"
-                )
 
     @staticmethod
     def _empty_training_input_error() -> AlgorithmConfigurationError:
@@ -497,15 +487,18 @@ class DistributedXGBoost(FrameworkNativeAlgorithm):
         config: Mapping[str, Any],
         datasets: Mapping[str, object],
     ) -> object:
-        import ray
-        from ray.train import RunConfig, ScalingConfig
-
         from tributo.algorithms import validate_worker_environment
         from tributo.algorithms.builtin.xgboost.dependency import validate_xgboost
 
         expected_environment = validate_xgboost()
         expected_versions = validate_worker_environment(self.plan.environment)
-        from ray.train.xgboost import XGBoostTrainer
+        enable_ray_train_v2()
+
+        # Initialize Ray's XGBoost package before importing its V2 backend.
+        import ray.train.xgboost
+        from ray.train.v2.api.config import RunConfig, ScalingConfig
+        from ray.train.v2.xgboost.config import XGBoostConfig
+        from ray.train.v2.xgboost.xgboost_trainer import XGBoostTrainer
 
         data = cast(Mapping[str, Any], config.get("data", {}))
         model = dict(cast(Mapping[str, Any], config.get("model", {})))
@@ -521,6 +514,7 @@ class DistributedXGBoost(FrameworkNativeAlgorithm):
         self.collector = collector_type.remote()
         return XGBoostTrainer(
             train_loop_per_worker=_train_loop,
+            xgboost_config=XGBoostConfig(),
             train_loop_config={
                 "expected_environment": expected_environment,
                 "expected_environment_spec": self.plan.environment,
@@ -573,12 +567,10 @@ class DistributedXGBoost(FrameworkNativeAlgorithm):
     def _recovery_run_options(self, interval: int, failures: int) -> dict[str, Any]:
         if not interval:
             return {}
-        from ray.train import CheckpointConfig, FailureConfig
+        from ray.train.v2.api.config import CheckpointConfig, FailureConfig
 
         from tributo.algorithms.builtin.xgboost.checkpointing import evidence_callback
 
-        # ray.train conditionally exports V1 or V2 types. The environment gate
-        # requires V2 for this path; these options belong to its public API.
         failure_options: dict[str, Any] = {
             "max_failures": failures,
             "controller_failure_limit": 0,
