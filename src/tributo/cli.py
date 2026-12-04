@@ -194,6 +194,10 @@ def submit(
                 entrypoint_num_cpus=job_config.num_cpus,
                 entrypoint_num_gpus=job_config.num_gpus,
                 entrypoint_memory=job_config.memory,
+                algorithm_artifact=job_config.algorithm_artifact,
+                image_profile=job_config.image_profile,
+                declared_dependencies=job_config.declared_dependencies,
+                project_root=job_config.project_root,
             )
             click.echo(f"Job submitted successfully: {job_id}")
             if (

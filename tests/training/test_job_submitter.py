@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -22,6 +23,24 @@ def _runtime_env(*args, **kwargs):
 
 
 class TestStableSubmission:
+    def test_training_uploads_application_without_tributo_source(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(
+            "tributo._common.runtime_env._source_checkout_root", lambda: None
+        )
+        client = MagicMock()
+        client.submit_job.return_value = "job-training"
+
+        with patch(
+            "tributo.training.job_submitter._get_submission_client", return_value=client
+        ):
+            submit_training_job("python train.py", working_dir=tmp_path)
+
+        runtime_env = client.submit_job.call_args.kwargs["runtime_env"]
+        assert runtime_env["working_dir"] == str(tmp_path)
+        assert "py_modules" not in runtime_env
+
     def test_local_target_requires_lifecycle_aware_retry_api(self) -> None:
         with pytest.raises(JobConfigurationError, match="with_retry"):
             submit_training_job(
@@ -121,7 +140,7 @@ class TestStableSubmission:
 
 
 class TestRetryClassification:
-    def test_local_target_is_released_after_retry_result(self) -> None:
+    def test_local_target_is_released_after_retry_result(self, tmp_path: Path) -> None:
         provider_client = MagicMock()
         provider_client.get_address.return_value = "http://local-ray:8265"
         provider_context = MagicMock()
@@ -143,16 +162,18 @@ class TestRetryClassification:
             patch(
                 "tributo.training.job_submitter.build_runtime_env",
                 side_effect=_runtime_env,
-            ),
+            ) as build_runtime_env,
         ):
             result = submit_training_job_with_retry(
                 "python train.py",
                 runtime_target=RuntimeTarget.from_master("local"),
+                working_dir=tmp_path,
                 timeout=1,
                 poll_interval=0,
             )
 
         assert result.status == "SUCCEEDED"
+        assert build_runtime_env.call_args.kwargs["working_dir"] == tmp_path
         provider_context.__enter__.assert_called_once_with()
         provider_context.__exit__.assert_called_once()
 
