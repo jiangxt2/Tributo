@@ -180,11 +180,14 @@ class RayDorisBinding:
             options["override_num_blocks"] = target_parallelism
         from ray_doris import read_doris
 
-        dataset = read_doris(**options)
-        schema = canonical_engine_schema(dataset.schema(fetch_if_missing=is_query))
-        transforms = ConcreteTransformCompiler().compile(
-            request.transforms, TransformBackend.RAY, schema
-        )
+        with binding_stage("read_source", source_namespace="ray_doris"):
+            dataset = read_doris(**options)
+        with binding_stage("read_schema", source_namespace="ray_doris"):
+            schema = canonical_engine_schema(dataset.schema(fetch_if_missing=is_query))
+        with binding_stage("compile_transforms"):
+            transforms = ConcreteTransformCompiler().compile(
+                request.transforms, TransformBackend.RAY, schema
+            )
         with binding_stage("classify_transforms"):
             filters = (
                 _SqlFilters(None, {}, classify_transform_decisions(request.transforms))
@@ -192,14 +195,16 @@ class RayDorisBinding:
                 else compile_sql_filters(request.transforms, schema, "doris")
             )
         if filters.predicate is not None:
-            dataset = read_doris(**options, filter=filters.predicate)
-            filtered_schema = canonical_engine_schema(
-                dataset.schema(fetch_if_missing=False)
-            )
-            if not filtered_schema.equals(schema):
-                raise JobConfigurationError(
-                    "Doris schema changed while planning the filtered read"
+            with binding_stage("read_source", source_namespace="ray_doris"):
+                dataset = read_doris(**options, filter=filters.predicate)
+            with binding_stage("read_schema", source_namespace="ray_doris"):
+                filtered_schema = canonical_engine_schema(
+                    dataset.schema(fetch_if_missing=False)
                 )
+                if not filtered_schema.equals(schema):
+                    raise JobConfigurationError(
+                        "Doris schema changed while planning the filtered read"
+                    )
         return _RayDorisNativePlan(
             dataset, schema, transforms, protocol, filters, is_query
         )

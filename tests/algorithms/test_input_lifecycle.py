@@ -12,6 +12,7 @@ from tributo.algorithms.api import (
     AlgorithmInputError,
     AlgorithmOperation,
     AlgorithmRegistration,
+    FailureCategory,
     ResolvedAlgorithmPlan,
     WorkerExecutionResult,
 )
@@ -79,6 +80,19 @@ class _InvalidResultRuntime(_SuccessfulRuntime):
     def execute(self, envelope: RuntimeExecutionEnvelope) -> WorkerExecutionResult:
         del envelope
         return cast(WorkerExecutionResult, object())
+
+
+class _FailedResultRuntime(_SuccessfulRuntime):
+    def execute(self, envelope: RuntimeExecutionEnvelope) -> WorkerExecutionResult:
+        return WorkerExecutionResult(
+            execution=AlgorithmExecutionResult(
+                status="failed",
+                failure_category=FailureCategory.INPUT,
+                error_type="DorisReadError",
+                error_message="worker did not complete input",
+            ),
+            actual_versions={},
+        )
 
 
 class _CloseFailingBinding(RuntimeInputBinding):
@@ -230,6 +244,22 @@ def test_coordinator_cancels_lease_and_preserves_primary_failure(
 
     assert calls == ["cancelled"]
     assert "cleanup also failed: RuntimeError" in exc.value.__notes__
+
+
+def test_coordinator_preserves_worker_failure_without_execution_receipt(
+    binary_columns: dict[str, tuple[object, ...]],
+) -> None:
+    result = _dispatcher(_FailedResultRuntime()).execute(
+        formal_request(request_for("external_function", AlgorithmOperation.FIT)),
+        InputExecutionContext(
+            {"binary-fixture": FakeInputInvocation(FakeTabularPayload(binary_columns))}
+        ),
+    )
+
+    assert result.execution.failure_category is FailureCategory.INPUT
+    assert result.execution.error_type == "DorisReadError"
+    assert result.execution.error_message == "worker did not complete input"
+    assert result.execution_receipt is None
 
 
 def test_coordinator_still_closes_lease_when_binding_cleanup_fails(
