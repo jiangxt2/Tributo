@@ -17,7 +17,7 @@ and is the only entry point used by the PR and nightly test matrices.
 | --- | --- | --- |
 | `ci_fast` | Unit tests and small self-owned contracts | May run on PR, push, and merge queue events within a 12-minute suite budget |
 | `ci_scheduled` | Broader optional-dependency regression shards | May run only from the scheduled workflow; each shard has a 10-minute execution budget |
-| `manual_external` | Docker, Ray Jobs, multi-worker, database, model-download, or other environment-owned validation | Reported as external evidence and excluded from automatic CI; the explicit reporting-only dispatch exception is described below |
+| `manual_external` | Docker, Ray Jobs, multi-worker, database, model-download, or other environment-owned validation | Reported as external evidence and excluded from automatic CI. The manual GitHub Actions workflows below cover specific suites. |
 | `quarantine` | Tests without a reliable lifecycle, deterministic fixture, or accountable owner | Reported when affected and excluded from all automated execution |
 
 The scheduled shard budgets sum to 30 minutes. Workflow timeouts are larger
@@ -29,7 +29,19 @@ The `log-reporting-cluster` suite additionally permits an operator to run
 existing lifecycle-owned entry point with a 30-minute command deadline and
 always uploads diagnostics. It keeps `manual_external`/`ci_allowed=false`:
 PR, push, merge-queue and nightly matrices still cannot select it for execution.
-This exception does not authorize other external or quarantined suites.
+
+The `xgboost-explainability-dispatch` suite runs through the manual
+[XGBoost Explainability E2E workflow](../../.github/workflows/xgboost-explainability-e2e.yml).
+It uses the existing Docker Ray cluster and a locked XGBoost environment to
+compare persisted exact and approximate attributions with native Booster
+contributions for binary and multiclass models. It reads the published
+Parquet and receipt, fails on skipped cases, and uploads the JUnit report and
+diagnostics. The 30-minute command budget includes runtime setup and testing.
+The suite remains `manual_external` and uses the same test module as the
+full explainability suite.
+
+To run the same selection with a prepared Docker environment, use
+`./scripts/run_inference_it.sh --suite xgboost-explainability`.
 
 ## Selection and fallback
 

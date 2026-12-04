@@ -1,0 +1,42 @@
+name: XGBoost Explainability E2E
+
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+concurrency:
+  group: xgboost-explainability-e2e-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  xgboost-explainability:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      COMPOSE_PROJECT_NAME: tributo-xgboost-explain-${{ github.run_id }}-${{ github.run_attempt }}
+      TRIBUTO_INFERENCE_IMAGE_SOURCE: canonical
+    steps:
+      - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884
+        with:
+          version: "0.11.23"
+          python-version: "3.12"
+      - name: Audit test inventory and workflow policy
+        run: python3 scripts/ci_test_plan.py audit
+      - name: Verify native XGBoost attribution through Ray Jobs
+        run: >-
+          timeout --signal=TERM --kill-after=90s 1800s
+          ./scripts/run_inference_it.sh --suite xgboost-explainability
+      - name: Upload test evidence and diagnostics
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: xgboost-explainability-${{ github.sha }}-${{ github.run_attempt }}
+          path: |
+            /tmp/${{ env.COMPOSE_PROJECT_NAME }}-*.log
+            /tmp/${{ env.COMPOSE_PROJECT_NAME }}-xgboost-explainability.xml
+          if-no-files-found: error
+          retention-days: 7

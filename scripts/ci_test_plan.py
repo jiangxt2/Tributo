@@ -597,6 +597,58 @@ def _workflow_errors(manifest: Manifest) -> list[str]:
     active_commands = {
         path: _workflow_run_commands(text) for path, text in workflows.items()
     }
+    dispatch_path = ".github/workflows/xgboost-explainability-e2e.yml"
+    dispatch_suite = next(
+        (
+            suite
+            for suite in manifest.suites
+            if suite.suite_id == "xgboost-explainability-dispatch"
+        ),
+        None,
+    )
+    if dispatch_suite is not None:
+        if (
+            dispatch_suite.tier != "manual_external"
+            or dispatch_suite.workflow != "external"
+            or dispatch_suite.ci_allowed
+            or dispatch_suite.owns_tests
+            or not dispatch_suite.forbid_skips
+            or not 0 < dispatch_suite.budget_seconds <= 1800
+            or dispatch_suite.entrypoint != ("./scripts/run_inference_it.sh",)
+            or dispatch_suite.args != ("--suite", "xgboost-explainability")
+        ):
+            errors.append(
+                "XGBoost explainability dispatch must use the bounded external suite"
+            )
+        else:
+            dispatch_workflow = workflows.get(dispatch_path, "")
+            dispatch_commands = active_commands.get(dispatch_path, ())
+            dispatch_command = " ".join(
+                (
+                    "timeout",
+                    "--signal=TERM",
+                    "--kill-after=90s",
+                    f"{dispatch_suite.budget_seconds}s",
+                    *dispatch_suite.entrypoint,
+                    *dispatch_suite.args,
+                )
+            )
+            events = re.findall(r"(?m)^on[ \t]*:[^\n]*$", dispatch_workflow)
+            if (
+                events != ["on: workflow_dispatch"]
+                or dispatch_commands.count(dispatch_command) != 1
+                or not _uses_planner(dispatch_commands, "audit")
+            ):
+                errors.append(
+                    "XGBoost explainability workflow must audit policy and use only "
+                    "manual dispatch with the declared runner, arguments, and timeout"
+                )
+            else:
+                active_commands[dispatch_path] = tuple(
+                    command
+                    for command in dispatch_commands
+                    if command != dispatch_command
+                )
     active_combined = "\n".join(
         command for commands in active_commands.values() for command in commands
     )
