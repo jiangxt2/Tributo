@@ -1,9 +1,11 @@
-"""Worker-level tests for the Ray-native default Torch recipe loop."""
+"""Unit tests for the Ray-native default Torch recipe training."""
 
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
+from unittest.mock import Mock
 
 import pytest
 import ray
@@ -225,15 +227,17 @@ def test_recipe_worker_reports_typed_checkpoint_and_exact_coverage(
         input_binding_digest="3" * 64,
     )
     stage = TorchStageContext(runtime, "train", 0, True, ("train", "val"))
-    torch_recipe_train_loop_per_worker(
+    result = torch_recipe_train_loop_per_worker(
         {
             "training": {"epochs": epochs, "batch_size": 2},
             "_core_implementation_ref": f"tests.algorithms.test_torch_recipe_worker:{recipe_name}",
             "_core_implementation_code_digest": "0" * 64,
             "_core_input_binding_digest": "3" * 64,
             "_core_stage_context": stage.to_dict(),
+            "_core_rebalance_empty_train": True,
         }
     )
+    assert result is None
     assert (
         reports
         and reports[0][0]["checkpoint_descriptor"]["completed_step"] == 2 * epochs
@@ -254,6 +258,174 @@ def test_recipe_worker_reports_typed_checkpoint_and_exact_coverage(
         "torch_execution_evidence.json",
         "torch_checkpoint_descriptor.json",
     } <= reports[0][1]
+
+
+@pytest.mark.parametrize(
+    ("returns_worker_value", "mixed_empty_shard"),
+    [
+        pytest.param(True, True, id="v2-recovers-mixed-empty-shard"),
+        pytest.param(True, False, id="v2-keeps-nonempty-shards"),
+        pytest.param(False, False, id="v1-keeps-nonempty-shards"),
+        pytest.param(False, True, id="v1-rejects-mixed-empty-shard"),
+    ],
+)
+def test_torch_stage_repartitions_only_after_empty_shard_signal(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    returns_worker_value: bool,
+    mixed_empty_shard: bool,
+) -> None:
+    from ray.air.result import Result as TrainV1Result
+    from ray.train.v2.api.result import Result as TrainV2Result
+
+    from tributo.algorithms.api import (
+        AlgorithmOperation,
+        AlgorithmRequest,
+        ExecutionProfile,
+        ExecutionRequest,
+        InputBinding,
+    )
+    from tributo.algorithms.builtin.tabular_torch.descriptor import DNN_DESCRIPTOR
+    from tributo.algorithms.core import AlgorithmPlanner, AlgorithmRegistrationRegistry
+    from tributo.algorithms.spi import (
+        InputResolutionContext,
+        RuntimeExecutionEnvelope,
+        WorkerInputPayload,
+    )
+    from tributo.data import IngestionRequest, ParquetSourceConfig, RayDataHandle
+    from tributo.integrations.algorithm_inputs import (
+        IngestionInputInvocation,
+        IngestionInputResolver,
+    )
+    from tributo.integrations.algorithm_runtimes.ray_train_torch import (
+        RayTrainTorchRuntime,
+    )
+
+    resolver = IngestionInputResolver()
+    registry = AlgorithmRegistrationRegistry()
+    registry.register(DNN_DESCRIPTOR.registration)
+    binding = InputBinding(
+        name="train",
+        resolver_id=resolver.resolver_id,
+        reference="training",
+        feature_names=("x1", "x2"),
+        label_name="label",
+    )
+    plan = AlgorithmPlanner(registry, {resolver.resolver_id: resolver}).plan(
+        ExecutionRequest(
+            algorithm_request=AlgorithmRequest(
+                algorithm="dnn",
+                operation=AlgorithmOperation.FIT,
+                input_binding=binding,
+                algorithm_config={
+                    "model": {"input_features": 2},
+                    "output": {"bundle_uri": str(tmp_path / "bundle")},
+                },
+            ),
+            profile=ExecutionProfile.LOCAL,
+            worker_count=2,
+        ),
+        InputResolutionContext(
+            values={
+                "training": IngestionInputInvocation(
+                    request=IngestionRequest(
+                        source=ParquetSourceConfig(path=str(tmp_path / "data.parquet")),
+                        engine="ray",
+                    )
+                )
+            }
+        ),
+    )
+
+    train = Mock()
+    train.select_columns.return_value = train
+    train.count.return_value = 5
+    train.materialize.return_value = train
+    train.split_at_indices.return_value = [Mock(), Mock()]
+    payloads = tuple(
+        WorkerInputPayload(
+            "train",
+            binding,
+            RayDataHandle(train),
+            partition_index=rank,
+            partition_count=2,
+        )
+        for rank in range(2)
+    )
+    envelope = RuntimeExecutionEnvelope("aabbccdd", plan, payloads)
+
+    class StageFitComplete(Exception):
+        pass
+
+    class FitResultV1:
+        @property
+        def metrics(self) -> dict[str, float]:
+            # Stop where Runtime hands the successful fit to checkpoint handling.
+            raise StageFitComplete
+
+    class FitResultV2(FitResultV1):
+        def __init__(self, return_value: bool | None) -> None:
+            self.return_value = return_value
+
+    fit_configs: list[bool] = []
+    reports = Mock()
+    monkeypatch.setattr(ray.train, "report", reports)
+    monkeypatch.setattr(
+        ray.train,
+        "get_context",
+        lambda: SimpleNamespace(get_world_rank=lambda: 0, get_world_size=lambda: 2),
+    )
+    monkeypatch.setattr(ray.train, "get_dataset_shard", lambda name: _Iterator([]))
+    monkeypatch.setattr(ray_train_torch, "prepare_model", lambda model: model)
+    monkeypatch.setattr(torch.distributed, "is_initialized", lambda: True)
+
+    def reduce_first_batch(tensor, **kwargs):
+        assert tensor.item() == 0
+        tensor.fill_(1)  # Only the other rank received a batch.
+
+    monkeypatch.setattr(
+        torch.distributed,
+        "all_reduce",
+        reduce_first_batch,
+    )
+
+    def build_trainer(
+        train_loop_per_worker, *, train_loop_config, scaling_config, **kwargs
+    ):
+        def fit():
+            assert scaling_config.num_workers == 2
+            fit_configs.append(
+                train_loop_config.get("_core_rebalance_empty_train", False)
+            )
+            worker_value = (
+                train_loop_per_worker(train_loop_config)
+                if mixed_empty_shard and len(fit_configs) == 1
+                else None
+            )
+            return FitResultV2(worker_value) if returns_worker_value else FitResultV1()
+
+        return SimpleNamespace(fit=fit)
+
+    monkeypatch.setattr(ray_train_torch, "TorchTrainer", build_trainer)
+    monkeypatch.setattr(
+        ray.train, "Result", TrainV2Result if returns_worker_value else TrainV1Result
+    )
+    if mixed_empty_shard and not returns_worker_value:
+        with pytest.raises(AlgorithmExecutionError, match="one batch on every rank"):
+            RayTrainTorchRuntime().execute(envelope)
+    else:
+        with pytest.raises(StageFitComplete):
+            RayTrainTorchRuntime().execute(envelope)
+
+    reports.assert_not_called()
+    if mixed_empty_shard and returns_worker_value:
+        assert fit_configs == [True, False]
+        train.materialize.assert_called_once_with()
+        train.split_at_indices.assert_called_once_with([2])
+    else:
+        assert fit_configs == [returns_worker_value]
+        train.materialize.assert_not_called()
+        train.split_at_indices.assert_not_called()
 
 
 def test_recipe_worker_replays_ray_retry_from_stage_start(
