@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import tempfile
 import time
 import uuid
 from pathlib import Path
@@ -26,6 +27,7 @@ from tributo.explainability.contracts import (
     ReferenceBinding,
     ResultPolicy,
 )
+from tributo.explainability.job_runner import submit_explainability_job
 from tributo.explainability.protocols import PreparedExplainer, SupportDecision
 from tributo.exporting.bundle_reader import BundleReader
 from tributo.exporting.manifest import (
@@ -295,45 +297,74 @@ def test_onnx_model_agnostic_shap_ray_job_writes_long_parquet_and_receipt(
 
 
 @pytest.mark.parametrize("objective", ["binary:logistic", "multi:softprob"])
-def test_xgboost_ubj_tree_shap_ray_job_writes_exact_attributions(
+@pytest.mark.parametrize(
+    "approximate", [False, True], ids=["default-exact", "approximate"]
+)
+def test_xgboost_ubj_tree_shap_ray_job_writes_attributions(
     objective: str,
+    approximate: bool,
 ) -> None:
-    """Run the native XGBoost TreeSHAP path in a Ray actor."""
+    """Compare persisted native attributions with the selected Booster mode."""
     import xgboost
 
     shared_root = Path(
         os.environ.get("TRIBUTO_RAY_SHARED_WORKSPACE_CONTAINER", "/workspace")
     )
-    root = shared_root / f"tributo-explainability-tree-{uuid.uuid4().hex[:12]}"
-    root.mkdir(parents=True)
-    try:
-        X = np.asarray(
-            [[0.0, 0.0], [0.0, 1.0], [1.0, 0.0], [1.0, 1.0]],
-            dtype=np.float32,
-        )
-        y = np.asarray(
-            [0, 1, 1, 1] if objective == "binary:logistic" else [0, 1, 2, 1],
-            dtype=np.float32,
-        )
+    with tempfile.TemporaryDirectory(
+        prefix="tributo-explainability-tree-", dir=shared_root
+    ) as workspace:
+        root = Path(workspace)
+        feature_names = ("feature_a", "feature_b")
+        rng = np.random.default_rng(42)
+        training_features = rng.normal(size=(96, len(feature_names))).astype(np.float32)
+        interaction = training_features[:, 0] * training_features[:, 1]
+        labels = (interaction > 0).astype(np.int32)
         training_params = {
             "objective": objective,
-            "max_depth": 2,
+            "max_depth": 3,
             "eta": 0.5,
+            "min_child_weight": 0,
+            "nthread": 1,
         }
         class_count = 2
         if objective == "multi:softprob":
             class_count = 3
             training_params["num_class"] = class_count
+            labels = np.digitize(interaction, (-0.35, 0.35)).astype(np.int32)
         booster = xgboost.train(
             training_params,
-            xgboost.DMatrix(X, label=y, feature_names=["feature_a", "feature_b"]),
-            num_boost_round=4,
+            xgboost.DMatrix(
+                training_features, label=labels, feature_names=feature_names
+            ),
+            num_boost_round=8,
         )
+        features = training_features[:8]
+        input_ids = tuple(range(201, 201 + len(features)))
+        matrix = xgboost.DMatrix(features, feature_names=feature_names)
         expected_margins = booster.predict(
-            xgboost.DMatrix(X, feature_names=["feature_a", "feature_b"]),
-            output_margin=True,
+            matrix, output_margin=True, strict_shape=True
+        )
+        expected_contributions = booster.predict(
+            matrix, pred_contribs=True, approx_contribs=approximate, strict_shape=True
+        )
+        other_contributions = booster.predict(
+            matrix,
+            pred_contribs=True,
+            approx_contribs=not approximate,
             strict_shape=True,
         )
+        expected_output_indexes = (
+            np.argmax(expected_margins, axis=1)
+            if objective == "multi:softprob"
+            else np.zeros(len(features), dtype=np.int64)
+        )
+        selected_outputs = (np.arange(len(features)), expected_output_indexes)
+        assert not np.allclose(
+            expected_contributions[selected_outputs][:, :-1],
+            other_contributions[selected_outputs][:, :-1],
+            rtol=1e-5,
+            atol=1e-6,
+        ), "the fixture must distinguish exact and approximate feature contributions"
         model_bytes = bytes(booster.save_raw(raw_format="ubj"))
         artifact_dir = root / "bundle" / "artifacts" / "native"
         artifact_dir.mkdir(parents=True)
@@ -366,7 +397,7 @@ def test_xgboost_ubj_tree_shap_ray_job_writes_exact_attributions(
                 CheckpointField(
                     name="float_input",
                     dtype="float32",
-                    shape=("batch", X.shape[1]),
+                    shape=("batch", len(feature_names)),
                 ),
             ),
             output_schema=(
@@ -410,14 +441,17 @@ def test_xgboost_ubj_tree_shap_ray_job_writes_exact_attributions(
         pq.write_table(
             pa.table(
                 {
-                    "entity_id": pa.array([201, 202, 203, 204], type=pa.int64()),
-                    "feature_a": pa.array(X[:, 0], type=pa.float32()),
-                    "feature_b": pa.array(X[:, 1], type=pa.float32()),
+                    "entity_id": pa.array(input_ids, type=pa.int64()),
+                    **{
+                        name: pa.array(values, type=pa.float32())
+                        for name, values in zip(feature_names, features.T, strict=True)
+                    },
                 }
             ),
             input_dir / "part-0.parquet",
         )
         result_dir = root / "tree-explanations"
+        exactness = "approximate" if approximate else "exact"
         output_selection = "predicted" if objective == "multi:softprob" else "all"
         request = ExplainabilityRequest(
             bundle_uri=str(root / "bundle"),
@@ -425,24 +459,29 @@ def test_xgboost_ubj_tree_shap_ray_job_writes_exact_attributions(
                 source=ParquetSourceConfig(path=str(input_dir)),
                 engine="ray",
             ),
-            feature_columns=("feature_a", "feature_b"),
+            feature_columns=feature_names,
             input_id_column="entity_id",
             backend="tree",
+            approximate=approximate,
+            allow_approximate=approximate,
             output_selection=output_selection,
             result_uri=str(result_dir),
             operation_store_uri=str(root / "operations"),
             request_id=f"tree-request-{uuid.uuid4().hex}",
         )
         config_path = root / "tree-request.json"
-        config_path.write_text(request.model_dump_json(), encoding="utf-8")
-
-        client = JobSubmissionClient("http://ray-head:8265")
-        job_id = client.submit_job(
-            entrypoint=(
-                f"python -m tributo.explainability.batch_job --config {config_path}"
+        config_path.write_text(
+            request.model_dump_json(
+                exclude=None if approximate else {"approximate", "allow_approximate"}
             ),
-            submission_id=generate_submission_id("explain-tree-it", request.request_id),
+            encoding="utf-8",
         )
+
+        dashboard_url = "http://ray-head:8265"
+        job_id = submit_explainability_job(
+            str(config_path), dashboard_url=dashboard_url
+        )
+        client = JobSubmissionClient(dashboard_url)
         deadline = time.monotonic() + 300
         while time.monotonic() < deadline:
             status = client.get_job_status(job_id)
@@ -450,48 +489,48 @@ def test_xgboost_ubj_tree_shap_ray_job_writes_exact_attributions(
                 break
             time.sleep(2)
         assert client.get_job_status(job_id) == JobStatus.SUCCEEDED, (
-            client.get_job_logs(job_id)
+            job_id,
+            client.get_job_logs(job_id),
         )
 
         receipt, result_path = _read_persisted_receipt(root, request.request_id)
         assert receipt["status"] == "succeeded"
         assert receipt["backend"] == "tree"
-        assert receipt["exactness"] == "exact"
+        assert receipt["exactness"] == exactness
         assert receipt["output_selection"] == output_selection
-        assert receipt["explanation_rows"] == len(X) * X.shape[1]
+        assert receipt["explanation_rows"] == len(features) * len(feature_names)
         result_files = sorted(result_path.glob("*.parquet"))
         result_table = pa.concat_tables([pq.read_table(path) for path in result_files])
         assert result_table.num_rows == receipt["explanation_rows"]
-        assert set(result_table.column("feature_id").to_pylist()) <= {
-            "feature_a",
-            "feature_b",
-        }
         result_rows = result_table.to_pylist()
-        expected_output_indexes = (
-            np.argmax(expected_margins, axis=1)
-            if objective == "multi:softprob"
-            else np.zeros(len(X), dtype=np.int64)
-        )
         for row_index, (input_id, output_index) in enumerate(
-            zip((201, 202, 203, 204), expected_output_indexes, strict=True)
+            zip(input_ids, expected_output_indexes, strict=True)
         ):
             selected = [row for row in result_rows if row["input_id"] == str(input_id)]
-            assert len(selected) == X.shape[1]
+            assert len(selected) == len(feature_names)
+            by_feature = {row["feature_id"]: row for row in selected}
+            assert set(by_feature) == set(feature_names)
             assert {row["output_id"] for row in selected} == {f"output_{output_index}"}
-            assert len({row["base_value"] for row in selected}) == 1
-            assert len({row["model_output"] for row in selected}) == 1
+            assert {row["exactness"] for row in selected} == {exactness}
+            expected = expected_contributions[row_index, output_index]
+            np.testing.assert_allclose(
+                [by_feature[name]["contribution"] for name in feature_names],
+                expected[:-1],
+                rtol=1e-5,
+                atol=1e-6,
+            )
+            np.testing.assert_allclose(
+                [row["base_value"] for row in selected], expected[-1], atol=1e-6
+            )
+            expected_margin = expected_margins[row_index, output_index]
+            np.testing.assert_allclose(
+                [row["model_output"] for row in selected], expected_margin, atol=1e-6
+            )
             reconstructed = (
                 sum(row["contribution"] for row in selected) + selected[0]["base_value"]
             )
-            assert reconstructed == pytest.approx(selected[0]["model_output"])
-            assert selected[0]["model_output"] == pytest.approx(
-                expected_margins[row_index, output_index]
-            )
+            assert reconstructed == pytest.approx(expected_margin, rel=1e-5, abs=1e-6)
         _assert_persisted_succeeded_operation(root, request.request_id)
-    finally:
-        import shutil
-
-        shutil.rmtree(root, ignore_errors=True)
 
 
 @pytest.mark.parametrize("source_kind", ["dnn_result", "pu_result"])
