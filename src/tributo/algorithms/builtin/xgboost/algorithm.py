@@ -21,6 +21,7 @@ from tributo.algorithms.api import (
     QualifiedReference,
     ResolvedAlgorithmPlan,
 )
+from tributo.algorithms.api.errors import EmptyTrainingInputError
 from tributo.algorithms.builtin.xgboost.contracts import (
     XGBoostInputValidator,
     _checkpoint_evaluation_config,
@@ -416,6 +417,10 @@ class DistributedXGBoost(FrameworkNativeAlgorithm):
                     "XGBoost recovery requires Ray Train V2"
                 )
 
+    @staticmethod
+    def _empty_training_input_error() -> AlgorithmConfigurationError:
+        return EmptyTrainingInputError("XGBoost train input has 0 rows")
+
     def bind_datasets(self, datasets: Mapping[str, object]) -> Mapping[str, object]:
         try:
             XGBoostInputValidator().validate(
@@ -459,7 +464,13 @@ class DistributedXGBoost(FrameworkNativeAlgorithm):
             if role not in datasets:
                 continue
             dataset = cast(Any, datasets[role])
-            schema = dataset.schema()
+            schema = dataset.schema(fetch_if_missing=role != "train")
+            if schema is None and role == "train":
+                # Reuse one bounded read for both the row and schema checks.
+                sample = dataset.limit(1).materialize()
+                if sample.count() == 0:
+                    raise self._empty_training_input_error()
+                schema = sample.schema(fetch_if_missing=False)
             if schema is None:
                 raise AlgorithmConfigurationError(
                     f"XGBoost {role} schema is unavailable"

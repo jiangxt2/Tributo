@@ -594,7 +594,7 @@ class _Dataset:
         )
         self.columns: list[str] = []
 
-    def schema(self) -> pa.Schema:
+    def schema(self, fetch_if_missing: bool = True) -> pa.Schema | None:
         return self.schema_value
 
     def select_columns(self, columns: list[str]) -> _Dataset:
@@ -633,6 +633,53 @@ def test_binding_rejects_missing_validation_and_incompatible_schema() -> None:
         _algorithm(_config()).bind_datasets(
             {"train": train, "validation": _Dataset(pa.string())}
         )
+
+
+@pytest.mark.parametrize(
+    ("rows", "has_schema", "message"),
+    [
+        pytest.param(0, False, "XGBoost train input has 0 rows", id="empty"),
+        pytest.param(0, True, "XGBoost train input has 0 rows", id="typed-empty"),
+        pytest.param(
+            1, False, "XGBoost train schema is unavailable", id="missing-schema"
+        ),
+        pytest.param(1, True, None, id="discovered-schema"),
+    ],
+)
+def test_unknown_train_schema_uses_one_bounded_probe(
+    rows: int, has_schema: bool, message: str | None
+) -> None:
+    from unittest.mock import Mock
+
+    train = Mock()
+    train.schema.return_value = None
+    datasets = {"train": train, "validation": _Dataset()}
+    sample = train.limit.return_value.materialize.return_value
+    sample.count.return_value = rows
+    sample.schema.return_value = _Dataset().schema() if has_schema else None
+
+    if message is None:
+        result = _algorithm(_config()).bind_datasets(datasets)
+        assert result["train"] is train.select_columns.return_value
+    else:
+        with pytest.raises(AlgorithmConfigurationError, match=message):
+            _algorithm(_config()).bind_datasets(datasets)
+        train.select_columns.assert_not_called()
+    train.limit.assert_called_once_with(1)
+    train.limit.return_value.materialize.assert_called_once_with()
+    train.count.assert_not_called()
+
+
+def test_train_probe_keeps_the_read_exception() -> None:
+    from unittest.mock import Mock
+
+    train = Mock()
+    train.schema.return_value = None
+    failure = RuntimeError("source read failed")
+    train.limit.return_value.materialize.side_effect = failure
+    with pytest.raises(RuntimeError) as error:
+        _algorithm(_config()).bind_datasets({"train": train, "validation": _Dataset()})
+    assert error.value is failure
 
 
 def test_lossless_data_config_routes_both_roles_and_copies_execution_options() -> None:
