@@ -1,0 +1,45 @@
+# Simplified Chinese translation of Tributo documentation.
+# Copyright (C) 2026, Tributo Contributors
+msgid ""
+msgstr ""
+"Project-Id-Version: Tributo 2.0.0\n"
+"Report-Msgid-Bugs-To: \n"
+"POT-Creation-Date: 2026-12-03 19:03+0800\n"
+"PO-Revision-Date: 2026-12-03 00:00+0000\n"
+"Last-Translator: Tributo Contributors\n"
+"Language: zh_Hans_CN\n"
+"Language-Team: Tributo Contributors\n"
+"Plural-Forms: nplurals=1; plural=0;\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=utf-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Generated-By: Babel 2.18.0\n"
+
+msgid "API stability inventory"
+msgstr "API 稳定性清单"
+
+msgid "Reference"
+msgstr "参考"
+
+msgid ""
+"Start with the support matrix to check algorithm maturity, formats, and execution profiles. Use "
+"the guides below to look up interfaces, deploy workloads, or extend Tributo."
+msgstr "先查看支持矩阵，确认算法成熟度、支持的格式和执行配置。下方指南覆盖接口查询、作业部署和扩展开发。"
+
+msgid ""
+"The support matrix lists data sources, algorithms, Bundle formats, and execution profiles "
+"alongside their validation status. The stability inventory describes the compatibility tier of "
+"each annotated public API."
+msgstr "支持矩阵列出数据源、算法、Bundle 格式和执行配置及其验证状态。稳定性清单说明各个已标注公开 API 的兼容性等级。"
+
+msgid ""
+"Use [API and CLI](command-and-api.md) for signatures and commands. [Deployment and "
+"operations](../operations/index.md) covers Ray Jobs, KubeRay, runtime images, troubleshooting, "
+"and security. The [development guide](../developer/index.md) covers extension contracts, "
+"architecture, and test execution."
+msgstr ""
+"查询签名和命令可使用 [API 与 CLI](command-and-api.md)。[部署与运维](../operations/index.md)涵盖 Ray "
+"Jobs、KubeRay、运行时镜像、故障排查和安全。[扩展与开发指南](../developer/index.md)涵盖扩展契约、架构和测试执行。"
+
+msgid "Additional guides"
+msgstr "更多指南"

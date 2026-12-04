@@ -27,11 +27,6 @@ The repository style gate enforces objective heading rules. Spelling and strict
 Sphinx builds cover the remaining automated rules. Review prose for
 voice, tense, precision, and unsupported claims.
 
-See the upstream [Ray documentation guide](https://docs.ray.io/en/latest/ray-contribute/docs.html),
-[writing style guide](https://docs.ray.io/en/latest/ray-contribute/writing-style.html),
-[API policy](https://docs.ray.io/en/latest/ray-contribute/api-policy.html), and
-[code snippet guide](https://docs.ray.io/en/latest/ray-contribute/writing-code-snippets.html).
-
 ## Document every public API
 
 Every top-level object annotated Stable, Beta, or Alpha must appear in the API
@@ -60,19 +55,72 @@ behavior. For external infrastructure, state the prerequisite and identify the
 existing integration Gate. Do not hide executable code in an untested copied
 fence.
 
-## Run the documentation gates
+## Build the documentation
+
+Use Python 3.12, uv, and the Enchant system library for the spelling extension.
+The CI runner installs the Ubuntu package `enchant-2`.
+
+The lightweight build uses `requirements-doc.lock` and mocks third-party
+runtime imports. Read the Docs uses this environment for the static checks and
+strict HTML build.
 
 ```bash
-python tools/check_docs.py --static-only
+uv venv .docs-venv --python 3.12
+uv pip install --python .docs-venv/bin/python -r requirements-doc.lock
+make docs-check PYTHON=.docs-venv/bin/python
 make strict SPHINXBUILD=.docs-venv/bin/sphinx-build
 make spelling SPHINXBUILD=.docs-venv/bin/sphinx-build
+```
+
+### Build both languages
+
+Translate the user guide through Sphinx gettext catalogs under
+`docs/locale/zh_CN/LC_MESSAGES`. Both languages use the same example files.
+Build both languages under one site root with the same locked environment:
+
+```bash
+make bilingual SPHINXBUILD=.docs-venv/bin/sphinx-build
+```
+
+### Publish release documentation
+
+After the matching GitHub Release and Python package are published, maintain
+the version's documentation on a `releases/X.Y.Z` branch based on the software
+release tag. Activate the branch in Read the Docs and build it. For 2.0.0,
+check `/en/releases-2.0.0/` and `/en/releases-2.0.0/zh/` before publishing
+links to the release branch from the development documentation.
+
+Read the Docs builds `master` as the public development version at
+`/en/latest/`. Each version contains English at its root and Simplified Chinese
+in `zh/`. Use the header language button to open the counterpart page within
+the same version.
+
+Keep `/en/tributo-2.0.0/` accessible for existing links and preserve
+`/en/latest/_static/versions.json` for that site's version picker.
+
+### Build with real imports
+
+Use the same extras as the documentation API CI job. The suite imports the
+documented APIs and CLI, checks the support matrix, and inspects the generated
+HTML. Build the HTML before running it.
+
+```bash
+uv sync --extra dev --extra grpc --extra training --locked
+uv pip install --python .venv/bin/python -r requirements-doc.lock
 SPHINX_REAL_IMPORTS=1 make strict \
   SPHINXBUILD=.venv/bin/sphinx-build \
   BUILDDIR=docs/_build-real \
   HTMLDIR=docs/_build-real/html
-python tools/generate_public_api_reference.py --check
+.venv/bin/python tools/generate_algorithm_support_matrix.py --check
+.venv/bin/python tools/generate_public_api_reference.py --check
+python3 scripts/ci_test_plan.py run --suite documentation-api
 ```
 
-The lightweight Read the Docs build mocks third-party packages only. The
-real-import CI build installs the documented optional import profiles and
-imports every generated target.
+### Check external links
+
+The external link check runs separately in CI because it depends on remote
+sites.
+
+```bash
+make linkcheck SPHINXBUILD=.docs-venv/bin/sphinx-build
+```

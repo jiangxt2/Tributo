@@ -1,0 +1,71 @@
+# Simplified Chinese translation of Tributo documentation.
+# Copyright (C) 2026, Tributo Contributors
+msgid ""
+msgstr ""
+"Project-Id-Version: Tributo \n"
+"Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
+"POT-Creation-Date: 2026-12-03 00:00+0000\n"
+"PO-Revision-Date: 2026-12-03 00:00+0000\n"
+"Last-Translator: Tributo Contributors\n"
+"Language: zh_Hans_CN\n"
+"Language-Team: Tributo Contributors\n"
+"Plural-Forms: nplurals=1; plural=0;\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=utf-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Generated-By: Babel 2.18.0\n"
+
+msgid "Inference and serving key concepts"
+msgstr "推理与服务关键概念"
+
+msgid "Resolve before execution"
+msgstr "执行前解析"
+
+msgid ""
+"`InferenceRequest` combines a model reference, bounded input, named tensor bindings, result sink,"
+" and Ray execution policy. Resolution freezes the Bundle, model role, source identity, binding, "
+"run identity, and submission identity before distributed work begins."
+msgstr ""
+"`InferenceRequest` 组合模型引用、有界输入、具名张量绑定、结果 sink 和 Ray 执行配置。分布式执行前，解析阶段固定 "
+"Bundle、模型角色、来源标识、绑定、运行标识和提交标识。"
+
+msgid "Bind columns to tensors"
+msgstr "将列绑定到张量"
+
+msgid ""
+"Input and output bindings connect table columns to named model tensors. The runtime validates "
+"names, dtypes, rank, fixed dimensions, and row-preserving batch dimensions. Null and NaN policies"
+" remain explicit."
+msgstr "输入输出绑定连接表格列和具名模型张量。运行时校验名称、数据类型、维数、固定维度和保持行数的批次维度。显式指定 NULL 和 NaN 策略。"
+
+msgid "Separate source, model, and result credentials"
+msgstr "分别配置数据源、模型和结果的凭据"
+
+msgid ""
+"Each storage domain resolves its own profile. Tributo does not copy source credentials to a "
+"Bundle repository or result sink. Serialized plans and receipts contain only credential-free "
+"references and digests."
+msgstr "每个存储域解析自己的配置。数据源、Bundle 仓库和结果 sink 分别使用对应的凭据。序列化计划与回执仅保存不含凭据的引用和摘要。"
+
+msgid "Choose batch or online execution"
+msgstr "选择批量或在线执行"
+
+msgid ""
+"Batch inference uses Ray Data `map_batches` and an actor pool so each actor can reuse a model. "
+"Formal requests require a verified Bundle. A compatibility API can accept raw ONNX or a caller-"
+"provided predictor."
+msgstr "批量推理通过 Ray Data `map_batches` 和 actor 池复用模型。正式请求使用已验证的 Bundle。兼容 API 可接受原始 ONNX 或调用方提供的 Predictor。"
+
+msgid ""
+"Online inference uses Ray Serve. HTTP and gRPC are Beta transports. A raw model path is a "
+"compatibility entry; prefer a Bundle URI and explicit artifact role."
+msgstr "在线推理使用 Ray Serve，HTTP 和 gRPC 传输为 Beta。优先通过 Bundle URI 和显式制品角色加载模型。原始模型路径用于兼容已有调用。"
+
+msgid "Run explainability separately"
+msgstr "独立执行解释任务"
+
+msgid ""
+"Explainability loads a declared Bundle role and materializes long-format Parquet attributions. It"
+" is not an extra prediction column. Its request, limits, lease, partial-result semantics, "
+"receipt, and retention policy form an independent batch contract."
+msgstr "解释任务加载声明的 Bundle 角色，将归因写为长表格式的 Parquet。其请求、限额、租约、部分结果语义、回执和保留策略组成独立的批量契约。"

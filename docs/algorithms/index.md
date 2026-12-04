@@ -1,8 +1,9 @@
 # Algorithms and training
 
 Tributo provides a formal, framework-neutral algorithm execution contract.
-First-party formal implementations cover
-distributed XGBoost, X-Learner causal uplift, DNN, and positive-unlabeled learning.
+Start with the released workflows for XGBoost, DNN, positive-unlabeled learning,
+and X-Learner causal uplift. Check the support matrix for each implementation
+and execution profile.
 
 ## Start with a task
 
@@ -12,10 +13,10 @@ distributed XGBoost, X-Learner causal uplift, DNN, and positive-unlabeled learni
 getting-started
 key-concepts
 ../how-to/training
+../how-to/tuning
 ../how-to/pu-learning
 ../how-to/x-learner
-../how-to/custom-distributed-algorithms
-../training/index
+../model-lifecycle/index
 ```
 
 Use the formal `tributo algo run` path for algorithm integrations. Ray Tune

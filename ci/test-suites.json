@@ -291,6 +291,7 @@
       "entrypoint": ["python", "-m", "pytest"],
       "args": [
         "tests/integration/test_docs_reference.py",
+        "tests/docs/test_docs_tooling.py",
         "-o",
         "addopts=",
         "-m",
@@ -300,7 +301,7 @@
         "--timeout=300"
       ],
       "extras": ["dev", "grpc", "training"],
-      "test_paths": ["tests/integration/test_docs_reference.py"],
+      "test_paths": ["tests/integration/test_docs_reference.py", "tests/docs/test_docs_tooling.py"],
       "trigger_domains": ["docs"],
       "trigger_paths": [],
       "requires": [],

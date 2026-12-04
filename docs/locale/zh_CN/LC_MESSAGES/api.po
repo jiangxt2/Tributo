@@ -1,0 +1,27 @@
+# Simplified Chinese translation of Tributo documentation.
+# Copyright (C) 2026, Tributo Contributors
+msgid ""
+msgstr ""
+"Project-Id-Version: Tributo \n"
+"Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
+"POT-Creation-Date: 2026-12-03 00:00+0000\n"
+"PO-Revision-Date: 2026-12-03 00:00+0000\n"
+"Last-Translator: Tributo Contributors\n"
+"Language: zh_Hans_CN\n"
+"Language-Team: Tributo Contributors\n"
+"Plural-Forms: nplurals=1; plural=0;\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=utf-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Generated-By: Babel 2.18.0\n"
+
+msgid "API reference compatibility page"
+msgstr "API 参考兼容页"
+
+msgid ""
+"The API reference moved to component pages generated from every top-level `@PublicAPI` "
+"annotation. Continue with the [API and CLI reference](reference/command-and-api.md)."
+msgstr "API 参考已迁移至按组件生成的页面，覆盖每个顶层 `@PublicAPI` 注解。请继续阅读 [API 与 CLI 参考](reference/command-and-api.md)。"
+
+msgid "This compatibility page preserves the published `/api/` URL."
+msgstr "本兼容页保留已发布的 `/api/` 地址。"

@@ -1,0 +1,36 @@
+# Simplified Chinese translation of Tributo documentation.
+# Copyright (C) 2026, Tributo Contributors
+msgid ""
+msgstr ""
+"Project-Id-Version: Tributo \n"
+"Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
+"POT-Creation-Date: 2026-12-03 00:00+0000\n"
+"PO-Revision-Date: 2026-12-03 00:00+0000\n"
+"Last-Translator: Tributo Contributors\n"
+"Language: zh_Hans_CN\n"
+"Language-Team: Tributo Contributors\n"
+"Plural-Forms: nplurals=1; plural=0;\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=utf-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Generated-By: Babel 2.18.0\n"
+
+msgid "Training guides"
+msgstr "训练指南"
+
+msgid "Tributo executes registered algorithms through Ray and publishes validated model bundles."
+msgstr "Tributo 通过 Ray 执行已注册算法，并发布经过验证的模型 Bundle。"
+
+msgid ""
+"Use the [Algorithms and training](../algorithms/index.md) component as the main entry point. "
+"These pages retain their published URLs."
+msgstr "从[算法与训练](../algorithms/index.md)进入主要教程。本页保留原有发布地址。"
+
+msgid "[Configure distributed training](../how-to/training.md)."
+msgstr "[配置分布式训练](../how-to/training.md)。"
+
+msgid "[Train a PU model](../how-to/pu-learning.md)."
+msgstr "[训练 PU 模型](../how-to/pu-learning.md)。"
+
+msgid "[Add a distributed algorithm](../how-to/custom-distributed-algorithms.md)."
+msgstr "[扩展分布式算法](../how-to/custom-distributed-algorithms.md)。"

@@ -1,0 +1,96 @@
+# Simplified Chinese translation of Tributo documentation.
+# Copyright (C) 2026, Tributo Contributors
+msgid ""
+msgstr ""
+"Project-Id-Version: Tributo 2.0.0\n"
+"Report-Msgid-Bugs-To: \n"
+"POT-Creation-Date: 2026-12-03 19:03+0800\n"
+"PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
+"Last-Translator: Tributo Contributors\n"
+"Language: zh_Hans_CN\n"
+"Language-Team: Tributo Contributors\n"
+"Plural-Forms: nplurals=1; plural=0;\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=utf-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Generated-By: Babel 2.18.0\n"
+
+msgid "Getting started"
+msgstr "快速开始"
+
+msgid "Data"
+msgstr "数据"
+
+msgid "Training and tuning"
+msgstr "训练与调优"
+
+msgid "Inference"
+msgstr "推理"
+
+msgid "End-to-end case"
+msgstr "全流程案例"
+
+msgid "Reference"
+msgstr "参考"
+
+msgid ""
+"Read and write a small Parquet dataset with Tributo, then continue to training, tuning, and "
+"inference on Ray."
+msgstr "使用 Tributo 读写一个小型 Parquet 数据集，然后在 Ray 上继续训练、调优和推理。"
+
+msgid "Prepare the environment"
+msgstr "准备环境"
+
+msgid ""
+"Use Python 3.12 or 3.13 and install the 2.0.0 documentation branch with its locked dependencies "
+"and verified examples. This example uses Tributo 2.0.0 and Ray 2.59.0."
+msgstr "使用 Python 3.12 或 3.13，检出 2.0.0 文档分支并安装锁定依赖，使用经过验证的示例。此示例使用 Tributo 2.0.0 和 Ray 2.59.0。"
+
+msgid "See the [installation guide](getting-started/installation.md) for PyPI and optional dependencies."
+msgstr "PyPI 安装和可选依赖见[安装指南](getting-started/installation.md)。"
+
+msgid "Create the input"
+msgstr "创建输入数据"
+
+msgid ""
+"Generate a Parquet dataset containing eight rows with `message_count`, `call_duration`, and "
+"`label` columns."
+msgstr "生成含八行数据的 Parquet 数据集，包含 `message_count`、`call_duration` 和 `label` 三列。"
+
+msgid "The script writes `tributo-quickstart/input.parquet` in the current directory."
+msgstr "脚本在当前目录写入 `tributo-quickstart/input.parquet`。"
+
+msgid "Read and write the data"
+msgstr "读写数据"
+
+msgid ""
+"Run the local example to read the dataset through the ingestion gateway and write a Parquet copy "
+"through `WriteGateway`. The script starts a one-CPU Ray runtime and prints the schema and "
+"receipts."
+msgstr "运行本地示例，通过摄入网关读取数据集，再通过 `WriteGateway` 写出 Parquet 副本。脚本启动一个单 CPU Ray 运行时，并打印 schema 和回执。"
+
+msgid "Check the result"
+msgstr "检查结果"
+
+msgid ""
+"Confirm that the write receipt contains `committed=True` and that `tributo-quickstart/output` "
+"contains the copied Parquet data. The write uses overwrite mode. Use a new directory if the "
+"output path contains data you need."
+msgstr ""
+"确认写入回执包含 `committed=True`，并检查 `tributo-quickstart/output` 中的 Parquet "
+"副本。写入使用覆盖模式。如果目标路径中有需要保留的数据，请使用新目录。"
+
+msgid "Continue with a task"
+msgstr "继续使用"
+
+msgid "[Read and write data](data/index.md), including files and databases."
+msgstr "[读写数据](data/index.md)，包括文件和数据库。"
+
+msgid "[Train a model](how-to/training.md) and [tune its hyperparameters](how-to/tuning.md)."
+msgstr "[训练模型](how-to/training.md)并[调优超参数](how-to/tuning.md)。"
+
+msgid "[Run batch inference](how-to/inference.md) or [serve an ONNX Bundle](how-to/serving.md)."
+msgstr "[运行批量推理](how-to/inference.md)或[部署 ONNX Bundle](how-to/serving.md)。"
+
+msgid "[Run the full case](examples/end-to-end.md) locally, on Ray Jobs, or on KubeRay."
+msgstr "在本地、Ray Jobs 或 KubeRay 上[运行全流程案例](examples/end-to-end.md)。"

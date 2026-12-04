@@ -84,18 +84,12 @@ def test_generated_sidebar_contains_global_navigation() -> None:
     # getting-started/installation/index.html page every root-level link is
     # two hops up.
     expected_hrefs = (
-        "../../overview/",
         "../",
-        "../../examples/",
         "../../data/",
         "../../algorithms/",
-        "../../model-lifecycle/",
         "../../inference/",
+        "../../examples/end-to-end/",
         "../../reference/",
-        "../../ray-jobs/",
-        "../../operations/",
-        "../../developer/",
-        "../../security/",
     )
     positions = [sidebar.index(f'href="{href}"') for href in expected_hrefs]
     assert positions == sorted(positions)

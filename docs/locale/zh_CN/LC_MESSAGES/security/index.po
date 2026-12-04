@@ -1,0 +1,47 @@
+# Simplified Chinese translation of Tributo documentation.
+# Copyright (C) 2026, Tributo Contributors
+msgid ""
+msgstr ""
+"Project-Id-Version: Tributo 2.0.0\n"
+"Report-Msgid-Bugs-To: \n"
+"POT-Creation-Date: 2026-12-03 19:03+0800\n"
+"PO-Revision-Date: 2026-12-03 00:00+0000\n"
+"Last-Translator: Tributo Contributors\n"
+"Language: zh_Hans_CN\n"
+"Language-Team: Tributo Contributors\n"
+"Plural-Forms: nplurals=1; plural=0;\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=utf-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Generated-By: Babel 2.18.0\n"
+
+msgid "Security"
+msgstr "安全"
+
+msgid ""
+"Tributo treats credentials, bundle integrity, untrusted model artifacts, and stream-processing "
+"offsets as explicit security boundaries. Explainability reference data and result materialization"
+" also require explicit access, retention, and credential domains."
+msgstr "Tributo 显式管理凭据、Bundle 完整性、不可信模型制品和流式处理偏移等安全边界。解释参考数据及物化结果也需要相应访问、保留和凭据配置。"
+
+msgid "Prepare a deployment"
+msgstr "准备部署"
+
+msgid ""
+"Provide credentials through runtime identity, environment variables, or configured storage "
+"profiles. Keep credentials out of source URIs, plans, and logs. Grant each data source, model "
+"store, and result destination only the access needed by its workers."
+msgstr "通过运行时身份、环境变量或配置的存储 profile 提供凭据。数据源 URI、计划和日志中不要包含凭据。仅向 worker 授予访问各数据源、模型存储和结果目标所需的权限。"
+
+msgid ""
+"Use a Bundle URI and role to load a model. The Bundle reader checks the manifest and artifact "
+"digests before use. For the supported model formats and deployment boundaries, see the [support "
+"matrix](../reference/support-matrix.md#bundle-and-inference)."
+msgstr ""
+"使用 Bundle URI 和角色加载模型。Bundle 读取器在使用前检查清单和制品摘要。支持的模型格式和部署边界见[支持矩阵](../reference/support-matrix.md"
+"#bundle-and-inference)。"
+
+msgid ""
+"The [security threat model](threat-model.md) details trust boundaries and operational "
+"responsibilities for data, models, and execution."
+msgstr "[安全威胁模型](threat-model.md)详细说明数据、模型和执行的信任边界及运维职责。"

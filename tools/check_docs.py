@@ -12,6 +12,7 @@ import xml.etree.ElementTree as ET
 from collections import Counter
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 REPOSITORY_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_DOCS_ROOT = REPOSITORY_ROOT / "docs"
@@ -56,23 +57,17 @@ _FORCED_COLORS_MEDIA_PATTERN = re.compile(
 )
 
 _RAY_STYLE_ROOT_TARGETS = (
-    "overview/index",
     "getting-started/index",
-    "examples/index",
     "data/index",
     "algorithms/index",
-    "model-lifecycle/index",
     "inference/index",
+    "examples/end-to-end",
     "reference/index",
-    "ray-jobs/index",
-    "operations/index",
-    "developer/index",
-    "security/index",
 )
 _RAY_SIDEBAR_OPTIONS = (
     "startdepth=0",
-    "show_nav_level=0",
-    "maxdepth=4",
+    "show_nav_level=8",
+    "maxdepth=0",
     "collapse=False",
     "includehidden=True",
 )
@@ -201,10 +196,11 @@ def validate_navigation(docs_root: Path) -> list[str]:
         return errors
 
     sidebar = sidebar_path.read_text(encoding="utf-8")
-    if "generate_toctree_html(" not in sidebar:
+    if "{{ site_navigation }}" not in sidebar:
         errors.append(f"{sidebar_path}: global toctree renderer is missing")
+    configuration = (docs_root / "conf.py").read_text(encoding="utf-8")
     for option in _RAY_SIDEBAR_OPTIONS:
-        if option not in sidebar:
+        if option not in configuration:
             errors.append(f"{sidebar_path}: missing Ray-style option {option}")
     return errors
 
@@ -429,7 +425,8 @@ def validate_publication_metadata(docs_root: Path) -> list[str]:
 
     if not isinstance(documentation_url, str):
         return [f"{pyproject_path}: project Documentation URL must be a string"]
-    if not documentation_url.startswith("https://"):
+    site = urlsplit(documentation_url)
+    if site.scheme != "https" or not site.netloc:
         errors.append(f"{pyproject_path}: project Documentation URL must use HTTPS")
     source_match = re.fullmatch(
         r"https://github\.com/([^/]+)/([^/]+)/blob/tributo-(\d+\.\d+\.\d+)/docs/index\.md",
@@ -446,8 +443,10 @@ def validate_publication_metadata(docs_root: Path) -> list[str]:
             errors.append(
                 f"{pyproject_path}: documentation tag does not match project version"
             )
-    elif not documentation_url.endswith("/"):
-        errors.append(f"{pyproject_path}: project Documentation URL must end with '/'")
+    elif site.path != "/" or site.query or site.fragment:
+        errors.append(
+            f"{pyproject_path}: project Documentation URL must use the site root"
+        )
 
     try:
         readme = readme_path.read_text(encoding="utf-8")
@@ -464,8 +463,8 @@ def validate_publication_metadata(docs_root: Path) -> list[str]:
         else:
             required_readme_urls = (
                 documentation_url,
-                f"{documentation_url}getting-started/quickstart/",
-                f"{documentation_url}reference/support-matrix/",
+                f"{documentation_url}page/getting-started/quickstart/",
+                f"{documentation_url}page/reference/support-matrix/",
             )
         for required_url in required_readme_urls:
             if required_url not in readme:
@@ -474,37 +473,27 @@ def validate_publication_metadata(docs_root: Path) -> list[str]:
                     f"{required_url!r}"
                 )
 
+    # The JSON serves older tagged Sphinx builds. New builds use the native
+    # Read the Docs version and language menus.
     try:
         versions = json.loads(versions_path.read_text(encoding="utf-8"))
     except (json.JSONDecodeError, OSError) as exc:
-        errors.append(f"{versions_path}: cannot read version switcher data: {exc}")
-    else:
-        if not isinstance(versions, list):
-            errors.append(f"{versions_path}: version switcher data must be a list")
-        else:
-            latest = [
-                entry
-                for entry in versions
-                if isinstance(entry, dict) and entry.get("version") == "latest"
-            ]
-            if len(latest) != 1:
-                errors.append(
-                    f"{versions_path}: expected exactly one latest version entry"
-                )
-            elif latest[0].get("url") != (
-                "https://tributo.readthedocs.io/en/latest/"
-                if source_match
-                else documentation_url
-            ):
-                if source_match:
-                    errors.append(
-                        f"{versions_path}: latest URL must be the Tributo documentation site"
-                    )
-                else:
-                    errors.append(
-                        f"{versions_path}: latest URL {latest[0].get('url')!r} does "
-                        f"not match project Documentation URL {documentation_url!r}"
-                    )
+        return [*errors, f"{versions_path}: cannot read compatibility data: {exc}"]
+    if not isinstance(versions, list) or not versions:
+        return [*errors, f"{versions_path}: expected a non-empty list of releases"]
+    site_root = "https://tributo.readthedocs.io/" if source_match else documentation_url
+    seen: set[str] = set()
+    for entry in versions:
+        version = entry.get("version") if isinstance(entry, dict) else None
+        match = re.fullmatch(r"tributo-(\d+\.\d+\.\d+)", str(version))
+        if not match:
+            errors.append(f"{versions_path}: invalid release version {version!r}")
+            continue
+        if version in seen:
+            errors.append(f"{versions_path}: duplicate release {version!r}")
+        seen.add(version)
+        if entry.get("url") != f"{site_root}en/{version}/":
+            errors.append(f"{versions_path}: version {version!r} has an invalid URL")
     return errors
 
 

@@ -107,6 +107,7 @@ HTTP
 http
 IAM
 hyperparameter
+hyperparameters
 Iceberg
 IcebergSourceConfig
 idempotency
@@ -315,6 +316,7 @@ YAML
 zh
 zstd
 explainability
+explainer
 sharded
 MapReduce
 unversioned
@@ -370,3 +372,6 @@ installable
 serializable
 kmeans
 lightgbm
+Dockerfile
+hostname
+prerelease

@@ -1,0 +1,74 @@
+# Simplified Chinese translation of Tributo documentation.
+# Copyright (C) 2026, Tributo Contributors
+msgid ""
+msgstr ""
+"Project-Id-Version: Tributo 2.0.0\n"
+"Report-Msgid-Bugs-To: \n"
+"POT-Creation-Date: 2026-12-03 19:03+0800\n"
+"PO-Revision-Date: 2026-12-03 00:00+0000\n"
+"Last-Translator: Tributo Contributors\n"
+"Language: zh_Hans_CN\n"
+"Language-Team: Tributo Contributors\n"
+"Plural-Forms: nplurals=1; plural=0;\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=utf-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Generated-By: Babel 2.18.0\n"
+
+msgid "CLI reference"
+msgstr "CLI 参考"
+
+msgid "Core API"
+msgstr "核心 API（英文）"
+
+msgid "Data API"
+msgstr "数据 API（英文）"
+
+msgid "Algorithms and training API"
+msgstr "算法与训练 API（英文）"
+
+msgid "Model lifecycle API"
+msgstr "模型生命周期 API（英文）"
+
+msgid "Inference and serving API"
+msgstr "推理与服务 API（英文）"
+
+msgid "Extension API"
+msgstr "扩展 API（英文）"
+
+msgid "API and CLI"
+msgstr "API 与 CLI"
+
+msgid ""
+"Use the Python API reference to look up public classes and functions. Use the CLI reference to "
+"look up commands and options."
+msgstr "使用 Python API 参考查找公开的类和函数，使用 CLI 参考查找命令及选项。"
+
+msgid "Choose a reference"
+msgstr "选择参考文档"
+
+msgid "Use the CLI reference for job submission, status, logs, algorithms, Tune, and serving commands."
+msgstr "CLI 参考提供作业提交、状态、日志、算法、Tune 和在线服务命令。"
+
+msgid "Use Core API for `TributoClient`, `JobConfig`, and job errors."
+msgstr "核心 API 提供 `TributoClient`、`JobConfig` 和作业错误类型。"
+
+msgid "Use Data API for ingestion requests, data handles, transforms, and writes."
+msgstr "数据 API 提供摄入请求、数据句柄、转换和写入接口。"
+
+msgid "Use Algorithms and training API for algorithm selection and execution."
+msgstr "算法与训练 API 提供算法选择和执行接口。"
+
+msgid "Use Model lifecycle API for Bundle export, publication, and reading."
+msgstr "模型生命周期 API 提供 Bundle 导出、发布和读取接口。"
+
+msgid "Use Inference and serving API for batch requests and online deployments."
+msgstr "推理与服务 API 提供批量请求和在线部署接口。"
+
+msgid "Use Extension API when implementing a supported integration."
+msgstr "实现支持的集成时，查阅扩展 API。"
+
+msgid ""
+"Each Python reference lists the public signatures and their stability. Check the [support matrix"
+"](support-matrix.md) for execution and format boundaries."
+msgstr "各 Python 参考页列出公开签名及其稳定性。执行方式和格式的支持范围见[支持矩阵](support-matrix.md)。"
