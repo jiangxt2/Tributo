@@ -5,18 +5,30 @@ from __future__ import annotations
 import logging
 import math
 import re
+import sys
 import threading
 from dataclasses import dataclass, field
 from enum import Enum
+from inspect import getattr_static
 from pathlib import Path
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Callable, Literal, Mapping, NoReturn, TypeAlias
+from typing import (
+    TYPE_CHECKING,
+    Callable,
+    Iterator,
+    Literal,
+    Mapping,
+    NoReturn,
+    TypeAlias,
+    TypeVar,
+)
 from urllib.parse import urlsplit, urlunsplit
 
 from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    PrivateAttr,
     field_serializer,
     field_validator,
     model_validator,
@@ -55,6 +67,106 @@ _BASE_DEFERRED_VALIDATIONS = (
     "engine_schema",
     "worker_versions",
 )
+
+
+class _FailureDiagnostic(BaseModel):
+    """Bounded diagnostic fields that can cross Worker and CLI boundaries."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
+
+    stage: str = Field(pattern=r"^[a-z][a-z0-9_]{0,63}$")
+    category: str = Field(pattern=r"^[a-z][a-z0-9_]{0,63}$")
+    error_type: str = Field(pattern=r"^[A-Za-z_][A-Za-z0-9_]{0,127}$")
+    binding_id: str | None = Field(default=None, pattern=r"^[a-z][a-z0-9_.-]{0,127}$")
+    diagnostic_code: str | None = Field(default=None, pattern=r"^[a-z][a-z0-9_]{0,63}$")
+    mysql_error_code: int | None = Field(default=None, ge=1, le=65535)
+    run_id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{1,128}$")
+    _from_connector: bool = PrivateAttr(default=False)
+
+    def format(self) -> str:
+        """Render only validated identifiers and protocol error codes."""
+        fields = self.model_dump(exclude_none=True)
+        return ", ".join(f"{key}={value}" for key, value in fields.items())
+
+
+_DiagnosedError = TypeVar("_DiagnosedError", bound=TributoError)
+
+
+def _with_failure_diagnostic(
+    error: _DiagnosedError, diagnostic: _FailureDiagnostic
+) -> _DiagnosedError:
+    """Attach safe metadata without changing the public exception type."""
+    vars(error)["_tributo_failure_diagnostic"] = diagnostic
+    return error
+
+
+def _failure_diagnostic(error: BaseException) -> _FailureDiagnostic | None:
+    diagnostic = getattr(error, "_tributo_failure_diagnostic", None)
+    return diagnostic if isinstance(diagnostic, _FailureDiagnostic) else None
+
+
+def _diagnostic_error_type(name: object) -> str:
+    if type(name) is str and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,127}", name):
+        return name
+    return "Exception"
+
+
+def _explicit_failure_chain(error: BaseException) -> Iterator[BaseException]:
+    """Visit explicit causes, including those serialized by Ray Data or Train."""
+    ray_errors = sys.modules.get("ray.exceptions")
+    ray_task_error = getattr(ray_errors, "RayTaskError", None)
+    seen: set[int] = set()
+    current: BaseException | None = error
+    while current is not None and len(seen) < 12 and id(current) not in seen:
+        seen.add(id(current))
+        yield current
+        ray_cause = (
+            getattr(current, "cause", None)
+            if isinstance(ray_task_error, type) and isinstance(current, ray_task_error)
+            else None
+        )
+        current = (
+            ray_cause if isinstance(ray_cause, BaseException) else current.__cause__
+        )
+
+
+def _connector_failure_codes(error: BaseException) -> tuple[str | None, int | None]:
+    """Read only declared scalar fields, without formatting a connector exception."""
+    code = getattr_static(error, "diagnostic_code", None)
+    number = getattr_static(error, "mysql_error_code", None)
+    return (
+        code
+        if type(code) is str and re.fullmatch(r"[a-z][a-z0-9_]{0,63}", code)
+        else None,
+        number if type(number) is int and 1 <= number <= 65535 else None,
+    )
+
+
+def _diagnose_failure(
+    error: BaseException, *, stage: str, category: str
+) -> _FailureDiagnostic:
+    """Prefer existing diagnostics and stop at a recognized connector exception."""
+    failure = error
+    for failure in _explicit_failure_chain(error):
+        diagnostic = _failure_diagnostic(failure)
+        if diagnostic is not None:
+            return diagnostic
+        if type(failure).__module__.partition(".")[0] == "ray_doris":
+            code, mysql_code = _connector_failure_codes(failure)
+            diagnostic = _FailureDiagnostic(
+                stage=stage,
+                category=category,
+                error_type=_diagnostic_error_type(type(failure).__name__),
+                diagnostic_code=code,
+                mysql_error_code=mysql_code,
+            )
+            diagnostic._from_connector = True
+            return diagnostic
+    return _FailureDiagnostic(
+        stage=stage,
+        category=category,
+        error_type=_diagnostic_error_type(type(failure).__name__),
+    )
 
 
 @PublicAPI(stability="stable")
@@ -605,9 +717,17 @@ class IngestionGateway:
         )
         if request.schema_contract is not None:
             if compilation.schema_fingerprint is None:
-                error = DataSourceError(
-                    "Selected binding did not provide the schema required by "
-                    "schema_contract"
+                error = _with_failure_diagnostic(
+                    DataSourceError(
+                        "Selected binding did not provide the schema required by "
+                        "schema_contract"
+                    ),
+                    _FailureDiagnostic(
+                        stage="schema_contract",
+                        category="data_source",
+                        error_type="DataSourceError",
+                        diagnostic_code="required_schema_unavailable",
+                    ),
                 )
                 _raise_after_failed_compilation(
                     ownership=compilation.ownership,
@@ -616,8 +736,16 @@ class IngestionGateway:
                     error=error,
                 )
             if compilation.schema_fingerprint != request.schema_contract.fingerprint:
-                error = DataSourceError(
-                    "Ingestion schema does not match the requested schema contract"
+                error = _with_failure_diagnostic(
+                    DataSourceError(
+                        "Ingestion schema does not match the requested schema contract"
+                    ),
+                    _FailureDiagnostic(
+                        stage="schema_contract",
+                        category="data_source",
+                        error_type="DataSourceError",
+                        diagnostic_code="schema_contract_mismatch",
+                    ),
                 )
                 _raise_after_failed_compilation(
                     ownership=compilation.ownership,

@@ -319,7 +319,6 @@ def _submit_resolved_plan(
         job_env["TRIBUTO_PARENT_RUN_ID"] = plan.parent_run_id
     runtime_env = build_runtime_env(
         project_root=project_root,
-        allow_installed_package=True,
         env_vars=job_env,
     )
     submission = _submit_attempt(

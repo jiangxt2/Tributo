@@ -516,6 +516,50 @@ def test_doris_query_schema_error_does_not_expose_sql(
             _request(plan, runtime_options={"database": "analytics", "sql": query})
         )
     assert query not in str(exc_info.value)
+    assert exc_info.value.stage == "read_schema"
+
+
+@pytest.mark.parametrize(
+    ("diagnostic_code", "mysql_error_code", "expected_code", "expected_number"),
+    [
+        ("mysql_describe_failed", 1146, "mysql_describe_failed", 1146),
+        ("password=secret", True, None, None),
+    ],
+    ids=["future-diagnostics", "reject-unsafe-fields"],
+)
+def test_doris_binding_accepts_new_connector_diagnostics(
+    monkeypatch: pytest.MonkeyPatch,
+    diagnostic_code: str,
+    mysql_error_code: int | bool,
+    expected_code: str | None,
+    expected_number: int | None,
+) -> None:
+    class FutureDorisError(RuntimeError):
+        pass
+
+    FutureDorisError.__module__ = "ray_doris.errors"
+    error = FutureDorisError("password=secret")
+    vars(error).update(
+        diagnostic_code=diagnostic_code, mysql_error_code=mysql_error_code
+    )
+
+    def read(**_: Any) -> Any:
+        raise error
+
+    module = ModuleType("ray_doris")
+    module.read_doris = read
+    monkeypatch.setitem(sys.modules, "ray_doris", module)
+    with pytest.raises(BindingStageError) as captured:
+        RayDorisBinding().compile(
+            _request(_sql_plan("doris"), runtime_options={"database": "analytics"})
+        )
+
+    assert captured.value.stage == "read_source"
+    assert captured.value.exception_type == "FutureDorisError"
+    assert captured.value.source_diagnostic_code == expected_code
+    assert captured.value.mysql_error_code == expected_number
+    assert "secret" not in str(captured.value)
+    assert captured.value.__context__ is None
 
 
 def test_ray_clickhouse_binding_delegates_bounded_range_read(

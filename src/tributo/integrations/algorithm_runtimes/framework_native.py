@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, cast
 
@@ -128,6 +128,9 @@ def _framework_input_coverage_snapshot(
     prepared_views: Mapping[str, object],
     datasets: Mapping[str, object],
     policy: FrameworkNativePolicy,
+    empty_training_input_error: Callable[[], AlgorithmConfigurationError] = (
+        FrameworkNativeAlgorithm._empty_training_input_error
+    ),
 ) -> tuple[int, dict[str, str], dict[str, int]]:
     """Validate trainer input roles and count each routed Dataset once."""
     if any(not isinstance(role, str) or not role for role in datasets):
@@ -160,9 +163,7 @@ def _framework_input_coverage_snapshot(
                 "framework-native train Dataset returned an invalid row count"
             )
         if expected_training_rows < 1:
-            raise AlgorithmConfigurationError(
-                "framework-native training Dataset must be non-empty"
-            )
+            raise empty_training_input_error()
         return expected_training_rows, {}, {}
 
     unbound_required_routes = {
@@ -232,9 +233,7 @@ def _framework_input_coverage_snapshot(
         expected_role_rows = dict(future.result() for future in futures)
     expected_training_rows = expected_role_rows["train"]
     if expected_training_rows < 1:
-        raise AlgorithmConfigurationError(
-            "framework-native training Dataset must be non-empty"
-        )
+        raise empty_training_input_error()
     return expected_training_rows, role_modes, expected_role_rows
 
 
@@ -664,6 +663,7 @@ class FrameworkNativeRuntime:
                 prepared_views=prepared.views,
                 datasets=datasets,
                 policy=policy,
+                empty_training_input_error=algorithm._empty_training_input_error,
             )
             trainer = algorithm.build_trainer(
                 plan.algorithm_config,

@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import json
 from importlib.metadata import version as package_version
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -179,6 +180,46 @@ class TestSubmitCommand:
             )
             assert result.exit_code == 0
 
+    def test_submit_forwards_source_and_algorithm_distribution(
+        self, runner: CliRunner, tmp_path: Path
+    ) -> None:
+        project_root = tmp_path / "tributo-src"
+        config_file = tmp_path / "job.json"
+        config_file.write_text(
+            json.dumps(
+                {
+                    "project_root": str(project_root),
+                    "algorithm_artifact": {"source": "algorithm.whl"},
+                    "image_profile": {
+                        "profile_id": "cpu.test",
+                        "image_uri": "tributo:test",
+                        "image_digest": "a" * 64,
+                    },
+                    "declared_dependencies": ["numpy>=2"],
+                }
+            ),
+            encoding="utf-8",
+        )
+        with patch("tributo.cli.TributoClient") as client:
+            client.return_value.submit.return_value = "job-distribution"
+            result = runner.invoke(
+                main,
+                [
+                    "submit",
+                    "--config",
+                    str(config_file),
+                    "--entrypoint",
+                    "python train.py",
+                ],
+            )
+
+        assert result.exit_code == 0, result.output
+        kwargs = client.return_value.submit.call_args.kwargs
+        assert kwargs["project_root"] == project_root
+        assert kwargs["algorithm_artifact"].source == "algorithm.whl"
+        assert kwargs["image_profile"].profile_id == "cpu.test"
+        assert kwargs["declared_dependencies"] == ("numpy>=2",)
+
     def test_submit_failure(self, runner):
         """submit should print error and exit 1 on failure."""
         with patch("tributo.cli.TributoClient") as mock_cls:
@@ -312,7 +353,9 @@ class TestInferCommand:
         from tributo._common import runtime_env
 
         if has_project:
-            (tmp_path / "pyproject.toml").touch()
+            (tmp_path / "pyproject.toml").write_text(
+                '[project]\nname = "tributo"\n', encoding="utf-8"
+            )
             (tmp_path / "src" / "tributo").mkdir(parents=True)
         module_file = tmp_path / module_dir / "tributo" / "_common" / "runtime_env.py"
         module_file.parent.mkdir(parents=True, exist_ok=True)

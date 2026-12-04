@@ -367,11 +367,12 @@ _TUNE_REPORTER = object()
 
 
 @pytest.mark.parametrize(
-    ("reporter", "additional_callbacks", "fit_fails"),
+    ("reporter", "additional_callbacks", "fit_fails", "train_rows"),
     [
-        pytest.param(None, (), False, id="without-tune"),
-        pytest.param(_TUNE_REPORTER, (_TUNE_REPORTER,), False, id="with-tune"),
-        pytest.param(None, (), True, id="fit-failure-closes-input"),
+        pytest.param(None, (), False, 5, id="without-tune"),
+        pytest.param(_TUNE_REPORTER, (_TUNE_REPORTER,), False, 5, id="with-tune"),
+        pytest.param(None, (), True, 5, id="fit-failure-closes-input"),
+        pytest.param(None, (), False, 0, id="empty-train-uses-existing-count"),
     ],
 )
 def test_framework_native_runtime_counts_routes_before_trainer_and_fit(
@@ -379,6 +380,7 @@ def test_framework_native_runtime_counts_routes_before_trainer_and_fit(
     reporter: object,
     additional_callbacks: tuple,
     fit_fails: bool,
+    train_rows: int,
 ) -> None:
     from ray.train.v2.api import data_parallel_trainer
 
@@ -399,9 +401,10 @@ def test_framework_native_runtime_counts_routes_before_trainer_and_fit(
             return self.rows
 
     datasets = {
-        "train": CountedDataset("train", 5),
+        "train": CountedDataset("train", train_rows),
         "validation": CountedDataset("validation", 5),
     }
+
     prepared = PreparedInput({role: object() for role in datasets})
     policy = FrameworkNativePolicy(
         framework="test-framework",
@@ -427,6 +430,10 @@ def test_framework_native_runtime_counts_routes_before_trainer_and_fit(
             return SimpleNamespace(metrics={"score": 0.75})
 
     class Algorithm:
+        @staticmethod
+        def _empty_training_input_error() -> AlgorithmConfigurationError:
+            return AlgorithmConfigurationError("XGBoost train input has 0 rows")
+
         def validate_environment(self) -> None:
             events.append("validate")
 
@@ -508,6 +515,15 @@ def test_framework_native_runtime_counts_routes_before_trainer_and_fit(
 
     token = _trial_reporter.set(reporter)
     try:
+        if train_rows == 0:
+            with pytest.raises(
+                AlgorithmConfigurationError, match="XGBoost train input has 0 rows"
+            ):
+                FrameworkNativeRuntime().execute(envelope)
+            assert datasets["train"].count_calls == 1
+            assert "build" not in events
+            assert prepared.closed
+            return
         if fit_fails:
             with pytest.raises(RuntimeError, match="fit failed"):
                 FrameworkNativeRuntime().execute(envelope)

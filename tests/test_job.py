@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import warnings
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -126,6 +127,21 @@ class TestTributoClient:
         mock_client.get_job_status.side_effect = RuntimeError("not found")
         with pytest.raises(JobExecutionError, match="not found"):
             client.get_status("job-1")
+
+    def test_get_status_and_message_uses_one_job_info_request(
+        self, client, mock_client
+    ):
+        from ray.job_submission import JobStatus
+
+        mock_client.get_job_info.return_value = SimpleNamespace(
+            status=JobStatus.FAILED, message="driver diagnostic"
+        )
+        assert client._get_status_and_message("job-1") == (
+            "FAILED",
+            "driver diagnostic",
+        )
+        mock_client.get_job_info.assert_called_once_with("job-1")
+        mock_client.get_job_logs.assert_not_called()
 
     def test_get_logs_returns_string(self, client, mock_client):
         mock_client.get_job_logs.return_value = "hello\nworld\n"

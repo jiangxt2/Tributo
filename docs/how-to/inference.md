@@ -69,11 +69,14 @@ column names, and tensor names for your workload.
 }
 ```
 
-Use Tributo's `mysql` extra for the Doris binding. Set `TRIBUTO_DORIS_USER` and
-`TRIBUTO_DORIS_PASSWORD` in the Ray job environment when the table requires
-authentication. Keep credentials out of the JSON file. Give the submitting
-process access to read the Bundle and give the Ray runtime access to read the
-Bundle and write the results.
+Install `tributo[mysql,s3]` on the submission host and in the Ray runtime. The
+CLI selects the Doris binding and reads the Bundle manifest from S3 before it
+submits the job. Give the submitting process S3 read access to the Bundle.
+
+Give the Ray runtime access to read Doris and the S3 Bundle and to write the
+Parquet results to S3. Set `TRIBUTO_DORIS_USER` and `TRIBUTO_DORIS_PASSWORD` in
+the Ray job environment when authentication is required. Keep credentials out
+of the JSON file.
 
 When submitting from a wheel installation, install the same Tributo version
 and required extras in the Ray runtime. Reference files by URI or by absolute

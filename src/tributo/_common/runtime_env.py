@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 import os
+import tomllib
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -64,11 +65,25 @@ def find_project_root(start: Path | None = None) -> Path:
     raise FileNotFoundError("pyproject.toml not found in any parent directory")
 
 
+def _source_checkout_root() -> Path | None:
+    package_dir = Path(__file__).resolve().parents[1]
+    parent = package_dir.parent
+    root = parent.parent if parent.name == "src" else parent
+    try:
+        with (root / "pyproject.toml").open("rb") as project_file:
+            project = tomllib.load(project_file).get("project", {})
+    except (FileNotFoundError, tomllib.TOMLDecodeError):
+        return None
+    if isinstance(project, dict) and project.get("name") == "tributo":
+        return root
+    return None
+
+
 @DeveloperAPI
 def build_runtime_env(
     *,
     project_root: Path | None = None,
-    allow_installed_package: bool = False,
+    working_dir: str | Path | None = None,
     package_name: str = "tributo",
     extra_excludes: list[str] | None = None,
     extra_py_modules: list[str | Path] | None = None,
@@ -82,10 +97,10 @@ def build_runtime_env(
 ) -> dict[str, Any]:
     """Build a runtime_env dict suitable for the Ray Jobs API.
 
-    Core mechanism:
-    1. ``py_modules`` uploads the latest package code, taking priority over the
-       older version baked into the image;
-    2. ``working_dir`` uploads the project root, providing entrypoint scripts;
+    Use the Tributo installation already on the cluster unless the submitter
+    runs from a Tributo source checkout or explicitly selects a source root.
+    A source checkout adds the package to ``py_modules`` and supplies the
+    default ``working_dir`` for repository entrypoints.
 
     Package dependencies must be installed in the cluster image, supplied by
     trusted deployment configuration, or distributed through an explicit,
@@ -97,11 +112,10 @@ def build_runtime_env(
     ``excludes`` fields.
 
     Args:
-        project_root: Project root directory. When ``None``, walks up to find
-            ``pyproject.toml`` automatically.
-        allow_installed_package: When no project root is supplied and the
-            running package is installed from a wheel, use the package already
-            installed in the Ray runtime.
+        project_root: Optional Tributo source root to upload. When omitted,
+            uses a source checkout only if Tributo was imported directly from it.
+        working_dir: Optional Ray working directory for application files. Accepts
+            a local path or archive URI. An offline Bundle owns this field.
         package_name: Package name to upload for priority override, defaults to
             ``tributo``.
         extra_excludes: Additional directories/files to exclude (glob patterns).
@@ -130,8 +144,9 @@ def build_runtime_env(
         ``JobSubmissionClient.submit_job(runtime_env=...)``.
 
     Raises:
-        ValueError: ``runtime_pip_packages`` and ``algorithm_artifact`` both
-            request ownership of Ray's ``pip`` runtime environment.
+        ValueError: The caller and an algorithm artifact both configure the same
+            runtime field.
+        FileNotFoundError: A selected source root lacks the requested package.
 
     Example:
         >>> from tributo._common.runtime_env import build_runtime_env
@@ -146,40 +161,19 @@ def build_runtime_env(
             "runtime_pip_packages cannot be combined with algorithm_artifact"
         )
 
-    root = project_root
-    if root is None:
-        try:
-            root = find_project_root()
-        except FileNotFoundError as exc:
-            if not allow_installed_package:
-                raise FileNotFoundError(
-                    "project_root is required when Tributo is not running from a "
-                    "source checkout containing pyproject.toml"
-                ) from exc
-
-    runtime_env: dict[str, Any] = {}
-    modules = [str(module) for module in extra_py_modules or ()]
+    root = project_root if project_root is not None else _source_checkout_root()
+    py_modules: list[str] = []
     if root is not None:
         src_pkg = root / "src" / package_name
-        if not src_pkg.exists():
-            # Compat with flat layout (package directly under root)
+        if not src_pkg.is_dir():
             src_pkg = root / package_name
-        # An installed wheel may live in a venv under an unrelated project.
-        if (
-            project_root is not None
-            or not allow_installed_package
-            or Path(__file__).resolve().is_relative_to(src_pkg.resolve())
-        ):
-            if not src_pkg.exists():
-                raise FileNotFoundError(
-                    f"Package directory not found: tried {root / 'src' / package_name} "
-                    f"and {root / package_name}"
-                )
-            runtime_env["working_dir"] = str(root)
-            runtime_env["excludes"] = [*DEFAULT_EXCLUDES, *(extra_excludes or ())]
-            modules.insert(0, str(src_pkg))
-    if modules:
-        runtime_env["py_modules"] = modules
+        if not src_pkg.is_dir():
+            raise FileNotFoundError(
+                f"Package directory not found: tried {root / 'src' / package_name} "
+                f"and {root / package_name}"
+            )
+        py_modules.append(str(src_pkg))
+    py_modules.extend(str(module) for module in extra_py_modules or ())
 
     merged_env_vars: dict[str, str] = {}
     if env_vars:
@@ -194,6 +188,16 @@ def build_runtime_env(
         if paths:
             merged_env_vars["PYTHONPATH"] = ":".join(paths)
 
+    runtime_env: dict[str, Any] = {}
+    if working_dir is not None:
+        runtime_env["working_dir"] = str(working_dir)
+    elif root is not None:
+        runtime_env["working_dir"] = str(root)
+        runtime_env["excludes"] = list(DEFAULT_EXCLUDES)
+    if extra_excludes:
+        runtime_env.setdefault("excludes", []).extend(extra_excludes)
+    if py_modules:
+        runtime_env["py_modules"] = py_modules
     if merged_env_vars:
         runtime_env["env_vars"] = merged_env_vars
     if runtime_pip_packages:
@@ -227,6 +231,10 @@ def build_runtime_env(
             existing_env_vars=merged_env_vars,
         )
         if "working_dir" in artifact_patch:
+            if working_dir is not None:
+                raise ValueError(
+                    "working_dir cannot be combined with an offline Bundle"
+                )
             runtime_env["working_dir"] = artifact_patch["working_dir"]
         if "excludes" in artifact_patch:
             runtime_env["excludes"] = artifact_patch["excludes"]
@@ -250,7 +258,7 @@ def build_runtime_env(
         runtime_env["env_vars"] = merged_env_vars
     logger.debug(
         "Built runtime_env: py_module_count=%d, has_pip=%s, env_var_count=%d",
-        len(runtime_env.get("py_modules", ())),
+        len(runtime_env.get("py_modules", [])),
         "pip" in runtime_env,
         len(merged_env_vars),
     )
