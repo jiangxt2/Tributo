@@ -11,7 +11,12 @@ import pytest
 from pydantic import BaseModel, ConfigDict
 
 from tests.serving.bundle_fixtures import build_test_bundle
-from tributo.data import IngestionDescriptor, IngestionRequest, SelectColumns
+from tributo.data import (
+    IngestionDescriptor,
+    IngestionRequest,
+    InputMaterialization,
+    SelectColumns,
+)
 from tributo.data.source_config import ParquetSourceConfig
 from tributo.exceptions import JobConfigurationError, UnsupportedArtifactFormat
 from tributo.exporting.models import BundleRef
@@ -233,6 +238,34 @@ class TestInferenceResolver:
 
         assert first.plan_digest == second.plan_digest
         assert first.submission_id != second.submission_id
+
+    def test_disabled_materialization_preserves_existing_plan_identity(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.delenv("TRIBUTO_JOB_KIND", raising=False)
+
+        class Inputs:
+            describe = staticmethod(_resolved_input)
+
+        resolver = InferenceResolver(input_resolver=Inputs())
+        request = _request(Path("/unused")).model_copy(
+            update={"model": PredictorReference(factory="example:Predictor")}
+        )
+        unprepared = resolver.resolve(request)
+        # Plan identity from the same request before adding materialization.
+        assert unprepared.plan_digest == (
+            "7be8aff8d984b1e7b5c7dbc4eadac115e2157b5cd6cee7fc2360475cb2924eac"
+        )
+        assert unprepared.run_id == "tributo-infer-run-431f7327c77571ad"
+
+        enabled = request.model_copy(
+            update={
+                "execution": request.execution.model_copy(
+                    update={"materialization": InputMaterialization()}
+                )
+            }
+        )
+        assert resolver.resolve(enabled).plan_digest != unprepared.plan_digest
 
     def test_expected_manifest_digest_is_fail_closed(self, tmp_path: Path) -> None:
         bundle = build_test_bundle(tmp_path)

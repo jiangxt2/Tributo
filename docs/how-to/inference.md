@@ -29,6 +29,71 @@ selected sink. For Ray Jobs and KubeRay, use the
 [cluster steps](../examples/end-to-end.md#submit-the-case-to-a-ray-cluster)
 with worker-visible storage for data, models, and results.
 
+## Count and consume temporary input
+
+Set `RayExecutionPolicy(materialization=InputMaterialization())` to prepare
+input on each inference worker's local disk before predicting. Import
+`InputMaterialization` from `tributo.data`. Its optional `path` selects an
+absolute local scratch parent or a dedicated `s3://bucket/prefix`. For S3 scratch,
+install `tributo[s3]` on the workers and configure credentials in their environment
+or through IAM. The source, model and output resolve their own storage configuration.
+
+Ray supplies disjoint streaming shards. Each owning actor writes its shard,
+reports exact rows and written Parquet bytes, then reads that same shard for
+prediction. The driver receives only metadata. Reserve CPU capacity for input
+reads in addition to the configured predictor actors. Before starting streaming
+splits, the executor checks that actors fit and their placement leaves room
+on one node for a read task. Actor startup has a shared 60-second deadline.
+If actors do not start in time, the executor fails the attempt and terminates
+the actors it created. The built-in Doris binding uses its configured
+`ray_remote_args.num_cpus` when it exceeds the default minimum of one CPU.
+For a pre-opened Dataset with custom read resources, size the cluster for those
+resources.
+
+Prediction is pulled one prepared row group per actor RPC. Pausing the consumer therefore
+limits actor output production to the outstanding batch; Ray Data controls
+the downstream block buffers. Requests address stable row groups, so a schema
+pre-read followed by a full write replays the complete prepared input.
+Replay preserves physical Arrow columns and native tensor shapes.
+
+To receive the count before prediction, supply an executor callback:
+
+```python
+from tributo.data import InputMaterialization
+from tributo.inference import RayExecutionPolicy
+from tributo.inference.executor import RayMapBatchesExecutor
+
+request = request.model_copy(update={
+    "execution": RayExecutionPolicy(
+        concurrency=2,
+        materialization=InputMaterialization(),
+    ),
+})
+executor = RayMapBatchesExecutor(
+    on_input_prepared=lambda rows, size_bytes: print(rows, size_bytes),
+)
+result = run_inference(request, executor=executor)
+```
+
+Successful results expose `input_rows` and `metrics["prepared_input_bytes"]`.
+The executor closes every input owner on completion or failure. A cleanup
+failure after the output has committed is logged and counted in
+`metrics["input_cleanup_failures"]`; the committed output retains its
+successful status. Missing input or an owner failure fails the current attempt.
+On preparation failure or Python interruption, pending preparations receive
+Ray's cooperative cancellation signal. The writer polls it while waiting for split
+batches and can unwind once any Arrow I/O call returns. All owners share one
+30-second deadline to acknowledge cleanup. The executor logs and counts any
+timeouts, then terminates the remaining actors.
+
+For process termination, use job-owned disk-backed ephemeral volumes and
+KubeRay job-cluster shutdown, as with temporary XGBoost input. A shared cluster
+requires node-side cleanup of terminated jobs. S3 scratch requires lifecycle
+expiration and incomplete multipart-upload cleanup, with retention longer than
+the longest job. Include noncurrent versions and expired delete markers for a
+versioned bucket. Ray Jobs reaching a terminal status alone does not remove
+arbitrary files on surviving nodes.
+
 ## Submit a JSON request to Ray Jobs
 
 `tributo infer` accepts an [InferenceRequest](../reference/api/inference-serving.md)

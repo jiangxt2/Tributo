@@ -42,12 +42,17 @@ class InputResolutionContext:
 @PublicAPI(stability="alpha")
 @dataclass(frozen=True)
 class InputExecutionContext:
-    """Ephemeral invocation data used only while opening an input lease."""
+    """Ephemeral input values and an optional Driver-side preparation observer."""
 
     values: Mapping[str, object] = field(repr=False)
+    on_input_prepared: Callable[[Mapping[str, int], Mapping[str, int]], None] | None = (
+        field(default=None, repr=False, compare=False)
+    )
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "values", _freeze_invocation_values(self.values))
+        if self.on_input_prepared is not None and not callable(self.on_input_prepared):
+            raise TypeError("on_input_prepared must be callable")
 
 
 def _freeze_invocation_values(values: Mapping[str, object]) -> Mapping[str, object]:

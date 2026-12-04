@@ -105,6 +105,13 @@ documentation for every public stability tier.
 ```
 
 
+## `tributo.data.materialization`
+
+```{autoclass} tributo.data.materialization.InputMaterialization
+:no-members:
+```
+
+
 ## `tributo.data.provider`
 
 ```{autoclass} tributo.data.provider.DataSourceProvider

@@ -98,6 +98,8 @@ STABILITY_MAP: dict[str, str] = {
     # Data — beta
     "tributo.data.provider": "beta",
     "tributo.data.graph": "beta",
+    # Data — alpha
+    "tributo.data.materialization": "alpha",
     # Data — internal engine translation
     "tributo.data.engine_binding": "developer",
     "tributo.data.provider_plugins": "developer",

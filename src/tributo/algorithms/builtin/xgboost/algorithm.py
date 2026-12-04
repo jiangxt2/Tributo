@@ -9,6 +9,7 @@ import json
 import math
 import tempfile
 from collections.abc import Mapping
+from contextlib import ExitStack
 from pathlib import Path
 from traceback import clear_frames
 from typing import Any, cast
@@ -31,8 +32,39 @@ from tributo.algorithms.builtin.xgboost.contracts import (
 )
 from tributo.algorithms.builtin.xgboost.data_config import CompleteCoverageDataConfig
 from tributo.algorithms.spi import FrameworkNativeAlgorithm
+from tributo.data.materialization import (
+    PreparedShard,
+    materialization_path,
+    prepare_shards,
+)
 
 _XGBOOST_BATCH_ROWS = 65_536
+
+
+def _prepared_input_metrics(
+    shards: Mapping[str, PreparedShard], world_size: int
+) -> dict[str, dict[str, int]]:
+    import numpy as np
+    from xgboost import collective
+
+    local = np.asarray(
+        [
+            (shard.rows, shard.size_bytes, int(shard.rows > 0))
+            for shard in shards.values()
+        ],
+        dtype=np.int64,
+    )
+    total = collective.allreduce(local.reshape(-1), collective.Op.SUM).reshape(-1, 3)
+    if any(int(n) != world_size for n in total[:, 2]):
+        raise AlgorithmExecutionError("XGBoost Worker shard is empty")
+    return {
+        "prepared_input_rows": {
+            role: int(values[0]) for role, values in zip(shards, total, strict=True)
+        },
+        "prepared_input_bytes": {
+            role: int(values[1]) for role, values in zip(shards, total, strict=True)
+        },
+    }
 
 
 class _EvidenceCollector:
@@ -114,14 +146,20 @@ def _train_loop(config: dict[str, Any]) -> None:
         )
 
     class ShardDataIter(xgboost.DataIter):
-        def __init__(self, role: str, cache_prefix: str) -> None:
+        def __init__(
+            self, role: str, cache_prefix: str, prepared: PreparedShard | None
+        ) -> None:
             super().__init__(cache_prefix=cache_prefix, release_data=True)
             self.role = role
+            self.prepared = prepared
             self.iterator: Any = None
             self.has_rows = False
 
         def reset(self) -> None:
             self.has_rows = False
+            if self.prepared is not None:
+                self.iterator = self.prepared.iter_frames(_XGBOOST_BATCH_ROWS)
+                return
             shard = train.get_dataset_shard(self.role)
             if shard is None:
                 raise AlgorithmExecutionError(f"XGBoost {self.role} shard is missing")
@@ -193,7 +231,41 @@ def _train_loop(config: dict[str, Any]) -> None:
         else:
             train.report(metrics)
 
-    with tempfile.TemporaryDirectory(prefix="tributo-xgboost-pages-") as cache_root:
+    prepared_metrics: dict[str, dict[str, int]] = {}
+    with ExitStack() as stack:
+        prepared: dict[str, PreparedShard] = {}
+        scratch = config.get("materialization_path")
+        if scratch is not None:
+            shards = {role: train.get_dataset_shard(role) for role in roles}
+            if any(shard is None for shard in shards.values()):
+                raise AlgorithmExecutionError("XGBoost training shard is missing")
+            prepared = stack.enter_context(
+                prepare_shards(
+                    scratch, config["invocation"], rank, shards, _XGBOOST_BATCH_ROWS
+                )
+            )
+            prepared_metrics = _prepared_input_metrics(prepared, world_size)
+            train.report(
+                {
+                    **prepared_metrics,
+                    REPORT_KEY: {
+                        "phase": "prepared",
+                        "invocation": config["invocation"],
+                    },
+                    "_tributo_input_preparation": {
+                        "phase": "prepared",
+                        "invocation": config["invocation"],
+                    },
+                }
+            )
+            acknowledgements = config.get("_tributo_input_preparation_ack")
+            if acknowledgements is not None and acknowledgements.get() is not True:
+                raise AlgorithmExecutionError(
+                    "Input preparation was rejected before XGBoost fitting"
+                )
+        cache_root = stack.enter_context(
+            tempfile.TemporaryDirectory(prefix="tributo-xgboost-pages-")
+        )
         iterators: dict[str, Any] = {}
         matrices: dict[str, Any] = {}
         evals: list[Any] = []
@@ -201,13 +273,21 @@ def _train_loop(config: dict[str, Any]) -> None:
         state = None
         try:
             for role in roles:
-                iterators[role] = ShardDataIter(role, str(Path(cache_root) / role))
+                iterators[role] = ShardDataIter(
+                    role, str(Path(cache_root) / role), prepared.get(role)
+                )
                 matrices[role] = xgboost.DMatrix(iterators[role])
             input_rows = {
                 role: int(matrix.num_row()) for role, matrix in matrices.items()
             }
             if any(rows < 1 for rows in input_rows.values()):
                 raise AlgorithmExecutionError("XGBoost Worker shard is empty")
+            if prepared and input_rows != {
+                role: shard.rows for role, shard in prepared.items()
+            }:
+                raise AlgorithmExecutionError(
+                    "XGBoost training input differs from the prepared shard counts"
+                )
             callbacks = []
             if interval:
                 state = training_callback(
@@ -333,6 +413,7 @@ def _train_loop(config: dict[str, Any]) -> None:
     }
     metrics = {
         "model_state_digest": digest,
+        **prepared_metrics,
         **{key: value for key, value in metadata.items() if key != "schema_version"},
     }
     if state is not None:
@@ -416,6 +497,12 @@ class DistributedXGBoost(FrameworkNativeAlgorithm):
                 raise AlgorithmConfigurationError(
                     "XGBoost recovery requires Ray Train V2"
                 )
+
+    @property
+    def prepares_input_in_workers(self) -> bool:
+        return (
+            materialization_path(self.plan.algorithm_config.get("data", {})) is not None
+        )
 
     @staticmethod
     def _empty_training_input_error() -> AlgorithmConfigurationError:
@@ -530,10 +617,20 @@ class DistributedXGBoost(FrameworkNativeAlgorithm):
                 "params": model,
                 "num_boost_round": rounds,
                 "input_roles": list(datasets),
+                "invocation": self.invocation,
+                "materialization_path": materialization_path(data),
+                **(
+                    {
+                        "_tributo_input_preparation_ack": config[
+                            "_tributo_input_preparation_ack"
+                        ]
+                    }
+                    if "_tributo_input_preparation_ack" in config
+                    else {}
+                ),
                 **(
                     {
                         "checkpoint_interval_rounds": interval,
-                        "invocation": self.invocation,
                         "plan_id": self.plan.plan_id,
                     }
                     if interval
@@ -572,6 +669,14 @@ class DistributedXGBoost(FrameworkNativeAlgorithm):
 
     def _recovery_run_options(self, interval: int, failures: int) -> dict[str, Any]:
         if not interval:
+            if self.prepares_input_in_workers:
+                from ray.train import FailureConfig
+
+                options: dict[str, Any] = {"max_failures": 0}
+                for field in ("controller_failure_limit", "max_preemption_failures"):
+                    if hasattr(FailureConfig, field):
+                        options[field] = 0
+                return {"failure_config": FailureConfig(**options)}
             return {}
         from ray.train import CheckpointConfig, FailureConfig
 
@@ -627,8 +732,17 @@ class DistributedXGBoost(FrameworkNativeAlgorithm):
         digests = {str(item.get("model_state_digest")) for item in workers}
         if len(digests) != 1:
             raise AlgorithmExecutionError("XGBoost Booster state diverged")
+        preparation = {}
+        if self.prepares_input_in_workers:
+            metrics = getattr(result, "metrics", None)
+            if not isinstance(metrics, Mapping):
+                raise AlgorithmExecutionError(
+                    "XGBoost prepared input metrics are missing"
+                )
+            preparation["prepared_input_rows"] = metrics.get("prepared_input_rows")
         return {
             "workers": workers,
+            **preparation,
             "state": {
                 "coordination": "framework_native",
                 "synchronized": True,
@@ -775,6 +889,8 @@ def export_result(
                 raise AlgorithmExecutionError(
                     "XGBoost reported training rounds are invalid"
                 )
+            metrics[key] = value
+        elif key in {"prepared_input_rows", "prepared_input_bytes"}:
             metrics[key] = value
     output = plan.algorithm_config.get("output")
     if not isinstance(output, Mapping) or not isinstance(output.get("bundle_uri"), str):

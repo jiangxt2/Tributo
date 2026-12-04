@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Generic, Iterable, Protocol, TypeVar, runtime_checkable
 
@@ -41,12 +41,17 @@ class RuntimeExecutionEnvelope:
     input_payloads: tuple[WorkerInputPayload | WorkerInputPayloadSet, ...]
     artifacts: tuple[ArtifactDraft, ...] = field(default_factory=tuple)
     cancelled: bool = False
+    on_input_prepared: Callable[[Mapping[str, int], Mapping[str, int]], None] | None = (
+        field(default=None, repr=False, compare=False)
+    )
 
     def __post_init__(self) -> None:
         if not isinstance(self.run_id, str) or not self.run_id:
             raise AlgorithmConfigurationError(
                 "Runtime envelope run_id must be non-empty"
             )
+        if self.on_input_prepared is not None and not callable(self.on_input_prepared):
+            raise AlgorithmConfigurationError("on_input_prepared must be callable")
         payloads = tuple(self.input_payloads)
         object.__setattr__(self, "input_payloads", payloads)
         expected = (
@@ -189,6 +194,11 @@ class MapReduceAlgorithm(ABC, Generic[BatchT, PartialStateT, ModelT]):
 @PublicAPI(stability="alpha")
 class FrameworkNativeAlgorithm(ABC):
     """Required binding surface for a framework-owned distributed trainer."""
+
+    @property
+    def prepares_input_in_workers(self) -> bool:
+        """Whether the trainer reports exact counts from its prepared shards."""
+        return False
 
     @abstractmethod
     def validate_environment(self) -> None:

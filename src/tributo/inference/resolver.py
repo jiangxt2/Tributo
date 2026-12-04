@@ -242,7 +242,12 @@ def _plan_digest(
         "result_sink": request.result_sink.model_dump(
             mode="json", exclude={"storage_profile"}
         ),
-        "execution": request.execution.model_dump(mode="json"),
+        "execution": request.execution.model_dump(
+            mode="json",
+            exclude={"materialization"}
+            if request.execution.materialization is None
+            else None,
+        ),
     }
     if request.preprocessing is not None:
         if not isinstance(model, ResolvedModelSelection):

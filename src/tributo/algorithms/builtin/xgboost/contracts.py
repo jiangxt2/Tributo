@@ -7,6 +7,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from tributo.algorithms.api import AlgorithmConfigurationError, QualifiedReference
+from tributo.data.materialization import materialization_path
 
 
 def _checkpoint_evaluation_config(
@@ -163,6 +164,7 @@ class XGBoostConfigValidator:
         data = value.get("data")
         if not isinstance(data, Mapping) or not data.get("label_col"):
             raise ValueError("data.label_col is required")
+        scratch = materialization_path(data)
         output = value.get("output")
         if not isinstance(output, Mapping) or not output.get("bundle_uri"):
             raise ValueError("output.bundle_uri is required")
@@ -188,9 +190,14 @@ class XGBoostConfigValidator:
         if not isinstance(ray, Mapping) or not ray.get("storage_path"):
             raise ValueError("ray.storage_path is required")
         _validate_training_options(value.get("training", {}), value.get("model", {}))
-        _validate_recovery_options(
+        _, failures = _validate_recovery_options(
             value.get("training", {}), ray, value.get("model", {})
         )
+        if scratch is not None and failures:
+            raise ValueError(
+                "XGBoost data.materialization requires ray.max_failures=0; "
+                "retry the job to prepare and count the input again"
+            )
         return dict(value)
 
 

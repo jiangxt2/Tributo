@@ -20,6 +20,7 @@ from tributo.data import (
     IngestionPlanReceipt,
     IngestionRequest,
 )
+from tributo.data.materialization import InputMaterialization
 from tributo.exporting.manifest import ManifestSignature
 from tributo.exporting.models import BundleRef
 from tributo.inference._credential_safety import credential_paths
@@ -284,6 +285,7 @@ class RayExecutionPolicy(_FrozenContract):
     concurrency: int = Field(default=4, ge=1)
     num_cpus_per_actor: float = Field(default=1.0, ge=0)
     num_gpus_per_actor: float = Field(default=0.0, ge=0)
+    materialization: InputMaterialization | None = None
 
 
 @PublicAPI(stability="alpha")

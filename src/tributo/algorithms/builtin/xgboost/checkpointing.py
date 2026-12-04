@@ -409,6 +409,8 @@ def final_report_group(
         raise AlgorithmExecutionError("XGBoost report invocation mismatch")
     reports = [cast(Mapping[str, Any], item) for item in raw_reports]
     phases = {item.get("phase") for item in reports}
+    if phases == {"prepared"} and checkpoint is None:
+        return None
     if phases == {"training"}:
         return None
     if phases != {"final"} or checkpoint is None:
