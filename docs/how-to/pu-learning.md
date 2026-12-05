@@ -12,7 +12,7 @@ and {download}`classification_case.py <../examples/doc_code/classification_case.
 in the same directory.
 
 ```bash
-python -m pip install "tributo[pu]==2.0.0" "ray==2.59.0"
+python -m pip install "tributo[pu]==2.1.0" "ray==2.59.0"
 python algorithm_examples.py prepare pu --workspace ./pu
 ```
 

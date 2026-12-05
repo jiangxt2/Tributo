@@ -32,7 +32,7 @@ spec:
                 claimName: tributo-classification
           containers:
             - name: ray-head
-              image: tributo-classification:2.0.0
+              image: tributo-classification:2.1.0
               imagePullPolicy: IfNotPresent
               resources:
                 requests:
@@ -62,7 +62,7 @@ spec:
             volumes: *volumes
             containers:
               - name: ray-worker
-                image: tributo-classification:2.0.0
+                image: tributo-classification:2.1.0
                 imagePullPolicy: IfNotPresent
                 resources:
                   requests:

@@ -8,7 +8,7 @@ spec:
     fsGroup: 100
   containers:
     - name: results
-      image: tributo-classification:2.0.0
+      image: tributo-classification:2.1.0
       command:
         - python
         - -c

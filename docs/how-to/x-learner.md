@@ -11,7 +11,7 @@ and {download}`classification_case.py <../examples/doc_code/classification_case.
 in the same directory. On Linux run:
 
 ```bash
-python -m pip install "tributo[xlearner-cpu]==2.0.0" "ray==2.59.0" "xgboost-cpu==3.3.0"
+python -m pip install "tributo[xlearner-cpu]==2.1.0" "ray==2.59.0" "xgboost-cpu==3.3.0"
 python algorithm_examples.py prepare x_learner --workspace ./uplift
 ```
 

@@ -13,7 +13,7 @@ Tributo follows [Semantic Versioning 2.0.0](https://semver.org/).
 | **Minor** (0.X.0) | New `stable` or `beta` feature; `beta` API change with deprecation notice; new optional dependency |
 | **Patch** (0.0.X) | Bug fix; internal refactor with no API change; dependency version bump within declared range |
 
-Current version: **2.1.0.dev0** (as declared in `pyproject.toml`).
+Current version: **2.2.0.dev0** (as declared in `pyproject.toml`).
 
 `pyproject.toml` is the authoritative source. README, Docker, CI, and lock
 files must be verified against it whenever the version changes.
@@ -22,8 +22,8 @@ files must be verified against it whenever the version changes.
 
 Formal releases use SemVer numbers. Python development versions use the
 [PEP 440 development-release format](https://packaging.python.org/en/latest/specifications/version-specifiers/#developmental-releases).
-`master` declares `2.1.0.dev0` for ongoing development. The `tributo-2.0.0`
-tag identifies the exact validated commit for the `2.0.0` release. A development
+`master` declares `2.2.0.dev0` for ongoing development. The `tributo-2.1.0`
+tag identifies the exact validated commit for the `2.1.0` release. A development
 version does not determine whether the next published release is a patch or a
 minor version.
 
