@@ -20,8 +20,7 @@ tributo algo info xgboost
 
 Use the catalog to inspect configuration, available implementations, and
 compatibility. Check the [support matrix](../reference/support-matrix.md) for
-validation evidence and release stability. The 2.0.0 built-in training
-registrations are Alpha.
+validation evidence and release stability.
 
 ## Upgrade an earlier algorithm deployment
 
