@@ -22,10 +22,9 @@ files must be verified against it whenever the version changes.
 
 Formal releases use SemVer numbers. Python development versions use the
 [PEP 440 development-release format](https://packaging.python.org/en/latest/specifications/version-specifiers/#developmental-releases).
-`master` declares `2.1.0.dev0` for ongoing development. The `tributo-2.0.0`
-tag identifies the exact validated commit for the `2.0.0` release. A development
-version does not determine whether the next published release is a patch or a
-minor version.
+The `tributo-2.1.0` tag identifies the validated software release commit. A
+development version does not determine whether the next published release is
+a patch or a minor version.
 
 Release branches start from an explicitly reviewed commit. Their formal-version
 changes are not merged back into `master`. Patch releases start from the
