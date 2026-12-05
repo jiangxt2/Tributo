@@ -102,7 +102,9 @@ def _write_training_data(root: Path) -> tuple[Path, pd.DataFrame]:
     return data_path, frame
 
 
-def _run_training(root: Path, train_path: Path, row_count: int) -> dict[str, Any]:
+def _run_training(
+    root: Path, train_path: Path, row_count: int, *, worker_count: int
+) -> dict[str, Any]:
     invocation = IngestionInputInvocation(
         request=IngestionRequest(
             source=ParquetSourceConfig(path=str(train_path)),
@@ -159,7 +161,7 @@ def _run_training(root: Path, train_path: Path, row_count: int) -> dict[str, Any
             },
         ),
         profile=ExecutionProfile.CLUSTER,
-        worker_count=2,
+        worker_count=worker_count,
     )
     result = build_algorithm_dispatcher().execute(
         request,
@@ -168,7 +170,12 @@ def _run_training(root: Path, train_path: Path, row_count: int) -> dict[str, Any
     )
     receipt = result.execution_receipt
     assert receipt is not None and result.execution.status == "succeeded"
-    assert len(receipt.workers) == 2
+    assert len(receipt.workers) == worker_count
+    assert receipt.input_complete is True
+    assert receipt.distributed is (worker_count > 1)
+    assert receipt.execution_capability == (
+        "single_worker" if worker_count == 1 else "single_model_distributed"
+    )
     assert len({worker.node_id for worker in receipt.workers}) == 1
     assert sum(worker.input_rows["train"] for worker in receipt.workers) == row_count
     assert (
@@ -294,6 +301,7 @@ def _verify_bundle(bundle: BundleRef, frame: pd.DataFrame, root: Path) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--root", type=Path, required=True)
+    parser.add_argument("--worker-count", type=int, default=2)
     parser.add_argument("--expected-python-version", required=True)
     parser.add_argument("--expected-tributo-version", required=True)
     parser.add_argument("--expected-ray-version", required=True)
@@ -318,13 +326,16 @@ def main() -> None:
     ray.init(address="auto")
     try:
         train_path, frame = _write_training_data(args.root)
-        result = _run_training(args.root, train_path, len(frame))
+        result = _run_training(
+            args.root, train_path, len(frame), worker_count=args.worker_count
+        )
         _verify_bundle(result["bundle"], frame, args.root)
 
         summary = {
             "versions": versions,
             "ray_image": args.expected_ray_image,
             "rows": len(frame),
+            "execution_capability": result["receipt"].execution_capability,
             "workers": [
                 {
                     "worker_id": worker.worker_id,
