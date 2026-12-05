@@ -75,10 +75,11 @@ package version.
 | Increment trigger | Adding a required field, changing field semantics, or changing the digest algorithm |
 | Reader compatibility | A vN reader MUST read v(N-1) and v(N-2) manifests |
 | Unknown version | A reader encountering v(N+2)+ MUST fail-fast with a clear error message stating the minimum Tributo version required |
-| Writer compatibility | A writer MAY write only the latest schema version. It MUST NOT silently write an older version to paper over reader gaps |
+| Writer compatibility | A writer MUST use the schema required by the manifest fields it emits |
 | Compatibility window | 2 schema versions or 2 Tributo minor versions, whichever is longer |
 
-Current schema version: **1**.
+Tributo 2.1.0 writes **v1** for Bundle manifests without an `explainability`
+descriptor and **v2** for manifests that include one.
 
 v1 → v2 trigger examples:
 - Adding a required `framework_version` field to `ManifestSourceInfo`.
