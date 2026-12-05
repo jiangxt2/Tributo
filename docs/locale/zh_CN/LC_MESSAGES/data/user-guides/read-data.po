@@ -26,12 +26,12 @@ msgstr "运行完整的读写示例"
 
 #, python-brace-format
 msgid ""
-"Use Python 3.12 and the published Tributo 2.0.0 package. Save {download}`data_roundtrip.py "
+"Use Python 3.12 and the published Tributo 2.1.0 package. Save {download}`data_roundtrip.py "
 "<../../examples/doc_code/data_roundtrip.py>` in an empty working directory. The program creates "
 "eight rows, writes them through `WriteGateway`, then reads them through `open_ingestion` and "
 "checks every value."
 msgstr ""
-"使用 Python 3.12 和正式发布的 Tributo 2.0.0。将 {download}`data_roundtrip.py "
+"使用 Python 3.12 和正式发布的 Tributo 2.1.0。将 {download}`data_roundtrip.py "
 "<../../examples/doc_code/data_roundtrip.py>` 保存在空的工作目录中。程序生成八行数据，经 `WriteGateway` 写入，再通过 "
 "`open_ingestion` 读回并逐值核对。"
 

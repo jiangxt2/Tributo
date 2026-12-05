@@ -33,10 +33,10 @@ python algorithm_examples.py predict x_learner --workspace ./uplift
 
 The Bundle contains the `inference` role and a causal report. Check training
 metrics such as AUUC and Qini on the reported evaluation split. The batch
-request binds `usage` and `tenure` to `float_input`. Bind all seven outputs from
-the 2.0.0 signature. The predictions include `cate`, `quadrant`, and the five
-component outputs. CATE is the estimated difference in outcome probability
-for an example with and without treatment.
+request binds `usage` and `tenure` to `float_input`. Bind the seven outputs
+listed in the Bundle manifest for this example. The predictions include
+`cate`, `quadrant`, and the five component outputs. CATE is the estimated
+difference in outcome probability for an example with and without treatment.
 
 X-Learner uses its batch runtime flavor. Keep the treatment and outcome binary
 and ensure treated and control rows are present in every cross-fitting fold.
