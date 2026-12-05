@@ -4,14 +4,14 @@ Use the ingestion gateway when a workflow needs Ray Data input.
 
 ## Run a complete read and write example
 
-Use Python 3.12 and the published Tributo 2.0.0 package. Save
+Use Python 3.12 and the published Tributo 2.1.0 package. Save
 {download}`data_roundtrip.py <../../examples/doc_code/data_roundtrip.py>` in an
 empty working directory. The program creates eight rows, writes them through
 `WriteGateway`, then reads them through `open_ingestion` and checks every
 value.
 
 ```bash
-python -m pip install "tributo[data]==2.0.0" "ray==2.59.0" "pyiceberg[sql-sqlite]"
+python -m pip install "tributo[data]==2.1.0" "ray==2.59.0" "pyiceberg[sql-sqlite]"
 python data_roundtrip.py files --output ./file-example
 python data_roundtrip.py iceberg --output ./iceberg-example
 ```

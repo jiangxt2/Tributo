@@ -492,7 +492,10 @@ def validate_publication_metadata(docs_root: Path) -> list[str]:
         if version in seen:
             errors.append(f"{versions_path}: duplicate release {version!r}")
         seen.add(version)
-        if entry.get("url") != f"{site_root}en/{version}/":
+        if entry.get("url") not in (
+            f"{site_root}en/{version}/",
+            f"{site_root}en/releases-{match[1]}/",
+        ):
             errors.append(f"{versions_path}: version {version!r} has an invalid URL")
     return errors
 

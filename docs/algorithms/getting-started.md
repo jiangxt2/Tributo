@@ -13,7 +13,7 @@ to install the runtime dependencies for the algorithm you want to run.
 For example, from a fresh Linux environment with Python 3.12 run:
 
 ```bash
-python -m pip install "tributo[xgboost-cpu]==2.0.0" "ray==2.59.0" "xgboost-cpu==3.3.0"
+python -m pip install "tributo[xgboost-cpu]==2.1.0" "ray==2.59.0" "xgboost-cpu==3.3.0"
 tributo algo list --json
 tributo algo info xgboost
 ```

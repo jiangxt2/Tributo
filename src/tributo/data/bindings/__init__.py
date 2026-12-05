@@ -11,6 +11,7 @@ from dataclasses import dataclass, replace
 from packaging.specifiers import SpecifierSet
 from packaging.version import InvalidVersion, Version
 
+from tributo import __version__
 from tributo._common.runtime_versions import RAY_VERSION_SPEC
 from tributo.data.engine_binding import (
     BindingDescriptor,
@@ -182,7 +183,7 @@ def _descriptor(spec: _BuiltinBinding) -> BindingDescriptor:
     module = importlib.import_module(f"tributo.data.bindings.{spec.module}")
     factory = getattr(module, spec.class_name)
     if spec.distribution == "tributo":
-        version = _distribution_version("tributo") or "2.1.0.dev0"
+        version = _distribution_version("tributo") or __version__
     else:
         version = _require_distribution_version(spec.distribution)
     required_names = (
