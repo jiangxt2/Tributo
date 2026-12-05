@@ -73,9 +73,8 @@ msgstr "例如，在新的 Linux Python 3.12 环境运行下面的命令。"
 
 msgid ""
 "Use the catalog to inspect configuration, available implementations, and compatibility. Check the"
-" [support matrix](../reference/support-matrix.md) for validation evidence and release stability. "
-"The 2.0.0 built-in training registrations are Alpha."
-msgstr "通过算法目录查看配置、可用实现和兼容性。参见[支持矩阵](../reference/support-matrix.md)查看验证证据和稳定性。2.0.0 内置的训练注册项为 Alpha。"
+" [support matrix](../reference/support-matrix.md) for validation evidence and release stability."
+msgstr "通过算法目录查看配置、可用实现和兼容性。验证结果和稳定性级别见[支持矩阵](../reference/support-matrix.md)。"
 
 msgid "Upgrade an earlier algorithm deployment"
 msgstr "升级较早的算法部署"
