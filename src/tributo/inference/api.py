@@ -41,30 +41,48 @@ def run_resolved_inference(
     bound_sink: BoundResultSink | None = None,
     sink_provider: ResultSinkProvider | None = None,
     kernel_provider: ModelKernelProvider | None = None,
+    passthrough_exceptions: bool = False,
 ) -> InferenceResult:
-    """Execute one already-pinned plan without reinterpreting user intent."""
+    """Execute a pinned plan, optionally reraising trusted in-process errors."""
     plan = ResolvedInference.model_validate(plan.model_dump(mode="python"))
     if sink is not None and bound_sink is not None:
         raise ValueError("sink and bound_sink are mutually exclusive")
-    if executor is None:
-        kernel_factory = (
-            kernel_provider or _default_model_kernel_provider()
-        ).prediction_factory(plan.model)
-        executor = RayMapBatchesExecutor(kernel_factory=kernel_factory)
-        if bound_sink is not None:
-            result = executor.execute_bound(plan, bound_sink)
-        elif sink is not None:
-            result = executor.execute(plan, sink)
-        else:
-            provider = sink_provider or _default_result_sink_provider()
-            result = executor.execute_bound(plan, provider.bind(plan.result_sink))
-    else:
+    if executor is not None and not passthrough_exceptions:
         if bound_sink is not None:
             raise ValueError("custom InferenceExecutor requires the legacy sink port")
         if sink is None:
             provider = sink_provider or _default_result_sink_provider()
             sink = provider.create(plan.result_sink)
         result = executor.execute(plan, sink)
+    else:
+        if executor is None:
+            kernel_factory = (
+                kernel_provider or _default_model_kernel_provider()
+            ).prediction_factory(plan.model)
+            runtime = RayMapBatchesExecutor(kernel_factory=kernel_factory)
+        elif type(executor) is RayMapBatchesExecutor:
+            runtime = executor
+        else:
+            raise ValueError(
+                "passthrough_exceptions requires the built-in RayMapBatchesExecutor"
+            )
+        options = {"passthrough_exceptions": True} if passthrough_exceptions else {}
+        if bound_sink is not None:
+            result = runtime.execute_bound(plan, bound_sink, **options)
+        elif sink is not None:
+            result = runtime.execute(plan, sink, **options)
+        else:
+            provider = sink_provider or _default_result_sink_provider()
+            selected_sink = provider.bind(plan.result_sink)
+            if passthrough_exceptions:
+                result = runtime._execute_bound(
+                    plan,
+                    selected_sink,
+                    passthrough_exceptions=True,
+                    explicit_sink=False,
+                )
+            else:
+                result = runtime.execute_bound(plan, selected_sink)
     # Extension implementations cross back into the public domain through a
     # fresh contract validation, including receipt/metrics credential gates.
     return InferenceResult.model_validate(result.model_dump(mode="python"))
@@ -79,15 +97,23 @@ def run_prepared_inference(
     kernel_factory: PredictionKernelFactory,
     sink: BoundResultSink,
     executor: RayMapBatchesExecutor | None = None,
+    passthrough_exceptions: bool = False,
 ) -> InferenceResult:
     """Execute already-prepared data, model kernel, and output ports."""
     validated = PreparedInferencePlan.model_validate(plan.model_dump(mode="python"))
+    if passthrough_exceptions and executor is not None:
+        if type(executor) is not RayMapBatchesExecutor:
+            raise ValueError(
+                "passthrough_exceptions requires the built-in RayMapBatchesExecutor"
+            )
     runtime = executor or RayMapBatchesExecutor(kernel_factory=kernel_factory)
+    options = {"passthrough_exceptions": True} if passthrough_exceptions else {}
     result = runtime.execute_prepared(
         validated,
         sink,
         opened_input,
         kernel_factory=kernel_factory,
+        **options,
     )
     return InferenceResult.model_validate(result.model_dump(mode="python"))
 
@@ -103,6 +129,7 @@ def run_inference(
     bound_sink: BoundResultSink | None = None,
     sink_provider: ResultSinkProvider | None = None,
     kernel_provider: ModelKernelProvider | None = None,
+    passthrough_exceptions: bool = False,
 ) -> InferenceResult:
     """Resolve and execute one standalone or post-training request."""
     plan = resolve_inference(request, resolver=resolver)
@@ -113,6 +140,7 @@ def run_inference(
         bound_sink=bound_sink,
         sink_provider=sink_provider,
         kernel_provider=kernel_provider,
+        passthrough_exceptions=passthrough_exceptions,
     )
 
 

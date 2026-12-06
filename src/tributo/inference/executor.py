@@ -7,8 +7,8 @@ from typing import Any, ClassVar, Literal, TypedDict
 
 from tributo._common.logging import active_logging_policy
 from tributo._common.reporting.session import current_policy
-from tributo.data import IngestionPlanReceipt
-from tributo.exceptions import ResultMaterializationError, ResultWriteError
+from tributo.data import IngestionPlanReceipt, WriteError
+from tributo.exceptions import ResultMaterializationError
 from tributo.inference.contracts import (
     BoundResultSink,
     FailureDiagnostic,
@@ -51,30 +51,67 @@ class RayMapBatchesExecutor:
         kernel_factory: PredictionKernelFactory | None = None,
     ) -> None:
         self._inputs = input_resolver or IngestionGatewayInputResolver()
+        self._has_explicit_input_resolver = (
+            self._inputs is input_resolver
+            and type(self._inputs) is not IngestionGatewayInputResolver
+        )
         self._kernel_provider = kernel_provider
         self._kernel_factory = kernel_factory
 
-    def execute(self, plan: ResolvedInference, sink: ResultSink) -> InferenceResult:
+    def execute(
+        self,
+        plan: ResolvedInference,
+        sink: ResultSink,
+        *,
+        passthrough_exceptions: bool = False,
+    ) -> InferenceResult:
         """Compatibility facade that opens data before core execution."""
-        return self.execute_bound(
-            plan,
-            _RequestBoundResultSink(sink, plan.result_sink),
-        )
+        bound_sink = _RequestBoundResultSink(sink, plan.result_sink)
+        if passthrough_exceptions:
+            return self.execute_bound(plan, bound_sink, passthrough_exceptions=True)
+        return self.execute_bound(plan, bound_sink)
 
     def execute_bound(
         self,
         plan: ResolvedInference,
         sink: BoundResultSink,
+        *,
+        passthrough_exceptions: bool = False,
     ) -> InferenceResult:
         """Open data through the compatibility port and execute a bound sink."""
+        return self._execute_bound(
+            plan,
+            sink,
+            passthrough_exceptions=passthrough_exceptions,
+            explicit_sink=True,
+        )
+
+    def _execute_bound(
+        self,
+        plan: ResolvedInference,
+        sink: BoundResultSink,
+        *,
+        passthrough_exceptions: bool,
+        explicit_sink: bool,
+    ) -> InferenceResult:
         plan, prepared, kernel_factory = self._prepare_compatibility_execution(
             plan, sink
         )
+        passthrough_input = passthrough_exceptions and self._has_explicit_input_resolver
         try:
             opened = self._inputs.open(plan.input)
         except Exception as exc:
+            if passthrough_input:
+                raise
             return _failed_result(prepared, phase="acquisition", exc=exc)
-        return self._execute_opened(prepared, sink, opened, kernel_factory)
+        return self._execute_opened(
+            prepared,
+            sink,
+            opened,
+            kernel_factory,
+            passthrough_input=passthrough_input,
+            passthrough_sink=passthrough_exceptions and explicit_sink,
+        )
 
     def execute_prepared(
         self,
@@ -83,13 +120,21 @@ class RayMapBatchesExecutor:
         opened: OpenedInferenceInput,
         *,
         kernel_factory: PredictionKernelFactory | None = None,
+        passthrough_exceptions: bool = False,
     ) -> InferenceResult:
         """Execute prepared data, kernel, and output ports without resolving them."""
         plan = self._validate_prepared_execution(plan, sink)
         effective_factory = kernel_factory or self._kernel_factory
         if effective_factory is None:
             raise ValueError("prepared execution requires an injected kernel_factory")
-        return self._execute_opened(plan, sink, opened, effective_factory)
+        return self._execute_opened(
+            plan,
+            sink,
+            opened,
+            effective_factory,
+            passthrough_input=passthrough_exceptions,
+            passthrough_sink=passthrough_exceptions,
+        )
 
     def _prepare_compatibility_execution(
         self, plan: ResolvedInference, sink: BoundResultSink
@@ -126,10 +171,14 @@ class RayMapBatchesExecutor:
         sink: BoundResultSink,
         opened: OpenedInferenceInput,
         kernel_factory: PredictionKernelFactory,
+        *,
+        passthrough_input: bool,
+        passthrough_sink: bool,
     ) -> InferenceResult:
         """Build and materialize the Ray graph over a prepared input."""
         try:
             import ray.data
+            from ray.exceptions import RayError
 
             constructor_options: dict[str, Any] = {
                 "_logging_policy": active_logging_policy().serialize(),
@@ -154,6 +203,8 @@ class RayMapBatchesExecutor:
             )
         except Exception as exc:
             _cancel_safely(opened)
+            if passthrough_input:
+                raise
             return _failed_result(
                 plan,
                 phase="execution",
@@ -167,27 +218,20 @@ class RayMapBatchesExecutor:
                 run_id=plan.run_id,
                 plan_digest=plan.plan_digest,
             )
-        except ResultWriteError as exc:
-            _cancel_safely(opened)
-            return _failed_result(
-                plan,
-                phase="sink",
-                exc=exc,
-                ingestion_receipt=opened.receipt,
-            )
-        except ResultMaterializationError as exc:
-            _cancel_safely(opened)
-            return _failed_result(
-                plan,
-                phase="materialization",
-                exc=exc,
-                ingestion_receipt=opened.receipt,
-            )
         except Exception as exc:
             _cancel_safely(opened)
+            materialization_failed = isinstance(exc, ResultMaterializationError)
+            # A gateway, materialization, or Ray transport error can still
+            # hold details about work outside the explicit sink implementation.
+            if (
+                passthrough_sink
+                and not materialization_failed
+                and not isinstance(exc, (WriteError, RayError))
+            ):
+                raise
             return _failed_result(
                 plan,
-                phase="sink",
+                phase="materialization" if materialization_failed else "sink",
                 exc=exc,
                 ingestion_receipt=opened.receipt,
             )
@@ -227,7 +271,7 @@ def _failed_result(
         failure=FailureDiagnostic(
             phase=phase,
             code=f"inference_{phase}_failed",
-            error_type=getattr(exc, "source_error_type", type(exc).__name__),
+            error_type=getattr(exc, "source_error_type", None) or type(exc).__name__,
             retryable=False,
         ),
     )

@@ -3,15 +3,18 @@
 from __future__ import annotations
 
 import logging
+import traceback
 from unittest.mock import patch
 
 import numpy as np
 import pytest
 from pydantic import ValidationError
+from ray.exceptions import RayError
 
 from tests.support.runtime_versions import RAY_VERSION
 from tributo.data import IngestionDescriptor, IngestionPlanReceipt, IngestionRequest
 from tributo.data.source_config import ParquetSourceConfig
+from tributo.data.writing.contracts import WriteAmbiguousError
 from tributo.exceptions import ResultMaterializationError, ResultWriteError
 from tributo.exporting.manifest import ManifestSignature, SignatureField
 from tributo.exporting.models import BundleRef
@@ -132,10 +135,17 @@ class _Dataset:
 
 
 class _Opened:
-    def __init__(self, dataset, *, close_error: Exception | None = None) -> None:
+    def __init__(
+        self,
+        dataset,
+        *,
+        close_error: Exception | None = None,
+        cancel_error: Exception | None = None,
+    ) -> None:
         self.dataset = dataset
         self.receipt = _receipt()
         self.close_error = close_error
+        self.cancel_error = cancel_error
         self.close_calls = 0
         self.cancel_calls = 0
 
@@ -146,6 +156,8 @@ class _Opened:
 
     def cancel(self) -> None:
         self.cancel_calls += 1
+        if self.cancel_error is not None:
+            raise self.cancel_error
 
 
 class _Inputs:
@@ -343,6 +355,78 @@ class TestRayMapBatchesExecutor:
         assert "credential detail" not in result.model_dump_json()
 
     @pytest.mark.parametrize(
+        ("phase", "origin"),
+        [("acquisition", "open"), ("execution", "map_batches"), ("sink", "write")],
+    )
+    def test_opt_in_preserves_trusted_exception(self, phase: str, origin: str) -> None:
+        cause = OSError("underlying I/O error")
+        error = PermissionError("operator needs to check access")
+        error.__cause__ = cause
+        cancel_error = RuntimeError("cleanup detail")
+
+        class BrokenDataset:
+            def map_batches(self, *args, **kwargs):
+                raise error
+
+        inputs = _Inputs(
+            BrokenDataset() if phase == "execution" else _Dataset(),
+            error if phase == "acquisition" else None,
+        )
+        inputs.opened.cancel_error = cancel_error
+        sink = _Sink(error if phase == "sink" else None)
+
+        with pytest.raises(PermissionError) as caught:
+            _executor(inputs).execute(_plan(), sink, passthrough_exceptions=True)
+
+        assert caught.value is error
+        assert caught.value.__cause__ is cause
+        assert caught.value.__context__ is None
+        frames = [frame.name for frame in traceback.extract_tb(error.__traceback__)]
+        assert frames[-1] == origin
+        assert (
+            frames.count(
+                "_execute_bound" if phase == "acquisition" else "_execute_opened"
+            )
+            == 1
+        )
+        assert inputs.opened.cancel_calls == (phase != "acquisition")
+        assert inputs.opened.close_calls == 0
+
+    @pytest.mark.parametrize(
+        ("error", "phase"),
+        [
+            pytest.param(
+                ResultMaterializationError("PermissionError"),
+                "materialization",
+                id="materialization",
+            ),
+            pytest.param(
+                WriteAmbiguousError("outcome unconfirmed"),
+                "sink",
+                id="ambiguous-write",
+            ),
+            pytest.param(RayError("worker failure"), "sink", id="ray-transport"),
+        ],
+    )
+    def test_opt_in_keeps_boundary_failures_structured(
+        self, error: Exception, phase: str
+    ) -> None:
+        error.__context__ = PermissionError("untrusted native detail")
+        error.__suppress_context__ = True
+        inputs = _Inputs(_Dataset())
+
+        result = _executor(inputs).execute(
+            _plan(), _Sink(error), passthrough_exceptions=True
+        )
+
+        assert result.status == "failed"
+        assert result.failure is not None
+        assert result.failure.phase == phase
+        assert result.retryable is False
+        assert "untrusted native detail" not in result.model_dump_json()
+        assert inputs.opened.cancel_calls == 1
+
+    @pytest.mark.parametrize(
         ("error", "phase", "error_type"),
         [
             (ResultWriteError("secret path"), "sink", "ResultWriteError"),
@@ -382,13 +466,16 @@ class TestRayMapBatchesExecutor:
         assert result.failure.phase == "execution"
         assert inputs.opened.cancel_calls == 1
 
+    @pytest.mark.parametrize("passthrough_exceptions", [False, True])
     def test_close_failure_preserves_committed_success(
-        self, caplog: pytest.LogCaptureFixture
+        self, caplog: pytest.LogCaptureFixture, passthrough_exceptions: bool
     ) -> None:
         inputs = _Inputs(_Dataset(), close_error=RuntimeError("cleanup detail"))
 
         with caplog.at_level(logging.WARNING, logger="tributo.inference.executor"):
-            result = _executor(inputs).execute(_plan(), _Sink())
+            result = _executor(inputs).execute(
+                _plan(), _Sink(), passthrough_exceptions=passthrough_exceptions
+            )
 
         assert result.status == "succeeded"
         assert result.failure is None
