@@ -27,7 +27,6 @@ from tributo.algorithms.api import (
     WorkerExecutionResult,
     WorkerResources,
 )
-from tributo.algorithms.api.errors import EmptyTrainingInputError
 from tributo.algorithms.api.models import (
     FORMAL_DISTRIBUTED_STRATEGY_CONTRACTS,
     InputCoverageContract,
@@ -42,6 +41,7 @@ from tributo.algorithms.spi import (
     PreparedInput,
     RuntimeExecutionEnvelope,
 )
+from tributo.algorithms.spi.execution import _default_empty_training_input_error
 from tributo.exceptions import BundleExportError
 from tributo.integrations.algorithm_runtimes.portable_metrics import (
     portable_fit_only_metrics,
@@ -131,9 +131,9 @@ def _framework_input_coverage_snapshot(
     prepared_views: Mapping[str, object],
     datasets: Mapping[str, object],
     policy: FrameworkNativePolicy,
-    empty_training_input_error: Callable[[], AlgorithmConfigurationError] = (
-        FrameworkNativeAlgorithm._empty_training_input_error
-    ),
+    empty_training_input_error: Callable[
+        [], AlgorithmConfigurationError
+    ] = _default_empty_training_input_error,
 ) -> tuple[int, dict[str, str], dict[str, int]]:
     """Validate trainer input roles and count each routed Dataset once."""
     if any(not isinstance(role, str) or not role for role in datasets):
@@ -762,9 +762,6 @@ class FrameworkNativeRuntime:
                     "driver_materialized_training_rows": 0,
                 },
             )
-        except EmptyTrainingInputError as exc:
-            worker_count = envelope.plan.runtime.worker_count
-            raise EmptyTrainingInputError(f"{exc} for {worker_count} workers") from exc
         except ray.exceptions.RayError as exc:
             raise AlgorithmExecutionError(
                 f"framework-native execution failed: {type(exc).__name__}"

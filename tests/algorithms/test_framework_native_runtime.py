@@ -21,6 +21,7 @@ from tributo.algorithms.api import (
     ResultPolicy,
     WorkerResources,
 )
+from tributo.algorithms.api.errors import EmptyTrainingInputError
 from tributo.algorithms.spi import FrameworkNativeAlgorithm, PreparedInput
 from tributo.exceptions import BundleExportError
 from tributo.integrations.algorithm_runtimes.framework_native import (
@@ -492,7 +493,7 @@ def test_framework_native_runtime_counts_routes_before_trainer_and_fit(
     class Algorithm(FrameworkNativeAlgorithm):
         @staticmethod
         def _empty_training_input_error() -> AlgorithmConfigurationError:
-            return AlgorithmConfigurationError("XGBoost train input has 0 rows")
+            return EmptyTrainingInputError("fixture training input is empty")
 
         def validate_environment(self) -> None:
             events.append("validate")
@@ -585,7 +586,7 @@ def test_framework_native_runtime_counts_routes_before_trainer_and_fit(
             return
         if train_rows == 0:
             with pytest.raises(
-                AlgorithmConfigurationError, match="XGBoost train input has 0 rows"
+                EmptyTrainingInputError, match="^fixture training input is empty$"
             ):
                 FrameworkNativeRuntime().execute(envelope)
             assert datasets["train"].count_calls == 1

@@ -445,9 +445,11 @@ class DistributedXGBoost(FrameworkNativeAlgorithm):
         if not xgboost.__version__ or XGBoostTrainer is None:
             raise AlgorithmConfigurationError("XGBoost environment is invalid")
 
-    @staticmethod
-    def _empty_training_input_error() -> AlgorithmConfigurationError:
-        return EmptyTrainingInputError("XGBoost train input has 0 rows")
+    def _empty_training_input_error(self) -> AlgorithmConfigurationError:
+        workers = self.plan.runtime.worker_count
+        return EmptyTrainingInputError(
+            f"XGBoost train input has 0 rows for {workers} workers"
+        )
 
     def bind_datasets(self, datasets: Mapping[str, object]) -> Mapping[str, object]:
         try:

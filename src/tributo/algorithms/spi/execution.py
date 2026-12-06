@@ -186,6 +186,12 @@ class MapReduceAlgorithm(ABC, Generic[BatchT, PartialStateT, ModelT]):
         """Return whether map and merge operations are side-effect free."""
 
 
+def _default_empty_training_input_error() -> AlgorithmConfigurationError:
+    return AlgorithmConfigurationError(
+        "framework-native training Dataset must be non-empty"
+    )
+
+
 @PublicAPI(stability="alpha")
 class FrameworkNativeAlgorithm(ABC):
     """Required binding surface for a framework-owned distributed trainer."""
@@ -198,12 +204,9 @@ class FrameworkNativeAlgorithm(ABC):
     def bind_datasets(self, datasets: Mapping[str, object]) -> Mapping[str, object]:
         """Bind canonical datasets without driver materialization."""
 
-    @staticmethod
-    def _empty_training_input_error() -> AlgorithmConfigurationError:
+    def _empty_training_input_error(self) -> AlgorithmConfigurationError:
         """Build the diagnostic for a verified empty training input."""
-        return AlgorithmConfigurationError(
-            "framework-native training Dataset must be non-empty"
-        )
+        return _default_empty_training_input_error()
 
     @abstractmethod
     def build_trainer(
