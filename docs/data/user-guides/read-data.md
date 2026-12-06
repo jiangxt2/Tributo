@@ -83,8 +83,8 @@ provider = resolve_provider(ParquetSourceConfig(path="train.parquet"))
   `type: csv` according to the file format. The old default was Parquet.
   Carry over any existing `s3` settings and `columns` on the file source.
 - For ClickHouse and Doris queries, use `type: sql` and set `dialect` to
-  `clickhouse` or `doris`. Map ClickHouse's `ch_*` connection fields to their
-  unprefixed names, `ch_sql` to `sql`, and `ch_sql_params` to `params`.
+  `clickhouse` or `doris`. For ClickHouse, drop the `ch_` prefix from
+  connection fields. Map `ch_sql` to `sql` and `ch_sql_params` to `params`.
   Use `table` for structured PostgreSQL reads.
 - For Iceberg, use `type: iceberg` with the existing catalog and table settings.
   For third-party sources, construct `ProviderSourceConfig` with the registered
