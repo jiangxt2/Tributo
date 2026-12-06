@@ -321,10 +321,11 @@ custom Flavor execution follows its own declared contract.
 
 ## Beta compatibility exception
 
-The legacy flat data configuration helpers, `TRIBUTO_DATA_BACKEND`, the
-legacy Provider resolution branch, and its public input types are removed
-under the compatibility exception tracked in
-[#260](https://github.com/jiangxt2/Tributo/issues/260). See the
+Tributo removes the legacy flat data configuration helpers,
+`TRIBUTO_DATA_BACKEND`, and the legacy Provider resolution branch and its
+public input types under a one-time, maintainer-approved exception to the
+Beta deprecation window. [#260](https://github.com/jiangxt2/Tributo/issues/260)
+tracks the retirement. See the
 [source configuration migration guide](data/user-guides/read-data.md#migrate-legacy-flat-source-configuration).
 
 The legacy Trainer lifecycle and batch inference entry points are removed
