@@ -608,7 +608,7 @@ def _algorithm(config: dict[str, Any], validation: bool = True) -> DistributedXG
         cast(
             ResolvedAlgorithmPlan,
             SimpleNamespace(
-                runtime=SimpleNamespace(resume_from=None),
+                runtime=SimpleNamespace(resume_from=None, worker_count=2),
                 input_bindings=bindings,
                 primary_input_binding=bindings.primary,
                 algorithm_config=config,
@@ -638,8 +638,12 @@ def test_binding_rejects_missing_validation_and_incompatible_schema() -> None:
 @pytest.mark.parametrize(
     ("rows", "has_schema", "message"),
     [
-        pytest.param(0, False, "XGBoost train input has 0 rows", id="empty"),
-        pytest.param(0, True, "XGBoost train input has 0 rows", id="typed-empty"),
+        pytest.param(
+            0, False, "XGBoost train input has 0 rows for 2 workers", id="empty"
+        ),
+        pytest.param(
+            0, True, "XGBoost train input has 0 rows for 2 workers", id="typed-empty"
+        ),
         pytest.param(
             1, False, "XGBoost train schema is unavailable", id="missing-schema"
         ),

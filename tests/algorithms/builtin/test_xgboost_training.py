@@ -31,6 +31,7 @@ from tributo.algorithms.builtin.xgboost.checkpointing import (
     read_checkpoint,
     recovery_identity,
 )
+from tributo.integrations.algorithm_runtimes.ray_data_config import EmptyWorkerShards
 
 
 class _Shard:
@@ -341,6 +342,42 @@ def test_worker_rejects_missing_or_empty_shard(
     _, evidence, reports = _worker(monkeypatch, tmp_path, frame)
     with pytest.raises(AlgorithmExecutionError, match="shard is (missing|empty)"):
         algorithm._train_loop(_config(evidence))
+    assert not evidence and not reports
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("empty_role", ["train", "validation"])
+def test_managed_worker_reports_empty_shard_before_training(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, empty_role: str
+) -> None:
+    frame = _frame()
+    empty = frame.iloc[:0]
+    _, evidence, reports = _worker(
+        monkeypatch,
+        tmp_path,
+        empty if empty_role == "train" else frame,
+        validation=_Shard(empty if empty_role == "validation" else frame),
+    )
+
+    def allreduce(flags: np.ndarray, _: object) -> np.ndarray:
+        assert flags.tolist() == [
+            int(empty_role == role) for role in ("train", "validation")
+        ]
+        return flags
+
+    def fail_train(*args: object, **kwargs: object) -> None:
+        pytest.fail("an empty shard must return before the first model update")
+
+    monkeypatch.setattr(xgboost.collective, "allreduce", allreduce)
+    monkeypatch.setattr(xgboost, "train", fail_train)
+    result = algorithm._train_loop(
+        {
+            **_config(evidence),
+            "input_roles": ["train", "validation"],
+            "recover_empty_shards": True,
+        }
+    )
+    assert result == EmptyWorkerShards((empty_role,))
     assert not evidence and not reports
     assert list(tmp_path.iterdir()) == []
 

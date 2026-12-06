@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Generic, Iterable, Protocol, TypeVar, runtime_checkable
 
@@ -186,6 +186,12 @@ class MapReduceAlgorithm(ABC, Generic[BatchT, PartialStateT, ModelT]):
         """Return whether map and merge operations are side-effect free."""
 
 
+def _default_empty_training_input_error() -> AlgorithmConfigurationError:
+    return AlgorithmConfigurationError(
+        "framework-native training Dataset must be non-empty"
+    )
+
+
 @PublicAPI(stability="alpha")
 class FrameworkNativeAlgorithm(ABC):
     """Required binding surface for a framework-owned distributed trainer."""
@@ -198,12 +204,9 @@ class FrameworkNativeAlgorithm(ABC):
     def bind_datasets(self, datasets: Mapping[str, object]) -> Mapping[str, object]:
         """Bind canonical datasets without driver materialization."""
 
-    @staticmethod
-    def _empty_training_input_error() -> AlgorithmConfigurationError:
+    def _empty_training_input_error(self) -> AlgorithmConfigurationError:
         """Build the diagnostic for a verified empty training input."""
-        return AlgorithmConfigurationError(
-            "framework-native training Dataset must be non-empty"
-        )
+        return _default_empty_training_input_error()
 
     @abstractmethod
     def build_trainer(
@@ -212,6 +215,16 @@ class FrameworkNativeAlgorithm(ABC):
         datasets: Mapping[str, object],
     ) -> object:
         """Construct the framework-native distributed trainer."""
+
+    def _fit(
+        self,
+        config: Mapping[str, Any],
+        datasets: Mapping[str, object],
+        expected_role_rows: Mapping[str, int],
+        fit_trainer: Callable[[object], object],
+    ) -> object:
+        """Run framework training with the runtime's fit and callback handling."""
+        return fit_trainer(self.build_trainer(config, datasets))
 
     @abstractmethod
     def collect_evidence(self, result: object) -> Mapping[str, Any]:
