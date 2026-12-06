@@ -52,6 +52,8 @@ services:
       CLICKHOUSE_USER: tributo
       CLICKHOUSE_PASSWORD: ${TRIBUTO_CLICKHOUSE_PASSWORD:?test credential required}
       CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
+    volumes:
+      - ${TRIBUTO_FILTER_SOURCE:?source required}/tests/integrations/database-filter/clickhouse-cluster.xml:/etc/clickhouse-server/config.d/tributo-test-cluster.xml:ro
 
   fe:
     image: ${TRIBUTO_FILTER_DORIS_FE:?Doris FE image required}

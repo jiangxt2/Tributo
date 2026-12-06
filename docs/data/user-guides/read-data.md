@@ -164,10 +164,12 @@ with open_ingestion(request) as result:
 
 `single` maps to one streaming ClickHouse query, `auto` requests physical
 partition splitting, and `parallel` maps its one declared integer column to
-range splitting. Views and Distributed tables must use `single`; physical
-partition and range splitting are limited to eligible direct MergeTree-family
-tables. `batch_size` and `target_split_size_bytes` become the connector's row
-and byte block targets.
+range splitting. When both `partitioning` and `read_options.target_parallelism`
+are omitted, regular views and Distributed tables use a single query and
+eligible direct MergeTree-family tables use physical partition splitting.
+Explicit partition and range splitting require an eligible direct
+MergeTree-family table. `batch_size` and `target_split_size_bytes` become the
+connector's row and byte block targets.
 
 ## Read a ClickHouse query with Ray Data
 

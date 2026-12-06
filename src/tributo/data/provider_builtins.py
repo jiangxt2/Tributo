@@ -1145,6 +1145,8 @@ class _SqlProvider(DataSourceProvider):
             }.items()
             if value is not None
         }
+        if self._dialect() == "clickhouse" and raw_partitioning is None:
+            plan_options["partitioning_omitted"] = True
         return SqlScan(
             provider_id=self.provider_id,
             connector_id=self._dialect(),
