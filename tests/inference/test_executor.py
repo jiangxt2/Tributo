@@ -405,6 +405,12 @@ class TestRayMapBatchesExecutor:
                 "sink",
                 id="ambiguous-write",
             ),
+            pytest.param(
+                RayError("worker failure"), "acquisition", id="ray-transport-open"
+            ),
+            pytest.param(
+                RayError("worker failure"), "execution", id="ray-transport-map-batches"
+            ),
             pytest.param(RayError("worker failure"), "sink", id="ray-transport"),
         ],
     )
@@ -413,18 +419,28 @@ class TestRayMapBatchesExecutor:
     ) -> None:
         error.__context__ = PermissionError("untrusted native detail")
         error.__suppress_context__ = True
-        inputs = _Inputs(_Dataset())
+        dataset = _Dataset()
+        inputs = _Inputs(dataset, error if phase == "acquisition" else None)
+        sink = _Sink(error if phase in ("materialization", "sink") else None)
 
-        result = _executor(inputs).execute(
-            _plan(), _Sink(error), passthrough_exceptions=True
-        )
+        with patch.object(
+            dataset,
+            "map_batches",
+            wraps=dataset.map_batches,
+            side_effect=error if phase == "execution" else None,
+        ):
+            result = _executor(inputs).execute(
+                _plan(), sink, passthrough_exceptions=True
+            )
 
         assert result.status == "failed"
         assert result.failure is not None
         assert result.failure.phase == phase
         assert result.retryable is False
-        assert "untrusted native detail" not in result.model_dump_json()
-        assert inputs.opened.cancel_calls == 1
+        payload = result.model_dump_json()
+        assert str(error) not in payload
+        assert "untrusted native detail" not in payload
+        assert inputs.opened.cancel_calls == (phase != "acquisition")
 
     @pytest.mark.parametrize(
         ("error", "phase", "error_type"),

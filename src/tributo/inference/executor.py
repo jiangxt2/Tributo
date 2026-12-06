@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import sys
 from typing import Any, ClassVar, Literal, TypedDict
 
 from tributo._common.logging import active_logging_policy
@@ -101,7 +102,7 @@ class RayMapBatchesExecutor:
         try:
             opened = self._inputs.open(plan.input)
         except Exception as exc:
-            if passthrough_input:
+            if _should_passthrough(exc, enabled=passthrough_input):
                 raise
             return _failed_result(prepared, phase="acquisition", exc=exc)
         return self._execute_opened(
@@ -178,7 +179,6 @@ class RayMapBatchesExecutor:
         """Build and materialize the Ray graph over a prepared input."""
         try:
             import ray.data
-            from ray.exceptions import RayError
 
             constructor_options: dict[str, Any] = {
                 "_logging_policy": active_logging_policy().serialize(),
@@ -203,7 +203,7 @@ class RayMapBatchesExecutor:
             )
         except Exception as exc:
             _cancel_safely(opened)
-            if passthrough_input:
+            if _should_passthrough(exc, enabled=passthrough_input):
                 raise
             return _failed_result(
                 plan,
@@ -224,9 +224,9 @@ class RayMapBatchesExecutor:
             # A gateway, materialization, or Ray transport error can still
             # hold details about work outside the explicit sink implementation.
             if (
-                passthrough_sink
-                and not materialization_failed
-                and not isinstance(exc, (WriteError, RayError))
+                not materialization_failed
+                and not isinstance(exc, WriteError)
+                and _should_passthrough(exc, enabled=passthrough_sink)
             ):
                 raise
             return _failed_result(
@@ -252,6 +252,14 @@ class RayMapBatchesExecutor:
             output_rows=receipt.rows_written,
             status="succeeded",
         )
+
+
+def _should_passthrough(exc: Exception, *, enabled: bool) -> bool:
+    if not enabled:
+        return False
+    # A trusted local resolver can fail before Ray is imported.
+    ray_error = getattr(sys.modules.get("ray.exceptions"), "RayError", None)
+    return not (isinstance(ray_error, type) and isinstance(exc, ray_error))
 
 
 def _failed_result(
