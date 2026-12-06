@@ -12,19 +12,11 @@ real-infrastructure gates, not by this inventory alone.
 
 ```
 User code
-  ├─ load_ray_dataset_from_source(source: CanonicalSourceInput)
-  │    └─ resolve_file_source_path()
-  │         └─ _load_via_ingestion(CanonicalSourceInput)
-  │
-  └─ load_ray_dataset_from_config(config: dict)        ← legacy compatibility entry
-       └─ LegacySourceInput(raw=config, mode="legacy")
-            └─ _load_via_ingestion(LegacySourceInput)
-                 ├─ LegacyConfigNormalizer.normalize()
-                 └─ resolve_file_source_path()
-
-Both `_load_via_ingestion()` branches then perform:
-  └─ require_local_file_source_exists()
-       ↓
+  ↓
+load_ray_dataset_from_source(source: dict)
+  ↓
+Validate CanonicalSourceInput, resolve and check local paths
+  ↓
 IngestionRequest(source, engine="ray")
   ↓
 IngestionGateway.open()
@@ -33,12 +25,6 @@ ProviderRegistry.resolve() → normalize() → plan()
   ↓
 EngineBindings.compile() → RayDataHandle.dataset
 ```
-
-**Compatibility aliases**: `load_ray_dataset_from_config()` converts legacy
-flat dictionaries through `LegacyConfigNormalizer`; the training loader then
-constructs the explicit `IngestionRequest` shown above. `load_dataframe_from_config()`
-materializes its Ray result for small historical callers. Neither selects a
-separate reader backend or invokes a legacy execution adapter.
 
 ### Bounded data writing
 

@@ -14,35 +14,15 @@ reader or writer implementation.
 
 ### Data Provider (D1+D2 / D3)
 
-```
-Old input: legacy type/path/dialect config
-  ↓
-Compat: LegacyConfigNormalizer (conversion only)
-  ↓
-New: DataSourceProvider / IngestionGateway (one execution path)
-```
+Bounded reads use typed sources and the Provider/Gateway/Binding path. Built-in
+providers have contract tests. Check the
+[support matrix](../reference/support-matrix.md#data) for verified infrastructure
+combinations.
 
-Current exit-gate status:
-- [x] All built-in logical sources (Parquet, CSV, Iceberg, ClickHouse,
-  Doris, and PostgreSQL) have Provider implementations with contract tests.
-  Adapter presence is not a runtime-support claim; each physical combination
-  still needs its own infrastructure gate.
-- [x] Representative compatibility comparisons show that canonical and legacy
-  inputs enter the same Gateway and produce equivalent Ray Data results. The
-  new public path returns an `IngestionOpenResult` with a typed native handle.
-- [x] Training and inference route through the new Provider
-  (verified by code audit, not just test coverage).
-- [x] Legacy input adapters remain conversion-only and construct the canonical
-  Gateway request. The old Connector reader/writer facades and registry are
-  removed; no duplicate execution backend remains.
-
-The maintainer-approved architecture convergence removes the duplicate
-direct-dispatch execution backend while retaining the legacy *input*
-normalizer. `TRIBUTO_DATA_BACKEND=legacy` therefore remains accepted with its
-existing `FutureWarning`, but it selects the same conversion and Gateway path
-as the default. Rollback uses normal release rollback or disables adoption of
-the Gateway; the compatibility selector does not reactivate Connector
-code.
+[#260](https://github.com/jiangxt2/Tributo/issues/260) completes the retirement
+of flat source dictionaries and the backend selector. See the
+[source configuration migration guide](../data/user-guides/read-data.md#migrate-legacy-flat-source-configuration)
+for replacement calls.
 
 ### D3 Delivery Record
 
@@ -62,9 +42,6 @@ Compatibility:
 
 - The removed inference and local-runner input forms previously normalized to
   the same Provider path and could not select a legacy backend.
-- The internal training loader normalizes legacy input and constructs an explicit
-  `IngestionRequest` for the Gateway with `engine="ray"`; it is a Ray Dataset
-  shape adapter, not an alternate reader backend.
 - Old Connector read callers are a breaking change in this release and must
   migrate to `IngestionRequest`/`IngestionGateway`.
   Third-party Providers that ship only the beta `normalize()+open()` SPI are
@@ -76,32 +53,16 @@ Compatibility:
   read-only queries. Doris structured table, projection, and partitioning
   requests remain supported.
 
-Deprecation window:
-
-Legacy input shapes remain supported by the existing normalization helpers. The removal
-of the Connector execution facade is intentionally immediate because this
-personal project accepts the major-version breaking change; the normalization
-warning and conversion semantics remain separate from that removal.
-
-Exit gate:
-
-The independent runtime backend and Connector facade are removed. Do not remove
-legacy *input normalization* until its own compatibility windows and route
-audits are satisfied.
-
 Provider IDs identify logical data sources (`tributo.parquet`,
 `tributo.clickhouse`, etc.); engine selectors are not persisted as provider
 IDs. The unused `SourcePlan` / `SourceRouter` prototype has been replaced by
 the explicit `IngestionRequest` → `IngestionGateway` → `LogicalScanPlan` →
 `EngineBinding` path. Gateway `describe()` performs static validation without
-metadata I/O; `open()` creates the lazy typed handle and receipt. Built-in
-Training loader surfaces normalize compatibility input and open the explicit
-Gateway request directly; neither surface may restore an independent reader.
-Provider `open()` remains an independent external beta SPI, not a Gateway
-fallback. File
-providers accept local paths and S3 paths with an explicit `S3Config`; S3 URI
-userinfo, query parameters, and fragments are rejected because accepting them
-would change object-key or credential semantics.
+metadata I/O. `open()` creates the lazy typed handle and receipt. The training
+loader uses the explicit Gateway request. Provider `open()` remains an
+independent external beta SPI. File providers accept local paths and S3 paths
+with an explicit `S3Config`. They reject S3 URI userinfo, query parameters,
+and fragments to preserve object-key and credential semantics.
 
 Third-party sources do not use the deprecated `open()` exception. An
 installed package publishes a versioned logical Provider through
@@ -234,14 +195,7 @@ must be documented in the PR and the `decision-log.md`.
 
 Migration paths may retain environment selectors while two supported
 implementations intentionally coexist, or for a documented compatibility
-window after a selector stops choosing a distinct implementation:
-
-| Flag | Default | Effect |
-|------|---------|--------|
-| `TRIBUTO_DATA_BACKEND` | `provider` | Deprecated `legacy` value warns and enters the same Provider/Gateway path; retained for the compatibility window only |
-
-Active flags are read once at import time. Changing a flag at runtime has no effect
-(by design — to prevent inconsistent state within a single process).
+window after a selector stops choosing a distinct implementation.
 
 `TRIBUTO_CONFIG_FORMAT` is a reserved name only; no environment selector is
 implemented. Persisted configuration entry points accept JSON and reject other

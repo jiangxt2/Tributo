@@ -1,11 +1,8 @@
 """ProviderRegistry — atomic registration + explicit three-layer resolution.
 
-Resolution order (ADR 001): exact provider ID → alias → built-in legacy
-mapping.  Once a layer matches, resolution stops — providers are never
-probed by availability, and the bare-dict legacy semantics live only in the
-``LegacySourceInput`` branch.  Registration is atomic: every ID/alias
-conflict is checked up front, so a failed registration leaves no partial
-entry behind.
+Resolution uses the provider ID or alias for explicit Provider sources and
+the canonical type or dialect for built-in sources. Registration checks all
+ID and alias conflicts before changing the registry.
 
 Third-party providers may register explicitly or publish versioned descriptors
 through the ``tributo.ingestion_providers`` entry-point group. Discovery is
@@ -17,7 +14,6 @@ from __future__ import annotations
 
 import re
 import threading
-from typing import Any
 
 from tributo.data.provider import DataSourceProvider
 from tributo.data.source_config import (
@@ -25,7 +21,6 @@ from tributo.data.source_config import (
     CanonicalSourceInput,
     CsvSourceConfig,
     IcebergSourceConfig,
-    LegacySourceInput,
     ParquetSourceConfig,
     ProviderSourceConfig,
     SqlSourceConfig,
@@ -147,9 +142,7 @@ class ProviderRegistry:
 
     # -- read path ------------------------------------------------------------
 
-    def resolve(
-        self, source: CanonicalSourceInput | LegacySourceInput
-    ) -> DataSourceProvider:
+    def resolve(self, source: CanonicalSourceInput) -> DataSourceProvider:
         """Select the provider for *source* (exact ID → alias → built-in route).
 
         Raises:
@@ -159,8 +152,6 @@ class ProviderRegistry:
         """
         if isinstance(source, ProviderSourceConfig):
             return self._resolve_by_id_or_alias(source.provider)
-        if isinstance(source, LegacySourceInput):
-            return self._resolve_legacy(source.raw)
         if isinstance(
             source,
             (
@@ -239,53 +230,6 @@ class ProviderRegistry:
             )
         return cls()
 
-    def _resolve_legacy(self, raw: dict[str, Any]) -> DataSourceProvider:
-        # Historical semantics live only here (LegacySourceInput): type=csv
-        # without format reads Parquet, type=s3 defaults to Parquet.
-        data_type = raw.get("type", "csv")
-        if data_type == "s3":
-            fmt = raw.get("format", "parquet")
-            if fmt == "parquet":
-                provider_id = "tributo.parquet"
-            elif fmt == "csv":
-                provider_id = "tributo.csv"
-            else:
-                raise JobConfigurationError(
-                    f"Unsupported s3 format: {fmt!r} (expected parquet or csv)"
-                )
-        elif data_type == "csv":
-            fmt = raw.get("format", "")
-            # Legacy default: format="" never matched "csv" → Parquet.
-            provider_id = "tributo.csv" if fmt == "csv" else "tributo.parquet"
-        elif data_type == "parquet":
-            provider_id = "tributo.parquet"
-        elif data_type == "clickhouse":
-            provider_id = "tributo.clickhouse"
-        elif data_type == "doris":
-            provider_id = "tributo.doris"
-        elif data_type == "postgresql":
-            provider_id = "tributo.postgresql"
-        elif data_type == "iceberg":
-            provider_id = "tributo.iceberg"
-        elif data_type in _UNSUPPORTED_SQL_DIALECTS:
-            raise JobConfigurationError(
-                f"SQL dialect {data_type!r} is unsupported: "
-                f"{_UNSUPPORTED_SQL_DIALECTS[data_type]}"
-            )
-        else:
-            raise JobConfigurationError(
-                f"Unknown legacy source type: {data_type!r}. "
-                f"Available: {self.list_providers()}"
-            )
-        with self._lock:
-            cls = self._providers.get(provider_id)
-        if cls is None:
-            raise JobConfigurationError(
-                f"Legacy route {data_type!r} resolves to unregistered provider "
-                f"{provider_id!r}. Registered: {self.list_providers()}"
-            )
-        return cls()
-
 
 _registry = ProviderRegistry()
 _provider_plugins_loaded = False
@@ -328,13 +272,12 @@ def register_provider(cls: type[DataSourceProvider]) -> None:
 
 @PublicAPI(stability="beta")
 def resolve_provider(
-    source: CanonicalSourceInput | LegacySourceInput,
+    source: CanonicalSourceInput,
 ) -> DataSourceProvider:
-    """Resolve a canonical or legacy source to a provider instance.
+    """Resolve a canonical source to a provider instance.
 
     Raises:
-        JobConfigurationError: Unknown provider, unsupported dialect, or
-            unknown legacy type — with an explicit diagnostic.
+        JobConfigurationError: The provider, dialect, or source type is unsupported.
     """
     _ensure_provider_plugins_registered()
     return _registry.resolve(source)

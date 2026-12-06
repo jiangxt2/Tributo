@@ -66,7 +66,7 @@ from the legacy setup-only propagation rule.
 | `tributo.training.causal_estimator` | `beta` | Causal domain value types |
 | `tributo.training.algorithm_spec` | `beta` | Algorithm capability declarations |
 | `tributo.training.catalog` | `beta` | Algorithm registry |
-| `tributo.training.data_loader` | `beta` | Ray compatibility adapter over IngestionGateway |
+| `tributo.training.data_loader` | `beta` | Canonical source dictionary to Ray Dataset adapter over IngestionGateway |
 | `tributo.training.tune_config` | `beta` | Hyperparameter tuning config |
 | `tributo.training.portable_tune` | `alpha` | Portable distributed fit-only Tune execution; `extract_best_params` remains `beta` |
 | `tributo.training.tune_space` | `beta` | Search space definitions |
@@ -113,7 +113,6 @@ from the legacy setup-only propagation rule.
 | Module | Level | Notes |
 |--------|-------|-------|
 | `tributo.data.source_config` — canonical models and projection helpers | `stable` | Stable fields, defaults, JSON shapes, and projection semantics; `BuiltinSourceConfig`, `SourceConfig`, and `CanonicalSourceInput` use the same stable members |
-| `tributo.data.source_config` — legacy conversion and `RawSourceConfig` | `beta` | Compatibility input conversion and unknown-source passthrough |
 | `tributo.data.provider` — `DataSourceProvider` | `beta` | Logical normalization/planning contract; `normalize()` and `plan()` drive canonical ingestion, while `open()`/`DatasetHandle` remain an independent Provider SPI |
 | `tributo.data.transform_ir` | `stable` | Versioned bounded ETL contract; execution remains subject to the documented Ray and connector limitations |
 | `tributo.data.transform_compiler` | `developer` | Internal Ray expression translation |
@@ -317,12 +316,16 @@ custom Flavor execution follows its own declared contract.
 |---------|------------|-----------------|----------------|
 | `tributo.training.exporters.*` | `tributo.exporting.*` + `tributo.integrations.exporters.*` | v1.0.0 | ≥ 2 minor versions (E4) |
 | `tributo.exporting.protocols.SourceProvider` (name) | `ExportSourceProvider` (E1) | After E1 merge | 2 minor versions with DeprecationWarning |
-| Legacy flat data config | `CanonicalSourceInput` / `IngestionRequest` | v1.0.0 | Conversion-only adapter retained for its deprecation window; direct dispatch removed |
-| `TRIBUTO_DATA_BACKEND=legacy` | Default Provider/Gateway path | v1.0.0 | Selector is accepted with `FutureWarning` during the compatibility window; it no longer restores direct dispatch |
 | Third-party Provider `normalize()+open()` SPI | `plan()` + `EngineBinding` | v1.0.0 | Provider `open()` remains a standalone SPI; canonical Gateway never falls back and the removed Ray adapter warning is no longer emitted |
 | `tributo.job.RayJob` | `tributo.job.TributoClient` | Runtime warning exists in v1.0.0 | Removal version is not declared; the `stable` annotation remains authoritative until a separate API decision changes it |
 
 ## Beta compatibility exception
+
+The legacy flat data configuration helpers, `TRIBUTO_DATA_BACKEND`, the
+legacy Provider resolution branch, and its public input types are removed
+under the compatibility exception tracked in
+[#260](https://github.com/jiangxt2/Tributo/issues/260). See the
+[source configuration migration guide](data/user-guides/read-data.md#migrate-legacy-flat-source-configuration).
 
 The legacy Trainer lifecycle and batch inference entry points are removed
 without the usual Beta deprecation window as an approved exception. Use
