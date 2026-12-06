@@ -82,7 +82,9 @@ approved. They do not automatically block a change.
 - Baseline = mean of at least three runs on the baseline commit.
 - Candidate = mean of at least three runs on the candidate commit.
 - Change% = `(candidate - baseline) / baseline * 100`.
-- Compare variability before attributing a threshold breach to the change.
+- If a comparison exceeds a performance threshold, re-test under the same
+  conditions. Review the regression when two consecutive comparisons exceed
+  the same threshold.
 
 ## Review a regression
 

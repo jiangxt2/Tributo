@@ -53,8 +53,10 @@ Rules:
   always wins over alias, and registration fails fast on any ID↔ID, alias↔ID,
   or alias↔alias conflict (atomically — a failed registration leaves no partial
   entry).
-- Provider IDs are persisted in source configurations. A replacement uses a
-  distinct ID and documents any changes required in existing configurations.
+- Provider IDs are persisted in source configurations and remain immutable
+  once released. A replacement uses a distinct ID. Continue to resolve the
+  old ID during a documented transition period and explain how to migrate
+  existing configurations.
 - Provider IDs identify logical bounded data sources. The Binding selects the
   physical execution implementation.
 
