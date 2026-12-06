@@ -56,6 +56,45 @@ The caller owns the open result and closes it. The receipt describes the
 selected provider, binding, engine, source identity, and transform decision
 without containing credentials.
 
+## Migrate legacy flat source configuration
+
+Replace `load_ray_dataset_from_config()` with
+`load_ray_dataset_from_source()` and pass a canonical source dictionary.
+Replace `load_dataframe_from_config()` with the same call followed by
+`.to_pandas()` when the result fits in driver memory.
+
+The old loader treated `{"type": "csv", "path": "train.parquet"}` without
+`format` as Parquet. Use an explicit Parquet source to keep that behavior.
+For actual CSV files that used `format: csv`, set `type: csv` and omit
+`format`.
+
+```python
+from tributo.data import ParquetSourceConfig, resolve_provider
+from tributo.training.data_loader import load_ray_dataset_from_source
+
+# Load a Ray Dataset via the ingestion gateway.
+dataset = load_ray_dataset_from_source({"type": "parquet", "path": "train.parquet"})
+
+# Select a Provider when replacing resolve_provider(LegacySourceInput(...)).
+provider = resolve_provider(ParquetSourceConfig(path="train.parquet"))
+```
+
+- For `type: s3`, move the old `uri` to `path` and use `type: parquet` or
+  `type: csv` according to the file format. The old default was Parquet.
+  Carry over any existing `s3` settings and `columns` on the file source.
+- For ClickHouse and Doris queries, use `type: sql` and set `dialect` to
+  `clickhouse` or `doris`. For ClickHouse, drop the `ch_` prefix from
+  connection fields. Map `ch_sql` to `sql` and `ch_sql_params` to `params`.
+  Use `table` for structured PostgreSQL reads.
+- For Iceberg, use `type: iceberg` with the existing catalog and table settings.
+  For third-party sources, construct `ProviderSourceConfig` with the registered
+  provider ID, URI, and provider-specific options.
+
+Use the corresponding typed source model wherever custom code used
+`LegacyConfigNormalizer`. The canonical SQL path resolves runtime connection
+settings through the selected Provider. Remove `TRIBUTO_DATA_BACKEND` from the
+job environment and migrate the source dictionary separately.
+
 ## Migrate from Daft
 
 Replace `engine="daft"` with `engine="ray"` and consume the returned

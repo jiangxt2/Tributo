@@ -1,14 +1,10 @@
 """Tests for canonical input models.
 
-Covers the target ``provider/uri`` shape (``ProviderSourceConfig``), the
-structural discrimination of ``CanonicalSourceInput`` (type-shaped vs
-provider-shaped, never guessed from a bare dict), and the explicit legacy
-wrapper (``LegacySourceInput``).
+Covers the built-in and explicit Provider shapes accepted by
+``CanonicalSourceInput``.
 """
 
 from __future__ import annotations
-
-from dataclasses import FrozenInstanceError
 
 import pytest
 from pydantic import TypeAdapter, ValidationError
@@ -16,8 +12,6 @@ from pydantic import TypeAdapter, ValidationError
 from tributo.data.source_config import (
     CanonicalSourceInput,
     CsvSourceConfig,
-    LegacyConfigNormalizer,
-    LegacySourceInput,
     ParquetSourceConfig,
     ProviderSourceConfig,
     SqlSourceConfig,
@@ -112,28 +106,7 @@ class TestCanonicalSourceInput:
 
     def test_unknown_type_shape_rejected(self) -> None:
         # Unknown types do not silently pass through the canonical path;
-        # RawSourceConfig passthrough lives in the legacy layer only.
         with pytest.raises(ValidationError):
             TypeAdapter(CanonicalSourceInput).validate_python(
                 {"type": "unknown-source", "location": "example"}
-            )
-
-
-class TestLegacySourceInput:
-    """Explicit legacy wrapper — historical semantics live only here."""
-
-    def test_default_mode(self) -> None:
-        entry = LegacySourceInput(raw={"type": "csv"})
-        assert entry.mode == "legacy"
-        assert entry.raw == {"type": "csv"}
-
-    def test_frozen(self) -> None:
-        entry = LegacySourceInput(raw={"type": "parquet"})
-        with pytest.raises(FrozenInstanceError):
-            entry.__setattr__("raw", {"type": "s3"})
-
-    def test_canonical_provider_key_is_rejected_by_legacy_normalizer(self) -> None:
-        with pytest.raises(ValueError, match="canonical provider/uri"):
-            LegacyConfigNormalizer.normalize(
-                {"provider": "tributo.parquet", "uri": "data.parquet"}
             )

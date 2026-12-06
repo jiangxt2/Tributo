@@ -68,7 +68,7 @@ from the legacy setup-only propagation rule.
 | `tributo.training.causal_estimator` | `beta` | Causal domain value types |
 | `tributo.training.algorithm_spec` | `beta` | Algorithm capability declarations |
 | `tributo.training.catalog` | `beta` | Algorithm registry |
-| `tributo.training.data_loader` | `beta` | Ray compatibility adapter over IngestionGateway |
+| `tributo.training.data_loader` | `beta` | Canonical source dictionary to Ray Dataset adapter over IngestionGateway |
 | `tributo.training.tune_config` | `beta` | Hyperparameter tuning config |
 | `tributo.training.portable_tune` | `alpha` | Portable distributed fit-only Tune execution; `extract_best_params` remains `beta` |
 | `tributo.training.tune_space` | `beta` | Search space definitions |
@@ -115,7 +115,6 @@ from the legacy setup-only propagation rule.
 | Module | Level | Notes |
 |--------|-------|-------|
 | `tributo.data.source_config` — canonical models and projection helpers | `stable` | Stable fields, defaults, JSON shapes, and projection semantics; `BuiltinSourceConfig`, `SourceConfig`, and `CanonicalSourceInput` use the same stable members |
-| `tributo.data.source_config` — legacy conversion and `RawSourceConfig` | `beta` | Compatibility input conversion and unknown-source passthrough |
 | `tributo.data.provider` — `DataSourceProvider` | `beta` | Logical normalization/planning contract; `normalize()` and `plan()` drive canonical ingestion, while `open()`/`DatasetHandle` remain an independent Provider SPI |
 | `tributo.data.transform_ir` | `stable` | Versioned bounded ETL contract; execution remains subject to the documented Ray and connector limitations |
 | `tributo.data.transform_compiler` | `developer` | Internal Ray expression translation |

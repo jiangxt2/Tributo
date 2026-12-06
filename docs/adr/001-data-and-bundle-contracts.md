@@ -155,9 +155,9 @@ Rules:
 - Canonical input is **typed, never guessed from a bare dict**:
   `CanonicalSourceInput = BuiltinSourceConfig | ProviderSourceConfig`, where
   `ProviderSourceConfig` has the fields `provider` (full ID), `uri` and
-  `options` (single name — no `config`/`format_options` aliases). Legacy dicts
-  enter through `LegacySourceInput(raw=..., mode="legacy")`; the historical
-  `type=csv` → Parquet default exists only in that legacy layer.
+  `options` (single name — no `config`/`format_options` aliases). The flat
+  source compatibility layer was retired in
+  [#260](https://github.com/jiangxt2/Tributo/issues/260).
 
 ### D1+D2 Runtime Boundary
 
@@ -182,13 +182,10 @@ metadata-free validation and `IngestionGateway.open()` for lazy native-handle
 construction; they do not call Provider or Binding objects directly.
 
 Resolution order is explicit: `ProviderRegistry.resolve()` selects the provider
-(exact ID → alias → built-in legacy mapping), then the selected provider
+(exact ID → alias → canonical built-in route), then the selected provider
 `normalize()`s the input into `ResolvedSource`, then `plan()` returns the
 `LogicalScanPlan`, and the Gateway selects exactly one compatible Binding.
-`TRIBUTO_DATA_BACKEND=legacy` emits a `FutureWarning` and uses the same
-input conversion and Gateway as the default. Legacy flat
-dictionaries remain conversion-only inputs; `DatasetHandle` and Provider
-`open()` remain independent beta SPI contracts and are not alternate Gateway routes.
+`DatasetHandle` and Provider `open()` remain independent beta SPI contracts.
 
 Installed bounded-source extensions use two symmetric, descriptor-only entry
 point groups:

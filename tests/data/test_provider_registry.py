@@ -1,5 +1,4 @@
-"""ProviderRegistry contract tests: atomic registration, three-layer resolution,
-explicit legacy semantics, third-party manual registration."""
+"""Test atomic provider registration and canonical source resolution."""
 
 from __future__ import annotations
 
@@ -19,10 +18,7 @@ from tributo.data.provider_registry import (
     resolve_provider,
     unregister_provider,
 )
-from tributo.data.source_config import (
-    LegacySourceInput,
-    ProviderSourceConfig,
-)
+from tributo.data.source_config import ProviderSourceConfig
 from tributo.exceptions import JobConfigurationError
 
 
@@ -242,54 +238,10 @@ class TestResolveBuiltin:
             register_provider(ParquetProvider)
 
 
-class TestResolveLegacy:
-    """LegacySourceInput: historical semantics live only in this branch."""
-
-    @pytest.mark.parametrize(
-        ("raw", "expected"),
-        [
-            ({"type": "parquet", "path": "x"}, "tributo.parquet"),
-            ({"type": "s3", "uri": "s3://b/x"}, "tributo.parquet"),
-            ({"type": "s3", "uri": "s3://b/x", "format": "parquet"}, "tributo.parquet"),
-            ({"type": "s3", "uri": "s3://b/x", "format": "csv"}, "tributo.csv"),
-            # type=csv without format reads Parquet (historical default).
-            ({"type": "csv", "path": "x"}, "tributo.parquet"),
-            ({"type": "csv", "path": "x", "format": "csv"}, "tributo.csv"),
-            ({"type": "clickhouse", "ch_sql": "SELECT 1"}, "tributo.clickhouse"),
-            ({"type": "doris", "sql": "SELECT 1"}, "tributo.doris"),
-            ({"type": "postgresql", "table": "events"}, "tributo.postgresql"),
-            ({"type": "iceberg", "catalog": "c", "table": "t"}, "tributo.iceberg"),
-        ],
-    )
-    def test_legacy_route(self, raw: dict, expected: str) -> None:
-        provider = resolve_provider(LegacySourceInput(raw=raw))
-        assert provider.provider_id == expected
-
-    @pytest.mark.parametrize("dialect", ["mysql"])
-    def test_legacy_unsupported_sql(self, dialect: str) -> None:
-        with pytest.raises(JobConfigurationError, match=r"unsupported"):
-            resolve_provider(
-                LegacySourceInput(raw={"type": dialect, "sql": "SELECT 1"})
-            )
-
-    def test_legacy_unknown_type(self, mock_provider: object) -> None:
-        with pytest.raises(JobConfigurationError, match="Unknown legacy source type"):
-            resolve_provider(LegacySourceInput(raw={"type": "unknown-source"}))
-
-    def test_removed_lance_routes_fail_closed(self) -> None:
-        for name in ("lance", "tributo.lance"):
-            with pytest.raises(JobConfigurationError, match="provider"):
-                resolve_provider(ProviderSourceConfig(provider=name, uri="/data/table"))
-        with pytest.raises(JobConfigurationError, match="Unknown legacy source type"):
-            resolve_provider(LegacySourceInput(raw={"type": "lance", "path": "x"}))
-
-    def test_legacy_bad_s3_format(self) -> None:
-        with pytest.raises(JobConfigurationError, match="Unsupported s3 format"):
-            resolve_provider(
-                LegacySourceInput(
-                    raw={"type": "s3", "uri": "s3://b/x", "format": "orc"}
-                )
-            )
+def test_removed_lance_routes_fail_closed() -> None:
+    for name in ("lance", "tributo.lance"):
+        with pytest.raises(JobConfigurationError, match="provider"):
+            resolve_provider(ProviderSourceConfig(provider=name, uri="/data/table"))
 
 
 class TestThirdPartyRegistration:

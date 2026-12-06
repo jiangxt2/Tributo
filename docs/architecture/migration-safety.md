@@ -12,10 +12,9 @@ for examples.
 
 - Replace `DataConnector` reads with the Gateway and writes with
   `WriteRequest` and `WriteGateway`.
-- Replace flat dictionary loader calls with
-  `load_ray_dataset_from_source()` or an explicit `IngestionRequest`.
-  The old `load_ray_dataset_from_config()` path converts input for the same
-  Gateway. Unset `TRIBUTO_DATA_BACKEND=legacy`; it selects the same path.
+- Migrate callers of the former flat dictionary loaders and remove the former
+  backend selector from job environments. See the
+  [flat source migration guide](../data/user-guides/read-data.md#migrate-legacy-flat-source-configuration).
 - Third-party sources used through the Gateway implement Provider planning and
   install a matching Ray Binding. See [data contracts](../adr/001-data-and-bundle-contracts.md).
 - See [Lance migration](../data/index.md#lance-migration) for removed routes and
