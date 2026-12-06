@@ -25,6 +25,13 @@ integer binary label. It binds independent training and validation inputs. The
 binary classifier selects on validation log loss and uses two Ray Train workers.
 Allow enough Parquet blocks to give both workers input.
 
+Empty-shard recovery applies to fresh XGBoost fits. Once a worker restores a
+checkpoint, an empty shard raises a training error handled by the configured Ray
+Train failure policy. During recovery, the driver triggers materialization of
+the affected input in the Ray object store. The receipt field
+`driver_materialized_training_rows` counts rows collected into the driver
+process, which can be zero even when Ray materializes the input.
+
 ```{literalinclude} ../examples/doc_code/classification_case.py
 :language: python
 :pyobject: training_request

@@ -1,7 +1,7 @@
 """Deprecated compatibility imports for first-party exporter options.
 
 Concrete option schemas are owned by their integration plugins.  This module
-remains for the beta compatibility window and resolves old imports lazily.
+resolves old imports lazily.
 """
 
 from __future__ import annotations

@@ -1,13 +1,9 @@
 # Product scope
 
-Canonical definition of what Tributo is — and is not. This document is the
-authoritative reference for scoping decisions. When a proposed feature falls
-outside these boundaries, it requires either a scope amendment (new ADR) or
-explicit deferral to a future platform cycle.
+Tributo is a Ray-native ML framework and SDK. This page describes the
+responsibilities of Tributo, Ray, and external integrations.
 
 ## Positioning
-
-Tributo is a **Ray-native ML Framework/SDK** — not a multi-tenant ML Platform.
 
 | Aspect | In Scope (Framework/SDK) | Out of Scope (Platform) |
 |--------|--------------------------|------------------------|
@@ -47,20 +43,18 @@ carry their own integrity and provenance.
 
 ## Non-Goals (Explicitly Deferred)
 
-These are NOT in scope for the current architecture cycle. They are not
-permanently excluded — each has a re-evaluation trigger and will be reconsidered
-when that trigger fires.
+Revisit these boundaries in response to a concrete workload or integration.
 
-| Non-Goal | Why Deferred | Re-evaluation Trigger |
+| Non-Goal | Why Deferred | Reason to Revisit |
 |----------|-------------|----------------------|
 | Multi-tenant control plane | No production multi-tenant demand | Multiple teams request isolated namespaces/quotas |
 | Model Registry governance (approval, canary, rollback) | Out of scope for Framework SDK | External registry integration is requested |
 | Control plane HA / cross-region DR | Platform concern, not SDK concern | Tributo deployed as a service (not library) across regions |
 | Unify unrelated DAG implementations (`_common.dag`, `exporting.planner`) | Each serves a different domain; premature unification creates coupling | The implementations converge on identical semantics |
 | Full PluginManager with lifecycle | A descriptor-only ingestion SPI does not require a platform manager | Third-party extensions require shared lifecycle, isolation, or dependency management |
-| Unbounded streaming ingestion and delivery semantics | Outside the Tributo core; delegated to an external connector | A future connector passes its own source/sink semantics gate and receives a separate reintroduction ADR |
+| Unbounded streaming ingestion and delivery semantics | External connectors own message consumption and delivery | A concrete integration needs to share a contract with the SDK |
 | Automatic distributed conversion of arbitrary Trainer or sklearn estimators | Distribution requires algorithm-specific state semantics | A new algorithm implements and proves one supported distribution strategy |
-| TransformCompiler pushdown | No production Provider with benchmarked pushdown path | D1+D2 merged AND pushdown shows ≥ 20% improvement on ≥ 10 GB |
+| Additional TransformCompiler pushdown | Needs evidence from the affected workload | A benchmark shows a meaningful gain with equivalent results |
 
 ## Bounded Ingestion Boundary
 
@@ -87,18 +81,11 @@ the ingestion module does not implement graph sampling or expose a `GraphScan`.
 This keeps future source and algorithm evolution independent of downstream
 Training and Inference code.
 
-## Decision Governance
+## Scope changes
 
-Scope decisions follow this process:
-
-1. **Proposal**: Any contributor opens an issue with `[SCOPE]` prefix, describing
-   the proposed addition and how it relates to the current positioning.
-2. **Evaluation**: Maintainer checks against this document. If it falls within
-   Non-Goals, the re-evaluation trigger is checked.
-3. **Decision**: Recorded in `docs/architecture/decision-log.md` with date,
-   evidence, and rationale.
-4. **Amendment**: If scope changes (e.g., product direction shifts to Platform),
-   a new ADR is required — this document is updated and the old version is
-   archived.
+Describe the use case and revised ownership boundary in the implementation PR.
+Update this page when the supported scope changes. See the
+[architecture decision log](decision-log.md) for decisions behind the current
+scope.
 
 <!-- END -->

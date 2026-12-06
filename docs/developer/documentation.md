@@ -42,10 +42,10 @@ component, and emits explicit autodoc directives. `tools/check_docs.py` rejects
 missing, duplicated, unexpected, stale, or runtime-stability-mismatched
 targets.
 
-Deprecated behavior needs a replacement and the runtime removal facts that
-actually exist. If a warning conflicts with a stability annotation, document
-the conflict and request a separate API decision. Do not change stability in a
-documentation-only contribution.
+Describe the behavior of the documented release, including existing warnings
+and available replacements when relevant. Use the
+[version policy](../architecture/version-policy.md) to document breaking public
+API changes.
 
 ## Make examples verifiable
 
