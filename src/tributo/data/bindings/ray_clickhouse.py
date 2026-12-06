@@ -96,7 +96,7 @@ def _split_options(
     return {"split": "range", "range_column": sharding.columns[0]}
 
 
-def _discover_table_engine(target: SqlBindingTarget) -> str:
+def _discover_table_engine(target: SqlBindingTarget) -> str | None:
     from clickhouse_connect import get_client
 
     with get_client(
@@ -113,7 +113,11 @@ def _discover_table_engine(target: SqlBindingTarget) -> str:
             "SELECT engine FROM system.tables "
             "WHERE database = %(database)s AND name = %(table)s",
             parameters={"database": target.database, "table": target.table},
+            settings={"max_execution_time": 300},
         ).result_rows
+    if not rows:
+        # Let the connector's table discovery report an absent or inaccessible table.
+        return None
     if len(rows) != 1 or not isinstance(rows[0][0], str):
         raise DataSourceError("ClickHouse table engine metadata is unavailable")
     return rows[0][0]

@@ -843,6 +843,7 @@ def test_clickhouse_default_split_uses_table_engine(
         "SELECT engine FROM system.tables "
         "WHERE database = %(database)s AND name = %(table)s",
         parameters={"database": "analytics", "table": "events"},
+        settings={"max_execution_time": 300},
     )
     get_client.return_value.__exit__.assert_called_once()
     assert read_clickhouse.call_count == 1

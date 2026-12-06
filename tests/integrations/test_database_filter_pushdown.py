@@ -428,6 +428,15 @@ if _DATABASE == "clickhouse":
         assert len(reads) > 1
         assert all("_partition_id" in sql for sql in reads)
 
+    def test_clickhouse_default_read_preserves_missing_table_diagnostic() -> None:
+        source = _source(f"filter_fixture_{uuid.uuid4().hex}", "single").model_copy(
+            update={"partitioning": None}
+        )
+        with pytest.raises(
+            DataSourceError, match=r"build_native_plan .*with ObjectNotFoundError"
+        ):
+            open_ingestion(IngestionRequest(source=source, engine="ray"))
+
     def test_clickhouse_query_join_aggregation_and_residual_transform(
         table: str,
     ) -> None:
