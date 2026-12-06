@@ -82,17 +82,13 @@ approved. They do not automatically block a change.
 - Baseline = mean of at least three runs on the baseline commit.
 - Candidate = mean of at least three runs on the candidate commit.
 - Change% = `(candidate - baseline) / baseline * 100`.
-- A single run exceeding threshold triggers a **re-test** (not a pause).
-- Two consecutive comparisons over the threshold require review; no automated
-  pause exists.
+- Compare variability before attributing a threshold breach to the change.
 
 ## Review a regression
 
-1. Document the regression in `decision-log.md`.
-2. Identify root cause (profile, not speculate).
-3. Propose fix in a separate PR (do not mix with the migration PR).
-4. Re-benchmark after fix on both baseline and candidate commits.
-5. Thresholds must pass **twice consecutively** before unpausing.
+Profile the affected path and record the baseline, result, and decision in the
+relevant PR. Re-run the affected benchmark after a change intended to address
+the regression.
 
 ## Benchmark Script Template
 

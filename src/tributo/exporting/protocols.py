@@ -154,8 +154,8 @@ class ModelFactory(Protocol):
 def __getattr__(name: str) -> Any:
     """PEP 562 fallback — deprecated ``SourceProvider`` name.
 
-    Emits a ``DeprecationWarning`` (STABILITY.md: 2 minor versions after the
-    E1 rename).  ``F822`` for this module is suppressed via
+    Emits a ``DeprecationWarning`` and returns ``ExportSourceProvider``.
+    ``F822`` for this module is suppressed via
     ``per-file-ignores`` in ``pyproject.toml``: the name is provided
     dynamically by this function, which static AST analysis cannot see.
     """

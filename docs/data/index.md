@@ -47,7 +47,7 @@ Ray-only loaders are compatibility adapters over this same path.
 The remaining `scan_plan` types, `engine_binding`, Provider registries, and
 native Binding plans are Developer SPI for ingestion extensions and must not
 be imported by Training, Inference, or graph algorithms. Historical beta Provider
-exports remain only for their documented compatibility window.
+exports remain available for existing callers.
 
 Third-party bounded sources use `ProviderSourceConfig(provider, uri, options)` and may
 publish a versioned Provider descriptor through
@@ -90,7 +90,7 @@ For Parquet inference, the Python fields `output_mode`,
 `output_data_storage_version`, and `output_vector_columns`, and the JSON
 `output.mode`, `output.data_storage_version`, and `output.vector_columns`
 fields remain accepted but are deprecated and ignored. Remove them from
-saved configurations; they will be retained for at least two minor releases.
+saved configurations.
 Lance output remains unsupported.
 
 User-owned Ray jobs may use Ray Data `read_lance` and `Dataset.write_lance`;

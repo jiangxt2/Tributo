@@ -192,7 +192,7 @@ class PublicationHook(Protocol):
 
 
 # Descriptive alias used by the new dispatcher API.  The historical name stays
-# importable for the beta compatibility window.
+# importable through this compatibility path.
 PostPublishHook = PublicationHook
 
 
