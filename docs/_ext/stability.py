@@ -11,7 +11,7 @@ _STABILITY_CONTENT: dict[str, tuple[str, str]] = {
     ),
     "beta": (
         "Beta",
-        "May change with a documented deprecation notice.",
+        "Under active development. The API may change between releases.",
     ),
     "alpha": (
         "Alpha",

@@ -40,7 +40,7 @@ class Stability:
     """Stability levels for Tributo public API.
 
     - ``STABLE``: Backward-compatible within the same major version.
-    - ``BETA``: API may change with deprecation notice (≥ 2 minor versions).
+    - ``BETA``: API is under active development and may change between releases.
     - ``ALPHA``: Under active development; may change without notice.
     """
 

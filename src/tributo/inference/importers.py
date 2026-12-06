@@ -1,7 +1,7 @@
 """Compatibility imports for the Integrations-owned importer registry.
 
 New code imports from :mod:`tributo.integrations.model_importers`. This module
-remains for the documented alpha compatibility window.
+remains available for callers of the original import path.
 """
 
 from tributo.integrations.model_importers.registry import (

@@ -148,7 +148,8 @@ Run a CI-authorized suite through its locked environment and hard budget:
 python3 scripts/ci_test_plan.py run --suite policy --prepare
 ```
 
-Run the repository PR check before review:
+Run the combined local checks when the change needs broader static
+validation:
 
 ```bash
 uv run --locked --no-sync python scripts/pr-precheck.py
