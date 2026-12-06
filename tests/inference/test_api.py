@@ -6,7 +6,17 @@ import ast
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-from tests.inference.test_executor import _plan
+import pytest
+
+from tests.inference.test_executor import (
+    _BoundSink,
+    _Dataset,
+    _executor,
+    _Factory,
+    _Inputs,
+    _plan,
+    _Sink,
+)
 from tributo.inference.api import (
     prepared_inference_plan,
     run_inference,
@@ -101,6 +111,90 @@ def test_run_resolved_inference_does_not_resolve_again() -> None:
     assert executor.execute.call_args.args[1] is sink
 
 
+def test_request_opt_in_propagates_to_the_explicit_local_resolver() -> None:
+    error = PermissionError("local input")
+    resolver = MagicMock()
+    resolver.resolve.return_value = _plan()
+
+    with pytest.raises(PermissionError) as caught:
+        run_inference(
+            _request(),
+            resolver=resolver,
+            executor=_executor(_Inputs(error=error)),
+            sink=_Sink(),
+            passthrough_exceptions=True,
+        )
+
+    assert caught.value is error
+
+
+def test_opt_in_keeps_default_input_acquisition_structured() -> None:
+    kernel_provider = MagicMock()
+    kernel_provider.prediction_factory.return_value = _Factory()
+
+    with patch(
+        "tributo.inference.executor.IngestionGatewayInputResolver.open",
+        side_effect=PermissionError("extension detail"),
+    ):
+        result = run_resolved_inference(
+            _plan(),
+            sink=_Sink(),
+            kernel_provider=kernel_provider,
+            passthrough_exceptions=True,
+        )
+
+    assert result.failure is not None
+    assert result.failure.phase == "acquisition"
+    assert result.failure.error_type == "PermissionError"
+    assert "extension detail" not in result.model_dump_json()
+
+
+def test_opt_in_distinguishes_explicit_and_provider_bound_sinks() -> None:
+    plan = _plan()
+    error = PermissionError("extension write detail")
+    bound_sink = _BoundSink(_Sink(error), plan.result_sink)
+    provider = MagicMock()
+    provider.bind.return_value = bound_sink
+
+    result = run_resolved_inference(
+        plan,
+        executor=_executor(_Inputs(_Dataset())),
+        sink_provider=provider,
+        passthrough_exceptions=True,
+    )
+
+    assert result.failure is not None
+    assert result.failure.phase == "sink"
+    assert "extension write detail" not in result.model_dump_json()
+
+    with pytest.raises(PermissionError) as caught:
+        run_resolved_inference(
+            plan,
+            executor=_executor(_Inputs(_Dataset())),
+            bound_sink=bound_sink,
+            passthrough_exceptions=True,
+        )
+
+    assert caught.value is error
+
+
+def test_opt_in_rejects_custom_executor_before_binding_output() -> None:
+    executor = MagicMock()
+    provider = MagicMock()
+
+    with pytest.raises(ValueError, match="requires the built-in RayMapBatchesExecutor"):
+        run_resolved_inference(
+            _plan(),
+            executor=executor,
+            sink_provider=provider,
+            passthrough_exceptions=True,
+        )
+
+    provider.bind.assert_not_called()
+    provider.create.assert_not_called()
+    executor.execute.assert_not_called()
+
+
 def test_run_prepared_inference_uses_only_injected_ports() -> None:
     plan = prepared_inference_plan(_plan())
     result = _failed_result()
@@ -127,6 +221,24 @@ def test_run_prepared_inference_uses_only_injected_ports() -> None:
     assert (
         executor.execute_prepared.call_args.kwargs["kernel_factory"] is kernel_factory
     )
+
+
+def test_prepared_opt_in_preserves_explicit_sink_exception() -> None:
+    plan = _plan()
+    error = PermissionError("local output")
+    opened = _Inputs(_Dataset()).opened
+
+    with pytest.raises(PermissionError) as caught:
+        run_prepared_inference(
+            prepared_inference_plan(plan),
+            opened_input=opened,
+            kernel_factory=_Factory(),
+            sink=_BoundSink(_Sink(error), plan.result_sink),
+            passthrough_exceptions=True,
+        )
+
+    assert caught.value is error
+    assert opened.cancel_calls == 1
 
 
 def test_default_executor_receives_injected_model_kernel_factory() -> None:

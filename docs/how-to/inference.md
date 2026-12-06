@@ -29,6 +29,23 @@ selected sink. For Ray Jobs and KubeRay, use the
 [cluster steps](../examples/end-to-end.md#submit-the-case-to-a-ray-cluster)
 with worker-visible storage for data, models, and results.
 
+## Catch errors from trusted local components
+
+The in-process Python API normally returns a failed `InferenceResult` with a
+sanitized diagnostic for execution failures. Use `passthrough_exceptions=True`
+with `run_inference`, `run_resolved_inference`, or `run_prepared_inference`
+to catch original errors from trusted components supplied directly to the
+built-in executor. For example, pass a `RayMapBatchesExecutor` with your own
+input resolver to `run_resolved_inference` and catch its `PermissionError`
+with a regular Python exception handler.
+
+Treat a propagated exception and its traceback as application data. Errors
+from automatically resolved input or output extensions, write gateway errors,
+Ray transport errors, and built-in sink materialization failures still use
+structured diagnostics. Check the returned result as well as handling
+exceptions. If a write may have taken effect, reconcile the target before
+retrying. Ray Jobs submissions use the default result behavior.
+
 ## Submit a JSON request to Ray Jobs
 
 `tributo infer` accepts an [InferenceRequest](../reference/api/inference-serving.md)
