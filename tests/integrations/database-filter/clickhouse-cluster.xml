@@ -1,0 +1,14 @@
+<clickhouse>
+    <remote_servers>
+        <tributo_local>
+            <shard>
+                <replica>
+                    <host>127.0.0.1</host>
+                    <port>9000</port>
+                    <user>tributo</user>
+                    <password from_env="CLICKHOUSE_PASSWORD"/>
+                </replica>
+            </shard>
+        </tributo_local>
+    </remote_servers>
+</clickhouse>

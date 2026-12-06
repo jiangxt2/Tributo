@@ -381,6 +381,53 @@ if _DATABASE == "doris":
 
 if _DATABASE == "clickhouse":
 
+    @pytest.mark.parametrize("engine", ["View", "Distributed"])
+    def test_clickhouse_default_read_uses_single_for_logical_tables(
+        table: str, engine: str
+    ) -> None:
+        name = f"filter_fixture_{uuid.uuid4().hex}"
+        if engine == "View":
+            create = f"CREATE VIEW `{name}` AS SELECT * FROM `{table}`"
+            drop = f"DROP VIEW `{name}`"
+        else:
+            create = (
+                f"CREATE TABLE `{name}` AS `{table}` "
+                f"ENGINE = Distributed('tributo_local', 'tributo_filters', '{table}')"
+            )
+            drop = f"DROP TABLE `{name}`"
+        with _clickhouse() as client:
+            client.command(create)
+            try:
+                source = _source(name, "single")
+                with open_ingestion(
+                    IngestionRequest(source=source, engine="ray")
+                ) as result:
+                    reference = result.handle.dataset.take_all()
+                default_source = source.model_copy(update={"partitioning": None})
+                with open_ingestion(
+                    IngestionRequest(source=default_source, engine="ray")
+                ) as result:
+                    rows = result.handle.dataset.take_all()
+                assert _multiset(rows) == _multiset(reference) == _multiset(_ROWS)
+            finally:
+                client.command(drop)
+
+    def test_clickhouse_default_mergetree_read_keeps_physical_partitions(
+        table: str,
+    ) -> None:
+        source = _source(table, "single").model_copy(update={"partitioning": None})
+        before = {record["event_id"] for record in execution_records(table)}
+        with open_ingestion(IngestionRequest(source=source, engine="ray")) as result:
+            rows = result.handle.dataset.take_all()
+        assert _multiset(rows) == _multiset(_ROWS)
+        reads = [
+            record["sql"]
+            for record in execution_records(table)
+            if record["event_id"] not in before
+        ]
+        assert len(reads) > 1
+        assert all("_partition_id" in sql for sql in reads)
+
     def test_clickhouse_query_join_aggregation_and_residual_transform(
         table: str,
     ) -> None:

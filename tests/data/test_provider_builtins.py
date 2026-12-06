@@ -753,6 +753,7 @@ class TestSqlProviderNormalize:
         assert plan.sharding.mode is (
             SqlShardMode.SINGLE if dialect == "postgresql" else SqlShardMode.AUTO
         )
+        assert ("partitioning_omitted" in plan.options) == (dialect == "clickhouse")
 
     def test_sql_partitioning_modes_are_preserved_in_plan(self) -> None:
         from tributo.data.scan_plan import SqlShardMode
@@ -786,6 +787,8 @@ class TestSqlProviderNormalize:
         assert auto_plan.sharding.mode is SqlShardMode.AUTO
         assert auto_plan.sharding.target_partitions == 6
         assert single_plan.sharding.mode is SqlShardMode.SINGLE
+        assert "partitioning_omitted" not in auto_plan.options
+        assert "partitioning_omitted" not in single_plan.options
 
     def test_postgresql_database_schema_is_part_of_structured_target(self) -> None:
         from tributo.data.scan_plan import SqlScan, SqlTableRead

@@ -7,6 +7,7 @@ from datetime import datetime
 from decimal import Decimal
 from types import ModuleType
 from typing import Any
+from unittest.mock import MagicMock
 
 import pyarrow as pa
 import pytest
@@ -35,6 +36,7 @@ from tributo.data.ingestion import (
     RayDataHandle,
     ReadOptions,
 )
+from tributo.data.provider_builtins import ClickHouseProvider
 from tributo.data.refs import digest
 from tributo.data.scan_plan import (
     CatalogTableRef,
@@ -46,6 +48,7 @@ from tributo.data.scan_plan import (
     SqlTableRead,
     TableScan,
 )
+from tributo.data.source_config import SqlPartitioning, SqlSourceConfig
 from tributo.data.transform_ir import TransformPipeline
 from tributo.exceptions import JobConfigurationError
 
@@ -781,6 +784,120 @@ def test_ray_clickhouse_binding_maps_auto_to_partition(
     assert calls[0]["split"] == "partition"
     assert calls[0]["target_tasks"] == 6
     assert calls[0]["override_num_blocks"] == 6
+
+
+@pytest.fixture
+def clickhouse_readers(monkeypatch: pytest.MonkeyPatch) -> tuple[MagicMock, MagicMock]:
+    driver = ModuleType("clickhouse_connect")
+    get_client = driver.get_client = MagicMock()
+    monkeypatch.setitem(sys.modules, "clickhouse_connect", driver)
+    connector = ModuleType("ray_clickhouse")
+    read_clickhouse = connector.read_clickhouse = MagicMock(return_value=_RayDataset())
+    monkeypatch.setitem(sys.modules, "ray_clickhouse", connector)
+    monkeypatch.setattr(
+        "tributo.data.bindings.ray_clickhouse.importlib.metadata.version",
+        lambda name: RAY_VERSION,
+    )
+    return get_client, read_clickhouse
+
+
+def _clickhouse_table_request(
+    partitioning: SqlPartitioning | None = None,
+    target_parallelism: int | None = None,
+) -> BindingCompileRequest:
+    provider = ClickHouseProvider()
+    source = provider.normalize(
+        SqlSourceConfig(
+            dialect="clickhouse",
+            database="analytics",
+            table="events",
+            partitioning=partitioning,
+        )
+    )
+    return _request(
+        provider.plan(source),
+        runtime_options=dict(source.runtime_options),
+        read_options=ReadOptions(target_parallelism=target_parallelism),
+    )
+
+
+@pytest.mark.parametrize(
+    ("engine", "expected_split"),
+    [
+        pytest.param("View", "single", id="view"),
+        pytest.param("Distributed", "single", id="distributed"),
+        pytest.param("ReplicatedMergeTree", "partition", id="mergetree"),
+        pytest.param("MaterializedView", "partition", id="unhandled-engine"),
+    ],
+)
+def test_clickhouse_default_split_uses_table_engine(
+    clickhouse_readers: tuple[MagicMock, MagicMock], engine: str, expected_split: str
+) -> None:
+    get_client, read_clickhouse = clickhouse_readers
+    metadata = get_client.return_value.__enter__.return_value
+    metadata.query.return_value.result_rows = [(engine,)]
+
+    RayClickHouseBinding().compile(_clickhouse_table_request())
+
+    metadata.query.assert_called_once_with(
+        "SELECT engine FROM system.tables "
+        "WHERE database = %(database)s AND name = %(table)s",
+        parameters={"database": "analytics", "table": "events"},
+    )
+    get_client.return_value.__exit__.assert_called_once()
+    assert read_clickhouse.call_count == 1
+    assert read_clickhouse.call_args.kwargs["split"] == expected_split
+
+
+@pytest.mark.parametrize(
+    ("partitioning", "target_parallelism", "expected_split"),
+    [
+        pytest.param(
+            SqlPartitioning(mode="auto"), None, "partition", id="explicit-auto"
+        ),
+        pytest.param(
+            SqlPartitioning(mode="parallel", column="id"),
+            None,
+            "range",
+            id="explicit-parallel",
+        ),
+        pytest.param(
+            SqlPartitioning(mode="single"), None, "single", id="explicit-single"
+        ),
+        pytest.param(None, 2, "partition", id="parallelism-hint"),
+    ],
+)
+def test_clickhouse_explicit_hints_skip_default_engine_lookup(
+    clickhouse_readers: tuple[MagicMock, MagicMock],
+    partitioning: SqlPartitioning | None,
+    target_parallelism: int | None,
+    expected_split: str,
+) -> None:
+    get_client, read_clickhouse = clickhouse_readers
+    RayClickHouseBinding().compile(
+        _clickhouse_table_request(partitioning, target_parallelism)
+    )
+
+    get_client.assert_not_called()
+    assert read_clickhouse.call_args.kwargs["split"] == expected_split
+    if target_parallelism is not None:
+        assert read_clickhouse.call_args.kwargs["target_tasks"] == target_parallelism
+
+
+def test_clickhouse_default_split_propagates_engine_discovery_error(
+    clickhouse_readers: tuple[MagicMock, MagicMock],
+) -> None:
+    get_client, read_clickhouse = clickhouse_readers
+    metadata = get_client.return_value.__enter__.return_value
+    metadata.query.side_effect = PermissionError("private driver diagnostic")
+
+    with pytest.raises(BindingStageError, match="build_native_plan") as exc_info:
+        RayClickHouseBinding().compile(_clickhouse_table_request())
+
+    assert exc_info.value.exception_type == "PermissionError"
+    assert "private driver diagnostic" not in str(exc_info.value)
+    get_client.return_value.__exit__.assert_called_once()
+    read_clickhouse.assert_not_called()
 
 
 def test_ray_clickhouse_range_rejects_multiple_columns() -> None:
