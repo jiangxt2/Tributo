@@ -489,7 +489,7 @@ def test_framework_native_runtime_counts_routes_before_trainer_and_fit(
         def training_loop(self) -> None:
             raise AssertionError("framework-native execution launched Ray Train V1")
 
-    class Algorithm:
+    class Algorithm(FrameworkNativeAlgorithm):
         @staticmethod
         def _empty_training_input_error() -> AlgorithmConfigurationError:
             return AlgorithmConfigurationError("XGBoost train input has 0 rows")

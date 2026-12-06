@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from ray.train import DataConfig
 
+from tributo.algorithms.api.errors import AlgorithmExecutionError
 from tributo.util.annotations import DeveloperAPI
 
 if TYPE_CHECKING:
@@ -14,9 +16,39 @@ if TYPE_CHECKING:
     from ray.data import DataIterator, Dataset, NodeIdStr
 
 
+@dataclass(frozen=True)
+class EmptyWorkerShards:
+    """Return the roles with an empty shard before any model updates."""
+
+    roles: tuple[str, ...]
+
+
+def split_dataset_rows(
+    dataset: Dataset, row_count: int, worker_count: int
+) -> tuple[Dataset, ...]:
+    """Split known rows into disjoint, non-empty shards through Ray Data."""
+    if worker_count < 1 or row_count < worker_count:
+        raise AlgorithmExecutionError(
+            f"Cannot assign {row_count} rows to {worker_count} workers"
+        )
+    if worker_count == 1:
+        return (dataset,)
+    boundaries = [row_count * rank // worker_count for rank in range(1, worker_count)]
+    return tuple(dataset.split_at_indices(boundaries))
+
+
 @DeveloperAPI
 class ExactCoverageDataConfig(DataConfig):
     """Keep every input row when Ray Train assigns Dataset iterators."""
+
+    def __init__(
+        self,
+        *args: Any,
+        assigned_shards: Mapping[str, tuple[Dataset, ...]] | None = None,
+        **kwargs: Any,
+    ) -> None:
+        super().__init__(*args, **kwargs)
+        self._assigned_shards = dict(assigned_shards or {})
 
     @DeveloperAPI
     def configure(
@@ -27,7 +59,7 @@ class ExactCoverageDataConfig(DataConfig):
         worker_node_ids: list[NodeIdStr] | None,
         **kwargs: Any,
     ) -> list[dict[str, DataIterator]]:
-        """Mirror Ray 2.59.0 ``DataConfig`` except for ``equal=False``."""
+        """Assign prepared shards, or stream with Ray's lossless split."""
         del worker_handles, kwargs
         output: list[dict[str, DataIterator]] = [{} for _ in range(world_size)]
         for dataset_name, dataset in datasets.items():
@@ -41,6 +73,9 @@ class ExactCoverageDataConfig(DataConfig):
         )
         locality_hints = worker_node_ids if self._enable_shard_locality else None
         for name, dataset in datasets.items():
+            if name in self._assigned_shards:
+                self._assign_shards(name, output)
+                continue
             configured = self._configured_copy(name, dataset)
             if name in datasets_to_split:
                 splits = configured.streaming_split(
@@ -54,6 +89,18 @@ class ExactCoverageDataConfig(DataConfig):
                 for rank in range(world_size):
                     output[rank][name] = configured.iterator()
         return output
+
+    def _assign_shards(self, name: str, output: list[dict[str, DataIterator]]) -> None:
+        shards = self._assigned_shards[name]
+        if len(shards) != len(output):
+            raise AlgorithmExecutionError(
+                f"Prepared shards for role {name!r} do not match the worker count"
+            )
+        for assignment, shard in zip(output, shards, strict=True):
+            configured = self._configured_copy(name, shard)
+            if configured.name is None:
+                configured.set_name(name)
+            assignment[name] = configured.iterator()
 
     def _configured_copy(self, name: str, dataset: Dataset) -> Dataset:
         configured = dataset.copy(dataset)
@@ -106,4 +153,9 @@ class TorchRoleDataConfig(ExactCoverageDataConfig):
         return output
 
 
-__all__ = ["ExactCoverageDataConfig", "TorchRoleDataConfig"]
+__all__ = [
+    "EmptyWorkerShards",
+    "ExactCoverageDataConfig",
+    "TorchRoleDataConfig",
+    "split_dataset_rows",
+]

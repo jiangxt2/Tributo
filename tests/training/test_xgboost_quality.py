@@ -86,7 +86,10 @@ def test_empty_training_input_reaches_ray_job_logs(case: str) -> None:
             ["logs", "--address", DEFAULT_DASHBOARD_URL, job_id],
         )
         assert logs.exit_code == 0, logs.output
-        assert "EmptyTrainingInputError: XGBoost train input has 0 rows" in logs.stdout
+        assert (
+            "EmptyTrainingInputError: XGBoost train input has 0 rows for 2 workers"
+            in logs.stdout
+        )
         assert "XGBoost train schema is unavailable" not in logs.stdout
 
 
@@ -130,6 +133,18 @@ def test_xgboost_training_and_persisted_predictions_preserve_quality() -> None:
     assert result["status"] == JobStatus.SUCCEEDED, (
         f"{client.get_job_info(job_id).message}\n{logs}"
     )
+    normal, train_empty, validation_empty, tune_empty = logs.split(
+        "XGBOOST_EMPTY_SHARD_PHASE:"
+    )
+    for phase, recovered in (
+        (normal, ()),
+        (train_empty, ("train",)),
+        (validation_empty, ("validation",)),
+        (tune_empty, ("train", "validation")),
+    ):
+        for role in ("train", "validation"):
+            message = f"Repartitioning XGBoost {role} rows after an empty worker shard"
+            assert phase.count(message) == int(role in recovered), phase
     evidence = json.loads(result_path.read_text(encoding="utf-8"))
     assert evidence["status"] == "succeeded"
     assert evidence["cluster_nodes"] >= 2

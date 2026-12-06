@@ -27,6 +27,7 @@ from tributo.algorithms.api import (
     WorkerExecutionResult,
     WorkerResources,
 )
+from tributo.algorithms.api.errors import EmptyTrainingInputError
 from tributo.algorithms.api.models import (
     FORMAL_DISTRIBUTED_STRATEGY_CONTRACTS,
     InputCoverageContract,
@@ -590,6 +591,36 @@ def _algorithm(envelope: RuntimeExecutionEnvelope) -> FrameworkNativeAlgorithm:
     return value
 
 
+def _fit_trainer(trainer: object, result_policy: ResultPolicy) -> object:
+    legacy_module = sys.modules.get("ray.train.base_trainer")
+    legacy_trainer = getattr(legacy_module, "BaseTrainer", None)
+    if isinstance(legacy_trainer, type) and isinstance(trainer, legacy_trainer):
+        raise AlgorithmConfigurationError(
+            "framework-native Ray Train plugins must build a Ray Train V2 "
+            "Trainer with V2 configuration types"
+        )
+    if result_policy is ResultPolicy.FIT_ONLY:
+        from tributo.training.portable_tune import _trial_reporter
+
+        reporter = _trial_reporter.get()
+        if reporter is not None:
+            from ray.train.v2.api.callback import UserCallback
+            from ray.train.v2.api.config import RunConfig as TrainRunConfig
+            from ray.train.v2.api.data_parallel_trainer import DataParallelTrainer
+
+            if isinstance(trainer, DataParallelTrainer):
+                config = cast(TrainRunConfig, trainer.run_config)
+                # Ray Train V2 initializes callbacks to a list.
+                callbacks = cast(list[UserCallback], config.callbacks)
+                callbacks.append(reporter)
+    fit = getattr(trainer, "fit", None)
+    if not callable(fit):
+        raise AlgorithmConfigurationError(
+            "framework-native build_trainer must return a fit-capable object"
+        )
+    return fit()
+
+
 @DeveloperAPI
 class FrameworkNativeRuntime:
     """Run an installed framework trainer and require framework evidence."""
@@ -668,39 +699,12 @@ class FrameworkNativeRuntime:
                 policy=policy,
                 empty_training_input_error=algorithm._empty_training_input_error,
             )
-            trainer = algorithm.build_trainer(
+            result = algorithm._fit(
                 plan.algorithm_config,
                 datasets,
+                expected_input_role_rows,
+                lambda trainer: _fit_trainer(trainer, distribution.result_policy),
             )
-            legacy_module = sys.modules.get("ray.train.base_trainer")
-            legacy_trainer = getattr(legacy_module, "BaseTrainer", None)
-            if isinstance(legacy_trainer, type) and isinstance(trainer, legacy_trainer):
-                raise AlgorithmConfigurationError(
-                    "framework-native Ray Train plugins must build a Ray Train V2 "
-                    "Trainer with V2 configuration types"
-                )
-            if distribution.result_policy is ResultPolicy.FIT_ONLY:
-                from tributo.training.portable_tune import _trial_reporter
-
-                reporter = _trial_reporter.get()
-                if reporter is not None:
-                    from ray.train.v2.api.callback import UserCallback
-                    from ray.train.v2.api.config import RunConfig as TrainRunConfig
-                    from ray.train.v2.api.data_parallel_trainer import (
-                        DataParallelTrainer,
-                    )
-
-                    if isinstance(trainer, DataParallelTrainer):
-                        config = cast(TrainRunConfig, trainer.run_config)
-                        # Ray Train V2 initializes callbacks to a list.
-                        callbacks = cast(list[UserCallback], config.callbacks)
-                        callbacks.append(reporter)
-            fit = getattr(trainer, "fit", None)
-            if not callable(fit):
-                raise AlgorithmConfigurationError(
-                    "framework-native build_trainer must return a fit-capable object"
-                )
-            result = fit()
             evidence = algorithm.collect_evidence(result)
             if not isinstance(evidence, Mapping):
                 raise AlgorithmExecutionError(
@@ -758,6 +762,9 @@ class FrameworkNativeRuntime:
                     "driver_materialized_training_rows": 0,
                 },
             )
+        except EmptyTrainingInputError as exc:
+            worker_count = envelope.plan.runtime.worker_count
+            raise EmptyTrainingInputError(f"{exc} for {worker_count} workers") from exc
         except ray.exceptions.RayError as exc:
             raise AlgorithmExecutionError(
                 f"framework-native execution failed: {type(exc).__name__}"

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Generic, Iterable, Protocol, TypeVar, runtime_checkable
 
@@ -212,6 +212,16 @@ class FrameworkNativeAlgorithm(ABC):
         datasets: Mapping[str, object],
     ) -> object:
         """Construct the framework-native distributed trainer."""
+
+    def _fit(
+        self,
+        config: Mapping[str, Any],
+        datasets: Mapping[str, object],
+        expected_role_rows: Mapping[str, int],
+        fit_trainer: Callable[[object], object],
+    ) -> object:
+        """Run framework training with the runtime's fit and callback handling."""
+        return fit_trainer(self.build_trainer(config, datasets))
 
     @abstractmethod
     def collect_evidence(self, result: object) -> Mapping[str, Any]:
