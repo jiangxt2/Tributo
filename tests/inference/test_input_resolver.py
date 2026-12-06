@@ -177,14 +177,26 @@ class TestIngestionGatewayInputResolver:
         opened.close()
         assert close_calls == ["close"]
 
-    def test_open_cancels_when_worker_receipt_does_not_match_descriptor(self) -> None:
+    @pytest.mark.parametrize(
+        "cancel_fails", [False, True], ids=["cancel-succeeds", "cancel-fails"]
+    )
+    def test_open_cancels_when_worker_receipt_does_not_match_descriptor(
+        self, cancel_fails: bool, caplog: pytest.LogCaptureFixture
+    ) -> None:
         descriptor = _descriptor("2")
         bad_receipt = _receipt(descriptor).model_copy(update={"source_ref": "3" * 64})
         cancel_calls: list[str] = []
+        private_detail = "private cancellation detail"
+
+        def cancel() -> None:
+            cancel_calls.append("cancel")
+            if cancel_fails:
+                raise RuntimeError(private_detail)
+
         result = IngestionOpenResult(
             handle=RayDataHandle(object()),
             receipt=bad_receipt,
-            cancel_callback=lambda: cancel_calls.append("cancel"),
+            cancel_callback=cancel,
         )
         gateway = _Gateway([descriptor], result)
         selection = ResolvedInputSelection(
@@ -197,6 +209,14 @@ class TestIngestionGatewayInputResolver:
 
         assert cancel_calls == ["cancel"]
         assert result.closed is True
+        if cancel_fails:
+            assert any(
+                "cancel" in record.getMessage()
+                and "RuntimeError" in record.getMessage()
+                for record in caplog.records
+                if record.name == "tributo.inference.input_resolver"
+            )
+            assert private_detail not in caplog.text
 
     def test_open_rejects_non_ray_handle_without_implicit_conversion(self) -> None:
         descriptor = _descriptor("2")
