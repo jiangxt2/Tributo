@@ -236,6 +236,9 @@ def _verify_empty_shard_recovery(root: Path) -> None:
             rows = [worker.input_rows[role] for worker in receipt.workers]
             assert min(rows) > 0 and sum(rows) == len(frame)
 
+    # Keep Tune's experiment readback on the shared workspace while nested
+    # Ray jobs manage their own runtime environment working directories.
+    os.chdir(root.parent)
     tune_root = root / "recover-tune"
     tune_root.mkdir()
     paths, _ = _write_data(tune_root, frames, single_block_roles=frozenset(frames))
@@ -420,9 +423,6 @@ def main() -> None:
     }
     result_path = Path(os.environ["TRIBUTO_XGBOOST_QUALITY_RESULT"])
     result_path.parent.mkdir(parents=True, exist_ok=True)
-    # Keep Tune's experiment readback on the shared workspace while nested
-    # Ray jobs manage their own runtime environment working directories.
-    os.chdir(result_path.parent)
     with tempfile.TemporaryDirectory(
         prefix="xgboost-quality-", dir=result_path.parent
     ) as directory:
