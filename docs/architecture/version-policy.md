@@ -62,10 +62,13 @@ unregistered versions with a list of supported versions. Tributo writes
 **v1** for Bundles without an `explainability` descriptor and **v2** for
 Bundles that include one.
 
-When evolving the schema, verify that supported existing Bundles remain
-readable and that the writer declares the schema it emits. Changes to
-required fields, field semantics, or digest interpretation need explicit
-version handling.
+Readers must support the two preceding schema versions where they exist.
+Maintain read compatibility for two schema versions or two Tributo minor
+versions, whichever is longer.
+
+When evolving the schema, verify this compatibility and check that the writer
+declares the schema it emits. Changes to required fields, field semantics, or
+digest interpretation need explicit version handling.
 
 ## Plugin API Version
 
