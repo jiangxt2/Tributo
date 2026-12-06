@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Callable, Protocol, runtime_checkable
 
@@ -15,12 +16,15 @@ from tributo.data import (
     RayDataHandle,
     ray_worker_distribution_probe,
 )
+from tributo.data.ingestion import _diagnostic_error_type
 from tributo.exceptions import DataSourceError, JobConfigurationError
 from tributo.inference.contracts import ResolvedInputSelection
 from tributo.util.annotations import PublicAPI
 
 if TYPE_CHECKING:
     import ray.data
+
+logger = logging.getLogger(__name__)
 
 
 class _IngestionGatewayLike(Protocol):
@@ -116,7 +120,13 @@ class IngestionGatewayInputResolver:
                 )
             _compare_descriptor_receipt(execution_descriptor, result.receipt)
         except Exception:
-            result.cancel()
+            try:
+                result.cancel()
+            except Exception as cleanup_error:
+                logger.warning(
+                    "Failed to cancel invalid inference input; exception_type=%s",
+                    _diagnostic_error_type(type(cleanup_error).__name__),
+                )
             raise
         return OpenedInferenceInput(
             dataset=result.handle.dataset,
