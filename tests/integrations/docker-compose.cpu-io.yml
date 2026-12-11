@@ -42,13 +42,21 @@ services:
         ray start --address=cpu-ray:6379 --num-cpus=4 --object-store-memory=268435456 --labels='{"tributo-pool":"simulate-gpu"}' --block
     networks: [ray]
   storage:
-    image: ${TRIBUTO_CPU_IO_MINIO_IMAGE:-minio/minio:RELEASE.2025-09-07T16-13-09Z}
+    image: ${TRIBUTO_CPU_IO_RAY_IMAGE:-rayproject/ray:2.59.0-py313}
+    entrypoint: ["/usr/local/bin/minio"]
     command: ["server", "/data"]
+    user: "0:0"
     environment:
       MINIO_ROOT_USER: ${TRIBUTO_CPU_IO_ACCESS_KEY:?set by test runner}
       MINIO_ROOT_PASSWORD: ${TRIBUTO_CPU_IO_SECRET_KEY:?set by test runner}
     networks: [storage]
     volumes:
+      - type: bind
+        source: ${TRIBUTO_CPU_IO_MINIO_BINARY:?set to an executable MinIO release binary}
+        target: /usr/local/bin/minio
+        read_only: true
+        bind:
+          create_host_path: false
       - data:/data
 
 networks:

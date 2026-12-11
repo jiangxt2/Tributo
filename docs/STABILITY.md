@@ -309,6 +309,7 @@ custom Flavor execution follows its own declared contract.
 |--------|-------|-------|
 | `tributo._common.storage_profiles` | `stable` | S3 profile values, named/default resolution, and credential-safe diagnostics |
 | `tributo._common.dependencies` | `beta` | Unified dependency probing layer |
+| `tributo._common.cpu_io` | `alpha` through public re-exports | `CpuIOConfig` and `cpu_io_scope` are available from `tributo.data` |
 | `tributo._common` | `developer` | Internal shared package |
 | All other `tributo._common.*` | `developer` | Internal shared utilities |
 
