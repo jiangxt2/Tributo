@@ -15,6 +15,7 @@ from traceback import clear_frames
 from typing import TYPE_CHECKING, Any, cast
 from uuid import uuid4
 
+from tributo._common.cpu_io import cpu_io_scope
 from tributo.algorithms.api import (
     AlgorithmConfigurationError,
     AlgorithmExecutionError,
@@ -37,6 +38,7 @@ from tributo.integrations.algorithm_runtimes.ray_data_config import (
     split_dataset_rows,
 )
 from tributo.integrations.algorithm_runtimes.ray_train import enable_ray_train_v2
+from tributo.training.checkpoint_io import open_checkpoint, report_checkpoint
 
 if TYPE_CHECKING:
     from ray.data import Dataset
@@ -69,6 +71,11 @@ class _EvidenceCollector:
 
 
 def _train_loop(config: dict[str, Any]) -> EmptyWorkerShards | None:
+    with cpu_io_scope(config.get("cpu_io")):
+        return _fit_worker(config)
+
+
+def _fit_worker(config: dict[str, Any]) -> EmptyWorkerShards | None:
     import ray
 
     from tributo.algorithms.builtin.xgboost.dependency import validate_xgboost
@@ -82,7 +89,6 @@ def _train_loop(config: dict[str, Any]) -> EmptyWorkerShards | None:
     import numpy as np
     import xgboost
     from ray import train
-    from ray.train import Checkpoint
 
     from tributo.algorithms.builtin.xgboost.checkpointing import (
         REPORT_KEY,
@@ -184,7 +190,7 @@ def _train_loop(config: dict[str, Any]) -> EmptyWorkerShards | None:
     if interval:
         checkpoint = train.get_checkpoint()
         if checkpoint is not None:
-            with checkpoint.as_directory() as directory:
+            with open_checkpoint(checkpoint) as directory:
                 restore_model, restored = read_checkpoint(
                     Path(directory),
                     identity=cast(Mapping[str, Any], identity),
@@ -214,9 +220,9 @@ def _train_loop(config: dict[str, Any]) -> EmptyWorkerShards | None:
                     state=state,
                     identity=cast(Mapping[str, Any], identity),
                 )
-                train.report(metrics, checkpoint=Checkpoint.from_directory(root))
+                report_checkpoint(metrics, root)
         else:
-            train.report(metrics)
+            report_checkpoint(metrics, None)
 
     with tempfile.TemporaryDirectory(prefix="tributo-xgboost-pages-") as cache_root:
         iterators: dict[str, Any] = {}
@@ -412,14 +418,16 @@ def _train_loop(config: dict[str, Any]) -> EmptyWorkerShards | None:
                     selected=raw,
                     metadata=metadata,
                 )
-            train.report(metrics, checkpoint=Checkpoint.from_directory(root))
+            report_checkpoint(metrics, root)
     else:
-        train.report(metrics)
+        report_checkpoint(metrics, None)
     return None
 
 
 class DistributedXGBoost(FrameworkNativeAlgorithm):
     """Train one synchronized Booster through Ray's public XGBoostTrainer."""
+
+    supports_cpu_io = True
 
     def __init__(self, plan: ResolvedAlgorithmPlan) -> None:
         self.plan = plan
@@ -621,6 +629,7 @@ class DistributedXGBoost(FrameworkNativeAlgorithm):
             xgboost_config=XGBoostConfig(),
             train_loop_config={
                 "expected_environment": expected_environment,
+                "cpu_io": self.plan.runtime.cpu_io,
                 "expected_environment_spec": self.plan.environment,
                 "expected_environment_versions": expected_versions,
                 "feature_names": list(binding.feature_names),

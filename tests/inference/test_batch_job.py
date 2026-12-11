@@ -5,14 +5,16 @@ from __future__ import annotations
 import argparse
 import base64
 import logging
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
 
 from tests.inference.test_executor import _plan
+from tests.inference.test_resolver import _request
 from tributo._common.logging_policy import POLICY_ENV, SETUP_HOOK, LoggingPolicy
 from tributo.inference.batch_job import _parse_args, _run_resolved_plan, main
-from tributo.inference.contracts import FailureDiagnostic
+from tributo.inference.contracts import FailureDiagnostic, RayExecutionPolicy
 
 pytestmark = pytest.mark.usefixtures("isolated_logging")
 
@@ -40,6 +42,42 @@ def test_resolved_plan_identity_is_verified(
 
     with pytest.raises(ValueError, match="run_id conflicts"):
         _run_resolved_plan("PLAN")
+
+
+def test_deferred_request_resolves_after_connecting_to_ray(monkeypatch):
+    plan = _plan()
+    request = _request(Path("/bundle")).model_copy(
+        update={
+            "execution": RayExecutionPolicy.model_validate(
+                {"cpu_io": {"label_selector": {"pool": "cpu"}}}
+            )
+        }
+    )
+    monkeypatch.setenv(
+        "REQUEST", base64.urlsafe_b64encode(request.model_dump_json().encode()).decode()
+    )
+    monkeypatch.setenv("TRIBUTO_RUN_ID", plan.run_id)
+    monkeypatch.setenv("TRIBUTO_ATTEMPT_ID", plan.attempt_id)
+    monkeypatch.setenv("TRIBUTO_SUBMISSION_ID", plan.submission_id)
+
+    with (
+        patch("tributo.inference.batch_job.ray.init") as init,
+        patch("tributo.inference.api.resolve_inference") as resolve,
+        patch(
+            "tributo.inference.api.run_resolved_inference",
+            return_value=MagicMock(status="succeeded"),
+        ) as run,
+    ):
+
+        def resolve_in_cluster(value):
+            init.assert_called_once()
+            assert value == request
+            return plan
+
+        resolve.side_effect = resolve_in_cluster
+        assert main(_parse_args(["--request-env", "REQUEST"])) == 0
+
+    run.assert_called_once_with(plan)
 
 
 def test_resolved_plan_submission_identity_is_verified(

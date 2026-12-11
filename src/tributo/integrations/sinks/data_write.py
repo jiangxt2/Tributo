@@ -21,6 +21,7 @@ class DataWriteResultSink:
 
     api_version: ClassVar[int] = 1
     sink_id: ClassVar[str] = "data-write-v1"
+    supports_cpu_io: ClassVar[bool] = True
 
     def __init__(self, gateway: WriteGateway | None = None) -> None:
         self._gateway = gateway or default_write_gateway()

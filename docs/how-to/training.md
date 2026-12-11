@@ -8,6 +8,22 @@ submitted through Ray Jobs or KubeRay.
 Tributo configures Ray Train automatically for its training algorithms on both
 profiles.
 
+## Keep storage I/O on CPU nodes
+
+For a Ray cluster with a separate storage-accessible CPU pool, set the
+optional `cpu_io` field on the algorithm execution JSON. For example,
+`"cpu_io": {"label_selector": {"pool": "cpu"}}` routes Tributo's external
+input, checkpoint, and Bundle operations to nodes with the matching Ray
+label. Workers exchange data and checkpoint files through Ray. Training
+resources, retries, and checkpoint frequency follow the existing settings.
+Ray Train starts its Controller on the CPU pool so it can initialize experiment
+storage even when the Tributo driver is on a node without storage access.
+
+Give the CPU pool access to the storage endpoints and use network policy
+to isolate compute nodes. The selector controls task placement. The network
+policy controls connectivity. Leave `cpu_io` out to use the default execution
+path.
+
 ## Train XGBoost
 
 Follow the [case setup](../examples/end-to-end.md#install-the-release), then use

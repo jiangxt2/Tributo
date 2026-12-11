@@ -26,14 +26,23 @@ from typing import Any, Sequence
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_MANIFEST = Path("ci/test-suites.json")
 TIERS = frozenset(
-    {"ci_fast", "ci_scheduled", "ci_database", "manual_external", "quarantine"}
+    {
+        "ci_fast",
+        "ci_scheduled",
+        "ci_database",
+        "ci_cpu_io",
+        "manual_external",
+        "quarantine",
+    }
 )
 CI_TIERS = frozenset({"ci_fast", "ci_scheduled"})
+OWNED_CI_TIERS = frozenset({"ci_database", "ci_cpu_io"})
 WORKFLOWS = frozenset(
-    {"matrix", "unit", "docs", "database", "scheduled", "external", "none"}
+    {"matrix", "unit", "docs", "database", "cpu_io", "scheduled", "external", "none"}
 )
 CI_PYTEST_ENTRYPOINT = ("python", "-m", "pytest")
 DATABASE_ENTRYPOINT = ("python", "tools/tributo_it.py", "run-database-filter")
+CPU_IO_ENTRYPOINT = ("python", "tools/run_cpu_io_ci.py")
 GOVERNED_MARKERS = frozenset(
     {
         "ci_safe",
@@ -697,6 +706,10 @@ def _workflow_errors(manifest: Manifest) -> list[str]:
             errors.append("database-filter gate must use if: always()")
         if "continue-on-error:" in database:
             errors.append("database-filter workflow cannot ignore failed validation")
+    if any(suite.tier == "ci_cpu_io" for suite in manifest.suites):
+        commands = active_commands.get(".github/workflows/cpu-io-isolation.yml", ())
+        if not _runs_planner_suite(commands, "cpu-io-isolation"):
+            errors.append("CPU I/O isolation CI must use its controlled suite runner")
 
     pr_path = ".github/workflows/pr-test-suite.yml"
     nightly_path = ".github/workflows/nightly-test.yml"
@@ -768,6 +781,21 @@ def _database_suite_error(suite: Suite) -> str | None:
     return None
 
 
+def _cpu_io_suite_error(suite: Suite) -> str | None:
+    if (
+        suite.suite_id != "cpu-io-isolation"
+        or suite.workflow != "cpu_io"
+        or suite.entrypoint != CPU_IO_ENTRYPOINT
+        or suite.args
+        or not suite.ci_allowed
+        or not suite.forbid_skips
+        or not 0 < suite.budget_seconds <= 450
+        or set(suite.requires) != {"docker", "owned_ray", "owned_minio"}
+    ):
+        return "ci_cpu_io is restricted to the owned CPU I/O isolation suite"
+    return None
+
+
 def audit_repository(manifest: Manifest) -> list[str]:
     """Return every manifest, inventory, budget, marker, and workflow violation."""
     errors: list[str] = []
@@ -784,9 +812,9 @@ def audit_repository(manifest: Manifest) -> list[str]:
     scheduled_budget = manifest.budgets["ci_scheduled_suite_seconds"]
     scheduled_total = 0
     for suite in manifest.suites:
-        if suite.tier in CI_TIERS | {"ci_database"} and not suite.ci_allowed:
+        if suite.tier in CI_TIERS | OWNED_CI_TIERS and not suite.ci_allowed:
             errors.append(f"CI suite {suite.suite_id} must set ci_allowed=true")
-        if suite.tier not in CI_TIERS | {"ci_database"} and suite.ci_allowed:
+        if suite.tier not in CI_TIERS | OWNED_CI_TIERS and suite.ci_allowed:
             errors.append(f"non-CI suite {suite.suite_id} must set ci_allowed=false")
         if suite.tier == "ci_fast" and suite.budget_seconds > fast_budget:
             errors.append(f"ci_fast suite {suite.suite_id} exceeds {fast_budget}s")
@@ -805,8 +833,12 @@ def audit_repository(manifest: Manifest) -> list[str]:
             database_error = _database_suite_error(suite)
             if database_error:
                 errors.append(database_error)
+        if suite.tier == "ci_cpu_io":
+            cpu_io_error = _cpu_io_suite_error(suite)
+            if cpu_io_error:
+                errors.append(cpu_io_error)
         if (
-            suite.tier in CI_TIERS | {"ci_database", "manual_external"}
+            suite.tier in CI_TIERS | OWNED_CI_TIERS | {"manual_external"}
             and not suite.entrypoint
         ):
             errors.append(f"executable suite {suite.suite_id} has no entrypoint")
@@ -991,7 +1023,7 @@ def build_plan(
             )
         elif suite.tier in {"manual_external", "quarantine"}:
             is_selected = fallback_all or _suite_triggered(suite, normalized_paths)
-        elif suite.tier == "ci_database":
+        elif suite.tier in OWNED_CI_TIERS:
             is_selected = fallback_all or _suite_triggered(suite, normalized_paths)
         if is_selected:
             selected[suite.tier].append(suite.suite_id)
@@ -1048,6 +1080,10 @@ def external_report(manifest: Manifest, plan: dict[str, Any]) -> str:
     if database_suites:
         lines.extend(("", "### Single-node database CI", ""))
         lines.extend(f"- `{suite_id}`" for suite_id in database_suites)
+    cpu_io_suites = plan["selected"].get("ci_cpu_io", [])
+    if cpu_io_suites:
+        lines.extend(("", "### CPU I/O isolation CI", ""))
+        lines.extend(f"- `{suite_id}`" for suite_id in cpu_io_suites)
     lines.extend(("", "### Required external validation", ""))
     manual = plan["selected"]["manual_external"]
     if manual:
@@ -1109,17 +1145,26 @@ def run_suite(
     prepare: bool,
     database: str | None = None,
     log_dir: Path | None = None,
+    wheel: Path | None = None,
 ) -> int:
     """Execute one CI-allowed suite with argv-only commands and a hard budget."""
     suite = manifest.suite(suite_id)
-    if suite.tier == "ci_database":
-        if _database_suite_error(suite) or database not in {"clickhouse", "doris"}:
-            raise ManifestError(
-                "Use the controlled single-node database suite with an explicit database"
-            )
-        command = [sys.executable, *suite.entrypoint[1:], "--database", database]
-        if log_dir is not None:
-            command.extend(("--log-dir", str(log_dir)))
+    if suite.tier in OWNED_CI_TIERS:
+        command = [sys.executable, *suite.entrypoint[1:]]
+        if suite.tier == "ci_cpu_io":
+            if _cpu_io_suite_error(suite) or wheel is None or not wheel.is_file():
+                raise ManifestError(
+                    "Use the controlled CPU I/O suite with an explicit Tributo Wheel"
+                )
+            command.extend(("--wheel", str(wheel.resolve())))
+        else:
+            if _database_suite_error(suite) or database not in {"clickhouse", "doris"}:
+                raise ManifestError(
+                    "Use the controlled single-node database suite with an explicit database"
+                )
+            command.extend(("--database", database))
+            if log_dir is not None:
+                command.extend(("--log-dir", str(log_dir)))
         process = subprocess.Popen(command, cwd=manifest.root)
         try:
             return process.wait(timeout=suite.budget_seconds)
@@ -1232,6 +1277,7 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument("--prepare", action="store_true")
     run.add_argument("--database", choices=("clickhouse", "doris"))
     run.add_argument("--log-dir", type=Path)
+    run.add_argument("--wheel", type=Path)
     return parser
 
 
@@ -1258,6 +1304,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 prepare=args.prepare,
                 database=args.database,
                 log_dir=args.log_dir,
+                wheel=args.wheel,
             )
 
         changed_paths = list(args.changed_path)

@@ -18,6 +18,7 @@ from packaging.requirements import InvalidRequirement, Requirement
 from packaging.specifiers import InvalidSpecifier, SpecifierSet
 from packaging.utils import canonicalize_name
 
+from tributo._common.cpu_io import CpuIOConfig
 from tributo._common.immutable import FrozenDict, deep_freeze, deep_thaw
 from tributo.algorithms.api.distribution import (
     DistributionSpec,
@@ -698,6 +699,7 @@ class RuntimeBinding:
     max_retries: int = 0
     resume_from: str | None = None
     memory_bytes: int | None = None
+    cpu_io: CpuIOConfig | None = None
 
     def __post_init__(self) -> None:
         _require_namespaced_id(self.runtime_id, "runtime_id")
@@ -1692,6 +1694,8 @@ class ResolvedAlgorithmPlan:
         }
         if self.runtime.memory_bytes is not None:
             runtime_payload["memory_bytes"] = self.runtime.memory_bytes
+        if self.runtime.cpu_io is not None:
+            runtime_payload["cpu_io"] = self.runtime.cpu_io.model_dump(mode="json")
         payload: dict[str, Any] = {
             "format_version": self.format_version,
             "operation": self.operation.value,

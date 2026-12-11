@@ -12,7 +12,12 @@ from pydantic import ValidationError
 from ray.exceptions import RayError
 
 from tests.support.runtime_versions import RAY_VERSION
-from tributo.data import IngestionDescriptor, IngestionPlanReceipt, IngestionRequest
+from tributo.data import (
+    CpuIOConfig,
+    IngestionDescriptor,
+    IngestionPlanReceipt,
+    IngestionRequest,
+)
 from tributo.data.source_config import ParquetSourceConfig
 from tributo.data.writing.contracts import WriteAmbiguousError
 from tributo.exceptions import ResultMaterializationError, ResultWriteError
@@ -287,6 +292,20 @@ def _executor(inputs: _Inputs) -> RayMapBatchesExecutor:
 
 
 class TestRayMapBatchesExecutor:
+    def test_cpu_io_rejects_undeclared_sink_before_opening_input(self) -> None:
+        plan = _plan().model_copy(
+            update={
+                "execution": RayExecutionPolicy(
+                    cpu_io=CpuIOConfig(label_selector={"pool": "cpu"})
+                )
+            }
+        )
+        inputs = _Inputs(_Dataset())
+        with pytest.raises(ValueError, match="result sink does not support CPU I/O"):
+            _executor(inputs).execute(plan, _Sink())
+
+        assert not inputs.calls
+
     def test_success_builds_one_lazy_graph_and_writes_through_sink(self) -> None:
         plan = _plan()
         dataset = _Dataset()

@@ -10,6 +10,7 @@ from typing import Any
 import pyarrow as pa
 from pydantic import ValidationError
 
+from tributo._common.cpu_io import io_connector_options
 from tributo.data.bindings._shared import canonical_engine_schema, wrap_ray_handle
 from tributo.data.bindings._sql_filters import (
     _SqlFilters,
@@ -97,6 +98,8 @@ def _validated_doris_read_options(
 class RayDorisBinding:
     """Compile Doris table and query reads into ray-doris Dataset plans."""
 
+    supports_cpu_io = True
+
     def compile(self, request: BindingCompileRequest) -> BindingCompilation:
         with binding_stage("validate_capabilities"):
             if (
@@ -169,6 +172,7 @@ class RayDorisBinding:
         if flight_port is not None:
             options["flight_port"] = int(flight_port)
         options.update(validated_read_options)
+        options.update(io_connector_options(options.get("ray_remote_args")))
         if request.read_options.batch_size is not None:
             options["batch_size"] = request.read_options.batch_size
         if request.read_options.concurrency is not None:

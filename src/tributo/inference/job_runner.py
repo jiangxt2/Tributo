@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import base64
+import hashlib
+import json
 import logging
 import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Literal, cast
+from uuid import uuid4
 
+import ray
 from pydantic import BaseModel, ConfigDict, Field
 from ray.job_submission import JobStatus, JobSubmissionClient
 
@@ -16,7 +20,11 @@ from tributo._common import DEFAULT_DASHBOARD_URL, build_runtime_env
 from tributo._common.retry import retry_with_exponential_backoff
 from tributo._common.submission_id import generate_submission_id
 from tributo.exceptions import JobConfigurationError
-from tributo.inference.contracts import InferenceRequest, ResolvedInference
+from tributo.inference.contracts import (
+    BundleModelReference,
+    InferenceRequest,
+    ResolvedInference,
+)
 from tributo.inference.resolver import InferenceResolver
 from tributo.ray_jobs import RayJobSubmission, _submit_ray_job_with_client
 from tributo.runtime import RuntimeExecutionMode, RuntimeTarget
@@ -30,6 +38,7 @@ InferenceJobStatus = Literal["pending", "running", "succeeded", "failed", "cance
 TerminalInferenceJobStatus = Literal["succeeded", "failed", "cancelled"]
 _TERMINAL_RAY_STATUSES = frozenset({"SUCCEEDED", "FAILED", "STOPPED"})
 _MAX_RESOLVED_PLAN_B64_BYTES = 64 * 1024
+_REQUEST_ENV = "TRIBUTO_INFERENCE_REQUEST_B64"
 _RESERVED_ENV_KEYS = frozenset(
     {
         "TRIBUTO_RUN_ID",
@@ -38,6 +47,7 @@ _RESERVED_ENV_KEYS = frozenset(
         "TRIBUTO_PARENT_RUN_ID",
         "TRIBUTO_JOB_KIND",
         "TRIBUTO_INFERENCE_PLAN_B64",
+        _REQUEST_ENV,
     }
 )
 
@@ -137,6 +147,15 @@ def submit_inference_request_with_identity(
             )
         dashboard_url = runtime_target.require_jobs_address()
     _validate_env_vars(env_vars)
+    deferred = _deferred_request(request, resolver)
+    if deferred is not None:
+        return _submit_deferred_request(
+            _get_submission_client(dashboard_url),
+            deferred,
+            attempt_id="attempt-1",
+            env_vars=env_vars,
+            project_root=project_root,
+        )
     plan = (resolver or InferenceResolver()).resolve(request)
     client = _get_submission_client(dashboard_url)
     return _submit_resolved_plan(
@@ -233,19 +252,42 @@ def submit_inference_request_with_retry(
                 )
         dashboard_url = runtime_target.require_jobs_address()
     _validate_env_vars(env_vars)
-    first_plan = (resolver or InferenceResolver()).resolve(request)
+    deferred = _deferred_request(request, resolver)
+    if (
+        deferred is not None
+        and max_attempts > 1
+        and not (
+            isinstance(deferred.model, BundleModelReference)
+            and deferred.model.expected_manifest_sha256 is not None
+        )
+    ):
+        raise JobConfigurationError(
+            "Detached CPU I/O retries require a pinned Bundle manifest digest"
+        )
+    first_plan = (
+        (resolver or InferenceResolver()).resolve(request) if deferred is None else None
+    )
     client = _get_submission_client(dashboard_url)
     attempts: list[InferenceJobAttempt] = []
     last: dict[str, Any] | None = None
 
     for attempt_number in range(1, max_attempts + 1):
-        plan = _plan_for_attempt(first_plan, attempt_number)
-        submission = _submit_resolved_plan(
-            client,
-            plan=plan,
-            env_vars=env_vars,
-            project_root=project_root,
-        )
+        if deferred is not None:
+            submission = _submit_deferred_request(
+                client,
+                deferred,
+                attempt_id=f"attempt-{attempt_number}",
+                env_vars=env_vars,
+                project_root=project_root,
+            )
+        else:
+            assert first_plan is not None
+            submission = _submit_resolved_plan(
+                client,
+                plan=_plan_for_attempt(first_plan, attempt_number),
+                env_vars=env_vars,
+                project_root=project_root,
+            )
         last = wait_for_job(
             client,
             submission.submission_id,
@@ -262,8 +304,8 @@ def submit_inference_request_with_retry(
         )
         attempts.append(
             InferenceJobAttempt(
-                run_id=plan.run_id,
-                attempt_id=plan.attempt_id,
+                run_id=submission.run_id,
+                attempt_id=submission.attempt_id,
                 submission_id=submission.submission_id,
                 ray_job_id=submission.ray_job_id,
                 attempt_number=attempt_number,
@@ -278,13 +320,76 @@ def submit_inference_request_with_retry(
         raise RuntimeError("inference job did not produce a terminal result")
     final_status = cast(TerminalInferenceJobStatus, attempts[-1].status)
     return InferenceJobResult(
-        run_id=first_plan.run_id,
+        run_id=attempts[0].run_id,
         submission_id=attempts[-1].submission_id,
         ray_job_id=attempts[-1].ray_job_id,
         status=final_status,
         logs=str(last.get("logs", "")),
         attempts=tuple(attempts),
         retryable=attempts[-1].retryable,
+    )
+
+
+def _deferred_request(
+    request: InferenceRequest, resolver: InferenceResolver | None
+) -> InferenceRequest | None:
+    if resolver is not None or request.execution.cpu_io is None or ray.is_initialized():
+        return None
+    return InferenceRequest.model_validate(request.model_dump(mode="python"))
+
+
+def _submit_deferred_request(
+    client: JobSubmissionClient,
+    request: InferenceRequest,
+    *,
+    attempt_id: str,
+    env_vars: dict[str, str] | None,
+    project_root: Path | None,
+) -> RayJobSubmission:
+    cpu_io = request.execution.cpu_io
+    assert cpu_io is not None
+    payload = json.dumps(
+        request.model_dump(mode="json"), sort_keys=True, separators=(",", ":")
+    ).encode("utf-8")
+    encoded = base64.urlsafe_b64encode(payload).decode("ascii")
+    if len(encoded) > _MAX_RESOLVED_PLAN_B64_BYTES:
+        raise ValueError(
+            "Inference request exceeds the 65536-byte Ray Jobs transport limit"
+        )
+    request_digest = hashlib.sha256(payload).hexdigest()
+    run_identity = request_digest
+    if (
+        request.run_id is None
+        and isinstance(request.model, BundleModelReference)
+        and request.model.expected_manifest_sha256 is None
+    ):
+        # The CPU job can resolve the same alias to a different Bundle each time.
+        run_identity = uuid4().hex
+    run_id = request.run_id or generate_submission_id(
+        "infer-run", run_identity, request.parent_run_id or ""
+    )
+    submission_id = generate_submission_id("infer", run_id, attempt_id)
+    job_env = dict(env_vars or {})
+    job_env.update(
+        {
+            "TRIBUTO_RUN_ID": run_id,
+            "TRIBUTO_ATTEMPT_ID": attempt_id,
+            "TRIBUTO_SUBMISSION_ID": submission_id,
+            "TRIBUTO_JOB_KIND": "inference",
+            _REQUEST_ENV: encoded,
+        }
+    )
+    if request.parent_run_id is not None:
+        job_env["TRIBUTO_PARENT_RUN_ID"] = request.parent_run_id
+    return _submit_attempt(
+        client,
+        entrypoint=f"python -m tributo.inference.batch_job --request-env {_REQUEST_ENV}",
+        runtime_env=build_runtime_env(project_root=project_root, env_vars=job_env),
+        run_id=run_id,
+        attempt_id=attempt_id,
+        submission_id=submission_id,
+        request_digest=request_digest,
+        entrypoint_label_selector=cpu_io.label_selector,
     )
 
 
@@ -332,6 +437,9 @@ def _submit_resolved_plan(
         attempt_id=plan.attempt_id,
         submission_id=plan.submission_id,
         request_digest=plan.plan_digest,
+        entrypoint_label_selector=(
+            plan.execution.cpu_io.label_selector if plan.execution.cpu_io else None
+        ),
     )
     logger.info(
         "Submitted inference attempt %s for run %s as submission %s",
@@ -351,6 +459,7 @@ def _submit_attempt(
     attempt_id: str,
     submission_id: str,
     request_digest: str | None = None,
+    entrypoint_label_selector: dict[str, str] | None = None,
 ) -> RayJobSubmission:
     return _submit_ray_job_with_client(
         client,
@@ -360,6 +469,7 @@ def _submit_attempt(
         attempt_id=attempt_id,
         submission_id=submission_id,
         request_digest=request_digest,
+        entrypoint_label_selector=entrypoint_label_selector,
     )
 
 

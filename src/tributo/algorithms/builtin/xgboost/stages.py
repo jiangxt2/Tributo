@@ -6,6 +6,7 @@ import hashlib
 from dataclasses import dataclass
 from typing import Any, Mapping, cast
 
+from tributo._common.cpu_io import current_cpu_io
 from tributo.algorithms.api import (
     AlgorithmExecutionError,
     EnvironmentSpec,
@@ -14,6 +15,7 @@ from tributo.algorithms.api import (
 from tributo.algorithms.builtin.xgboost.algorithm import _EvidenceCollector, _train_loop
 from tributo.algorithms.builtin.xgboost.data_config import StageRowsDataConfig
 from tributo.integrations.algorithm_runtimes.ray_train import enable_ray_train_v2
+from tributo.training.checkpoint_io import fit_on_cpu, open_checkpoint
 
 
 @dataclass(frozen=True)
@@ -92,6 +94,7 @@ class XGBoostStageRunner:
                 xgboost_config=XGBoostConfig(),
                 train_loop_config={
                     "expected_environment": expected_environment,
+                    "cpu_io": current_cpu_io(),
                     "expected_environment_spec": self.environment,
                     "expected_environment_versions": expected_versions,
                     "feature_names": list(feature_names),
@@ -118,7 +121,7 @@ class XGBoostStageRunner:
                     storage_path=self.storage_path,
                 ),
             )
-            result = trainer.fit()
+            result = fit_on_cpu(trainer.fit, current_cpu_io())
             checkpoint = result.checkpoint
             if checkpoint is None:
                 raise AlgorithmExecutionError(
@@ -130,7 +133,7 @@ class XGBoostStageRunner:
                 raise AlgorithmExecutionError(
                     f"XGBoost stage {name!r} evidence is incomplete"
                 )
-            with checkpoint.as_directory() as directory:
+            with open_checkpoint(checkpoint) as directory:
                 booster = xgboost.Booster()
                 booster.load_model(f"{directory}/model.ubj")
                 booster_raw = bytes(booster.save_raw(raw_format="ubj"))

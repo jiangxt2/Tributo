@@ -8,6 +8,7 @@ import logging
 from typing import Any, ClassVar, Protocol
 from urllib.parse import unquote, urlsplit
 
+from tributo._common.cpu_io import cpu_io_call, current_cpu_io
 from tributo._common.storage_profiles import StorageProfile, StorageProfileResolver
 from tributo.data.base import S3Config, WriteMode
 from tributo.data.contracts.handles import RayDataHandle
@@ -40,6 +41,7 @@ class ParquetResultSink:
 
     api_version: ClassVar[int] = 1
     sink_id: ClassVar[str] = "parquet-v1"
+    supports_cpu_io: ClassVar[bool] = True
 
     def __init__(
         self, storage_resolver: _StorageProfileResolverLike | None = None
@@ -55,6 +57,23 @@ class ParquetResultSink:
         plan_digest: str,
     ) -> ResultSinkReceipt:
         """Stream predictions to Parquet and return a credential-free receipt."""
+        return cpu_io_call(
+            current_cpu_io(),
+            self._write,
+            dataset,
+            request,
+            run_id=run_id,
+            plan_digest=plan_digest,
+        )
+
+    def _write(
+        self,
+        dataset: Any,
+        request: ResultSinkRequest,
+        *,
+        run_id: str,
+        plan_digest: str,
+    ) -> ResultSinkReceipt:
         if not isinstance(request, ParquetResultSinkRequest):
             raise ResultWriteError(
                 f"Parquet result sink cannot write {request.sink_id!r}"

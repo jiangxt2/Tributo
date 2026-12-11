@@ -6,6 +6,7 @@ import logging
 import sys
 from typing import Any, ClassVar, Literal, TypedDict
 
+from tributo._common.cpu_io import cpu_io_scope
 from tributo._common.logging import active_logging_policy
 from tributo._common.reporting.session import current_policy
 from tributo.data import IngestionPlanReceipt, WriteError
@@ -43,6 +44,7 @@ class RayMapBatchesExecutor:
 
     api_version: ClassVar[int] = 1
     executor_id: ClassVar[str] = "ray-map-batches-v1"
+    supports_cpu_io: ClassVar[bool] = True
 
     def __init__(
         self,
@@ -99,8 +101,12 @@ class RayMapBatchesExecutor:
             plan, sink
         )
         passthrough_input = passthrough_exceptions and self._has_explicit_input_resolver
+        if plan.execution.cpu_io is not None and self._has_explicit_input_resolver:
+            if not getattr(self._inputs, "supports_cpu_io", False):
+                raise ValueError("Inference input resolver does not support CPU I/O")
         try:
-            opened = self._inputs.open(plan.input)
+            with cpu_io_scope(plan.execution.cpu_io):
+                opened = self._inputs.open(plan.input)
         except Exception as exc:
             if _should_passthrough(exc, enabled=passthrough_input):
                 raise
@@ -164,6 +170,10 @@ class RayMapBatchesExecutor:
             raise ValueError(
                 f"ResultSink {sink.sink_id!r} cannot write {plan.output_port_id!r}"
             )
+        if plan.execution.cpu_io is not None and not getattr(
+            sink, "supports_cpu_io", False
+        ):
+            raise ValueError("Inference result sink does not support CPU I/O")
         return plan
 
     def _execute_opened(
@@ -180,6 +190,13 @@ class RayMapBatchesExecutor:
         try:
             import ray.data
 
+            if plan.execution.cpu_io is not None:
+                prepare = getattr(kernel_factory, "prepare_cpu_io", None)
+                if prepare is None:
+                    raise ValueError(
+                        "Prediction kernel does not support CPU I/O preparation"
+                    )
+                kernel_factory = prepare(plan.execution.cpu_io)
             constructor_options: dict[str, Any] = {
                 "_logging_policy": active_logging_policy().serialize(),
                 "preprocessing": plan.preprocessing,
@@ -213,11 +230,12 @@ class RayMapBatchesExecutor:
             )
 
         try:
-            receipt = sink.write(
-                predicted,
-                run_id=plan.run_id,
-                plan_digest=plan.plan_digest,
-            )
+            with cpu_io_scope(plan.execution.cpu_io):
+                receipt = sink.write(
+                    predicted,
+                    run_id=plan.run_id,
+                    plan_digest=plan.plan_digest,
+                )
         except Exception as exc:
             _cancel_safely(opened)
             materialization_failed = isinstance(exc, ResultMaterializationError)
@@ -302,6 +320,10 @@ class _RequestBoundResultSink:
     @property
     def sink_id(self) -> str:
         return self._sink_id
+
+    @property
+    def supports_cpu_io(self) -> bool:
+        return bool(getattr(self._sink, "supports_cpu_io", False))
 
     def write(
         self,
