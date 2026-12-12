@@ -72,6 +72,17 @@ def test_bundle_grpc_and_http_on_local_serve(tmp_path):
                     inference_pb2.PredictRequest(), metadata=metadata, timeout=30
                 )
 
+            legacy = inference_pb2.PredictRequest(features=[0.5, 0.5])
+            with pytest.raises(grpc.RpcError) as unary_error:
+                stub.Predict(legacy, metadata=metadata, timeout=30)
+            with pytest.raises(grpc.RpcError) as stream_error:
+                next(stub.StreamPredict(legacy, metadata=metadata, timeout=30))
+            with pytest.raises(grpc.RpcError) as batch_error:
+                stub.BatchPredict(iter([legacy]), metadata=metadata, timeout=30)
+            for error in (unary_error, stream_error, batch_error):
+                assert error.value.code() == grpc.StatusCode.INVALID_ARGUMENT
+                assert "schema_version=1" in error.value.details()
+
         assert len(unary.predictions) == 1 and unary.request_id == "grpc-it"
         assert unary.bundle_id == "bundle-e3-test"
         assert [item.predictions[0] for item in stream] == list(unary.predictions)
