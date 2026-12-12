@@ -1,9 +1,7 @@
 """Built-in Ray write bindings.
 
-Each binding is deliberately thin: it validates the typed handle, prepares
-engine-native options, invokes the corresponding public ``write_*`` API, and
-returns a small credential-free receipt.  It never implements file, fragment,
-manifest, or snapshot data-plane logic itself.
+Each binding validates the typed handle, delegates native writes, and returns
+a small credential-free receipt.
 """
 
 from __future__ import annotations
@@ -19,9 +17,10 @@ from tributo._common.runtime_versions import RAY_VERSION_SPEC
 from tributo.data.contracts.handles import RayDataHandle
 from tributo.data.contracts.modes import WriteMode
 from tributo.data.writing._native import (
+    create_iceberg_table,
     descriptor,
-    ensure_iceberg_table,
     iceberg_context,
+    iceberg_create_options,
     native_path,
     ray_filesystem,
     ray_mode,
@@ -71,7 +70,7 @@ def _ray_descriptor(
 _FILE_MODES = frozenset({WriteMode.APPEND, WriteMode.OVERWRITE})
 _CLICKHOUSE_MODES = frozenset({WriteMode.APPEND})
 _PARQUET_OPTIONS = frozenset({"compression", "min_rows_per_file"})
-_ICEBERG_OPTIONS = frozenset({"snapshot_properties"})
+_ICEBERG_OPTIONS = frozenset({"create_kwargs", "snapshot_properties"})
 _CLICKHOUSE_OPTIONS = frozenset(
     {
         "batch_bytes",
@@ -197,14 +196,16 @@ class RayCsvWriteBinding(_RayFileWriteBinding):
 
 
 class RayIcebergWriteBinding:
-    """Delegate Iceberg writes to ``ray.data.Dataset.write_iceberg``."""
+    """Use Ray Data for file writes and PyIceberg for atomic table creation."""
 
     binding_id = "tributo.ray.iceberg"
     _descriptor = _ray_descriptor(
         "iceberg",
         binding_id,
         WriteCapability(
-            supported_modes=frozenset({WriteMode.APPEND, WriteMode.OVERWRITE}),
+            supported_modes=frozenset(
+                {WriteMode.APPEND, WriteMode.CREATE, WriteMode.OVERWRITE}
+            ),
             supported_options=_ICEBERG_OPTIONS,
             distributed=True,
             native_metrics=False,
@@ -215,7 +216,8 @@ class RayIcebergWriteBinding:
     def describe(
         self, plan: LogicalWritePlan, input_handle: WriteHandle
     ) -> WriteDescriptor:
-        input_handle = _require_ray(plan, input_handle, "iceberg")
+        _require_ray(plan, input_handle, "iceberg")
+        iceberg_create_options(plan.options, plan.runtime_options)
         return self._descriptor.model_copy(deep=True)
 
     def execute(
@@ -224,26 +226,46 @@ class RayIcebergWriteBinding:
         input_handle: WriteHandle,
         context: WriteExecutionContext,
     ) -> WriteReceipt:
+        from pyiceberg.catalog import load_catalog
+        from pyiceberg.exceptions import NoSuchTableError, TableAlreadyExistsError
+
         input_handle = _require_ray(plan, input_handle, "iceberg")
         catalog_name, table_identifier, properties = iceberg_context(
             context.runtime_options, plan.target
         )
-        ensure_iceberg_table(
-            input_handle, "tributo.ray_data", context.runtime_options, plan.target
+        location, table_properties = iceberg_create_options(
+            plan.options, context.runtime_options
         )
-        catalog_kwargs = {"name": catalog_name, **properties}
-        kwargs: dict[str, Any] = {
-            "table_identifier": table_identifier,
-            "catalog_kwargs": catalog_kwargs,
-            "mode": ray_mode(plan.mode),
-        }
-        if "snapshot_properties" in plan.options:
-            kwargs["snapshot_properties"] = dict(plan.options["snapshot_properties"])
-        input_handle.dataset.write_iceberg(**kwargs)
+        catalog = load_catalog(catalog_name, **properties)
+        snapshot_properties = dict(plan.options.get("snapshot_properties", {}))
+        try:
+            catalog.load_table(table_identifier)
+        except NoSuchTableError:
+            create_iceberg_table(
+                input_handle.dataset,
+                catalog,
+                table_identifier,
+                location=location,
+                table_properties=table_properties,
+                snapshot_properties=snapshot_properties,
+            )
+            native_api = "pyiceberg.catalog.Catalog.create_table_transaction"
+        else:
+            if plan.mode is WriteMode.CREATE:
+                raise TableAlreadyExistsError("Iceberg target table already exists")
+            kwargs: dict[str, Any] = {
+                "table_identifier": table_identifier,
+                "catalog_kwargs": {"name": catalog_name, **properties},
+                "mode": ray_mode(plan.mode),
+            }
+            if "snapshot_properties" in plan.options:
+                kwargs["snapshot_properties"] = snapshot_properties
+            input_handle.dataset.write_iceberg(**kwargs)
+            native_api = "ray.data.Dataset.write_iceberg"
         return write_receipt(
             plan=plan,
             binding_id=self.binding_id,
-            native_api="ray.data.Dataset.write_iceberg",
+            native_api=native_api,
         )
 
 
