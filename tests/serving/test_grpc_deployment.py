@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import warnings
+from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
 
+import grpc
 import numpy as np
 import pytest
 
-from tributo.serving.grpc_deployment import _prepare_inputs
+from tributo.serving.grpc_deployment import _prepare_inputs, gRPCInferenceService
 from tributo.serving.proto import inference_pb2
 
 
@@ -418,6 +420,59 @@ class TestPrepareInputs:
 class TestGrpcBundleAndVersionedInputs:
     """E3 fix: gRPC 裸模型/versioned dict 输入与 bundle 真实加载。"""
 
+    @pytest.fixture
+    def bundle_service(self, tmp_path: Path) -> Iterator[gRPCInferenceService]:
+        from tests.serving.bundle_fixtures import build_test_bundle, make_dummy_onnx
+
+        bundle = build_test_bundle(tmp_path, onnx_path=make_dummy_onnx(tmp_path))
+        service = gRPCInferenceService(bundle_uri=str(bundle))
+        try:
+            yield service
+        finally:
+            service.close()
+
+    @pytest.mark.asyncio
+    async def test_bundle_rejects_legacy_features(
+        self, bundle_service: gRPCInferenceService
+    ) -> None:
+        request = inference_pb2.PredictRequest(features=[0.5, 0.5])
+        context = _RpcContext()
+
+        response = await bundle_service.Predict(request, context)
+
+        assert context.code == grpc.StatusCode.INVALID_ARGUMENT
+        assert "named inputs" in context.details
+        assert "schema_version=1" in context.details
+        assert not response.predictions
+
+    @pytest.mark.asyncio
+    async def test_bundle_rejects_legacy_stream_before_first_prediction(
+        self, bundle_service: gRPCInferenceService
+    ) -> None:
+        request = inference_pb2.PredictRequest(features=[0.5, 0.5])
+        context = _RpcContext()
+
+        with pytest.raises(ValueError, match="schema_version=1"):
+            await anext(bundle_service.StreamPredict(request, context))
+
+        assert context.code == grpc.StatusCode.INVALID_ARGUMENT
+        assert "schema_version=1" in context.details
+
+    @pytest.mark.asyncio
+    async def test_bundle_rejects_legacy_batch_before_reading_more_requests(
+        self, bundle_service: gRPCInferenceService
+    ) -> None:
+        async def requests() -> AsyncIterator[inference_pb2.PredictRequest]:
+            yield inference_pb2.PredictRequest(features=[0.5, 0.5])
+            pytest.fail("BatchPredict read past the invalid request")
+
+        context = _RpcContext()
+        response = await bundle_service.BatchPredict(requests(), context)
+
+        assert context.code == grpc.StatusCode.INVALID_ARGUMENT
+        assert "schema_version=1" in context.details
+        assert not response.predictions
+
     def test_legacy_session_accepts_versioned_dict(self, tmp_path: Path):
         """裸模型 session 路径接受 versioned dict（此前 AssertionError）。"""
         from tributo.serving.grpc_deployment import gRPCInferenceService
@@ -438,16 +493,16 @@ class TestGrpcBundleAndVersionedInputs:
         versioned = service._run({"float_input": features})
         np.testing.assert_array_equal(legacy[0], versioned[0])
 
-    def test_bundle_loads_and_predicts(self, tmp_path: Path):
-        """gRPC 经 bundle_uri 真实加载并推理。"""
-        from tests.serving.bundle_fixtures import build_test_bundle, make_dummy_onnx
-        from tributo.serving.grpc_deployment import gRPCInferenceService
-
-        onnx_path = make_dummy_onnx(tmp_path)
-        bundle = build_test_bundle(tmp_path, onnx_path=onnx_path)
-        service = gRPCInferenceService(bundle_uri=str(bundle), role="inference")
-
-        request = inference_pb2.PredictRequest()
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "features",
+        [pytest.param([], id="named"), pytest.param([0.0], id="named-with-legacy")],
+    )
+    async def test_bundle_loads_and_predicts(
+        self, bundle_service: gRPCInferenceService, features: list[float]
+    ) -> None:
+        """Named inputs take precedence when a client also sends legacy features."""
+        request = inference_pb2.PredictRequest(features=features)
         t = request.inputs.add()
         t.schema_version = 1
         t.name = "float_input"
@@ -455,9 +510,11 @@ class TestGrpcBundleAndVersionedInputs:
         t.datatype = "float32"
         t.data.extend([0.5, 0.5])
 
-        outputs = service._run(_prepare_inputs(request))
-        assert outputs[0].shape[0] == 1
-        assert outputs[0][0] in (0, 1)
+        context = _RpcContext()
+        response = await bundle_service.Predict(request, context)
+        assert context.code is None
+        assert len(response.predictions) == 1
+        assert response.predictions[0] in (0, 1)
 
     def test_close_idempotent_and_predict_after_close(self, tmp_path: Path):
         """close() 幂等；close 后 predict 仍可用。"""
@@ -500,6 +557,7 @@ class TestGrpcBundleAndVersionedInputs:
         response = await service.Predict(request, context)
 
         assert context.code is None
+        assert len(response.predictions) == 1
         assert response.request_id == "grpc-request-123"
         assert response.trace_id == "3" * 32
         assert response.traceparent == traceparent
