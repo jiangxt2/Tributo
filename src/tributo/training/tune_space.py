@@ -330,26 +330,34 @@ def validate_search_targets(
             a scalar, or vice versa.
     """
     for param in space_spec.parameters:
-        keys = param.path.split(".")
-        target: Any = effective_config
-        for key in keys[:-1]:
-            if not isinstance(target, dict) or key not in target:
+        _validate_search_target(effective_config, param.path, optional_sections=())
+
+
+def _validate_search_target(
+    config: dict[str, Any], path: str, *, optional_sections: tuple[str, ...] | None
+) -> None:
+    """Resolve a search target; None keeps the legacy SDK's open parent paths."""
+    keys = path.split(".")
+    parent = config
+    for depth, key in enumerate(keys[:-1], start=1):
+        if key not in parent:
+            section = ".".join(keys[:depth])
+            if optional_sections is not None and section not in optional_sections:
                 raise JobConfigurationError(
-                    f"Search path {param.path!r}: segment {key!r} not found "
-                    f"in effective config"
+                    f"Search path {path!r}: segment {key!r} not found in effective config"
                 )
-            target = target[key]
-        leaf_key = keys[-1]
-        if not isinstance(target, dict):
+            parent[key] = {}
+        child = parent[key]
+        if not isinstance(child, dict):
             raise JobConfigurationError(
-                f"Search path {param.path!r}: cannot descend into "
-                f"non-mapping value at parent"
+                f"Search path {path!r}: cannot descend into non-mapping value at parent"
             )
-        if leaf_key in target and isinstance(target[leaf_key], Mapping):
-            raise JobConfigurationError(
-                f"Search path {param.path!r}: target is a mapping — "
-                f"use a more specific path instead of replacing an entire section"
-            )
+        parent = child
+    if path in (optional_sections or ()) or isinstance(parent.get(keys[-1]), Mapping):
+        raise JobConfigurationError(
+            f"Search path {path!r}: target is a mapping — "
+            "use a more specific path instead of replacing an entire section"
+        )
 
 
 # ---------------------------------------------------------------------------

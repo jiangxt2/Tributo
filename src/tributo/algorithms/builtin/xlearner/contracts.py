@@ -6,6 +6,8 @@ from collections.abc import Mapping
 from math import isfinite
 from typing import Any
 
+from tributo.algorithms.api.errors import AlgorithmConfigurationError
+
 
 def _finite_number(value: object, name: str) -> float:
     if not isinstance(value, (int, float)) or isinstance(value, bool):
@@ -40,7 +42,9 @@ class XLearnerConfigValidator:
     def validate(self, value: Mapping[str, Any]) -> Mapping[str, Any]:
         allowed = {"data", "model", "output", "ray", "training"}
         if unknown := sorted(set(value) - allowed):
-            raise ValueError(f"unknown X-Learner config keys: {unknown}")
+            raise AlgorithmConfigurationError(
+                f"unknown X-Learner config keys: {unknown}"
+            )
         training = value.get("training")
         if not isinstance(training, Mapping):
             raise ValueError("training config is required")
@@ -62,6 +66,14 @@ class XLearnerConfigValidator:
         for name in allowed:
             if not isinstance(value.get(name), Mapping):
                 raise ValueError(f"{name} config is required")
+        model = value["model"]
+        if unknown_model := sorted(set(model) - {"outcome", "effect", "propensity"}):
+            raise AlgorithmConfigurationError(
+                f"unknown X-Learner model stages: {unknown_model}"
+            )
+        for stage, options in model.items():
+            if not isinstance(options, Mapping):
+                raise ValueError(f"X-Learner model.{stage} must be a mapping")
         data = value["data"]
         for name in ("feature_columns", "treatment_col", "outcome_col", "identity_col"):
             if not data.get(name):

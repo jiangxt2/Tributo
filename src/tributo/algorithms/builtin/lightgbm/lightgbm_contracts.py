@@ -5,35 +5,60 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
+from tributo.algorithms.api.errors import AlgorithmConfigurationError
+
 
 class LightGBMConfigValidator:
     """Validate the bounded LightGBM configuration envelope."""
 
     api_version = 1
     schema_digest = "5" * 64
-    _MODEL_ALLOWED = {
-        "bagging_fraction",
-        "bagging_freq",
-        "feature_fraction",
-        "lambda_l1",
-        "lambda_l2",
-        "learning_rate",
-        "max_bin",
-        "max_depth",
-        "min_data_in_leaf",
-        "num_class",
-        "num_leaves",
-        "num_threads",
-        "objective",
-        "task",
-        "verbosity",
+    # Canonical names and aliases of settings supplied by Tributo or Ray Train.
+    # The objective and class count are accepted only under their validated names.
+    _RESERVED_MODEL_KEYS = {
+        "num_iterations",
+        "n_iter",
+        "nrounds",
+        "max_iter",
+        "num_tree",
+        "num_round",
+        "num_trees",
+        "num_rounds",
+        "n_estimators",
+        "num_iteration",
+        "num_boost_round",
+        "tree_learner",
+        "tree",
+        "tree_type",
+        "tree_learner_type",
+        "pre_partition",
+        "is_pre_partition",
+        "num_machines",
+        "num_machine",
+        "local_listen_port",
+        "port",
+        "local_port",
+        "machines",
+        "nodes",
+        "workers",
+        "machine_list_filename",
+        "mlist",
+        "machine_list",
+        "machine_list_file",
+        "app",
+        "loss",
+        "application",
+        "objective_type",
+        "num_classes",
     }
 
     def validate(self, value: Mapping[str, Any]) -> Mapping[str, Any]:
         allowed = {"data", "model", "output", "ray", "resource", "training"}
         unknown = sorted(set(value) - allowed)
         if unknown:
-            raise ValueError(f"unknown LightGBM config keys: {unknown}")
+            raise AlgorithmConfigurationError(
+                f"unknown LightGBM config keys: {unknown}"
+            )
         for name in allowed:
             item = value.get(name)
             if item is not None and not isinstance(item, Mapping):
@@ -55,9 +80,10 @@ class LightGBMConfigValidator:
         model = value.get("model", {})
         if not isinstance(model, Mapping):
             raise ValueError("LightGBM model must be a mapping")
-        unknown_model = sorted(set(model) - self._MODEL_ALLOWED)
-        if unknown_model:
-            raise ValueError(f"unknown LightGBM model keys: {unknown_model}")
+        if reserved := sorted(set(model) & self._RESERVED_MODEL_KEYS):
+            raise AlgorithmConfigurationError(
+                f"reserved LightGBM model keys: {reserved}"
+            )
         task = model.get("task")
         if task is not None and task not in {"classification", "regression"}:
             raise ValueError("LightGBM model.task must be classification or regression")
@@ -99,6 +125,10 @@ class LightGBMConfigValidator:
         training = value.get("training", {})
         if not isinstance(training, Mapping):
             raise ValueError("LightGBM training must be a mapping")
+        if unknown_training := sorted(set(training) - {"num_rounds"}):
+            raise AlgorithmConfigurationError(
+                f"unknown LightGBM training keys: {unknown_training}"
+            )
         num_rounds = training.get("num_rounds", 10)
         if (
             not isinstance(num_rounds, int)

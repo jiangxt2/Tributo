@@ -44,9 +44,11 @@ def _binding(contract_id: str, digest: str, validator: str) -> ContractBinding:
     )
 
 
-def _contracts(config_id: str, output_id: str) -> ContractBindingSet:
+def _contracts(
+    config_id: str, output_id: str, config_validator: str
+) -> ContractBindingSet:
     return ContractBindingSet(
-        config=_binding(config_id, "5", "ClassicalConfigValidator"),
+        config=_binding(config_id, "5", config_validator),
         input=_binding(
             "tributo.official.tabular.labeled.v1",
             "2",
@@ -122,16 +124,7 @@ RANDOM_FOREST_JOBLIB_DESCRIPTOR = AlgorithmBuilder.from_joblib_estimator_recipe(
         "tributo.algorithms.builtin.classical.random_forest:RandomForestJoblibRecipe"
     ),
     environment=_ENVIRONMENT,
-    allowed_config_keys=(
-        "class_weight",
-        "max_depth",
-        "max_features",
-        "n_estimators",
-        "output",
-        "seed",
-        "task",
-        "task_count",
-    ),
+    allowed_config_keys=None,
     supported_worker_range=WorkerRange(2, 256),
     supported_execution_profiles=_PROFILES,
     resources_per_worker=_RESOURCES,
@@ -144,6 +137,7 @@ RANDOM_FOREST_JOBLIB_DESCRIPTOR = AlgorithmBuilder.from_joblib_estimator_recipe(
     contract_bindings=_contracts(
         "tributo.official.random_forest.config.v1",
         "tributo.official.random_forest.onnx.v1",
+        "RandomForestConfigValidator",
     ),
     descriptor_api_version=2,
     is_default=False,
@@ -160,17 +154,7 @@ RANDOM_FOREST_NATIVE_DESCRIPTOR = AlgorithmBuilder.from_parallel_ensemble(
     implementation_version="1.0.0",
     algorithm="tributo.algorithms.builtin.classical.random_forest:RandomForestEnsemble",
     environment=_ENVIRONMENT,
-    allowed_config_keys=(
-        "class_weight",
-        "max_depth",
-        "max_features",
-        "n_estimators",
-        "output",
-        "runtime",
-        "seed",
-        "task",
-        "unit_count",
-    ),
+    allowed_config_keys=None,
     supported_worker_range=WorkerRange(2, 256),
     supported_execution_profiles=_PROFILES,
     resources_per_worker=_RESOURCES,
@@ -187,6 +171,7 @@ RANDOM_FOREST_NATIVE_DESCRIPTOR = AlgorithmBuilder.from_parallel_ensemble(
     contract_bindings=_contracts(
         "tributo.official.random_forest.config.v1",
         "tributo.official.random_forest.onnx.v1",
+        "RandomForestConfigValidator",
     ),
     descriptor_api_version=2,
     is_default=True,
@@ -206,15 +191,7 @@ LOGISTIC_REGRESSION_DESCRIPTOR = AlgorithmBuilder.from_iterative_optimization(
         "tributo.algorithms.builtin.classical.logistic_regression:BinaryL2LogisticRegression"
     ),
     environment=_ENVIRONMENT,
-    allowed_config_keys=(
-        "C",
-        "feature_count",
-        "learning_rate",
-        "output",
-        "runtime",
-        "seed",
-        "tolerance",
-    ),
+    allowed_config_keys=None,
     supported_worker_range=WorkerRange(2, 256),
     supported_execution_profiles=_PROFILES,
     resources_per_worker=_RESOURCES,
@@ -231,6 +208,7 @@ LOGISTIC_REGRESSION_DESCRIPTOR = AlgorithmBuilder.from_iterative_optimization(
     contract_bindings=_contracts(
         "tributo.official.logistic_regression.config.v1",
         "tributo.official.logistic_regression.onnx.v1",
+        "LogisticRegressionConfigValidator",
     ),
     descriptor_api_version=2,
     is_default=True,
@@ -249,14 +227,7 @@ LINEAR_REGRESSION_DESCRIPTOR = AlgorithmBuilder.from_iterative_optimization(
         "tributo.algorithms.builtin.classical.linear_regression:DistributedLinearRegression"
     ),
     environment=_ENVIRONMENT,
-    allowed_config_keys=(
-        "feature_count",
-        "learning_rate",
-        "output",
-        "runtime",
-        "seed",
-        "tolerance",
-    ),
+    allowed_config_keys=None,
     supported_worker_range=WorkerRange(2, 256),
     supported_execution_profiles=_PROFILES,
     resources_per_worker=_RESOURCES,
@@ -273,6 +244,7 @@ LINEAR_REGRESSION_DESCRIPTOR = AlgorithmBuilder.from_iterative_optimization(
     contract_bindings=_contracts(
         "tributo.official.linear_regression.config.v1",
         "tributo.official.linear_regression.onnx.v1",
+        "LinearRegressionConfigValidator",
     ),
     descriptor_api_version=2,
     is_default=True,

@@ -5,7 +5,6 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any, cast
 
-from tributo._common.immutable import deep_thaw
 from tributo.algorithms.api import (
     AlgorithmConfigurationError,
     AlgorithmResolution,
@@ -27,7 +26,10 @@ from tributo.algorithms.api.models import (
     FORMAL_DISTRIBUTED_STRATEGY_CONTRACTS,
     AlgorithmRegistration,
 )
-from tributo.algorithms.core.contracts import validate_contract_value
+from tributo.algorithms.core.contracts import (
+    resolve_algorithm_config,
+    validate_contract_value,
+)
 from tributo.algorithms.core.registry import AlgorithmRegistrationRegistry
 from tributo.algorithms.spi import InputResolutionContext, InputResolverPort
 from tributo.util.annotations import DeveloperAPI
@@ -72,28 +74,9 @@ class AlgorithmPlanner:
             operation=algorithm_request.operation,
             implementation_id=algorithm_request.implementation_id,
         )
-        config = dict(deep_thaw(registration.spec.default_config))
-        config.update(deep_thaw(algorithm_request.algorithm_config))
-        unknown = sorted(
-            set(config) - set(registration.implementation.allowed_config_keys)
+        config = resolve_algorithm_config(
+            registration, algorithm_request.algorithm_config
         )
-        if unknown:
-            raise AlgorithmConfigurationError(
-                f"configuration contains undeclared key(s): {unknown}"
-            )
-        if registration.contract_bindings is not None:
-            config = validate_contract_value(
-                registration.contract_bindings.config,
-                config,
-            )
-            normalized_unknown = sorted(
-                set(config) - set(registration.implementation.allowed_config_keys)
-            )
-            if normalized_unknown:
-                raise AlgorithmConfigurationError(
-                    "validated configuration contains undeclared key(s): "
-                    f"{normalized_unknown}"
-                )
         runtime = self._resolve_runtime(
             registration,
             request,

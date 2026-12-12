@@ -80,7 +80,7 @@ X_LEARNER_DESCRIPTOR = AlgorithmBuilder.from_distributed_algorithm(
         ),
         dependency_alternatives=(("xgboost>=2.1,<4", "xgboost-cpu>=2.1,<4"),),
     ),
-    allowed_config_keys=("data", "model", "output", "ray", "training"),
+    allowed_config_keys=None,
     strategy=DistributionStrategy.FRAMEWORK_NATIVE,
     supported_worker_range=WorkerRange(2, 128),
     supported_execution_profiles=(ExecutionProfile.LOCAL, ExecutionProfile.CLUSTER),

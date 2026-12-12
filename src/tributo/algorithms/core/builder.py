@@ -72,7 +72,7 @@ class AlgorithmBuilder:
         distribution: str,
         framework: str | None,
         environment: EnvironmentSpec,
-        allowed_config_keys: tuple[str, ...],
+        allowed_config_keys: tuple[str, ...] | None,
         strategy: DistributionStrategy,
         supported_worker_range: WorkerRange,
         supported_execution_profiles: tuple[ExecutionProfile, ...],
@@ -103,6 +103,7 @@ class AlgorithmBuilder:
         code_digest: str | None = None,
         contract_bindings: ContractBindingSet | None = None,
         descriptor_api_version: int = 1,
+        tune_config_sections: tuple[str, ...] | None = None,
     ) -> DistributedAlgorithmDescriptor:
         """Lower one formal distributed implementation to its public descriptor.
 
@@ -177,6 +178,7 @@ class AlgorithmBuilder:
                 code_digest=code_digest,
                 artifact_format="none",
                 allowed_config_keys=allowed_config_keys,
+                tune_config_sections=tune_config_sections,
                 runtime_id=runtime_id,
                 worker_input_adapter_ref=adapter,
                 exporter_ref=(
@@ -239,6 +241,8 @@ class AlgorithmBuilder:
         code_digest: str | None = None,
         contract_bindings: ContractBindingSet | None = None,
         descriptor_api_version: int = 2,
+        delegate_config: bool = False,
+        tune_config_sections: tuple[str, ...] | None = None,
     ) -> DistributedAlgorithmDescriptor:
         """Build a registration for the unified Core-owned Torch Runtime."""
         if code_digest is None:
@@ -301,7 +305,9 @@ class AlgorithmBuilder:
             distribution=package_name,
             framework="pytorch",
             environment=environment,
-            allowed_config_keys=(
+            allowed_config_keys=None
+            if delegate_config
+            else (
                 "data",
                 "loss",
                 "metrics",
@@ -311,6 +317,7 @@ class AlgorithmBuilder:
                 "ray",
                 "training",
             ),
+            tune_config_sections=tune_config_sections,
             strategy=DistributionStrategy.RAY_TRAIN_TORCH,
             supported_worker_range=supported_worker_range,
             supported_execution_profiles=supported_execution_profiles,
@@ -403,7 +410,7 @@ class AlgorithmBuilder:
         implementation_version: str,
         recipe: str,
         environment: EnvironmentSpec,
-        allowed_config_keys: tuple[str, ...],
+        allowed_config_keys: tuple[str, ...] | None,
         supported_worker_range: WorkerRange,
         supported_execution_profiles: tuple[ExecutionProfile, ...],
         resources_per_worker: WorkerResources,
@@ -459,7 +466,7 @@ class AlgorithmBuilder:
         implementation_version: str,
         algorithm: str,
         environment: EnvironmentSpec,
-        allowed_config_keys: tuple[str, ...],
+        allowed_config_keys: tuple[str, ...] | None,
         supported_worker_range: WorkerRange,
         supported_execution_profiles: tuple[ExecutionProfile, ...],
         resources_per_worker: WorkerResources,
@@ -515,7 +522,7 @@ class AlgorithmBuilder:
         implementation_version: str,
         algorithm: str,
         environment: EnvironmentSpec,
-        allowed_config_keys: tuple[str, ...],
+        allowed_config_keys: tuple[str, ...] | None,
         supported_worker_range: WorkerRange,
         supported_execution_profiles: tuple[ExecutionProfile, ...],
         resources_per_worker: WorkerResources,

@@ -6,6 +6,8 @@ from collections.abc import Mapping
 from math import isfinite
 from typing import Any
 
+from tributo.algorithms.api.errors import AlgorithmConfigurationError
+
 
 class ClassicalConfigValidator:
     """Validate the shared strict classical-algorithm configuration."""
@@ -37,7 +39,12 @@ class ClassicalConfigValidator:
     def validate(self, value: Mapping[str, Any]) -> Mapping[str, Any]:
         unknown = sorted(set(value) - self._ALLOWED)
         if unknown:
-            raise ValueError(f"unknown classical config keys: {unknown}")
+            raise AlgorithmConfigurationError(
+                f"unknown classical config keys: {unknown}"
+            )
+        return self._normalize(value)
+
+    def _normalize(self, value: Mapping[str, Any]) -> Mapping[str, Any]:
         normalized = dict(value)
         task = normalized.get("task")
         if task is not None and task not in {"classification", "regression"}:
@@ -87,6 +94,32 @@ class ClassicalConfigValidator:
         if runtime is not None and not isinstance(runtime, Mapping):
             raise ValueError("runtime must be a mapping")
         return normalized
+
+
+class RandomForestConfigValidator(ClassicalConfigValidator):
+    """Leave estimator options to scikit-learn after checking runtime controls."""
+
+    def validate(self, value: Mapping[str, Any]) -> Mapping[str, Any]:
+        if reserved := sorted(set(value) & {"n_jobs", "random_state"}):
+            raise AlgorithmConfigurationError(
+                f"reserved Random Forest options: {reserved}"
+            )
+        return self._normalize(value)
+
+
+class LinearRegressionConfigValidator(ClassicalConfigValidator):
+    _ALLOWED = {
+        "feature_count",
+        "learning_rate",
+        "output",
+        "runtime",
+        "seed",
+        "tolerance",
+    }
+
+
+class LogisticRegressionConfigValidator(LinearRegressionConfigValidator):
+    _ALLOWED = LinearRegressionConfigValidator._ALLOWED | {"C"}
 
 
 class TabularInputValidator:

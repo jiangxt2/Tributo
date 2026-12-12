@@ -195,6 +195,8 @@ DNN_DESCRIPTOR = AlgorithmBuilder.from_torch(
     policy=_policy(pu=False),
     code_digest=_code_digest("recipe.py"),
     contract_bindings=_contracts(pu=False),
+    delegate_config=True,
+    tune_config_sections=("model", "optimizer", "training"),
     descriptor_api_version=2,
     is_default=True,
 )
@@ -215,6 +217,8 @@ PU_DESCRIPTOR = AlgorithmBuilder.from_torch(
     policy=_policy(pu=True),
     code_digest=_code_digest("recipe.py"),
     contract_bindings=_contracts(pu=True),
+    delegate_config=True,
+    tune_config_sections=("loss", "model", "optimizer", "training"),
     descriptor_api_version=2,
     is_default=True,
 )

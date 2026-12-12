@@ -13,7 +13,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from tributo.algorithms.api import AlgorithmExecutionError
+from tributo.algorithms.api import AlgorithmConfigurationError, AlgorithmExecutionError
 from tributo.algorithms.builtin.xlearner import X_LEARNER_DESCRIPTOR
 from tributo.algorithms.builtin.xlearner.algorithm import (
     XLearnerResult,
@@ -46,6 +46,7 @@ from tributo.algorithms.builtin.xlearner.model import (
     STAGES,
     XLearnerModel,
 )
+from tributo.algorithms.core.contracts import resolve_algorithm_config
 from tributo.exceptions import ModelLoadError
 from tributo.exporting.models import (
     ExportContext,
@@ -131,6 +132,22 @@ def test_xlearner_config_accepts_finite_thresholds_outside_probability_range(
     )
 
     assert XLearnerConfigValidator().validate(value) == value
+
+
+def test_xlearner_preserves_native_options_per_stage() -> None:
+    config = _valid_xlearner_config()
+    config["model"] = {
+        "outcome": {"max_delta_step": 1},
+        "effect": {"max_delta_step": 2},
+        "propensity": {"max_delta_step": 3},
+    }
+    assert resolve_algorithm_config(X_LEARNER_DESCRIPTOR.registration, config) == config
+
+    config["model"]["max_delta_step"] = 4
+    with pytest.raises(
+        AlgorithmConfigurationError, match="unknown X-Learner model stages"
+    ):
+        resolve_algorithm_config(X_LEARNER_DESCRIPTOR.registration, config)
 
 
 @pytest.mark.parametrize(

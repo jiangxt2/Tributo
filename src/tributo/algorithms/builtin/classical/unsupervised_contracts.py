@@ -5,6 +5,8 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
+from tributo.algorithms.api.errors import AlgorithmConfigurationError
+
 
 class UnsupervisedConfigValidator:
     """Validate the shared bounded configuration envelope."""
@@ -35,7 +37,9 @@ class UnsupervisedConfigValidator:
     def validate(self, value: Mapping[str, Any]) -> Mapping[str, Any]:
         unknown = sorted(set(value) - self._ALLOWED)
         if unknown:
-            raise ValueError(f"unknown unsupervised config keys: {unknown}")
+            raise AlgorithmConfigurationError(
+                f"unknown unsupervised config keys: {unknown}"
+            )
         normalized = dict(value)
         for name in (
             "batch_size",
@@ -93,6 +97,20 @@ class UnsupervisedConfigValidator:
         ):
             raise ValueError("output.bundle_uri must be non-empty")
         return normalized
+
+
+class KMeansConfigValidator(UnsupervisedConfigValidator):
+    _ALLOWED = {
+        "batch_size",
+        "feature_count",
+        "learning_rate",
+        "max_iter",
+        "n_clusters",
+        "output",
+        "runtime",
+        "seed",
+        "tolerance",
+    }
 
 
 class UnlabeledDenseInputValidator:

@@ -156,7 +156,7 @@ class XGBoostConfigValidator:
     def validate(self, value: Mapping[str, Any]) -> Mapping[str, Any]:
         allowed = {"data", "model", "output", "ray", "resource", "training"}
         if unknown := sorted(set(value) - allowed):
-            raise ValueError(f"unknown XGBoost config keys: {unknown}")
+            raise AlgorithmConfigurationError(f"unknown XGBoost config keys: {unknown}")
         for name in allowed:
             if name in value and not isinstance(value[name], Mapping):
                 raise ValueError(f"{name} must be a mapping")

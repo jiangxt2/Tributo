@@ -8,6 +8,23 @@ submitted through Ray Jobs or KubeRay.
 Tributo configures Ray Train automatically for its training algorithms on both
 profiles.
 
+## Set native algorithm parameters
+
+Place native options in the selected implementation's `algorithm_config`.
+LightGBM and XGBoost forward `model` options to their native trainers.
+X-Learner forwards options in `model.outcome`, `model.effect`, and
+`model.propensity` to the corresponding XGBoost stages. DNN and PU pass native
+options such as `optimizer.betas` to Adam. Options previously accepted and ignored
+by the optimizer now take effect. Random Forest accepts estimator arguments
+such as `min_samples_leaf` at the top level of `algorithm_config`. The
+Joblib implementation uses a scikit-learn forest, and the ensemble
+implementation uses individual scikit-learn trees.
+
+Tributo still manages job resources, input and output, and runtime controls.
+Set LightGBM boosting rounds with `training.num_rounds`. The adapter rejects
+round-count aliases and distributed topology settings in `model`. Random Forest
+manages worker parallelism and seeds through its Tributo configuration.
+
 ## Train XGBoost
 
 Follow the [case setup](../examples/end-to-end.md#install-the-release), then use

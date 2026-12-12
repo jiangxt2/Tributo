@@ -113,6 +113,26 @@ def test_dnn_recipe_produces_sum_count_contribution() -> None:
     }
 
 
+@pytest.mark.parametrize(
+    ("descriptor", "recipe"),
+    [(DNN_DESCRIPTOR, DNNRecipe()), (PU_DESCRIPTOR, PURecipe())],
+    ids=["dnn", "pu"],
+)
+def test_dense_recipe_passes_native_adam_options(descriptor, recipe) -> None:
+    config = {
+        "optimizer": {
+            "betas": [0.8, 0.95],
+            "learning_rate": 0.02,
+            "max_gradient_norm": 2.0,
+        },
+    }
+    build, _, _ = _context(descriptor, config)
+    plan = recipe.configure_optimizers(recipe.build_modules(build), build)
+    assert tuple(plan.optimizer.param_groups[0]["betas"]) == (0.8, 0.95)
+    assert plan.optimizer.param_groups[0]["lr"] == 0.02
+    assert plan.max_gradient_norm == 2.0
+
+
 @pytest.mark.parametrize("loss_type", ["nnpu", "upu"])
 def test_pu_recipe_returns_composite_components(loss_type: str) -> None:
     config = {

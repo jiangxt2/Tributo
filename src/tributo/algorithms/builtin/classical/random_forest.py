@@ -48,20 +48,26 @@ class RandomForestJoblibRecipe(JoblibEstimatorRecipe):
     """Use sklearn's public Random Forest estimator with Ray Joblib."""
 
     def build_estimator(self, config: Mapping[str, Any]) -> object:
-        common = {
-            "n_estimators": int(config.get("n_estimators", 32)),
-            "max_depth": config.get("max_depth"),
-            "max_features": config.get("max_features", "sqrt"),
-            "random_state": int(config.get("seed", 42)),
+        options = {
+            name: value
+            for name, value in config.items()
+            if name not in {"class_weight", "output", "seed", "task", "task_count"}
         }
+        options.update(
+            {
+                "n_estimators": int(config.get("n_estimators", 32)),
+                "max_features": config.get("max_features", "sqrt"),
+                "random_state": int(config.get("seed", 42)),
+            }
+        )
         if config.get("task", "classification") == "regression":
             from sklearn.ensemble import RandomForestRegressor
 
-            return RandomForestRegressor(**common)
+            return RandomForestRegressor(**options)
         from sklearn.ensemble import RandomForestClassifier
 
         return RandomForestClassifier(
-            **common,
+            **options,
             class_weight=config.get("class_weight"),
         )
 
@@ -110,12 +116,30 @@ class RandomForestEnsemble(ParallelEnsembleAlgorithm[TreeUnitModel, SklearnModel
             np.iinfo(np.int32).max,
             size=count,
         )
+        tree_options = {
+            name: value
+            for name, value in config.items()
+            if name
+            not in {
+                "class_weight",
+                "max_depth",
+                "max_features",
+                "n_estimators",
+                "output",
+                "runtime",
+                "seed",
+                "task",
+                "unit_count",
+            }
+        }
         payload = {
             "task": str(config.get("task", "classification")),
             "max_depth": config.get("max_depth"),
             "max_features": config.get("max_features", "sqrt"),
             "class_weight": config.get("class_weight"),
         }
+        if tree_options:
+            payload["tree_options"] = tree_options
         return tuple(
             EnsembleUnitSpec(
                 unit_id=f"tree-{index}",
@@ -139,12 +163,14 @@ class RandomForestEnsemble(ParallelEnsembleAlgorithm[TreeUnitModel, SklearnModel
             len(labels),
         )
         task = str(unit.payload.get("task", "classification"))
+        options = dict(cast(Mapping[str, Any], unit.payload.get("tree_options", {})))
+        options["max_depth"] = unit.payload.get("max_depth")
+        options["max_features"] = unit.payload.get("max_features", "sqrt")
         if task == "regression":
             from sklearn.tree import DecisionTreeRegressor
 
             estimator = DecisionTreeRegressor(
-                max_depth=unit.payload.get("max_depth"),
-                max_features=unit.payload.get("max_features", "sqrt"),
+                **options,
                 random_state=unit.seed,
             )
             classes: tuple[object, ...] = ()
@@ -152,8 +178,7 @@ class RandomForestEnsemble(ParallelEnsembleAlgorithm[TreeUnitModel, SklearnModel
             from sklearn.tree import DecisionTreeClassifier
 
             estimator = DecisionTreeClassifier(
-                max_depth=unit.payload.get("max_depth"),
-                max_features=unit.payload.get("max_features", "sqrt"),
+                **options,
                 random_state=unit.seed,
                 class_weight=unit.payload.get("class_weight"),
             )
