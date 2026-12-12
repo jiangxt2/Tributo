@@ -12,6 +12,7 @@ from tributo.algorithms.api import (
     ContractBinding,
     canonical_digest,
 )
+from tributo.algorithms.api.models import AlgorithmRegistration
 from tributo.algorithms.spi.contracts import AlgorithmContractValidator
 from tributo.util.annotations import DeveloperAPI
 
@@ -72,4 +73,28 @@ def validate_contract_value(
     return normalized
 
 
-__all__ = ["validate_contract_binding", "validate_contract_value"]
+def resolve_algorithm_config(
+    registration: AlgorithmRegistration, user_config: Mapping[str, Any]
+) -> dict[str, Any]:
+    """Merge top-level defaults and apply the selected configuration contract."""
+    config = dict(deep_thaw(registration.spec.default_config))
+    config.update(deep_thaw(user_config))
+    allowed = registration.implementation.allowed_config_keys
+    if allowed is not None and (unknown := sorted(set(config) - set(allowed))):
+        raise AlgorithmConfigurationError(
+            f"configuration contains undeclared key(s): {unknown}"
+        )
+    if registration.contract_bindings is not None:
+        config = validate_contract_value(registration.contract_bindings.config, config)
+        if allowed is not None and (unknown := sorted(set(config) - set(allowed))):
+            raise AlgorithmConfigurationError(
+                f"validated configuration contains undeclared key(s): {unknown}"
+            )
+    return config
+
+
+__all__ = [
+    "resolve_algorithm_config",
+    "validate_contract_binding",
+    "validate_contract_value",
+]

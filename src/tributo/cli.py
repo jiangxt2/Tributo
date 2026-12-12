@@ -1308,9 +1308,8 @@ def algo_config_schema(name: str):
 )
 def algo_validate(algo_name: str, config_path: str):
     """Validate a config against a portable algorithm's declared contract."""
-    from tributo._common.immutable import deep_thaw
     from tributo.algorithms.api import AlgorithmOperation
-    from tributo.algorithms.core.contracts import validate_contract_value
+    from tributo.algorithms.core.contracts import resolve_algorithm_config
     from tributo.training.registry import get_execution_registry
 
     try:
@@ -1322,22 +1321,9 @@ def algo_validate(algo_name: str, config_path: str):
         user_config = json.loads(Path(config_path).read_text(encoding="utf-8"))
         if not isinstance(user_config, dict):
             raise JobConfigurationError("algorithm config must be a JSON object")
-        config = dict(deep_thaw(registration.spec.default_config))
-        config.update(user_config)
         if registration.contract_bindings is None:
             raise JobConfigurationError("algorithm has no executable config contract")
-        unknown = sorted(
-            set(config) - set(registration.implementation.allowed_config_keys)
-        )
-        if unknown:
-            raise JobConfigurationError(
-                f"configuration contains undeclared keys: {unknown}"
-            )
-        normalized = validate_contract_value(
-            registration.contract_bindings.config, config
-        )
-        if set(normalized) - set(registration.implementation.allowed_config_keys):
-            raise JobConfigurationError("validated config contains undeclared keys")
+        resolve_algorithm_config(registration, user_config)
     except (OSError, ValueError, TributoError) as exc:
         raise click.ClickException(
             f"Validation failed: {type(exc).__name__}: {exc}"
@@ -1760,9 +1746,10 @@ def tune_run(
             execution_config.implementation_id,
         )
         space_spec = parse_search_space(space)
-        effective_config = dict(deep_thaw(descriptor.registration.spec.default_config))
-        effective_config.update(deep_thaw(execution_config.algorithm_config))
-        validate_search_targets(effective_config, space_spec)
+        if descriptor.registration.implementation.tune_config_sections is None:
+            effective_config = deep_thaw(descriptor.registration.spec.default_config)
+            effective_config.update(deep_thaw(execution_config.algorithm_config))
+            validate_search_targets(effective_config, space_spec)
         warn_search_space_conflicts(execution_config.algorithm_config, space_spec)
         search_config = TuneSearchConfig(
             metric=metric,

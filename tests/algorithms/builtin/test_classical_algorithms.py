@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any, cast
 
 import numpy as np
 import pytest
@@ -25,7 +26,9 @@ from tributo.algorithms.builtin.classical.logistic_regression import (
 )
 from tributo.algorithms.builtin.classical.random_forest import (
     RandomForestEnsemble,
+    RandomForestJoblibRecipe,
 )
+from tributo.algorithms.core.contracts import resolve_algorithm_config
 from tributo.algorithms.input.tabular import InMemoryTabularInputView
 from tributo.algorithms.spi import AlgorithmExecutionContext
 
@@ -91,6 +94,24 @@ def test_classical_config_accepts_finite_logistic_optimizer_values() -> None:
 def test_random_forest_native_is_conditional_until_parity_gate() -> None:
     policy = RANDOM_FOREST_NATIVE_DESCRIPTOR.registration.distribution_spec.policy
     assert policy.exactness.value == "conditional"
+
+
+@pytest.mark.parametrize(
+    "descriptor",
+    [RANDOM_FOREST_JOBLIB_DESCRIPTOR, RANDOM_FOREST_NATIVE_DESCRIPTOR],
+    ids=["joblib", "ensemble"],
+)
+def test_random_forest_passes_leaf_limit_to_sklearn(descriptor) -> None:
+    config = resolve_algorithm_config(descriptor.registration, {"min_samples_leaf": 3})
+    if descriptor is RANDOM_FOREST_JOBLIB_DESCRIPTOR:
+        estimator = RandomForestJoblibRecipe().build_estimator(config)
+    else:
+        view = _view()
+        algorithm = RandomForestEnsemble()
+        unit = algorithm.plan_units(config, object(), seed=7)[0]
+        context = AlgorithmExecutionContext(inputs={"train": view})
+        estimator = algorithm.fit_unit(unit, {"train": view}, context).estimator
+    assert cast(Any, estimator).min_samples_leaf == 3
 
 
 def test_native_random_forest_matches_fixed_sklearn_predictions() -> None:

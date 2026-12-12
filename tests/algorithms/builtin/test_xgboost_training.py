@@ -31,7 +31,19 @@ from tributo.algorithms.builtin.xgboost.checkpointing import (
     read_checkpoint,
     recovery_identity,
 )
+from tributo.algorithms.builtin.xgboost.descriptor import XGBOOST_DESCRIPTOR
+from tributo.algorithms.core.contracts import resolve_algorithm_config
 from tributo.integrations.algorithm_runtimes.ray_data_config import EmptyWorkerShards
+
+
+def test_xgboost_preserves_native_booster_options() -> None:
+    config = {
+        "data": {"label_col": "label"},
+        "model": {"max_delta_step": 3, "eval_metric": ["rmse", "mae"]},
+        "output": {"bundle_uri": "/tmp/bundle"},
+        "ray": {"storage_path": "/tmp/ray"},
+    }
+    assert resolve_algorithm_config(XGBOOST_DESCRIPTOR.registration, config) == config
 
 
 class _Shard:

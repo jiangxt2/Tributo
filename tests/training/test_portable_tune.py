@@ -26,12 +26,19 @@ from tests.algorithms.conftest import map_reduce_registration, request_for
 from tributo.algorithms.api import (
     AlgorithmOperation,
     AlgorithmRequest,
+    DistributedAlgorithmDescriptor,
     DistributionStrategy,
     ExecutionProfile,
     ExecutionRequest,
     FrameworkNativePolicy,
     WorkerResources,
 )
+from tributo.algorithms.builtin.lightgbm.lightgbm_descriptor import LIGHTGBM_DESCRIPTOR
+from tributo.algorithms.builtin.tabular_torch.descriptor import (
+    DNN_DESCRIPTOR,
+    PU_DESCRIPTOR,
+)
+from tributo.algorithms.builtin.xgboost.descriptor import XGBOOST_DESCRIPTOR
 from tributo.algorithms.core import AlgorithmPlanner, AlgorithmRegistrationRegistry
 from tributo.algorithms.input import FakeInputResolver
 from tributo.algorithms.spi import InputExecutionContext, InputResolutionContext
@@ -47,7 +54,17 @@ from tributo.training.portable_tune import (
 )
 
 
-def test_tune_cli_uses_portable_request_and_input_contexts(tmp_path) -> None:
+@pytest.mark.parametrize(
+    ("search_path", "defaults", "optional_sections"),
+    [
+        ("training.seed", {"training": {"seed": 0}}, None),
+        ("model.feature_fraction_seed", {}, ("model",)),
+    ],
+    ids=["legacy", "declared-model-section"],
+)
+def test_tune_cli_uses_portable_request_and_input_contexts(
+    tmp_path, search_path, defaults, optional_sections
+) -> None:
     from tributo.cli import main
 
     config = tmp_path / "execution.json"
@@ -71,9 +88,7 @@ def test_tune_cli_uses_portable_request_and_input_contexts(tmp_path) -> None:
     )
     space = tmp_path / "space.json"
     space.write_text(
-        json.dumps(
-            {"search_space": {"training.seed": {"type": "choice", "values": [3]}}}
-        )
+        json.dumps({"search_space": {search_path: {"type": "choice", "values": [3]}}})
     )
     with (
         patch(
@@ -83,9 +98,10 @@ def test_tune_cli_uses_portable_request_and_input_contexts(tmp_path) -> None:
         patch("tributo.training.portable_tune.extract_best_params", return_value={}),
         patch("tributo.algorithms.core.RayRuntimeManager") as manager,
     ):
-        descriptor.return_value.registration.spec.default_config = {
-            "training": {"seed": 0}
-        }
+        descriptor.return_value.registration.spec.default_config = defaults
+        descriptor.return_value.registration.implementation.tune_config_sections = (
+            optional_sections
+        )
         manager.return_value.open.return_value = MagicMock()
         result = CliRunner().invoke(
             main,
@@ -109,7 +125,7 @@ def test_tune_cli_uses_portable_request_and_input_contexts(tmp_path) -> None:
     assert args[1].algorithm_request.algorithm == "external_map_reduce"
     assert isinstance(args[2], tune.TuneConfig)
     assert args[2].metric == "loss"
-    assert set(args[3]) == {"training.seed"}
+    assert set(args[3]) == {search_path}
     assert args[4].values == args[5].values
     assert "tributo.cli-input" in args[4].values
     runner.return_value.run.assert_called_once()
@@ -731,6 +747,15 @@ def test_native_tune_rejects_invalid_parameters_and_scheduler(
 
 def test_native_tune_accepts_missing_optional_config_section() -> None:
     descriptor, request = _descriptor_and_request()
+    descriptor = replace(
+        descriptor,
+        registration=replace(
+            descriptor.registration,
+            implementation=replace(
+                descriptor.registration.implementation, tune_config_sections=("model",)
+            ),
+        ),
+    )
 
     def make_runner(config: dict, path: str) -> PortableTuneRunner:
         return PortableTuneRunner(
@@ -748,10 +773,41 @@ def test_native_tune_accepts_missing_optional_config_section() -> None:
         )
 
     make_runner({}, "model.max_depth")
+    with pytest.raises(JobConfigurationError, match="not found"):
+        make_runner({}, "misspelled.max_depth")
+    with pytest.raises(JobConfigurationError, match="target is a mapping"):
+        make_runner({}, "model")
     with pytest.raises(JobConfigurationError):
         make_runner({"model": 1}, "model.max_depth")
     with pytest.raises(JobConfigurationError, match="target is a mapping"):
         make_runner({"model": {"nested": {}}}, "model.nested")
+
+
+@pytest.mark.parametrize(
+    ("descriptor", "path"),
+    [
+        pytest.param(LIGHTGBM_DESCRIPTOR, "training.num_rounds", id="lightgbm"),
+        pytest.param(XGBOOST_DESCRIPTOR, "training.num_rounds", id="xgboost"),
+        pytest.param(DNN_DESCRIPTOR, "training.epochs", id="dnn"),
+        pytest.param(PU_DESCRIPTOR, "training.epochs", id="pu"),
+    ],
+)
+def test_builtin_tune_accepts_missing_training_section(
+    descriptor: DistributedAlgorithmDescriptor, path: str
+) -> None:
+    request = ExecutionRequest(
+        algorithm_request=request_for(descriptor.name, AlgorithmOperation.FIT),
+        profile=ExecutionProfile.CLUSTER,
+        worker_count=2,
+    )
+    PortableTuneRunner(
+        descriptor,
+        request,
+        tune.TuneConfig(metric="loss"),
+        {path: tune.grid_search([2, 3])},
+        InputExecutionContext({}),
+        InputResolutionContext({}),
+    )
 
 
 def test_searcher_cannot_add_undeclared_trial_parameters(tmp_path) -> None:

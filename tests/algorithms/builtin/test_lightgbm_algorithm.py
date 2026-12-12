@@ -9,15 +9,22 @@ from typing import Any, cast
 
 import lightgbm
 import numpy as np
+import pandas as pd
+import pyarrow as pa
 import pytest
 from ray.train import Checkpoint
 
-from tributo.algorithms.api import ResolvedAlgorithmPlan
-from tributo.algorithms.builtin.lightgbm.lightgbm import export_result
+from tributo.algorithms.api import AlgorithmConfigurationError, ResolvedAlgorithmPlan
+from tributo.algorithms.builtin.lightgbm.lightgbm import (
+    _training_dataset,
+    _training_params,
+    export_result,
+)
 from tributo.algorithms.builtin.lightgbm.lightgbm_contracts import (
     LightGBMConfigValidator,
 )
 from tributo.algorithms.builtin.lightgbm.lightgbm_descriptor import LIGHTGBM_DESCRIPTOR
+from tributo.algorithms.core.contracts import resolve_algorithm_config
 from tributo.exporting.bundle_reader import BundleReader
 
 
@@ -48,15 +55,76 @@ def test_lightgbm_config_requires_bounded_training_namespaces() -> None:
                 "ray": {},
             }
         )
-    with pytest.raises(ValueError, match="unknown LightGBM model keys"):
+
+
+@pytest.mark.parametrize(
+    "key",
+    ["num_iterations", "num_boost_round", "tree", "port", "workers"],
+)
+def test_lightgbm_model_cannot_override_framework_controls(key: str) -> None:
+    with pytest.raises(AlgorithmConfigurationError, match=key):
         LightGBMConfigValidator().validate(
             {
                 "data": {"label_col": "label"},
-                "model": {"unsupported": 1},
+                "model": {key: 1},
                 "output": {"bundle_uri": "file:///tmp/model"},
                 "ray": {"storage_path": "/tmp/ray"},
             }
         )
+
+
+def test_lightgbm_config_reaches_native_training() -> None:
+    config = resolve_algorithm_config(
+        LIGHTGBM_DESCRIPTOR.registration,
+        {
+            "data": {"label_col": "label"},
+            "model": {
+                "feature_fraction": 0.5,
+                "feature_fraction_seed": 42,
+                "min_data_in_leaf": 1,
+                "verbosity": -1,
+            },
+            "ray": {"storage_path": "/tmp/ray"},
+            "output": {"bundle_uri": "/tmp/bundle"},
+        },
+    )
+    data = lightgbm.Dataset(
+        np.asarray([[0, 0], [1, 0], [0, 1], [1, 1]]), label=[0, 1, 2, 3]
+    )
+    booster = lightgbm.train(_training_params(config["model"]), data, num_boost_round=2)
+    assert booster.params["feature_fraction_seed"] == 42
+    assert booster.params["feature_fraction"] == 0.5
+
+
+@pytest.mark.parametrize(
+    "dtype", [pa.float32(), pa.float16()], ids=["float32", "float16"]
+)
+def test_lightgbm_worker_uses_arrow_backed_pandas_input(dtype: pa.DataType) -> None:
+    values = np.asarray([0.0, 1.25, np.nan, 3.5], dtype=dtype.to_pandas_dtype())
+    frame = pa.table(
+        {
+            "label": pa.array([0, 1, 0, 1], type=pa.int32()),
+            "x": pa.array(values, mask=np.isnan(values), type=dtype),
+            "flag": pa.array([True, False, None, True]),
+        }
+    ).to_pandas(types_mapper=pd.ArrowDtype)
+    frame["category"] = pd.Categorical(["a", "b", "a", "b"])
+    feature_names = ["flag", "x", "category"]
+    dataset = _training_dataset(frame, feature_names, "label")
+    booster = lightgbm.train(
+        {"num_threads": 1, "verbosity": -1, "min_data_in_leaf": 1},
+        dataset,
+        num_boost_round=2,
+    )
+
+    assert booster.feature_name() == feature_names
+    features = cast(pd.DataFrame, dataset.get_data())
+    pd.testing.assert_series_equal(features["category"], frame["category"])
+    np.testing.assert_allclose(
+        features["x"].to_numpy(dtype=np.float32, na_value=np.nan), values
+    )
+    assert features["flag"].isna().tolist() == [False, False, True, False]
+    np.testing.assert_array_equal(dataset.get_label(), [0, 1, 0, 1])
 
 
 @pytest.mark.parametrize(
