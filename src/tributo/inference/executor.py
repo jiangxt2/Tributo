@@ -9,6 +9,7 @@ from typing import Any, ClassVar, Literal, TypedDict
 from tributo._common.logging import active_logging_policy
 from tributo._common.reporting.session import current_policy
 from tributo.data import IngestionPlanReceipt, WriteError
+from tributo.data.ingestion import _failure_diagnostic
 from tributo.exceptions import ResultMaterializationError
 from tributo.inference.contracts import (
     BoundResultSink,
@@ -104,6 +105,16 @@ class RayMapBatchesExecutor:
         except Exception as exc:
             if _should_passthrough(exc, enabled=passthrough_input):
                 raise
+            diagnostic = _failure_diagnostic(exc)
+            if diagnostic is not None and diagnostic.missing_column is not None:
+                try:
+                    logger.error(
+                        "Batch inference input is missing required column %r",
+                        diagnostic.missing_column,
+                    )
+                except Exception:
+                    # A caller's logging handler must preserve the inference result.
+                    pass
             return _failed_result(prepared, phase="acquisition", exc=exc)
         return self._execute_opened(
             prepared,

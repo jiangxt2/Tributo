@@ -69,6 +69,9 @@ _BASE_DEFERRED_VALIDATIONS = (
 )
 
 
+_DIAGNOSTIC_COLUMN_PATTERN = r"^[A-Za-z_][A-Za-z0-9_]{0,127}$"
+
+
 class _FailureDiagnostic(BaseModel):
     """Bounded diagnostic fields that can cross Worker and CLI boundaries."""
 
@@ -79,6 +82,9 @@ class _FailureDiagnostic(BaseModel):
     error_type: str = Field(pattern=r"^[A-Za-z_][A-Za-z0-9_]{0,127}$")
     binding_id: str | None = Field(default=None, pattern=r"^[a-z][a-z0-9_.-]{0,127}$")
     diagnostic_code: str | None = Field(default=None, pattern=r"^[a-z][a-z0-9_]{0,63}$")
+    missing_column: str | None = Field(
+        default=None, pattern=_DIAGNOSTIC_COLUMN_PATTERN, exclude=True
+    )
     mysql_error_code: int | None = Field(default=None, ge=1, le=65535)
     run_id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{1,128}$")
     _from_connector: bool = PrivateAttr(default=False)
