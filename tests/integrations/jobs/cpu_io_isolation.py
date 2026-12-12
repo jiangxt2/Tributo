@@ -21,6 +21,7 @@ from botocore.config import Config
 from ray.train import RunConfig, ScalingConfig
 from ray.train.v2.api.data_parallel_trainer import DataParallelTrainer
 
+from tributo._common.cpu_io import cpu_io_task
 from tributo.data import (
     CpuIOConfig,
     IngestionGateway,
@@ -213,6 +214,26 @@ def _check_bundle(bundle: BundleRef, address: str) -> None:
     assert not Path(loaded[0].removeprefix("file://")).exists()
 
 
+def _cpu_pool_after_delay(seconds: int) -> str:
+    time.sleep(seconds)
+    return ray.get_runtime_context().get_node_labels()["tributo-pool"]
+
+
+@ray.remote(num_cpus=0, label_selector=COMPUTE)
+def _check_cpu_task_start_timeout() -> None:
+    missing_pool = CpuIOConfig(label_selector={"tributo-pool": "missing-cpu-pool"})
+    with patch("tributo._common.cpu_io._CPU_IO_START_TIMEOUT_SECONDS", 1):
+        try:
+            cpu_io_task(missing_pool, _cpu_pool_after_delay, 0)
+        except TimeoutError as exc:
+            assert "missing-cpu-pool" in str(exc)
+        else:
+            raise AssertionError("I/O started with no matching CPU pool")
+
+    with patch("tributo._common.cpu_io._CPU_IO_START_TIMEOUT_SECONDS", 6):
+        assert cpu_io_task(CPU, _cpu_pool_after_delay, 7) == "cpu"
+
+
 def main() -> None:
     ray.init(address="auto")
     endpoint = os.environ["S3_ENDPOINT"]
@@ -264,6 +285,8 @@ def main() -> None:
     )
     ray.get(_check_bundle.remote(_publish_bundle(), address), timeout=25)
     print("CPU Bundle prefetch and local materialization passed", flush=True)
+    ray.get(_check_cpu_task_start_timeout.remote(), timeout=30)
+    print("CPU I/O placement deadline and long operation checks passed", flush=True)
 
 
 @ray.remote(num_cpus=0, label_selector=COMPUTE)

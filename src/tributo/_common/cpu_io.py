@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from tributo.util.annotations import PublicAPI
 
 _T = TypeVar("_T")
+_CPU_IO_START_TIMEOUT_SECONDS = 120
 
 
 @PublicAPI(stability="alpha")
@@ -67,11 +68,12 @@ def _run_io_on_cpu(
     operation: Callable[..., _T],
     args: tuple[Any, ...],
     kwargs: dict[str, Any],
-) -> _T:
+) -> Iterator[_T | None]:
     if not _matches_node(policy):
         raise ValueError("Ray scheduled the I/O operation outside the CPU node pool")
     with cpu_io_scope(policy):
-        return operation(*args, **kwargs)
+        yield None  # Signal that the task started on a matching node.
+        yield operation(*args, **kwargs)
 
 
 def cpu_io_call(
@@ -92,15 +94,23 @@ def cpu_io_task(
     *args: Any,
     **kwargs: Any,
 ) -> _T:
-    """Run an operation in a CPU task even when the caller is on that pool."""
+    """Run an operation in a CPU task with a deadline for placement."""
 
     import ray
 
     task: Any = ray.remote(num_cpus=0, max_retries=0)(_run_io_on_cpu)
-    result = task.options(label_selector=policy.label_selector).remote(
+    results = task.options(label_selector=policy.label_selector).remote(
         policy, operation, args, kwargs
     )
-    return cast(_T, ray.get(result))
+    ready, _ = ray.wait([results], timeout=_CPU_IO_START_TIMEOUT_SECONDS)
+    if not ready:
+        ray.cancel(results)
+        raise TimeoutError(
+            f"CPU I/O task did not start within {_CPU_IO_START_TIMEOUT_SECONDS}s "
+            f"on nodes matching {policy.label_selector!r}"
+        )
+    ray.get(next(results))
+    return cast(_T, ray.get(next(results)))
 
 
 def io_read_options() -> dict[str, Any]:

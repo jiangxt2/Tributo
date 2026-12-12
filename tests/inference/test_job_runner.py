@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+from collections.abc import Callable
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -34,6 +35,44 @@ def _runtime_env(*args, **kwargs):
 
 
 class TestResolvedRequestSubmission:
+    @pytest.mark.parametrize(
+        ("submit", "master"),
+        [
+            pytest.param(submit_inference_request, None, id="single"),
+            pytest.param(submit_inference_request_with_retry, None, id="retry"),
+            pytest.param(
+                submit_inference_request_with_retry, "local", id="local-retry"
+            ),
+        ],
+    )
+    def test_detached_cpu_io_rejects_a_custom_resolver(
+        self, submit: Callable[..., object], master: str | None
+    ) -> None:
+        request = _request(Path("/bundle")).model_copy(
+            update={
+                "execution": RayExecutionPolicy.model_validate(
+                    {"cpu_io": {"label_selector": {"pool": "cpu"}}}
+                )
+            }
+        )
+        resolver = MagicMock()
+        resolver.resolve.side_effect = AssertionError("The resolver ran on the client")
+        target = RuntimeTarget.from_master(master) if master is not None else None
+        with (
+            patch(
+                "tributo.inference.job_runner.ray.is_initialized", return_value=False
+            ),
+            patch("tributo.inference.job_runner._get_submission_client") as client,
+            patch(
+                "tributo.inference.job_runner.open_job_submission_client"
+            ) as provider,
+            pytest.raises(JobConfigurationError, match="custom inference resolver"),
+        ):
+            submit(request, resolver=resolver, runtime_target=target)
+        resolver.resolve.assert_not_called()
+        client.assert_not_called()
+        provider.assert_not_called()
+
     def test_detached_cpu_io_retry_rejects_unpinned_bundle(self) -> None:
         request = _request(Path("/bundle")).model_copy(
             update={
@@ -206,7 +245,9 @@ class TestResolvedRequestSubmission:
                 side_effect=_runtime_env,
             ),
         ):
-            job_id = submit_inference_request(object(), resolver=resolver)
+            job_id = submit_inference_request(
+                _request(Path("/bundle")), resolver=resolver
+            )
 
         assert job_id == plan.submission_id
         resolver.resolve.assert_called_once()
@@ -241,7 +282,9 @@ class TestResolvedRequestSubmission:
                 side_effect=_runtime_env,
             ),
         ):
-            job_id = submit_inference_request(object(), resolver=resolver)
+            job_id = submit_inference_request(
+                _request(Path("/bundle")), resolver=resolver
+            )
 
         assert job_id == plan.submission_id
         client.get_job_status.assert_called_once_with(plan.submission_id)
@@ -249,7 +292,8 @@ class TestResolvedRequestSubmission:
     def test_reserved_identity_environment_is_rejected(self) -> None:
         with pytest.raises(ValueError, match="reserved inference keys"):
             submit_inference_request(
-                object(), env_vars={"TRIBUTO_SUBMISSION_ID": "override"}
+                _request(Path("/bundle")),
+                env_vars={"TRIBUTO_SUBMISSION_ID": "override"},
             )
 
     def test_oversized_frozen_plan_fails_before_ray_job_submission(self) -> None:
@@ -304,7 +348,7 @@ class TestJobStatusAndRetry:
             ),
         ):
             result = submit_inference_request_with_retry(
-                object(),
+                _request(Path("/bundle")),
                 runtime_target=RuntimeTarget.from_master("local"),
                 resolver=resolver,
                 timeout=1,
@@ -379,7 +423,7 @@ class TestJobStatusAndRetry:
             ),
         ):
             result = submit_inference_request_with_retry(
-                object(),
+                _request(Path("/bundle")),
                 resolver=resolver,
                 max_attempts=3,
                 timeout=1,
@@ -411,7 +455,7 @@ class TestJobStatusAndRetry:
             ),
         ):
             result = submit_inference_request_with_retry(
-                object(),
+                _request(Path("/bundle")),
                 resolver=resolver,
                 max_attempts=2,
                 timeout=1,

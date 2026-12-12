@@ -232,6 +232,8 @@ def submit_inference_request_with_retry(
     """Submit stable attempts; STOPPED maps to cancelled and is never retried."""
     if max_attempts < 1:
         raise ValueError("max_attempts must be at least 1")
+    _validate_env_vars(env_vars)
+    deferred = _deferred_request(request, resolver)
     if runtime_target is not None:
         if (
             runtime_target.execution_mode is RuntimeExecutionMode.LOCAL
@@ -251,8 +253,6 @@ def submit_inference_request_with_retry(
                     retry_classifier=retry_classifier,
                 )
         dashboard_url = runtime_target.require_jobs_address()
-    _validate_env_vars(env_vars)
-    deferred = _deferred_request(request, resolver)
     if (
         deferred is not None
         and max_attempts > 1
@@ -333,8 +333,12 @@ def submit_inference_request_with_retry(
 def _deferred_request(
     request: InferenceRequest, resolver: InferenceResolver | None
 ) -> InferenceRequest | None:
-    if resolver is not None or request.execution.cpu_io is None or ray.is_initialized():
+    if request.execution.cpu_io is None or ray.is_initialized():
         return None
+    if resolver is not None:
+        raise JobConfigurationError(
+            "Detached CPU I/O does not support a custom inference resolver"
+        )
     return InferenceRequest.model_validate(request.model_dump(mode="python"))
 
 
