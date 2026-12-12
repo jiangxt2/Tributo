@@ -112,12 +112,12 @@ def _train_loop(config: dict[str, Any]) -> None:
     import ray
     from ray import train
     from ray.train import Checkpoint
-    from ray.train.lightgbm import get_network_params
+    from ray.train.lightgbm import get_network_params, normalize_pandas_for_lightgbm
 
     shard = train.get_dataset_shard("train")
     # The native LightGBM API consumes pandas, so this materializes one
     # complete Ray shard per worker; external-memory training is out of scope.
-    frame = shard.materialize().to_pandas()
+    frame = normalize_pandas_for_lightgbm(shard.materialize().to_pandas())
     feature_names = list(config["feature_names"])
     label_name = str(config["label_name"])
     if frame.empty:

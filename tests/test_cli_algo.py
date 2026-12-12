@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from collections.abc import Iterator
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pytest
 from click.testing import CliRunner
@@ -493,7 +493,16 @@ class TestAlgoRun:
         assert result.exit_code == 1
         assert "JSON must be an object" in result.output
 
-    def test_run_builds_one_formal_request_from_json(self, runner, tmp_path) -> None:
+    @pytest.mark.parametrize(
+        ("algorithm", "label"),
+        [
+            pytest.param("multinomial_nb", "label", id="labeled"),
+            pytest.param("kmeans", None, id="feature-only"),
+        ],
+    )
+    def test_run_builds_one_formal_request_from_json(
+        self, runner, tmp_path, algorithm: str, label: str | None
+    ) -> None:
         from tributo.algorithms.api import (
             AlgorithmExecutionResult,
             DistributionStrategy,
@@ -509,7 +518,7 @@ class TestAlgoRun:
         config_file.write_text(
             json.dumps(
                 {
-                    "algorithm": "multinomial_nb",
+                    "algorithm": algorithm,
                     "profile": "local",
                     "worker_count": 1,
                     "input": {
@@ -518,7 +527,7 @@ class TestAlgoRun:
                             "engine": "ray",
                         },
                         "features": ["f1", "f2"],
-                        "label": "label",
+                        **({"label": label} if label is not None else {}),
                     },
                     "algorithm_config": {"output": {"bundle_uri": "/tmp/bundles"}},
                     "local_runtime": {"num_cpus": 1, "num_gpus": 0},
@@ -528,8 +537,8 @@ class TestAlgoRun:
         receipt = ExecutionReceipt(
             run_id="run-1",
             plan_id="a" * 64,
-            requested_algorithm="multinomial_nb",
-            canonical_algorithm="multinomial_nb",
+            requested_algorithm=algorithm,
+            canonical_algorithm=algorithm,
             profile=ExecutionProfile.LOCAL,
             strategy=DistributionStrategy.RAY_MAP_REDUCE,
             requested_worker_count=1,
@@ -564,7 +573,7 @@ class TestAlgoRun:
             ),
             execution_receipt=receipt,
         )
-        fake_dispatcher = SimpleNamespace(execute=lambda *args, **kwargs: fake_result)
+        fake_dispatcher = SimpleNamespace(execute=Mock(return_value=fake_result))
 
         with patch(
             "tributo.algorithms.composition.build_algorithm_dispatcher",
@@ -576,6 +585,8 @@ class TestAlgoRun:
         payload = json.loads(result.stdout)
         assert payload["status"] == "succeeded"
         assert payload["execution_receipt"]["execution_profile"] == "local"
+        request = fake_dispatcher.execute.call_args.args[0]
+        assert request.algorithm_request.input_bindings.primary.label_name == label
         manager = build_dispatcher.call_args.kwargs["runtime_manager"]
         assert manager._default_local_options.num_cpus == 1.0
 
