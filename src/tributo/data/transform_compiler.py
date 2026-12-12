@@ -170,12 +170,21 @@ def _validate_spec(spec: TransformSpec, schema: pa.Schema) -> None:
     raise ValueError(f"Unknown Transform spec {type(spec).__name__}")
 
 
+class _MissingTransformColumnError(ValueError):
+    """Carry the requested column across the binding boundary."""
+
+    def __init__(self, message: str, *, column: str | None = None) -> None:
+        super().__init__(message)
+        self.column = column
+
+
 def _require_columns(columns: tuple[str, ...], schema: pa.Schema, name: str) -> None:
     for column in columns:
         if schema.get_field_index(column) == -1:
-            raise ValueError(
+            raise _MissingTransformColumnError(
                 f"Column {column!r} not found in schema for {name}. "
-                f"Available: {schema.names}"
+                f"Available: {schema.names}",
+                column=column,
             )
 
 
