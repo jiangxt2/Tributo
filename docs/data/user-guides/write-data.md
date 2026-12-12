@@ -49,8 +49,8 @@ the catalog namespace before writing. The binding writes the dataset once
 with Ray Data, then publishes the new table and its first data snapshot in
 one PyIceberg transaction. A missing target requires at least one output row.
 
-The binding supports unpartitioned, unsorted table creation on local and S3
-storage. Set `options["create_kwargs"]` to supply `location` and string
+The binding creates tables without partitioning or a sort order on local or
+S3 storage. Set `options["create_kwargs"]` to supply `location` and string
 `properties`. The table location defaults to the table name under its
 namespace location, or under the namespace directory in the warehouse.
 Ray workers need write access to the table's `data` directory or to the
