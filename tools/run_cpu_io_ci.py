@@ -3,33 +3,84 @@
 from __future__ import annotations
 
 import argparse
-import importlib.util
 import os
+import platform
 import secrets
-import shutil
 import signal
 import subprocess
 import time
+import tomllib
 import uuid
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+# The Ray image uses Python 3.13. Use CPU wheels matching the SDK's Torch
+# version so the isolation test needs neither CUDA libraries nor a GPU.
+_TORCH_CPU_HASHES = {
+    "aarch64": "0b8f7d0423027ae8b90c7977c627f3379f325363a08224dffad9b4b2d684a83d",
+    "x86_64": "3fbf9c9d1f3c10c2d59d04aca426dee9ccc6ceb32d255c61e93acc3b4f75fae6",
+}
 
-def _stage_s3_dependencies(directory: Path) -> None:
-    # The Ray image predates S3 conditional writes. Use the project's locked
-    # pure Python packages on both nodes without downloading in the containers.
-    for name in ("boto3", "botocore", "dateutil", "jmespath", "s3transfer", "urllib3"):
-        spec = importlib.util.find_spec(name)
-        if spec is None or not spec.submodule_search_locations:
-            raise RuntimeError("Run the CPU I/O test with the locked dev environment")
-        source = Path(next(iter(spec.submodule_search_locations)))
-        shutil.copytree(
-            source, directory / name, ignore=shutil.ignore_patterns("__pycache__")
-        )
-    spec = importlib.util.find_spec("six")
-    if spec is None or spec.origin is None:
-        raise RuntimeError("The locked dev environment is missing six")
-    shutil.copyfile(spec.origin, directory / "six.py")
+
+def _stage_dependencies(directory: Path) -> None:
+    """Prepare one read-only S3 and DNN dependency overlay for both Ray nodes."""
+    arch = platform.machine()
+    if arch == "arm64":
+        arch = "aarch64"
+    lock = Path(__file__).resolve().parents[1] / "uv.lock"
+    packages = {p["name"]: p for p in tomllib.loads(lock.read_text())["package"]}
+    torch_version = packages["torch"]["version"]
+    requirements = [
+        f"torch @ https://download-r2.pytorch.org/whl/cpu/torch-{torch_version}"
+        f"%2Bcpu-cp313-cp313-manylinux_2_28_{arch}.whl "
+        f"--hash=sha256:{_TORCH_CPU_HASHES[arch]}"
+    ]
+    # The base image supplies Ray, NumPy and Arrow. Its S3 SDK predates
+    # conditional writes, and the DNN and ONNX packages are absent.
+    for name in (
+        "boto3",
+        "botocore",
+        "jmespath",
+        "python-dateutil",
+        "s3transfer",
+        "six",
+        "urllib3",
+        "ml-dtypes",
+        "mpmath",
+        "networkx",
+        "onnx",
+        "onnx-ir",
+        "onnxruntime",
+        "onnxscript",
+        "safetensors",
+        "sympy",
+    ):
+        package = packages[name]
+        hashes = " ".join(f"--hash={wheel['hash']}" for wheel in package["wheels"])
+        requirements.append(f"{name}=={package['version']} {hashes}")
+    subprocess.run(
+        [
+            "uv",
+            "pip",
+            "install",
+            "--target",
+            str(directory),
+            "--python-version",
+            "3.13",
+            "--python-platform",
+            f"{arch}-manylinux_2_28",
+            "--only-binary",
+            ":all:",
+            "--no-deps",
+            "--require-hashes",
+            "-r",
+            "-",
+        ],
+        input="\n".join(requirements),
+        text=True,
+        check=True,
+        timeout=150,
+    )
 
 
 def main() -> None:
@@ -42,7 +93,7 @@ def main() -> None:
     with TemporaryDirectory(prefix="tributo-cpu-io-deps-") as directory:
         dependencies = Path(directory)
         dependencies.chmod(0o755)
-        _stage_s3_dependencies(dependencies)
+        _stage_dependencies(dependencies)
         _run(wheel, directory)
 
 

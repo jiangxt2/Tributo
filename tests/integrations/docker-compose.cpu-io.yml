@@ -9,6 +9,7 @@ x-ray: &ray
   environment:
     PYTHONPATH: /test-deps
     PYTHONDONTWRITEBYTECODE: "1"
+    OMP_NUM_THREADS: "1"
     RAY_TRAIN_V2_ENABLED: "1"
     TRIBUTO_CPU_IO_WHEEL: ${TRIBUTO_CPU_IO_WHEEL:?set by test runner}
   shm_size: "1gb"
@@ -24,9 +25,12 @@ services:
     environment:
       PYTHONPATH: /test-deps
       PYTHONDONTWRITEBYTECODE: "1"
+      OMP_NUM_THREADS: "1"
       RAY_TRAIN_V2_ENABLED: "1"
       TRIBUTO_CPU_IO_WHEEL: ${TRIBUTO_CPU_IO_WHEEL:?set by test runner}
       S3_ENDPOINT: http://storage:9000
+      AWS_ENDPOINT_URL_S3: http://storage:9000
+      AWS_REGION: us-east-1
       AWS_ACCESS_KEY_ID: ${TRIBUTO_CPU_IO_ACCESS_KEY:?set by test runner}
       AWS_SECRET_ACCESS_KEY: ${TRIBUTO_CPU_IO_SECRET_KEY:?set by test runner}
     networks:
@@ -39,7 +43,7 @@ services:
     command:
       - |
         python -m pip --disable-pip-version-check install --no-index --no-deps "/test-wheel/$$TRIBUTO_CPU_IO_WHEEL"
-        ray start --address=cpu-ray:6379 --num-cpus=4 --object-store-memory=268435456 --labels='{"tributo-pool":"simulate-gpu"}' --block
+        ray start --address=cpu-ray:6379 --num-cpus=4 --num-gpus=1 --resources='{"dnn_worker":2}' --object-store-memory=268435456 --labels='{"tributo-pool":"simulate-gpu"}' --block
     networks: [ray]
   storage:
     image: ${TRIBUTO_CPU_IO_RAY_IMAGE:-rayproject/ray:2.59.0-py313}

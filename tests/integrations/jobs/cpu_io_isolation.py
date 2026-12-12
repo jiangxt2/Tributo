@@ -1,8 +1,7 @@
-"""One Ray Jobs test with a CPU worker isolated like a GPU node."""
+"""Exercise DNN training and inference on a CPU node isolated like a GPU node."""
 
 from __future__ import annotations
 
-import hashlib
 import io
 import os
 import socket
@@ -10,39 +9,56 @@ import time
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 import boto3
+import numpy as np
 import pyarrow as pa
 import pyarrow.fs as fs
 import pyarrow.parquet as pq
 import ray
 from botocore.config import Config
-from ray.train import RunConfig, ScalingConfig
+from ray.train import RunConfig
+from ray.train.v2.api.config import ScalingConfig
 from ray.train.v2.api.data_parallel_trainer import DataParallelTrainer
+from ray.util.state import list_actors
 
 from tributo._common.cpu_io import cpu_io_task
+from tributo.algorithms import (
+    AlgorithmOperation,
+    AlgorithmRequest,
+    ExecutionProfile,
+    ExecutionRequest,
+    InputBinding,
+    WorkerResources,
+    build_algorithm_dispatcher,
+)
+from tributo.algorithms.spi import InputExecutionContext, InputResolutionContext
 from tributo.data import (
     CpuIOConfig,
     IngestionGateway,
     IngestionRequest,
     ParquetSourceConfig,
+    ReadOptions,
     cpu_io_scope,
 )
-from tributo.exporting.bundle_reader import BundleReader
-from tributo.exporting.manifest import ManifestSourceInfo
-from tributo.exporting.models import (
-    ArtifactFile,
-    ArtifactRef,
-    BundleRef,
-    ExportExecutionResult,
-    LogicalArtifact,
-    NodeResult,
-    ProducerInfo,
+from tributo.exporting.models import BundleRef
+from tributo.inference import (
+    BundleModelReference,
+    InferenceRequest,
+    InputBindingSpec,
+    OutputBindingSpec,
+    ParquetResultSinkRequest,
+    RayExecutionPolicy,
+    TensorInputBinding,
+    TensorOutputBinding,
+    run_inference,
 )
-from tributo.exporting.publisher import Publisher
-from tributo.inference.contracts import ParquetResultSinkRequest, ResolvedModelSelection
-from tributo.inference.kernel import PredictionKernel
+from tributo.inference.contracts import ResolvedModelSelection
+from tributo.integrations.algorithm_inputs import (
+    INGESTION_RESOLVER_ID,
+    IngestionInputInvocation,
+)
 from tributo.integrations.model_runtimes.bundle import BundlePredictionKernelFactory
 from tributo.integrations.sinks.parquet import ParquetResultSink
 from tributo.training.checkpoint_io import (
@@ -54,6 +70,8 @@ from tributo.training.checkpoint_io import (
 CPU = CpuIOConfig(label_selector={"tributo-pool": "cpu"})
 COMPUTE = {"tributo-pool": "simulate-gpu"}
 BUCKET = "cpu-io"
+FEATURES = ("usage", "tenure")
+TRAIN_ROWS = 64
 
 
 def _assert_storage_blocked(address: str) -> None:
@@ -69,7 +87,7 @@ def _assert_storage_blocked(address: str) -> None:
         raise AssertionError("The simulated GPU can connect to storage")
 
 
-def _transform(batch: dict[str, Any]) -> dict[str, Any]:
+def _transform(batch: Any) -> dict[str, Any]:
     assert (
         ray.get_runtime_context().get_node_labels().get("tributo-pool")
         == "simulate-gpu"
@@ -78,7 +96,7 @@ def _transform(batch: dict[str, Any]) -> dict[str, Any]:
 
 
 @ray.remote(num_cpus=1, label_selector=COMPUTE)
-def _read_transform_write(address: str) -> None:
+def _read_transform_write(address: str) -> str:
     _assert_storage_blocked(address)
     with cpu_io_scope(CPU):
         opened = IngestionGateway().open(
@@ -102,6 +120,7 @@ def _read_transform_write(address: str) -> None:
             )
         finally:
             opened.close()
+    return ray.get_runtime_context().get_node_id()
 
 
 def _checkpoint_worker(config: dict[str, str]) -> None:
@@ -119,73 +138,79 @@ def _check_checkpoint(checkpoint: Any, address: str) -> None:
         assert (Path(directory) / "model.txt").read_text() == "saved on CPU"
 
 
-def _publish_bundle() -> BundleRef:
-    payload = b"test-model-for-bundle-transfer"
-    files = (
-        ArtifactFile(
-            relative_path="model.onnx",
-            sha256=hashlib.sha256(payload).hexdigest(),
-            size_bytes=len(payload),
-            role="model",
+def _write_parquet(client: Any, key: str, table: pa.Table) -> None:
+    buffer = io.BytesIO()
+    pq.write_table(table, buffer)
+    client.put_object(Bucket=BUCKET, Key=key, Body=buffer.getvalue())
+
+
+def _read_parquet_rows(client: Any, prefix: str) -> list[dict[str, Any]]:
+    rows = []
+    for item in client.list_objects_v2(Bucket=BUCKET, Prefix=prefix)["Contents"]:
+        if item["Key"].endswith(".parquet"):
+            payload = client.get_object(Bucket=BUCKET, Key=item["Key"])["Body"].read()
+            rows.extend(pq.read_table(io.BytesIO(payload)).to_pylist())
+    return sorted(rows, key=lambda row: row["row"])
+
+
+def _train_dnn(compute_node: str) -> BundleRef:
+    training = IngestionRequest(
+        source=ParquetSourceConfig(path=f"s3://{BUCKET}/dnn/input/"),
+        engine="ray",
+        read_options=ReadOptions(target_parallelism=2),
+    )
+    inputs = {"training": IngestionInputInvocation(request=training)}
+    request = ExecutionRequest(
+        profile=ExecutionProfile.CLUSTER,
+        worker_count=2,
+        resources_per_worker=WorkerResources(custom={"dnn_worker": 1}),
+        cpu_io=CPU,
+        algorithm_request=AlgorithmRequest(
+            algorithm="dnn",
+            operation=AlgorithmOperation.FIT,
+            input_binding=InputBinding(
+                name="train",
+                resolver_id=INGESTION_RESOLVER_ID,
+                reference="training",
+                feature_names=FEATURES,
+                label_name="label",
+            ),
+            algorithm_config={
+                "model": {"input_features": len(FEATURES), "hidden_units": [8, 4]},
+                "training": {"epochs": 1, "batch_size": 8, "seed": 7},
+                "ray": {
+                    "storage_path": (
+                        f"s3://{BUCKET}/dnn/checkpoints"
+                        "?scheme=http&endpoint_override=storage:9000&region=us-east-1"
+                    )
+                },
+                "output": {"bundle_uri": f"s3://{BUCKET}/dnn/bundles"},
+            },
         ),
     )
-    artifact = LogicalArtifact(
-        name="model",
-        format="onnx",
-        flavor_id="onnx-runtime-v1",
-        files=files,
-        entrypoint="model.onnx",
-        tree_digest=LogicalArtifact.compute_tree_digest(files),
-        producer=ProducerInfo(exporter_id="test-v1"),
+    result = build_algorithm_dispatcher().execute(
+        request,
+        InputExecutionContext(inputs),
+        resolution_context=InputResolutionContext(values=inputs),
     )
-    with TemporaryDirectory() as directory:
-        staging = Path(directory)
-        output = staging / "nodes/model/artifact/model.onnx"
-        output.parent.mkdir(parents=True)
-        output.write_bytes(payload)
-        result = Publisher().publish(
-            execution=ExportExecutionResult(
-                execution_id="cpu-io-test",
-                status="succeeded",
-                node_results=(
-                    NodeResult(
-                        node_id="model",
-                        target_name="model",
-                        status="succeeded",
-                        required=True,
-                        publish=True,
-                        exporter_id="test-v1",
-                        artifact_ref=ArtifactRef(
-                            node_id="model",
-                            artifact_name="model",
-                            tree_digest=artifact.tree_digest,
-                        ),
-                    ),
-                ),
-                roles={"inference": "model"},
-                staged_artifacts={"model": artifact},
-            ),
-            staging_root=staging,
-            bundle_uri=f"s3://{BUCKET}/bundles",
-            bundle_id="cpu-io-model",
-            execution_id="cpu-io-test",
-            tributo_version="2.2.0.dev0",
-            source_info=ManifestSourceInfo(
-                source_kind="pytorch_result",
-                framework="pytorch",
-                framework_version="2.5.0",
-                task_type="classification",
-            ),
-        )
+    assert result.execution.status == "succeeded"
+    receipt = result.execution_receipt
+    assert receipt is not None and receipt.distributed
+    assert {worker.node_id for worker in receipt.workers} == {compute_node}
+    assert sum(worker.input_rows["train"] for worker in receipt.workers) == TRAIN_ROWS
+    assert np.isfinite(result.execution.metrics["train_loss"])
+    outputs = result.execution.outputs
+    assert outputs["bundle_uri"].startswith(f"s3://{BUCKET}/dnn/bundles/")
     return BundleRef(
-        canonical_uri=result.result.canonical_uri,
-        bundle_id=result.result.bundle_id,
-        manifest_sha256=result.result.manifest_sha256,
+        canonical_uri=outputs["bundle_uri"],
+        bundle_id=outputs["bundle_id"],
+        manifest_sha256=outputs["manifest_sha256"],
     )
 
 
 @ray.remote(num_cpus=1, label_selector=COMPUTE)
-def _check_bundle(bundle: BundleRef, address: str) -> None:
+def _local_scores(bundle: BundleRef, features: np.ndarray, address: str) -> np.ndarray:
+    """Load the same ONNX Bundle from local staging on the isolated node."""
     _assert_storage_blocked(address)
     factory = BundlePredictionKernelFactory(
         ResolvedModelSelection(
@@ -195,28 +220,99 @@ def _check_bundle(bundle: BundleRef, address: str) -> None:
             source_provenance="cpu-io-test",
         )
     ).prepare_cpu_io(CPU)
-    loaded: list[str] = []
+    kernel = factory.create()
+    try:
+        assert hasattr(kernel, "staging")
+        staging = Path(kernel.staging.name)
+        assert (staging / "manifest.json").is_file()
+        scores = kernel.predict({"features": features})["output"].reshape(-1)
+    finally:
+        kernel.close()
+    assert not staging.exists()
+    return scores
 
-    def load_local(uri: str) -> Any:
-        reader = BundleReader()
-        with reader.open_artifact(uri, role="inference") as artifact:
-            assert (
-                artifact.entrypoint_path.read_bytes()
-                == b"test-model-for-bundle-transfer"
+
+def _check_dnn(client: Any, compute_node: str, address: str) -> None:
+    rng = np.random.default_rng(7)
+    features = rng.normal(size=(TRAIN_ROWS + 16, len(FEATURES))).astype(np.float32)
+    table = pa.table(
+        {
+            "row": np.arange(len(features)),
+            "usage": features[:, 0],
+            "tenure": features[:, 1],
+            "label": (features.sum(axis=1) > 0).astype(np.int64),
+        }
+    )
+    for part in range(2):
+        block = table.slice(part * (TRAIN_ROWS // 2), TRAIN_ROWS // 2)
+        _write_parquet(client, f"dnn/input/part-{part}.parquet", block)
+    held_out = table.slice(TRAIN_ROWS)
+    _write_parquet(client, "dnn/test.parquet", held_out)
+
+    bundle = _train_dnn(compute_node)
+    objects = client.list_objects_v2(Bucket=BUCKET, Prefix="dnn/checkpoints/")
+    assert any(obj["Key"].endswith("/model.pt") for obj in objects["Contents"])
+    print(
+        "DNN trained on isolated workers and published a checkpoint and Bundle",
+        flush=True,
+    )
+
+    request = InferenceRequest(
+        model=BundleModelReference.from_bundle_ref(bundle),
+        input=IngestionRequest(
+            source=ParquetSourceConfig(path=f"s3://{BUCKET}/dnn/test.parquet"),
+            engine="ray",
+        ),
+        input_binding=InputBindingSpec(
+            tensors=(
+                TensorInputBinding(
+                    tensor_name="features", columns=FEATURES, dtype="float32"
+                ),
+            ),
+            passthrough_columns=("row",),
+        ),
+        output_binding=OutputBindingSpec(
+            tensors=(
+                TensorOutputBinding(
+                    tensor_name="output",
+                    column="score",
+                    semantic="score",
+                    squeeze_singleton=True,
+                ),
             )
-        loaded.append(uri)
-        return Mock(spec=PredictionKernel)
-
-    with patch.object(BundlePredictionKernelFactory, "_load", side_effect=load_local):
-        kernel = factory.create()
-    assert loaded[0].startswith("file://")
-    kernel.close()
-    assert not Path(loaded[0].removeprefix("file://")).exists()
+        ),
+        # Only the isolated CPU node advertises a logical GPU. ONNX runs on CPU.
+        execution=RayExecutionPolicy(
+            cpu_io=CPU, concurrency=1, batch_size=8, num_gpus_per_actor=1
+        ),
+        result_sink=ParquetResultSinkRequest(uri=f"s3://{BUCKET}/dnn/predictions"),
+    )
+    result = run_inference(request)
+    assert result.status == "succeeded", result.failure
+    assert result.manifest_sha256 == bundle.manifest_sha256
+    actors = list_actors(
+        filters=[("job_id", "=", ray.get_runtime_context().get_job_id())]
+    )
+    assert {
+        actor.node_id for actor in actors if "KernelBatchPredictor" in actor.class_name
+    } == {compute_node}
+    rows = _read_parquet_rows(client, "dnn/predictions/")
+    assert [row["row"] for row in rows] == held_out["row"].to_pylist()
+    scores = np.asarray([row["score"] for row in rows])
+    assert np.isfinite(scores).all()
+    expected = ray.get(
+        _local_scores.remote(bundle, features[TRAIN_ROWS:], address), timeout=30
+    )
+    np.testing.assert_allclose(scores, expected, rtol=1e-5, atol=1e-6)
+    print(
+        "Isolated DNN batch scores matched the ONNX Bundle and Parquet row IDs",
+        flush=True,
+    )
 
 
 def _cpu_pool_after_delay(seconds: int) -> str:
     time.sleep(seconds)
-    return ray.get_runtime_context().get_node_labels()["tributo-pool"]
+    return str(ray.get_runtime_context().get_node_labels()["tributo-pool"])
 
 
 @ray.remote(num_cpus=0, label_selector=COMPUTE)
@@ -253,18 +349,11 @@ def main() -> None:
         config=Config(s3={"addressing_style": "path"}),
     )
     client.create_bucket(Bucket=BUCKET)
-    buffer = io.BytesIO()
-    pq.write_table(pa.table({"row": [1, 2], "value": [10, 20]}), buffer)
-    client.put_object(Bucket=BUCKET, Key="input.parquet", Body=buffer.getvalue())
-    ray.get(_read_transform_write.remote(address), timeout=45)
-    keys = client.list_objects_v2(Bucket=BUCKET, Prefix="result/").get("Contents", [])
-    rows = []
-    for item in keys:
-        if not item["Key"].endswith(".parquet"):
-            continue
-        payload = client.get_object(Bucket=BUCKET, Key=item["Key"])["Body"].read()
-        rows.extend(pq.read_table(io.BytesIO(payload)).to_pylist())
-    assert sorted(rows, key=lambda row: row["row"]) == [
+    _write_parquet(
+        client, "input.parquet", pa.table({"row": [1, 2], "value": [10, 20]})
+    )
+    compute_node = ray.get(_read_transform_write.remote(address), timeout=45)
+    assert _read_parquet_rows(client, "result/") == [
         {"row": 1, "value": 11},
         {"row": 2, "value": 21},
     ]
@@ -283,8 +372,7 @@ def main() -> None:
         "CPU Train Controller and checkpoint persistence and readback passed",
         flush=True,
     )
-    ray.get(_check_bundle.remote(_publish_bundle(), address), timeout=25)
-    print("CPU Bundle prefetch and local materialization passed", flush=True)
+    _check_dnn(client, compute_node, address)
     ray.get(_check_cpu_task_start_timeout.remote(), timeout=30)
     print("CPU I/O placement deadline and long operation checks passed", flush=True)
 
