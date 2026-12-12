@@ -6,12 +6,13 @@ import gc
 import hashlib
 import importlib
 import json
+import logging
 import math
 import tempfile
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from traceback import clear_frames
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 from uuid import uuid4
 
 from tributo.algorithms.api import (
@@ -31,8 +32,17 @@ from tributo.algorithms.builtin.xgboost.contracts import (
 )
 from tributo.algorithms.builtin.xgboost.data_config import CompleteCoverageDataConfig
 from tributo.algorithms.spi import FrameworkNativeAlgorithm
+from tributo.integrations.algorithm_runtimes.ray_data_config import (
+    EmptyWorkerShards,
+    split_dataset_rows,
+)
+from tributo.integrations.algorithm_runtimes.ray_train import enable_ray_train_v2
+
+if TYPE_CHECKING:
+    from ray.data import Dataset
 
 _XGBOOST_BATCH_ROWS = 65_536
+logger = logging.getLogger(__name__)
 
 
 class _EvidenceCollector:
@@ -58,7 +68,7 @@ class _EvidenceCollector:
         return self.final
 
 
-def _train_loop(config: dict[str, Any]) -> None:
+def _train_loop(config: dict[str, Any]) -> EmptyWorkerShards | None:
     import ray
 
     from tributo.algorithms.builtin.xgboost.dependency import validate_xgboost
@@ -119,9 +129,11 @@ def _train_loop(config: dict[str, Any]) -> None:
             self.role = role
             self.iterator: Any = None
             self.has_rows = False
+            self.sent_empty_batch = False
 
         def reset(self) -> None:
             self.has_rows = False
+            self.sent_empty_batch = False
             shard = train.get_dataset_shard(self.role)
             if shard is None:
                 raise AlgorithmExecutionError(f"XGBoost {self.role} shard is missing")
@@ -147,9 +159,19 @@ def _train_loop(config: dict[str, Any]) -> None:
                     )
                     return True
             if not self.has_rows:
-                raise AlgorithmExecutionError(
-                    f"XGBoost {self.role} Worker shard is empty"
-                )
+                if not recover_empty_shards:
+                    raise AlgorithmExecutionError(
+                        f"XGBoost {self.role} Worker shard is empty"
+                    )
+                # External-memory DMatrix initialization synchronizes feature
+                # metadata across ranks. Provide the schema without adding rows.
+                if not self.sent_empty_batch:
+                    input_data(
+                        data=np.empty((0, len(feature_names)), dtype=np.float32),
+                        label=np.empty(0, dtype=np.float32),
+                    )
+                    self.sent_empty_batch = True
+                    return True
             return False
 
     context = train.get_context()
@@ -171,6 +193,9 @@ def _train_loop(config: dict[str, Any]) -> None:
                     maximize=maximize,
                     selection_metric=selection_metric,
                 )
+    recover_empty_shards = (
+        config.get("recover_empty_shards", False) and restored is None
+    )
 
     def periodic_report(model: Any, state: Any) -> None:
         metrics = {
@@ -206,7 +231,20 @@ def _train_loop(config: dict[str, Any]) -> None:
             input_rows = {
                 role: int(matrix.num_row()) for role, matrix in matrices.items()
             }
-            if any(rows < 1 for rows in input_rows.values()):
+            if recover_empty_shards:
+                empty = np.asarray([input_rows[role] == 0 for role in roles], np.int32)
+                # All ranks have drained the role iterators before entering
+                # the collective, so an empty shard cannot strand its peers.
+                if world_size > 1:
+                    empty = xgboost.collective.allreduce(
+                        empty, xgboost.collective.Op.MAX
+                    )
+                empty_roles = tuple(
+                    role for role, flag in zip(roles, empty, strict=True) if flag
+                )
+                if empty_roles:
+                    return EmptyWorkerShards(empty_roles)
+            elif any(rows < 1 for rows in input_rows.values()):
                 raise AlgorithmExecutionError("XGBoost Worker shard is empty")
             callbacks = []
             if interval:
@@ -377,6 +415,7 @@ def _train_loop(config: dict[str, Any]) -> None:
             train.report(metrics, checkpoint=Checkpoint.from_directory(root))
     else:
         train.report(metrics)
+    return None
 
 
 class DistributedXGBoost(FrameworkNativeAlgorithm):
@@ -392,34 +431,25 @@ class DistributedXGBoost(FrameworkNativeAlgorithm):
             )
 
     def validate_environment(self) -> None:
+        enable_ray_train_v2()
         try:
             from tributo.algorithms.builtin.xgboost.dependency import validate_xgboost
 
             validate_xgboost()
             import xgboost
-            from ray.train.xgboost import XGBoostTrainer
+            from ray.train.v2.xgboost.xgboost_trainer import XGBoostTrainer
         except ImportError as exc:
             raise AlgorithmConfigurationError(
                 "official XGBoost requires xgboost and Ray Train"
             ) from exc
         if not xgboost.__version__ or XGBoostTrainer is None:
             raise AlgorithmConfigurationError("XGBoost environment is invalid")
-        training = self.plan.algorithm_config.get("training", {})
-        if training.get("checkpoint_interval_rounds", 0):
-            try:
-                from ray.train import UserCallback
-            except ImportError as exc:
-                raise AlgorithmConfigurationError(
-                    "XGBoost recovery requires Ray Train V2"
-                ) from exc
-            if UserCallback is None:
-                raise AlgorithmConfigurationError(
-                    "XGBoost recovery requires Ray Train V2"
-                )
 
-    @staticmethod
-    def _empty_training_input_error() -> AlgorithmConfigurationError:
-        return EmptyTrainingInputError("XGBoost train input has 0 rows")
+    def _empty_training_input_error(self) -> AlgorithmConfigurationError:
+        workers = self.plan.runtime.worker_count
+        return EmptyTrainingInputError(
+            f"XGBoost train input has 0 rows for {workers} workers"
+        )
 
     def bind_datasets(self, datasets: Mapping[str, object]) -> Mapping[str, object]:
         try:
@@ -465,11 +495,13 @@ class DistributedXGBoost(FrameworkNativeAlgorithm):
                 continue
             dataset = cast(Any, datasets[role])
             schema = dataset.schema(fetch_if_missing=role != "train")
-            if schema is None and role == "train":
+            if schema is None:
                 # Reuse one bounded read for both the row and schema checks.
                 sample = dataset.limit(1).materialize()
                 if sample.count() == 0:
-                    raise self._empty_training_input_error()
+                    if role == "train":
+                        raise self._empty_training_input_error()
+                    raise self._insufficient_role_rows(role, 0)
                 schema = sample.schema(fetch_if_missing=False)
             if schema is None:
                 raise AlgorithmConfigurationError(
@@ -492,20 +524,85 @@ class DistributedXGBoost(FrameworkNativeAlgorithm):
             output[role] = dataset.select_columns(columns)
         return output
 
+    def _insufficient_role_rows(
+        self, role: str, rows: int
+    ) -> AlgorithmConfigurationError:
+        workers = self.plan.runtime.worker_count
+        return AlgorithmConfigurationError(
+            f"XGBoost {role} input has {rows} rows for {workers} workers"
+        )
+
+    def _fit(
+        self,
+        config: Mapping[str, Any],
+        datasets: Mapping[str, object],
+        expected_role_rows: Mapping[str, int],
+        fit_trainer: Callable[[object], object],
+    ) -> object:
+        worker_count = self.plan.runtime.worker_count
+        for role, rows in expected_role_rows.items():
+            if rows < worker_count:
+                raise self._insufficient_role_rows(role, rows)
+
+        assigned_shards: dict[str, tuple[Dataset, ...]] = {}
+        while True:
+            try:
+                result = fit_trainer(
+                    self.build_trainer(
+                        config, datasets, assigned_shards=assigned_shards
+                    )
+                )
+            except BaseException:
+                self._release_collector()
+                raise
+
+            returned = getattr(result, "return_value", None)
+            if not isinstance(returned, EmptyWorkerShards):
+                return result
+            self._release_collector()
+            empty_roles = set(returned.roles)
+            if not empty_roles or not empty_roles <= expected_role_rows.keys():
+                raise AlgorithmExecutionError(
+                    "XGBoost reported invalid empty shard roles"
+                )
+            if already_assigned := empty_roles.intersection(assigned_shards):
+                roles = ", ".join(sorted(already_assigned))
+                raise AlgorithmExecutionError(
+                    f"XGBoost worker shards are still empty after repartitioning: {roles}"
+                )
+            # Ray Train has torn down the worker group, freeing CPUs for Ray Data.
+            for role in sorted(empty_roles):
+                dataset = cast("Dataset", datasets[role]).materialize()
+                rows = dataset.count()
+                if rows != expected_role_rows[role]:
+                    raise AlgorithmExecutionError(
+                        f"XGBoost {role} row count changed before repartitioning "
+                        f"(expected {expected_role_rows[role]}, found {rows})"
+                    )
+                assigned_shards[role] = split_dataset_rows(dataset, rows, worker_count)
+                logger.warning(
+                    "Repartitioning XGBoost %s rows after an empty worker shard", role
+                )
+
     def build_trainer(
         self,
         config: Mapping[str, Any],
         datasets: Mapping[str, object],
+        *,
+        assigned_shards: Mapping[str, tuple[Dataset, ...]] | None = None,
     ) -> object:
-        import ray
-        from ray.train import RunConfig, ScalingConfig
-
         from tributo.algorithms import validate_worker_environment
         from tributo.algorithms.builtin.xgboost.dependency import validate_xgboost
 
         expected_environment = validate_xgboost()
         expected_versions = validate_worker_environment(self.plan.environment)
-        from ray.train.xgboost import XGBoostTrainer
+        enable_ray_train_v2()
+
+        # Initialize Ray's XGBoost package before importing its V2 backend.
+        import ray.train.xgboost
+        from ray.train.v2.api.config import RunConfig, ScalingConfig
+        from ray.train.v2.xgboost.config import XGBoostConfig
+        from ray.train.v2.xgboost.xgboost_trainer import XGBoostTrainer
 
         data = cast(Mapping[str, Any], config.get("data", {}))
         model = dict(cast(Mapping[str, Any], config.get("model", {})))
@@ -521,6 +618,7 @@ class DistributedXGBoost(FrameworkNativeAlgorithm):
         self.collector = collector_type.remote()
         return XGBoostTrainer(
             train_loop_per_worker=_train_loop,
+            xgboost_config=XGBoostConfig(),
             train_loop_config={
                 "expected_environment": expected_environment,
                 "expected_environment_spec": self.plan.environment,
@@ -530,6 +628,7 @@ class DistributedXGBoost(FrameworkNativeAlgorithm):
                 "params": model,
                 "num_boost_round": rounds,
                 "input_roles": list(datasets),
+                "recover_empty_shards": True,
                 **(
                     {
                         "checkpoint_interval_rounds": interval,
@@ -562,7 +661,9 @@ class DistributedXGBoost(FrameworkNativeAlgorithm):
                 },
             ),
             datasets=cast(dict[str, Any], dict(datasets)),
-            dataset_config=CompleteCoverageDataConfig(datasets_to_split=list(datasets)),
+            dataset_config=CompleteCoverageDataConfig(
+                datasets_to_split=list(datasets), assigned_shards=assigned_shards
+            ),
             run_config=RunConfig(
                 name=f"tributo-official-xgboost-{self.invocation}",
                 storage_path=str(ray_config["storage_path"]),
@@ -573,12 +674,10 @@ class DistributedXGBoost(FrameworkNativeAlgorithm):
     def _recovery_run_options(self, interval: int, failures: int) -> dict[str, Any]:
         if not interval:
             return {}
-        from ray.train import CheckpointConfig, FailureConfig
+        from ray.train.v2.api.config import CheckpointConfig, FailureConfig
 
         from tributo.algorithms.builtin.xgboost.checkpointing import evidence_callback
 
-        # ray.train conditionally exports V1 or V2 types. The environment gate
-        # requires V2 for this path; these options belong to its public API.
         failure_options: dict[str, Any] = {
             "max_failures": failures,
             "controller_failure_limit": 0,
@@ -595,6 +694,13 @@ class DistributedXGBoost(FrameworkNativeAlgorithm):
                 )
             ],
         }
+
+    def _release_collector(self) -> None:
+        import ray
+
+        if self.collector is not None:
+            ray.kill(self.collector, no_restart=True)
+            self.collector = None
 
     def collect_evidence(self, result: object) -> Mapping[str, Any]:
         import ray
@@ -620,8 +726,7 @@ class DistributedXGBoost(FrameworkNativeAlgorithm):
             else:
                 workers = ray.get(self.collector.snapshot.remote())
         finally:
-            ray.kill(self.collector, no_restart=True)
-            self.collector = None
+            self._release_collector()
         if len(workers) != self.plan.runtime.worker_count:
             raise AlgorithmExecutionError("XGBoost did not report every Worker")
         digests = {str(item.get("model_state_digest")) for item in workers}

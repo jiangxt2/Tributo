@@ -39,7 +39,7 @@ from tributo.data.transform_compiler import (
     TransformBackend,
     apply_pipeline_to_ray_ds,
 )
-from tributo.exceptions import JobConfigurationError
+from tributo.exceptions import DataSourceError, JobConfigurationError
 
 
 @dataclass(frozen=True)
@@ -94,6 +94,33 @@ def _split_options(
             ),
         )
     return {"split": "range", "range_column": sharding.columns[0]}
+
+
+def _discover_table_engine(target: SqlBindingTarget) -> str | None:
+    from clickhouse_connect import get_client
+
+    with get_client(
+        host=target.host,
+        port=target.port,
+        database=target.database,
+        username=target.username,
+        password=target.password,
+        secure=False,
+        query_retries=0,
+        show_clickhouse_errors=False,
+    ) as client:
+        rows = client.query(
+            "SELECT engine FROM system.tables "
+            "WHERE database = %(database)s AND name = %(table)s",
+            parameters={"database": target.database, "table": target.table},
+            settings={"max_execution_time": 300},
+        ).result_rows
+    if not rows:
+        # Let the connector's table discovery report an absent or inaccessible table.
+        return None
+    if len(rows) != 1 or not isinstance(rows[0][0], str):
+        raise DataSourceError("ClickHouse table engine metadata is unavailable")
+    return rows[0][0]
 
 
 class RayClickHouseBinding:
@@ -153,6 +180,13 @@ class RayClickHouseBinding:
             target = resolve_sql_target(plan, request.runtime_options)
             connection = target
             source_options = {"table": target.table, "columns": target.columns or None}
+            if (
+                split_options["split"] == "partition"
+                and plan.options.get("partitioning_omitted") is True
+                and request.read_options.target_parallelism is None
+                and _discover_table_engine(target) in {"View", "Distributed"}
+            ):
+                split_options = {"split": "single"}
         options: dict[str, Any] = {
             "host": connection.host,
             "port": connection.port,

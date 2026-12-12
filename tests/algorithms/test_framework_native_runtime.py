@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import os
+import subprocess
+import sys
 from collections.abc import Callable
 from types import SimpleNamespace
 from typing import cast
@@ -18,6 +21,7 @@ from tributo.algorithms.api import (
     ResultPolicy,
     WorkerResources,
 )
+from tributo.algorithms.api.errors import EmptyTrainingInputError
 from tributo.algorithms.spi import FrameworkNativeAlgorithm, PreparedInput
 from tributo.exceptions import BundleExportError
 from tributo.integrations.algorithm_runtimes.framework_native import (
@@ -366,13 +370,63 @@ def test_framework_native_input_snapshot_rejects_missing_required_role_before_co
 _TUNE_REPORTER = object()
 
 
+def test_framework_native_enables_ray_train_before_loading_the_plugin() -> None:
+    script = """
+import sys
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from tributo.integrations.algorithm_runtimes import framework_native
+
+assert 'ray.train' not in sys.modules
+
+class PluginLoaded(Exception):
+    pass
+
+def load_plugin(_envelope):
+    from ray.train import RunConfig
+    from ray.train.v2.api.config import RunConfig as V2RunConfig
+
+    assert RunConfig is V2RunConfig
+    raise PluginLoaded
+
+envelope = SimpleNamespace(
+    cancelled=False,
+    plan=SimpleNamespace(environment=SimpleNamespace(dependency_alternatives=())),
+)
+with (
+    patch.object(framework_native.ray, 'is_initialized', return_value=True),
+    patch.object(framework_native, '_algorithm', side_effect=load_plugin),
+):
+    try:
+        framework_native.FrameworkNativeRuntime().execute(envelope)
+    except PluginLoaded:
+        pass
+    else:
+        raise AssertionError('plugin was not loaded')
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", script],
+        env={**os.environ, "RAY_TRAIN_V2_ENABLED": "0"},
+        text=True,
+        capture_output=True,
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stderr
+
+
 @pytest.mark.parametrize(
-    ("reporter", "additional_callbacks", "fit_fails", "train_rows"),
+    ("reporter", "additional_callbacks", "fit_fails", "train_rows", "legacy_trainer"),
     [
-        pytest.param(None, (), False, 5, id="without-tune"),
-        pytest.param(_TUNE_REPORTER, (_TUNE_REPORTER,), False, 5, id="with-tune"),
-        pytest.param(None, (), True, 5, id="fit-failure-closes-input"),
-        pytest.param(None, (), False, 0, id="empty-train-uses-existing-count"),
+        pytest.param(None, (), False, 5, False, id="without-tune"),
+        pytest.param(
+            _TUNE_REPORTER, (_TUNE_REPORTER,), False, 5, False, id="with-tune"
+        ),
+        pytest.param(None, (), True, 5, False, id="fit-failure-closes-input"),
+        pytest.param(None, (), False, 0, False, id="empty-train-uses-existing-count"),
+        pytest.param(
+            None, (), False, 5, True, id="v1-trainer-is-a-configuration-error"
+        ),
     ],
 )
 def test_framework_native_runtime_counts_routes_before_trainer_and_fit(
@@ -381,13 +435,16 @@ def test_framework_native_runtime_counts_routes_before_trainer_and_fit(
     additional_callbacks: tuple,
     fit_fails: bool,
     train_rows: int,
+    legacy_trainer: bool,
 ) -> None:
+    from ray.train.base_trainer import BaseTrainer
     from ray.train.v2.api import data_parallel_trainer
 
     from tributo.training.portable_tune import _trial_reporter
 
     events: list[str] = []
     existing_callback = object()
+    monkeypatch.setenv("RAY_TRAIN_V2_ENABLED", "0")
 
     class CountedDataset:
         def __init__(self, role: str, rows: int) -> None:
@@ -429,10 +486,14 @@ def test_framework_native_runtime_counts_routes_before_trainer_and_fit(
                 raise RuntimeError("fit failed")
             return SimpleNamespace(metrics={"score": 0.75})
 
-    class Algorithm:
+    class LegacyTrainer(Trainer, BaseTrainer):
+        def training_loop(self) -> None:
+            raise AssertionError("framework-native execution launched Ray Train V1")
+
+    class Algorithm(FrameworkNativeAlgorithm):
         @staticmethod
         def _empty_training_input_error() -> AlgorithmConfigurationError:
-            return AlgorithmConfigurationError("XGBoost train input has 0 rows")
+            return EmptyTrainingInputError("fixture training input is empty")
 
         def validate_environment(self) -> None:
             events.append("validate")
@@ -445,7 +506,7 @@ def test_framework_native_runtime_counts_routes_before_trainer_and_fit(
             assert datasets["train"].count_calls == 1
             assert datasets["validation"].count_calls == 1
             events.append("build")
-            return Trainer()
+            return LegacyTrainer() if legacy_trainer else Trainer()
 
         def collect_evidence(self, _result: object) -> dict[str, object]:
             workers = [
@@ -515,9 +576,17 @@ def test_framework_native_runtime_counts_routes_before_trainer_and_fit(
 
     token = _trial_reporter.set(reporter)
     try:
+        if legacy_trainer:
+            with pytest.raises(
+                AlgorithmConfigurationError, match="must build a Ray Train V2 Trainer"
+            ):
+                FrameworkNativeRuntime().execute(envelope)
+            assert "fit" not in events
+            assert prepared.closed
+            return
         if train_rows == 0:
             with pytest.raises(
-                AlgorithmConfigurationError, match="XGBoost train input has 0 rows"
+                EmptyTrainingInputError, match="^fixture training input is empty$"
             ):
                 FrameworkNativeRuntime().execute(envelope)
             assert datasets["train"].count_calls == 1

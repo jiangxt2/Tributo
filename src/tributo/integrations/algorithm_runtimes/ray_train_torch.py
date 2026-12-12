@@ -17,6 +17,7 @@ import time
 from collections.abc import Callable, Mapping
 from contextlib import nullcontext
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
@@ -24,6 +25,7 @@ from tributo._common.reporting.session import current_policy, reporting_worker
 
 if TYPE_CHECKING:
     import torch
+    from ray.data import Dataset
 
     from tributo.training.features.fitted import FittedPreprocessing
 
@@ -91,12 +93,29 @@ from tributo.integrations.algorithm_runtimes.graph_partition import (
 from tributo.integrations.algorithm_runtimes.portable_metrics import (
     portable_fit_only_metrics,
 )
+from tributo.integrations.algorithm_runtimes.ray_train import enable_ray_train_v2
 from tributo.util.annotations import DeveloperAPI
 
 RAY_TRAIN_TORCH_RUNTIME_ID = FORMAL_DISTRIBUTED_STRATEGY_CONTRACTS[
     DistributionStrategy.RAY_TRAIN_TORCH
 ].runtime_id
 logger = logging.getLogger(__name__)
+
+
+def _split_torch_training_rows(
+    dataset: Dataset, expected_rows: int, worker_count: int
+) -> tuple[Dataset, ...]:
+    # Materialize after the initial Trainer releases its CPUs and before
+    # the retry reserves them. Ray Data performs the actual row splitting.
+    materialized = dataset.materialize()
+    rows = materialized.count()
+    if rows != expected_rows or rows < worker_count:
+        raise AlgorithmExecutionError(
+            "Torch train row count changed before repartitioning "
+            f"(expected {expected_rows}, found {rows}, workers {worker_count})"
+        )
+    boundaries = [rows * rank // worker_count for rank in range(1, worker_count)]
+    return tuple(materialized.split_at_indices(boundaries))
 
 
 def _load_torch_implementation(plan: Any) -> TorchRecipe | RayTorchAdapter:
@@ -1092,7 +1111,7 @@ def _select_worker_checkpoint(
     )
 
 
-def _recipe_worker(config: Mapping[str, Any]) -> None:
+def _recipe_worker(config: Mapping[str, Any]) -> bool | None:
     """Run a minimal Core-owned Recipe loop in a Ray Train worker."""
     import ray.train
     import torch
@@ -1345,9 +1364,13 @@ def _recipe_worker(config: Mapping[str, Any]) -> None:
         )
         if dist.is_available() and dist.is_initialized():
             dist.all_reduce(first_active, op=dist.ReduceOp.SUM)
-        if int(first_active.item()) == 0:
+        active_ranks = int(first_active.item())
+        if active_ranks == 0:
             continue
-        if int(first_active.item()) != world_size:
+        if active_ranks != world_size:
+            if _epoch == 0 and config.get("_core_rebalance_empty_train"):
+                # All ranks reach this decision before any training step.
+                return True
             raise AlgorithmExecutionError(
                 "TorchRecipe requires at least one batch on every rank"
             )
@@ -1770,11 +1793,14 @@ def _recipe_worker(config: Mapping[str, Any]) -> None:
         import shutil
 
         shutil.rmtree(checkpoint_dir, ignore_errors=True)
+    return None
 
 
 def _run_logged_worker(
-    config: Mapping[str, Any], worker: Callable[[Mapping[str, Any]], None], mode: str
-) -> None:
+    config: Mapping[str, Any],
+    worker: Callable[[Mapping[str, Any]], bool | None],
+    mode: str,
+) -> bool | None:
     import ray.train
 
     from tributo._common.cancellation import _is_cancellation
@@ -1800,7 +1826,7 @@ def _run_logged_worker(
         **fields,
     )
     try:
-        worker(config)
+        result = worker(config)
     except BaseException as exc:
         cancelled = _is_cancellation(exc) or not isinstance(exc, Exception)
         emit_event(
@@ -1814,6 +1840,8 @@ def _run_logged_worker(
         )
         raise
     else:
+        if result is True:
+            return result
         emit_event(
             logger,
             "tributo.training.finished",
@@ -1821,13 +1849,21 @@ def _run_logged_worker(
             duration_ms=(time.monotonic() - started) * 1000,
             **fields,
         )
+        return None
 
 
 @DeveloperAPI
-@reporting_worker
-def torch_recipe_train_loop_per_worker(config: Mapping[str, Any]) -> None:
+def torch_recipe_train_loop_per_worker(config: Mapping[str, Any]) -> bool | None:
     """Run the Core-selected Recipe Worker wrapper."""
-    _run_logged_worker(config, _recipe_worker, "recipe")
+    needs_repartition: bool | None = None
+
+    @reporting_worker
+    def run(worker_config: Mapping[str, Any]) -> None:
+        nonlocal needs_repartition
+        needs_repartition = _run_logged_worker(worker_config, _recipe_worker, "recipe")
+
+    run(config)
+    return needs_repartition
 
 
 @DeveloperAPI
@@ -1895,6 +1931,7 @@ class RayTrainTorchRuntime:
             raise AlgorithmConfigurationError(
                 "Torch Policy does not support external recovery"
             )
+        enable_ray_train_v2()
         implementation = _load_torch_implementation(plan)
         identity = _identity(plan, run_id, run_id, policy.execution_plan.final_stage_id)
         context = TorchRuntimeContext(
@@ -1986,6 +2023,7 @@ class RayTrainTorchRuntime:
         base = envelope
         if base.cancelled:
             raise AlgorithmExecutionError("Torch execution was cancelled")
+        enable_ray_train_v2()
         environment = base.plan.environment
         if environment.dependency_alternatives:
             _actual_environment_versions(
@@ -2240,8 +2278,13 @@ class RayTrainTorchRuntime:
                         ) from exc
                     train_config["adapter_config"] = dict(adapter_config)
                     loop = ray_torch_adapter_train_loop_per_worker
-                from ray.train import FailureConfig, RunConfig, ScalingConfig
-                from ray.train.torch import TorchConfig, TorchTrainer
+                from ray.train.torch import TorchConfig
+                from ray.train.v2.api.config import (
+                    FailureConfig,
+                    RunConfig,
+                    ScalingConfig,
+                )
+                from ray.train.v2.torch.torch_trainer import TorchTrainer
 
                 from tributo.integrations.algorithm_runtimes.ray_data_config import (
                     TorchRoleDataConfig,
@@ -2259,8 +2302,20 @@ class RayTrainTorchRuntime:
                     storage_path = owned_storage.name
                 if current_policy():
                     train_config["_core_reporting_policy"] = current_policy()
-                trainer = TorchTrainer(
-                    train_loop_per_worker=loop,
+                routes = {route.role: route for route in policy.dataset_routing}
+                rebalance_empty_train = (
+                    isinstance(implementation, TorchRecipe)
+                    and len(stages) == 1
+                    and policy.graph_input is None
+                    and stage.input_roles[0] == "train"
+                    and set(stage.input_roles) <= {"train", "val", "test"}
+                    and routes["train"].mode == "split_exact"
+                    and routes["train"].required
+                )
+                train_config["_core_rebalance_empty_train"] = rebalance_empty_train
+                build_trainer = partial(
+                    TorchTrainer,
+                    loop,
                     train_loop_config=train_config,
                     scaling_config=ScalingConfig(
                         num_workers=base.plan.runtime.worker_count,
@@ -2279,11 +2334,26 @@ class RayTrainTorchRuntime:
                     torch_config=TorchConfig(
                         backend=None if policy.backend == "auto" else policy.backend
                     ),
-                    dataset_config=TorchRoleDataConfig(
-                        {route.role: route for route in policy.dataset_routing}
-                    ),
                 )
-                last_result = trainer.fit()
+                last_result = build_trainer(
+                    dataset_config=TorchRoleDataConfig(routes)
+                ).fit()
+                # The V2 result carries the recovery signal from rank zero.
+                if rebalance_empty_train and last_result.return_value is True:
+                    logger.warning(
+                        "Repartitioning Torch training rows after a mixed empty shard"
+                    )
+                    train_shards = _split_torch_training_rows(
+                        cast("Dataset", stage_datasets["train"]),
+                        expected_rows["train"],
+                        base.plan.runtime.worker_count,
+                    )
+                    train_config["_core_rebalance_empty_train"] = False
+                    last_result = build_trainer(
+                        dataset_config=TorchRoleDataConfig(
+                            routes, train_shards=train_shards
+                        )
+                    ).fit()
                 if stage.stage_id == policy.execution_plan.final_stage_id:
                     final_result = last_result
                 metrics = last_result.metrics or {}

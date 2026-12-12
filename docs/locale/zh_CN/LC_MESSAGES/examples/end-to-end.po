@@ -30,18 +30,15 @@ msgid "Install the release"
 msgstr "安装正式版"
 
 msgid ""
-"Use Python 3.12 and Tributo 2.0.0. On Linux, install the CPU-only XGBoost extra. Use the standard"
+"Use Python 3.12 and Tributo 2.1.0. On Linux, install the CPU-only XGBoost extra. Use the standard"
 " XGBoost extra on Apple Silicon (macOS 12+)."
-msgstr "使用 Python 3.12 和 Tributo 2.0.0。Linux 安装 XGBoost CPU 版依赖组，Apple Silicon（macOS 12+）使用标准 XGBoost 依赖组。"
+msgstr "使用 Python 3.12 和 Tributo 2.1.0。Linux 安装 XGBoost CPU 版依赖组，Apple Silicon（macOS 12+）使用标准 XGBoost 依赖组。"
 
 msgid "On Linux:"
 msgstr "Linux："
 
 msgid "On Apple Silicon (macOS 12+):"
 msgstr "Apple Silicon（macOS 12+）："
-
-msgid "Enable Ray Train V2 on either platform:"
-msgstr "两个平台都需要启用 Ray Train V2："
 
 #, python-brace-format
 msgid ""
@@ -152,9 +149,9 @@ msgstr ""
 "替换为 Kubernetes 节点可以拉取镜像的仓库地址。"
 
 msgid ""
-"The Dockerfile pins the Ray base and installs Tributo 2.0.0 with CPU XGBoost. "
+"The Dockerfile pins the Ray base and installs Tributo 2.1.0 with CPU XGBoost. "
 "Use the built image in both container entries in the RayJob manifest."
-msgstr "Dockerfile 固定 Ray 基础镜像并安装 Tributo 2.0.0 和 CPU XGBoost。将生成的镜像填写到 RayJob 清单的两个容器配置中。"
+msgstr "Dockerfile 固定 Ray 基础镜像并安装 Tributo 2.1.0 和 CPU XGBoost。将生成的镜像填写到 RayJob 清单的两个容器配置中。"
 
 #, python-brace-format
 msgid ""

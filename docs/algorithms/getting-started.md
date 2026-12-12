@@ -13,15 +13,14 @@ to install the runtime dependencies for the algorithm you want to run.
 For example, from a fresh Linux environment with Python 3.12 run:
 
 ```bash
-python -m pip install "tributo[xgboost-cpu]==2.0.0" "ray==2.59.0" "xgboost-cpu==3.3.0"
+python -m pip install "tributo[xgboost-cpu]==2.1.0" "ray==2.59.0" "xgboost-cpu==3.3.0"
 tributo algo list --json
 tributo algo info xgboost
 ```
 
 Use the catalog to inspect configuration, available implementations, and
 compatibility. Check the [support matrix](../reference/support-matrix.md) for
-validation evidence and release stability. The 2.0.0 built-in training
-registrations are Alpha.
+validation evidence and release stability.
 
 ## Upgrade an earlier algorithm deployment
 

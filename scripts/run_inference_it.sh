@@ -9,7 +9,7 @@ versions_file="${project_root}/tests/integrations/inference-it-versions.conf"
 suite="inference"
 
 usage() {
-  echo "Usage: $0 [--suite inference|requests|explainability|all]" >&2
+  echo "Usage: $0 [--suite inference|requests|explainability|xgboost-explainability|all]" >&2
 }
 
 while [ "$#" -gt 0 ]; do
@@ -33,9 +33,17 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 case "$suite" in
-  inference|requests|explainability|all) ;;
+  inference|requests|explainability|xgboost-explainability|all) ;;
   *)
     usage
+    exit 2
+    ;;
+esac
+
+case "${TRIBUTO_INFERENCE_IMAGE_SOURCE:-mirror}" in
+  mirror|canonical) ;;
+  *)
+    echo "TRIBUTO_INFERENCE_IMAGE_SOURCE must be mirror or canonical" >&2
     exit 2
     ;;
 esac
@@ -88,18 +96,15 @@ esac
 export TRIBUTO_INFERENCE_IMAGE_TAG
 TRIBUTO_INFERENCE_RUNTIME_IMAGE="tributo-inference-it:${TRIBUTO_INFERENCE_IMAGE_TAG}"
 export TRIBUTO_INFERENCE_RUNTIME_IMAGE
-docker_clean=(
+without_proxy=(
   env
   -u HTTP_PROXY -u HTTPS_PROXY -u ALL_PROXY
   -u http_proxy -u https_proxy -u all_proxy
-  docker
 )
+docker_clean=("${without_proxy[@]}" docker)
 
 compose=(
-  env
-  -u HTTP_PROXY -u HTTPS_PROXY -u ALL_PROXY
-  -u http_proxy -u https_proxy -u all_proxy
-  docker compose
+  "${docker_clean[@]}" compose
   --project-name "$COMPOSE_PROJECT_NAME"
   --file "$compose_file"
 )
@@ -222,22 +227,32 @@ ray_image_ref="$TRIBUTO_INFERENCE_RAY_IMAGE"
 minio_image_ref="$TRIBUTO_INFERENCE_MINIO_IMAGE"
 command -v uv >/dev/null
 mkdir -p "$requirements_dir" "$project_wheel_dir"
+requirements_extras=(--extra dev --extra explainability)
+if [ "$suite" = "xgboost-explainability" ]; then
+  requirements_extras+=(--extra xgboost)
+else
+  requirements_extras+=(--extra test-integration --extra model-export-torch)
+fi
 uv run --no-project --python 3.12 python tools/tributo_it.py \
   export-requirements \
   --output-file "$requirements_dir/requirements.txt" \
   --uv-version "$TRIBUTO_EXPECTED_UV_VERSION" \
-  --extra dev \
-  --extra test-integration \
-  --extra explainability \
-  --extra model-export-torch
+  "${requirements_extras[@]}"
 uv build --wheel --out-dir "$project_wheel_dir" --no-create-gitignore
 project_wheel_count="$(find "$project_wheel_dir" -maxdepth 1 -type f -name 'tributo-*.whl' | wc -l | tr -d ' ')"
 if [ "$project_wheel_count" -ne 1 ]; then
   echo "Expected exactly one Tributo project wheel, found ${project_wheel_count}" >&2
   exit 1
 fi
-uv run --no-project --python 3.12 python -c \
-  'from tools.tributo_it import ensure_digest_image; import os; [ensure_digest_image(os.environ[name]) for name in ("TRIBUTO_INFERENCE_RAY_IMAGE", "TRIBUTO_INFERENCE_MINIO_IMAGE")]'
+"${without_proxy[@]}" uv run --no-project --python 3.12 python - <<'PY'
+import os
+
+from tools.tributo_it import ensure_digest_image
+
+use_mirror = os.environ.get("TRIBUTO_INFERENCE_IMAGE_SOURCE", "mirror") == "mirror"
+for name in ("TRIBUTO_INFERENCE_RAY_IMAGE", "TRIBUTO_INFERENCE_MINIO_IMAGE"):
+    ensure_digest_image(os.environ[name], use_mirror=use_mirror)
+PY
 export TRIBUTO_INFERENCE_MINIO_IMAGE="${minio_image_ref%@*}"
 
 image_created=1
@@ -271,7 +286,7 @@ if [ "$ready" -ne 1 ]; then
 fi
 
 "${compose[@]}" exec -T ray-head \
-  python -m tests.integrations.verify_inference_it_versions
+  python -m tests.integrations.verify_inference_it_versions | tee -a "$test_log"
 "${compose[@]}" exec -T minio minio --version
 
 set -o pipefail
@@ -286,13 +301,34 @@ if [ "$suite" = "inference" ] || [ "$suite" = "requests" ] || [ "$suite" = "all"
     -o "addopts=" \
     -m integration \
     -v --tb=short --timeout=600 \
-    2>&1 | tee "$test_log"
+    2>&1 | tee -a "$test_log"
 fi
-if [ "$suite" = "explainability" ] || [ "$suite" = "all" ]; then
+if [ "$suite" = "explainability" ] || [ "$suite" = "xgboost-explainability" ] || [ "$suite" = "all" ]; then
+  explainability_target="tests/integration/test_explainability_ray_jobs.py"
+  test_args=(-o "addopts=" -m integration -v --tb=short --timeout=600)
+  if [ "$suite" = "xgboost-explainability" ]; then
+    explainability_target+="::test_xgboost_ubj_tree_shap_ray_job_writes_attributions"
+    test_args+=(--junitxml=/tmp/xgboost-explainability.xml)
+  fi
+  test_status=0
   "${compose[@]}" exec -T \
     -e TRIBUTO_DOCKER_EXPLAINABILITY_IT=1 \
     ray-head python -m pytest \
-    tests/integration/test_explainability_ray_jobs.py \
-    -o "addopts=" -m integration -v --tb=short --timeout=600 \
-    2>&1 | tee -a "$test_log"
+    "$explainability_target" "${test_args[@]}" \
+    2>&1 | tee -a "$test_log" || test_status=$?
+  if [ "$suite" = "xgboost-explainability" ]; then
+    report="/tmp/${COMPOSE_PROJECT_NAME}-xgboost-explainability.xml"
+    "${compose[@]}" exec -T ray-head cat /tmp/xgboost-explainability.xml > "$report"
+    python3 - "$report" <<'PY'
+import sys
+from xml.etree import ElementTree
+
+cases = ElementTree.parse(sys.argv[1]).findall(".//testcase")
+if not cases or any(case.find("skipped") is not None for case in cases):
+    raise SystemExit("XGBoost explainability requires test evidence without skips")
+PY
+  fi
+  if [ "$test_status" -ne 0 ]; then
+    exit "$test_status"
+  fi
 fi

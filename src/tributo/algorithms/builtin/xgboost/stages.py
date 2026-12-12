@@ -6,8 +6,6 @@ import hashlib
 from dataclasses import dataclass
 from typing import Any, Mapping, cast
 
-import ray
-
 from tributo.algorithms.api import (
     AlgorithmExecutionError,
     EnvironmentSpec,
@@ -15,6 +13,7 @@ from tributo.algorithms.api import (
 )
 from tributo.algorithms.builtin.xgboost.algorithm import _EvidenceCollector, _train_loop
 from tributo.algorithms.builtin.xgboost.data_config import StageRowsDataConfig
+from tributo.integrations.algorithm_runtimes.ray_train import enable_ray_train_v2
 
 
 @dataclass(frozen=True)
@@ -60,14 +59,18 @@ class XGBoostStageRunner:
         params: Mapping[str, object],
         num_boost_round: int,
     ) -> XGBoostStageResult:
+        enable_ray_train_v2()
         from tributo.algorithms import validate_worker_environment
         from tributo.algorithms.builtin.xgboost.dependency import validate_xgboost
 
         expected_environment = validate_xgboost()
         expected_versions = validate_worker_environment(self.environment)
+        # Initialize Ray's XGBoost package before importing its V2 backend.
+        import ray.train.xgboost
         import xgboost
-        from ray.train import RunConfig, ScalingConfig
-        from ray.train.xgboost import XGBoostTrainer
+        from ray.train.v2.api.config import RunConfig, ScalingConfig
+        from ray.train.v2.xgboost.config import XGBoostConfig
+        from ray.train.v2.xgboost.xgboost_trainer import XGBoostTrainer
 
         dataset_value = cast(Any, dataset).materialize()
         rows = int(dataset_value.count())
@@ -86,6 +89,7 @@ class XGBoostStageRunner:
         try:
             trainer = XGBoostTrainer(
                 train_loop_per_worker=_train_loop,
+                xgboost_config=XGBoostConfig(),
                 train_loop_config={
                     "expected_environment": expected_environment,
                     "expected_environment_spec": self.environment,

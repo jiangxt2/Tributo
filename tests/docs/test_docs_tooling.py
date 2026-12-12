@@ -389,10 +389,15 @@ def test_publication_metadata_matches_project_documentation_url(
         json.dumps(
             [
                 {
+                    "name": "2.1.0",
+                    "version": "tributo-2.1.0",
+                    "url": f"{documentation_url}en/releases-2.1.0/",
+                },
+                {
                     "name": "2.0.0",
                     "version": "tributo-2.0.0",
                     "url": f"{documentation_url}en/tributo-2.0.0/",
-                }
+                },
             ]
         ),
         encoding="utf-8",
@@ -408,13 +413,18 @@ def test_publication_metadata_matches_project_documentation_url(
                     "version": "tributo-2.0.0",
                     "url": "https://stale.example.test/",
                 },
+                {
+                    "name": "2.1.0",
+                    "version": "tributo-2.1.0",
+                    "url": f"{documentation_url}en/releases-2.0.0/",
+                },
                 {"version": "latest", "url": f"{documentation_url}en/latest/"},
             ]
         ),
         encoding="utf-8",
     )
     errors = validate_publication_metadata(docs_root)
-    assert any("invalid URL" in error for error in errors)
+    assert sum("invalid URL" in error for error in errors) == 2
     assert any("invalid release version 'latest'" in error for error in errors)
 
 
@@ -511,7 +521,10 @@ def test_docs_conf_uses_editable_branch_and_canonical_metadata(
     assert "tributo-versions" in config["html_theme_options"]["navbar_persistent"]
     assert config["html_context"]["current_release"] == "latest"
     assert config["html_title"] == "Tributo Development"
-    assert config["html_context"]["release_versions"][0]["version"] == "releases-2.0.0"
+    assert any(
+        entry["version"] == "releases-2.0.0"
+        for entry in config["html_context"]["release_versions"]
+    )
 
 
 def test_docs_conf_maps_read_the_docs_chinese_locale(

@@ -53,11 +53,12 @@ Rules:
   always wins over alias, and registration fails fast on any ID↔ID, alias↔ID,
   or alias↔alias conflict (atomically — a failed registration leaves no partial
   entry).
-- Provider IDs are **immutable once released**. Renaming a provider requires a
-  new ID and a deprecation window for the old one.
-- Provider IDs identify the logical bounded data source, not an execution
-  engine. Daft, Ray, and legacy implementations remain internal backends or
-  selector choices and must not be frozen into the public provider namespace.
+- Provider IDs are persisted in source configurations and remain immutable
+  once released. A replacement uses a distinct ID. Continue to resolve the
+  old ID during a documented transition period and explain how to migrate
+  existing configurations.
+- Provider IDs identify logical bounded data sources. The Binding selects the
+  physical execution implementation.
 
 #### Exporter IDs for the Bundle domain
 
@@ -145,7 +146,7 @@ Rules:
   not weaken validation semantics.
 - Unknown fields: **fail-fast** (Pydantic `extra="forbid"`).
 - Compatibility: New optional fields with defaults must not break existing configs.
-  Removing or renaming a field requires a deprecation window.
+  Document the effect on saved configurations when a field is removed or renamed.
 - `ProviderSourceConfig.provider` stores the **full provider ID** (not the short alias).
 - Existing beta JSON configurations using `type/path/dialect` remain readable
   during migration. D1+D2 normalizes both the existing shape and the target
@@ -154,9 +155,9 @@ Rules:
 - Canonical input is **typed, never guessed from a bare dict**:
   `CanonicalSourceInput = BuiltinSourceConfig | ProviderSourceConfig`, where
   `ProviderSourceConfig` has the fields `provider` (full ID), `uri` and
-  `options` (single name — no `config`/`format_options` aliases). Legacy dicts
-  enter through `LegacySourceInput(raw=..., mode="legacy")`; the historical
-  `type=csv` → Parquet default exists only in that legacy layer.
+  `options` (single name — no `config`/`format_options` aliases). The flat
+  source compatibility layer was retired in
+  [#260](https://github.com/jiangxt2/Tributo/issues/260).
 
 ### D1+D2 Runtime Boundary
 
@@ -166,13 +167,13 @@ The canonical bounded-read runtime boundary is:
 ```python
 IngestionGateway.describe(IngestionRequest) -> IngestionDescriptor
 IngestionGateway.open(IngestionRequest) -> IngestionOpenResult
-IngestionOpenResult.handle -> RayDataHandle | DaftDataFrameHandle
+IngestionOpenResult.handle -> RayDataHandle
 IngestionOpenResult.close() -> None  # idempotent
 ```
 
 `ResolvedSource` contains the canonical provider ID, credential-free URI and
 validated options. A Provider produces a credential-free `LogicalScanPlan`,
-which a thin `EngineBinding` delegates to a public Ray Data, Daft, or installed
+which a thin `EngineBinding` delegates to public Ray Data or an installed
 third-party connector API. The unused `SourcePlan` and `SourceRouter`
 auto-routing prototype is removed; engine selection is explicit.
 `TransformPipeline` is a separate versioned contract and engine translation is
@@ -181,15 +182,10 @@ metadata-free validation and `IngestionGateway.open()` for lazy native-handle
 construction; they do not call Provider or Binding objects directly.
 
 Resolution order is explicit: `ProviderRegistry.resolve()` selects the provider
-(exact ID → alias → built-in legacy mapping), then the selected provider
+(exact ID → alias → canonical built-in route), then the selected provider
 `normalize()`s the input into `ResolvedSource`, then `plan()` returns the
-`LogicalScanPlan`, and the Gateway selects exactly one compatible Binding. The
-old direct dispatch runtime backend is removed. During its compatibility
-window, `TRIBUTO_DATA_BACKEND=legacy` remains accepted with a `FutureWarning`,
-but routes through the same legacy-input conversion and Gateway as the default;
-it cannot select or restore a separate reader implementation. Legacy flat
-dictionaries remain conversion-only inputs; `DatasetHandle` and Provider
-`open()` remain independent beta SPI contracts and are not alternate Gateway routes.
+`LogicalScanPlan`, and the Gateway selects exactly one compatible Binding.
+`DatasetHandle` and Provider `open()` remain independent beta SPI contracts.
 
 Installed bounded-source extensions use two symmetric, descriptor-only entry
 point groups:
@@ -197,7 +193,7 @@ point groups:
 - `tributo.ingestion_providers` registers a versioned
   `DataSourceProvider` class;
 - `tributo.ingestion_bindings` registers one or more versioned physical
-  Ray/Daft Bindings.
+  Ray Bindings.
 
 Discovery is deterministic and lazy. A bad plugin is isolated, and an external
 registration can never replace a built-in Provider or Binding. Provider
@@ -214,34 +210,27 @@ discovery; a later call retries it. This prevents one transient or malformed
 environment state from disabling all external Providers for the process
 lifetime.
 
-Within the bounded tabular contract and the two supported engines, adding a
-source is therefore an extension-only operation: add Provider/Binding
+Within the bounded tabular contract, adding a source is an extension:
+add Provider/Binding
 descriptors, connector dependencies, Conformance tests, and support-matrix
 evidence. Training, Inference, and Graph must not import or branch
-on the new source. Adding another execution engine, an unbounded source, or a
-new scan semantic remains a separate ADR.
+on the new source. A proposal for another execution engine or scan semantic
+should explain the changed contract and its consumers.
 
 `DatasetHandle` represents a bounded finite read. It does not carry offset,
 commit, partition-ownership, or other unbounded-stream lifecycle semantics.
 
 ### Manifest Schema Version (Bundle Domain)
 
-- `ExportManifest.schema_version` is an **integer** that increments on breaking changes.
-- Current version: **1**.
-- v1 → v2 trigger: adding a required field, changing field semantics, or changing
-  the digest algorithm.
-- **Reader compatibility rule**: a vN reader MUST read v(N-1) and v(N-2) manifests.
-  A v1 reader encountering v3+ MUST fail-fast with a clear error message.
-- **Writer compatibility rule**: a new writer MAY write the latest schema version
-  only. It MUST NOT silently write an older version to paper over reader gaps.
-- The compatibility window is **2 schema versions or 2 Tributo minor versions,
-  whichever is longer**.
+`ExportManifest.schema_version` is an integer independent of the Tributo
+package version. The [version policy](../architecture/version-policy.md#manifest-schema-version)
+records the built-in reader and writer versions.
 
 #### Manifest v1 Field-Evolution Compatibility Matrix (E1)
 
-The E1 contract keeps `schema_version = 1` and adds **optional fields only**
-(`SignatureField`, `ManifestSignature.input_fields/output_fields`).  The
-resulting matrix is:
+The E1 change added optional fields to schema v1
+(`SignatureField`, `ManifestSignature.input_fields/output_fields`). The
+following matrix describes that change.
 
 | Direction | Behavior |
 |-----------|----------|
@@ -249,14 +238,14 @@ resulting matrix is:
 | Old reader → new v1 manifest | Fails fast via `extra="forbid"` — expected, not a bug; old versions never promise to read new manifests |
 | Digest verification | `manifest_sha256` is always computed over the **raw published bytes**, so field additions never invalidate old bundles |
 | Rollback | Reverting E1 restores the pre-E1 reader; already-published E1 bundles remain readable by the pre-E1 reader only if they predate the new fields |
-| Removal conditions | `SourceProvider` (protocol name) is removed 2 minor versions after E1 (STABILITY.md), gated on migration telemetry. `input_names`/`dynamic_axes` are v1 compatibility fields and are **retained indefinitely** — new readers parse old manifests through them; they are never removal candidates |
+| Legacy fields | The reader accepts `input_names` and `dynamic_axes` in v1 signatures |
 
 
 ### Bounded Data vs Streaming Protocol Boundary
 
 > **Status: Superseded (2026-09-16).** This section records the retired
-> Tributo `StreamSource`/Kafka design. It is historical context, not a current
-> Tributo public contract; future unbounded connectors require a separate ADR.
+> Tributo `StreamSource`/Kafka design as historical context. External connectors
+> own unbounded message consumption and delivery.
 
 ```
                     ┌─────────────────────────┐
@@ -382,8 +371,7 @@ Every exported artifact has one of these statuses:
 ### What this constrains
 
 - Any new identifier namespace must be registered here before use.
-- `SourceConfig` YAML support is permanently removed; restoring it requires a new ADR.
-- The Manifest schema version compatibility window is a hard constraint on E1/E2/E3.
+- JSON is the built-in persisted representation for `SourceConfig`.
 
 ### Migration impact
 
@@ -392,30 +380,21 @@ Every exported artifact has one of these statuses:
 - Existing prototype provider IDs in `data/provider.py` are not a public
   compatibility contract; D1+D2 replaces engine-oriented examples with the
   logical data-source IDs defined above.
-- No existing Manifest data is affected (v1 remains v1).
+- The E1 field additions kept existing v1 manifests readable.
 
 ### Rollback
 
 - Identifier format changes are one-way. Rollback means reverting the rename
   before any downstream code depends on the new name.
-- Manifest schema v1 is read-only from the moment v2 is introduced.
-
-### Deprecation window
-
-- `SourceProvider` → `ExportSourceProvider`: 2 minor versions with
-  `DeprecationWarning`.
-- Removed YAML support: effective immediately (was never documented as
-  supported in JSON-first config model).
 
 ## Related Documents
 
 - `docs/architecture/product-scope.md` — Framework/SDK positioning and Non-Goals
 - `docs/architecture/version-policy.md` — SemVer, API stability tiers, Manifest/Plugin versioning
-- `docs/architecture/migration-safety.md` — Migration stop-loss rules and rollback strategy
+- `docs/architecture/migration-safety.md` — Migration paths for older configurations and APIs
 - `docs/architecture/benchmark-protocol.md` — Reproducible benchmark methodology
-- `docs/architecture/walking-skeleton.md` — End-to-end contract boundary design
 - `docs/architecture/call-chain-inventory.md` — Current data/export call chains
-- `docs/architecture/decision-log.md` — Go/No-Go decisions for condition tracks
+- `docs/architecture/decision-log.md` — Selected architecture decisions
 - `docs/STABILITY.md` — Module-level stability inventory
 
 <!-- END -->

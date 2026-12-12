@@ -571,7 +571,7 @@ def test_output_contract_accepts_actual_attempt_rounds(
 
 def test_trainer_uses_public_failure_and_checkpoint_policies(monkeypatch: Any) -> None:
     import ray
-    import ray.train.xgboost as ray_xgboost
+    from ray.train.v2.xgboost import xgboost_trainer as ray_xgboost
 
     from tributo.algorithms.builtin.xgboost.descriptor import XGBOOST_DESCRIPTOR
 
@@ -630,23 +630,55 @@ def test_trainer_uses_public_failure_and_checkpoint_policies(monkeypatch: Any) -
     assert "checkpoint_interval_rounds" not in captured[-1]["train_loop_config"]
 
 
-def test_recovery_rejects_train_v1_before_reading_data() -> None:
+@pytest.mark.parametrize(
+    "flag", [None, "0", "1"], ids=["unset", "old-opt-out", "enabled"]
+)
+def test_xgboost_builds_a_v2_trainer_in_a_fresh_driver(flag: str | None) -> None:
     script = """
+import os
 from types import SimpleNamespace
-from tributo.algorithms.api import AlgorithmConfigurationError
+from unittest.mock import Mock, patch
+
+import ray
+from ray.train.xgboost import XGBoostTrainer as PublicTrainer
+from ray.train.v2._internal.constants import get_env_vars_to_propagate
+from ray.train.v2.api.config import RunConfig, ScalingConfig
+from ray.train.v2.xgboost.config import XGBoostConfig
+from ray.train.v2.xgboost.xgboost_trainer import XGBoostTrainer
+
 from tributo.algorithms.builtin.xgboost.algorithm import DistributedXGBoost
-plan = SimpleNamespace(runtime=SimpleNamespace(resume_from=None),
-    algorithm_config={'training': {'checkpoint_interval_rounds': 1}})
-try:
-    DistributedXGBoost(plan).validate_environment()
-except AlgorithmConfigurationError as exc:
-    assert 'requires Ray Train V2' in str(exc)
-else:
-    raise AssertionError('Train V1 was accepted')
+from tributo.algorithms.builtin.xgboost.descriptor import XGBOOST_DESCRIPTOR
+
+assert (PublicTrainer is XGBoostTrainer) == (os.environ.get('RAY_TRAIN_V2_ENABLED') != '0')
+config = {
+    'data': {'label_col': 'label'},
+    'training': {'num_rounds': 1},
+    'ray': {'storage_path': '/shared'},
+}
+plan = SimpleNamespace(
+    environment=XGBOOST_DESCRIPTOR.registration.environment,
+    runtime=SimpleNamespace(
+        resume_from=None, worker_count=1, num_gpus=0, num_cpus=1, custom_resources={},
+    ),
+    primary_input_binding=SimpleNamespace(feature_names=('f0',)),
+    primary_input_descriptor=SimpleNamespace(binding_digest='binding'),
+    algorithm_config=config,
+)
+with patch.object(ray, 'remote', return_value=Mock()):
+    trainer = DistributedXGBoost(plan).build_trainer(config, {'train': object()})
+assert isinstance(trainer, XGBoostTrainer)
+assert isinstance(trainer.run_config, RunConfig)
+assert isinstance(trainer.scaling_config, ScalingConfig)
+assert isinstance(trainer.backend_config, XGBoostConfig)
+assert get_env_vars_to_propagate()['RAY_TRAIN_V2_ENABLED'] == '1'
 """
+    env = dict(os.environ)
+    env.pop("RAY_TRAIN_V2_ENABLED", None)
+    if flag is not None:
+        env["RAY_TRAIN_V2_ENABLED"] = flag
     result = subprocess.run(
         [sys.executable, "-c", script],
-        env={**os.environ, "RAY_TRAIN_V2_ENABLED": "0"},
+        env=env,
         text=True,
         capture_output=True,
         timeout=30,

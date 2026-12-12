@@ -18,10 +18,10 @@ processing, training, tuning, and inference.
 
 ## Quick start
 
-Install the Tributo 2.0.0 source release with uv and Python 3.12 or 3.13:
+Install the Tributo 2.1.0 source release with uv and Python 3.12 or 3.13:
 
 ```bash
-git clone --branch tributo-2.0.0 --depth 1 https://github.com/jiangxt2/Tributo.git
+git clone --branch tributo-2.1.0 --depth 1 https://github.com/jiangxt2/Tributo.git
 cd Tributo
 uv sync --locked --no-dev
 ```
@@ -43,6 +43,7 @@ For local Parquet reads and writes, follow the
 ## Documentation
 
 - [Documentation home](https://tributo.readthedocs.io/) for release guides and examples.
+- [2.1.0 release documentation](https://tributo.readthedocs.io/en/releases-2.1.0/) for the published version.
 - [Installation guide](docs/getting-started/installation.md) for PyPI, optional dependencies, and supported Python versions.
 - [Algorithm guide](docs/algorithms/getting-started.md) to select dependencies for the official algorithms included in the wheel.
 - [Support matrix](https://tributo.readthedocs.io/page/reference/support-matrix/) for verified paths, runtime versions, and limitations.

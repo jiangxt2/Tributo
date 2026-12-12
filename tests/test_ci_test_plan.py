@@ -500,6 +500,72 @@ def test_workflow_audit_rejects_wildcard_external_runner_in_yaml(
     assert "GitHub Actions contains an external IT runner reference" in errors
 
 
+@pytest.mark.parametrize(
+    ("original", "replacement"),
+    [
+        ("on: workflow_dispatch", "on: [workflow_dispatch, pull_request]"),
+        ("--suite xgboost-explainability", "--suite all"),
+        ("--kill-after=90s 1800s", "--kill-after=90s 3600s"),
+    ],
+    ids=["automatic-trigger", "broader-suite", "longer-timeout"],
+)
+def test_xgboost_dispatch_rejects_scope_changes(
+    manifest: ci_test_plan.Manifest,
+    tmp_path: Path,
+    original: str,
+    replacement: str,
+) -> None:
+    workflow_dir = tmp_path / ".github" / "workflows"
+    workflow_dir.mkdir(parents=True)
+    name = "xgboost-explainability-e2e.yml"
+    source = (ROOT / ".github" / "workflows" / name).read_text(encoding="utf-8")
+    assert original in source
+    (workflow_dir / name).write_text(
+        source.replace(original, replacement), encoding="utf-8"
+    )
+
+    errors = ci_test_plan._workflow_errors(replace(manifest, root=tmp_path))
+
+    assert any(
+        "XGBoost explainability workflow must audit policy" in error for error in errors
+    )
+    assert "GitHub Actions contains an external IT runner reference" in errors
+
+
+def test_xgboost_dispatch_preserves_diagnostics_and_external_policy(
+    manifest: ci_test_plan.Manifest,
+) -> None:
+    workflow = yaml.load(
+        (ROOT / ".github/workflows/xgboost-explainability-e2e.yml").read_text(
+            encoding="utf-8"
+        ),
+        Loader=yaml.BaseLoader,
+    )
+    assert workflow["on"] == "workflow_dispatch"
+    assert workflow["permissions"] == {"contents": "read"}
+    job = workflow["jobs"]["xgboost-explainability"]
+    assert int(job["timeout-minutes"]) == 35
+    assert "continue-on-error" not in job
+    upload = next(
+        step
+        for step in job["steps"]
+        if step.get("name") == "Upload test evidence and diagnostics"
+    )
+    assert upload["if"] == "always()"
+    assert upload["with"]["if-no-files-found"] == "error"
+    assert "*.log" in upload["with"]["path"]
+    assert "-xgboost-explainability.xml" in upload["with"]["path"]
+
+    suite = manifest.suite("xgboost-explainability-dispatch")
+    assert suite.tier == "manual_external"
+    assert not suite.ci_allowed
+    assert suite.forbid_skips
+    with pytest.raises(
+        ci_test_plan.ManifestError, match="cannot run through the CI runner"
+    ):
+        ci_test_plan.run_suite(manifest, suite.suite_id, prepare=False)
+
+
 def test_workflow_required_command_cannot_be_satisfied_by_comment(
     manifest: ci_test_plan.Manifest,
     tmp_path: Path,

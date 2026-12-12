@@ -3,8 +3,26 @@
 from __future__ import annotations
 
 import inspect
+import os
+import subprocess
+import sys
 
 import pytest
+
+
+def test_importing_tributo_leaves_ray_train_selection_to_training() -> None:
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import os, tributo; assert os.environ['RAY_TRAIN_V2_ENABLED'] == '0'",
+        ],
+        env={**os.environ, "RAY_TRAIN_V2_ENABLED": "0"},
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stderr
 
 
 def test_ray_defaults_to_train_v2(monkeypatch: pytest.MonkeyPatch) -> None:

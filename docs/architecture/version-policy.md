@@ -9,11 +9,11 @@ Tributo follows [Semantic Versioning 2.0.0](https://semver.org/).
 
 | Version component | When to increment |
 |------------------|-------------------|
-| **Major** (X.0.0) | Breaking change to `stable` public API; removal of deprecated API after compatibility window |
-| **Minor** (0.X.0) | New `stable` or `beta` feature; `beta` API change with deprecation notice; new optional dependency |
+| **Major** (X.0.0) | Breaking change to stable public API |
+| **Minor** (0.X.0) | New feature or change to an evolving public API |
 | **Patch** (0.0.X) | Bug fix; internal refactor with no API change; dependency version bump within declared range |
 
-Current version: **2.1.0.dev0** (as declared in `pyproject.toml`).
+Current version: **2.2.0.dev0** (as declared in `pyproject.toml`).
 
 `pyproject.toml` is the authoritative source. README, Docker, CI, and lock
 files must be verified against it whenever the version changes.
@@ -22,17 +22,15 @@ files must be verified against it whenever the version changes.
 
 Formal releases use SemVer numbers. Python development versions use the
 [PEP 440 development-release format](https://packaging.python.org/en/latest/specifications/version-specifiers/#developmental-releases).
-`master` declares `2.1.0.dev0` for ongoing development. The `tributo-2.0.0`
-tag identifies the exact validated commit for the `2.0.0` release. A development
+`master` declares `2.2.0.dev0` for ongoing development. The `tributo-2.1.0`
+tag identifies the exact validated commit for the `2.1.0` release. A development
 version does not determine whether the next published release is a patch or a
 minor version.
 
 Release branches start from an explicitly reviewed commit. Their formal-version
 changes are not merged back into `master`. Patch releases start from the
 appropriate release snapshot and receive selected fixes rather than all new
-master features. Beta compatibility windows count published minor releases;
-development versions do not consume those windows. Manifest schema and Plugin
-API versions keep their independent identities.
+master features.
 
 README and installation examples distinguish the published source tag from
 the development checkout. Update the mainline's published installation entry
@@ -40,57 +38,37 @@ only after the corresponding GitHub source release and PyPI package exist.
 
 ## API Stability Tiers
 
-Every public symbol falls into one of these tiers. The canonical inventory is
-`docs/STABILITY.md`.
+See the [stability inventory](../STABILITY.md) for module-level classifications.
 
-| Tier | Annotation | Compatibility Promise | Change Rules |
-|------|-----------|----------------------|-------------|
-| `stable` | `@PublicAPI(stability="stable")` | Backward-compatible within the same major version | Breaking change → major version bump + migration guide |
-| `beta` | `@PublicAPI(stability="beta")` | May change with notice | Change → deprecation warning + ≥ 2 minor versions before removal |
-| `alpha` | `@PublicAPI(stability="alpha")` | No compatibility promise | May change or be removed without notice |
-| `deprecated` | (module docstring or decorator) | Will be removed | Must state replacement and removal timeline |
-| `prototype` | (module docstring) | Not for production use | May be rewritten or deleted at any time |
-| `developer` | `@DeveloperAPI` or unannotated | Internal; not part of public API | May change in any release |
+| Tier | Meaning |
+|------|---------|
+| `stable` | Backward-compatible within the current major version |
+| `beta` | Public API under active development that may change between releases |
+| `alpha` | Experimental public API |
+| `developer` | Internal API |
 
-### When to Change Stability
-
-- `alpha` → `beta`: The API has been used in at least one real workload and
-  the interface is unlikely to change significantly.
-- `beta` → `stable`: The public contract, supported scope, and limitations are
-  documented; compatibility and relevant functional validation pass; no known
-  unresolved interface issues affect that scope. There is no minimum release
-  count or waiting period.
-- `stable` → `deprecated`: A replacement exists, the deprecation window has
-  started, and the migration guide is published.
-
-Stability changes must be recorded in `STABILITY.md` and the PR description
-must include a `Migration impact` section.
+For a breaking change to a released public API, record the affected
+behavior and available replacement or migration steps in the release notes.
+Choose any transitional support based on known consumers and the impact of
+the change.
 
 ## Manifest Schema Version
 
 `ExportManifest.schema_version` is an **integer** independent of the Tributo
 package version.
 
-| Rule | Detail |
-|------|--------|
-| Increment trigger | Adding a required field, changing field semantics, or changing the digest algorithm |
-| Reader compatibility | A vN reader MUST read v(N-1) and v(N-2) manifests |
-| Unknown version | A reader encountering v(N+2)+ MUST fail-fast with a clear error message stating the minimum Tributo version required |
-| Writer compatibility | A writer MAY write only the latest schema version. It MUST NOT silently write an older version to paper over reader gaps |
-| Compatibility window | 2 schema versions or 2 Tributo minor versions, whichever is longer |
+The built-in reader supports manifest versions **1** and **2** and rejects
+unregistered versions with a list of supported versions. Tributo writes
+**v1** for Bundles without an `explainability` descriptor and **v2** for
+Bundles that include one.
 
-Current schema version: **1**.
+Readers must support the two preceding schema versions where they exist.
+Maintain read compatibility for two schema versions or two Tributo minor
+versions, whichever is longer.
 
-v1 → v2 trigger examples:
-- Adding a required `framework_version` field to `ManifestSourceInfo`.
-- Changing the digest algorithm from SHA-256 to SHA-512.
-- Adding a `parent_manifest_sha256` field for lineage tracking.
-
-Not a v2 trigger:
-- Adding an optional field with a default value.
-- Adding a new `LogicalArtifact` format (handled by format negotiation, not
-  schema version).
-- Changing internal implementation details of the Reader.
+When evolving the schema, verify this compatibility and check that the writer
+declares the schema it emits. Changes to required fields, field semantics, or
+digest interpretation need explicit version handling.
 
 ## Plugin API Version
 
@@ -101,7 +79,7 @@ version and the Manifest schema version.
 |----------|----------------------|-----------|
 | `ModelExporter` | 2 | `exporting/protocols.py` |
 | `ExportValidator` | 1 | `exporting/protocols.py` |
-| `ExportSourceProvider` (renamed from `SourceProvider` in E1) | 1 | `exporting/protocols.py` |
+| `ExportSourceProvider` | 1 | `exporting/protocols.py` |
 | `ModelFactory` | 1 | `exporting/protocols.py` |
 | `ModelFlavor` | 1 | `integrations/` |
 | Bounded-ingestion Provider descriptor | 1 | `data/provider_plugins.py` |
@@ -157,25 +135,11 @@ their independent policies. Development installations must select Core source
 or a Core Wheel explicitly; this runtime rule does not change package-index
 resolution.
 
-### Plugin lifecycle before PL1 and PL2
+### Plugin discovery
 
-- Discovery: independent `importlib.metadata.entry_points()` loaders. Bounded
-  ingestion discovers Provider and Binding descriptors lazily on first use;
-  older plugin groups retain their existing import-time behavior.
-- Validation: Structural check (`api_version`, required classvars), then
-  `api_version == expected`.
-- Filtering: `TRIBUTO_PLUGINS` env var for selective loading.
-- No `PluginManager` class exists yet — each `discover_*` function is
-  independent.
-
-### Plugin lifecycle after PL1 and PL2 approval
-
-- `PluginManager.discover()` — centralized discovery with caching.
-- `PluginManager.load(group)` — load plugins for a specific group.
-- `PluginManager.validate()` — run contract test suite.
-- `PluginManager.reset()` — clear caches for test isolation.
-- Structured diagnostics for version conflicts, missing capabilities, and
-  import failures.
+Plugin groups use separate `importlib.metadata.entry_points()` loaders.
+Bounded ingestion discovers Provider and Binding descriptors lazily.
+`TRIBUTO_PLUGINS` controls selective loading for supported groups.
 
 ## Dependency Version Policy
 

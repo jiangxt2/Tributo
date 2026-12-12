@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Iterator
+from dataclasses import replace
 from pathlib import Path
 
+import pyarrow as pa
+import pyarrow.parquet as pq
 import pytest
 import ray
+from click.testing import CliRunner
 
 from tributo.algorithms.api import (
     AlgorithmExecutionError,
@@ -25,6 +30,7 @@ from tributo.algorithms.api import (
     JoblibEstimatorPolicy,
     ParallelEnsemblePolicy,
     QualifiedReference,
+    ResolvedAlgorithmPlan,
     ResultPolicy,
     RuntimeTopology,
     StateCoordination,
@@ -42,7 +48,12 @@ from tributo.algorithms.input import (
     FakeInputRuntimeAdapter,
     FakeTabularPayload,
 )
-from tributo.algorithms.spi import InputExecutionContext
+from tributo.algorithms.spi import (
+    InputExecutionContext,
+    ResolvedInputLease,
+    RuntimeInputBinding,
+    WorkerInputPayload,
+)
 from tributo.integrations.algorithm_runtimes.iterative_optimization import (
     RayIterativeOptimizationRuntime,
 )
@@ -62,9 +73,13 @@ pytestmark = [
 
 
 @pytest.fixture(scope="module", autouse=True)
-def local_ray() -> Iterator[None]:
+def local_ray(request: pytest.FixtureRequest) -> Iterator[None]:
     """Run the decomposition DAGs on real local Ray processes."""
-    ray.init(num_cpus=4, include_dashboard=True, log_to_driver=False)
+    ray.init(
+        num_cpus=getattr(request, "param", 4),
+        include_dashboard=True,
+        log_to_driver=False,
+    )
     try:
         yield
     finally:
@@ -160,6 +175,7 @@ def _execute(
     config: dict[str, object],
     max_rounds: int = 4,
     resume_from: str | None = None,
+    input_adapter: FakeInputRuntimeAdapter | None = None,
 ):
     registration = _registration(strategy, max_rounds=max_rounds)
     registry = AlgorithmRegistrationRegistry()
@@ -180,7 +196,9 @@ def _execute(
     )
     coordinator = AlgorithmRunCoordinator(
         resolvers={resolver.resolver_id: resolver},
-        input_adapters={resolver.resolver_id: FakeInputRuntimeAdapter()},
+        input_adapters={
+            resolver.resolver_id: input_adapter or FakeInputRuntimeAdapter()
+        },
         runtimes={runtime.runtime_id: runtime},
     )
     return coordinator.execute(
@@ -216,6 +234,52 @@ def test_joblib_runtime_observes_estimator_internal_workers() -> None:
     assert len(receipt.workers) == 2
     assert receipt.state.details["joblib_task_count"] >= 2
     assert receipt.driver_materialized_training_rows == 0
+
+
+@pytest.mark.slow
+@pytest.mark.timeout(90)
+@pytest.mark.parametrize("local_ray", [pytest.param(1, id="one-cpu")], indirect=True)
+def test_joblib_single_worker_reads_parquet_on_one_cpu(tmp_path: Path) -> None:
+    from tributo.cli import main
+
+    source = tmp_path / "train.parquet"
+    pq.write_table(
+        pa.table({"x": [-3.0, -1.0, 1.0, 3.0], "label": [0, 0, 1, 1]}), source
+    )
+    config = tmp_path / "execution.json"
+    config.write_text(
+        json.dumps(
+            {
+                "algorithm": "random_forest",
+                "implementation_id": "tributo.official.random_forest.joblib",
+                "profile": "cluster",
+                "worker_count": 1,
+                "input": {
+                    "ingestion": {
+                        "engine": "ray",
+                        "source": {"type": "parquet", "path": str(source)},
+                    },
+                    "features": ["x"],
+                    "label": "label",
+                },
+                "algorithm_config": {
+                    "n_estimators": 4,
+                    "output": {"bundle_uri": str(tmp_path / "bundle")},
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    result = CliRunner().invoke(main, ["algo", "run", "--config", str(config)])
+    assert result.exit_code == 0, result.output
+    run = json.loads(result.stdout)
+    assert run["status"] == "succeeded"
+    receipt = run["execution_receipt"]
+    assert receipt["execution_capability"] == "single_worker"
+    assert receipt["input_complete"] is True
+    (worker,) = receipt["workers"]
+    assert worker["resources"]["num_cpus"] == 1
+    assert worker["input_rows"]["train"] == 4
 
 
 @pytest.mark.slow
@@ -328,3 +392,35 @@ def test_iterative_checkpoint_resumes_and_rejects_corruption(tmp_path: Path) -> 
             max_rounds=6,
             resume_from=str(checkpoint),
         )
+
+
+@pytest.mark.slow
+def test_iterative_runtime_rejects_short_shard_after_normal_worker_update() -> None:
+    class ShortShardAdapter(FakeInputRuntimeAdapter):
+        def bind(
+            self, lease: ResolvedInputLease, plan: ResolvedAlgorithmPlan
+        ) -> RuntimeInputBinding:
+            binding = super().bind(lease, plan)
+            first, second = binding.payloads
+            assert isinstance(first, WorkerInputPayload)
+            assert isinstance(first.value, FakeTabularPayload)
+            shortened = FakeTabularPayload(
+                {
+                    name: values[:-1]
+                    for name, values in first.value.columns_by_name.items()
+                }
+            )
+            return RuntimeInputBinding((replace(first, value=shortened), second))
+
+    with pytest.raises(AlgorithmExecutionError) as error:
+        _execute(
+            DistributionStrategy.RAY_ITERATIVE_OPTIMIZATION,
+            RayIterativeOptimizationRuntime(),
+            config={"feature_count": 2},
+            input_adapter=ShortShardAdapter(),
+        )
+
+    assert (
+        "iterative round input coverage is incomplete: expected=8, observed=7"
+        in str(error.value.__cause__)
+    )

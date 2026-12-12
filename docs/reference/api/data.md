@@ -172,23 +172,11 @@ documentation for every public stability tier.
 :no-members:
 ```
 
-```{autoclass} tributo.data.source_config.LegacyConfigNormalizer
-:no-members:
-```
-
-```{autoclass} tributo.data.source_config.LegacySourceInput
-:no-members:
-```
-
 ```{autoclass} tributo.data.source_config.ParquetSourceConfig
 :no-members:
 ```
 
 ```{autoclass} tributo.data.source_config.ProviderSourceConfig
-:no-members:
-```
-
-```{autoclass} tributo.data.source_config.RawSourceConfig
 :no-members:
 ```
 

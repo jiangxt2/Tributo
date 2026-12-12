@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import importlib.metadata
 import json
+import math
 import os
 import platform
 import tempfile
@@ -15,6 +16,7 @@ import numpy as np
 import pandas as pd
 import pyarrow.parquet as pq
 import ray
+from ray import tune
 
 from tests.support.core_wheel import assert_core_wheel_runtime
 from tests.support.xgboost_quality import (
@@ -36,6 +38,7 @@ from tributo.algorithms import (
     build_algorithm_dispatcher,
 )
 from tributo.algorithms.builtin.xgboost.dependency import validate_xgboost
+from tributo.algorithms.builtin.xgboost.descriptor import XGBOOST_DESCRIPTOR
 from tributo.algorithms.builtin.xgboost.native import OfficialXGBoostNativeFlavor
 from tributo.algorithms.spi import InputExecutionContext, InputResolutionContext
 from tributo.data import (
@@ -64,10 +67,14 @@ from tributo.integrations.algorithm_inputs import (
     INGESTION_RESOLVER_ID,
     IngestionInputInvocation,
 )
+from tributo.training.portable_tune import PortableTuneRunner
 
 
 def _write_data(
-    root: Path, frames: dict[str, pd.DataFrame]
+    root: Path,
+    frames: dict[str, pd.DataFrame],
+    *,
+    single_block_roles: frozenset[str] = frozenset(),
 ) -> tuple[dict[str, Path], dict[str, str]]:
     paths = {}
     digests = {}
@@ -77,7 +84,10 @@ def _write_data(
         assert set(frame["label"]) == {0, 1}
         path = root / role
         path.mkdir()
-        for index, indices in enumerate(np.array_split(np.arange(len(frame)), 4)):
+        block_count = 1 if role in single_block_roles else 4
+        for index, indices in enumerate(
+            np.array_split(np.arange(len(frame)), block_count)
+        ):
             frame.iloc[indices].to_parquet(path / f"part-{index}.parquet", index=False)
         paths[role] = path
         digests[role] = hashlib.sha256(
@@ -89,8 +99,9 @@ def _write_data(
 class _TrainingFixtureGateway(IngestionGateway):
     """Keep the tiny fixture partitioned for both real Train workers."""
 
-    def __init__(self) -> None:
+    def __init__(self, block_counts: dict[str, int]) -> None:
         super().__init__()
+        self._block_counts = block_counts
         self.input_blocks: dict[str, int] = {}
 
     def open(
@@ -104,10 +115,11 @@ class _TrainingFixtureGateway(IngestionGateway):
             assert isinstance(request.source, ParquetSourceConfig)
             # The reader may coalesce small files despite its parallelism hint.
             # Fix the test layout before Train reserves its worker resources.
-            dataset = result.handle.dataset.repartition(4).materialize()
-            block_count = dataset.num_blocks()
-            assert block_count == 4
-            self.input_blocks[Path(request.source.path).name] = block_count
+            role = Path(request.source.path).name
+            block_count = self._block_counts[role]
+            dataset = result.handle.dataset.repartition(block_count).materialize()
+            assert dataset.num_blocks() == block_count
+            self.input_blocks[role] = block_count
             result.handle = RayDataHandle(dataset)
         except BaseException:
             result.cancel()
@@ -115,13 +127,20 @@ class _TrainingFixtureGateway(IngestionGateway):
         return result
 
 
-def _train(root: Path, paths: dict[str, Path]) -> tuple[Any, dict[str, int]]:
+def _training_request(
+    root: Path,
+    paths: dict[str, Path],
+    block_counts: dict[str, int],
+    training: dict[str, Any],
+    *,
+    max_failures: int = 0,
+) -> tuple[ExecutionRequest, dict[str, IngestionInputInvocation]]:
     inputs = {
         role: IngestionInputInvocation(
             request=IngestionRequest(
                 source=ParquetSourceConfig(path=str(paths[role])),
                 engine="ray",
-                read_options=ReadOptions(target_parallelism=4),
+                read_options=ReadOptions(target_parallelism=block_counts[role]),
             )
         )
         for role in ("train", "validation")
@@ -145,21 +164,110 @@ def _train(root: Path, paths: dict[str, Path]) -> tuple[Any, dict[str, int]]:
             algorithm_config={
                 "data": {"label_col": "label"},
                 "model": dict(MODEL_PARAMS),
-                "training": dict(TRAINING_OPTIONS),
-                "ray": {"storage_path": str(root / "checkpoints")},
+                "training": training,
+                "ray": {
+                    "storage_path": str(root / "checkpoints"),
+                    "max_failures": max_failures,
+                },
                 "output": {"bundle_uri": str(root / "bundle")},
             },
         ),
         profile=ExecutionProfile.CLUSTER,
         worker_count=2,
     )
-    gateway = _TrainingFixtureGateway()
+    return request, inputs
+
+
+def _train(root: Path, paths: dict[str, Path]) -> tuple[Any, dict[str, int]]:
+    block_counts = {"train": 4, "validation": 4}
+    request, inputs = _training_request(
+        root, paths, block_counts, dict(TRAINING_OPTIONS)
+    )
+    gateway = _TrainingFixtureGateway(block_counts)
     result = build_algorithm_dispatcher(ingestion_gateway=gateway).execute(
         request,
         InputExecutionContext(inputs),
         resolution_context=InputResolutionContext(values=inputs),
     )
     return result, gateway.input_blocks
+
+
+def _verify_empty_shard_recovery(root: Path) -> None:
+    frames = {
+        role: frame.iloc[:65]
+        for role, frame in quality_data().items()
+        if role in {"train", "validation"}
+    }
+    for empty_role in ("train", "validation"):
+        attempt_root = root / f"recover-{empty_role}"
+        attempt_root.mkdir()
+        paths, _ = _write_data(
+            attempt_root, frames, single_block_roles=frozenset({empty_role})
+        )
+        blocks = {"train": 4, "validation": 4}
+        blocks[empty_role] = 1
+        training = {"num_rounds": 2}
+        if empty_role == "validation":
+            training["checkpoint_interval_rounds"] = 1
+        request, inputs = _training_request(
+            attempt_root,
+            paths,
+            blocks,
+            training,
+            max_failures=int(empty_role == "validation"),
+        )
+        gateway = _TrainingFixtureGateway(blocks)
+        print(f"XGBOOST_EMPTY_SHARD_PHASE: fit-{empty_role}", flush=True)
+        result = build_algorithm_dispatcher(ingestion_gateway=gateway).execute(
+            request,
+            InputExecutionContext(inputs),
+            resolution_context=InputResolutionContext(values=inputs),
+        )
+        assert gateway.input_blocks == blocks
+        assert result.execution.status == "succeeded"
+        receipt = result.execution_receipt
+        assert receipt is not None and receipt.distributed
+        assert len(receipt.workers) == 2
+        assert sorted(worker.input_rows[empty_role] for worker in receipt.workers) == [
+            32,
+            33,
+        ]
+        for role, frame in frames.items():
+            rows = [worker.input_rows[role] for worker in receipt.workers]
+            assert min(rows) > 0 and sum(rows) == len(frame)
+
+    # Keep Tune's experiment readback on the shared workspace while nested
+    # Ray jobs manage their own runtime environment working directories.
+    os.chdir(root.parent)
+    tune_root = root / "recover-tune"
+    tune_root.mkdir()
+    paths, _ = _write_data(tune_root, frames, single_block_roles=frozenset(frames))
+    request, inputs = _training_request(
+        tune_root, paths, {"train": 1, "validation": 1}, {"num_rounds": 2}
+    )
+    # Use the production dispatcher in the Tune actor. Verify the real Parquet
+    # inputs produce a single block without a test-specific ingestion gateway.
+    for path in paths.values():
+        ds = ray.data.read_parquet(str(path), override_num_blocks=1).materialize()
+        assert ds.num_blocks() == 1 and ds.count() == 65
+    print("XGBOOST_EMPTY_SHARD_PHASE: tune-both", flush=True)
+    runner = PortableTuneRunner(
+        XGBOOST_DESCRIPTOR,
+        request,
+        tune.TuneConfig(
+            metric="validation-logloss", mode="min", max_concurrent_trials=1
+        ),
+        {"model.max_depth": tune.grid_search([2])},
+        InputExecutionContext(inputs),
+        InputResolutionContext(values=inputs),
+    )
+    grid = runner.run(
+        run_config=tune.RunConfig(
+            name="recover-tune", storage_path=str(tune_root / "trials")
+        )
+    )
+    assert len(grid) == 1 and grid[0].error is None, grid.errors
+    assert math.isfinite(grid[0].metrics["validation-logloss"])
 
 
 def _infer(
@@ -321,6 +429,8 @@ def main() -> None:
         ray.init(address="auto")
         try:
             result = _verify(Path(directory))
+            _verify_empty_shard_recovery(Path(directory))
+            assert os.environ.get("RAY_TRAIN_V2_ENABLED") == "1"
         finally:
             ray.shutdown()
     result.update(

@@ -107,6 +107,7 @@ def _submit_torch_recipe_gate_job(
     root: Path,
     plugin_bundle: Path,
     module: str = "tests.training.jobs.torch_recipe_gate_job",
+    single_input_block: bool = False,
 ) -> dict[str, Any]:
     submission_id = f"torch-recipe-{uuid.uuid4().hex}"
     artifact = AlgorithmArtifact(
@@ -120,8 +121,12 @@ def _submit_torch_recipe_gate_job(
     runtime_env = build_runtime_env(
         env_vars={
             "RAY_ENABLE_UV_RUN_RUNTIME_ENV": "0",
+            "RAY_TRAIN_V2_ENABLED": "0",
             "TRIBUTO_DISTRIBUTED_GATE_PROFILE": "torch-recipe",
             "TRIBUTO_DISTRIBUTED_GATE_ROOT": str(root),
+            "TRIBUTO_TORCH_RECIPE_SINGLE_INPUT_BLOCK": (
+                "1" if single_input_block else "0"
+            ),
             "TRIBUTO_RUN_ID": submission_id,
             "TRIBUTO_ATTEMPT_ID": "attempt-1",
         },
@@ -153,10 +158,18 @@ def _submit_torch_recipe_gate_job(
     return result
 
 
+@pytest.mark.parametrize(
+    "single_input_block",
+    [
+        pytest.param(False, id="uneven-nonempty-shards"),
+        pytest.param(True, id="recover-empty-shard"),
+    ],
+)
 def test_out_of_tree_torch_recipe_completes_on_ray_cluster(
     job_client: JobSubmissionClient,
+    single_input_block: bool,
 ) -> None:
-    """Prove an out-of-tree recipe Bundle, uneven shards, and model export."""
+    """Prove complete coverage with and without empty-shard recovery."""
     if os.environ.get("TRIBUTO_DOCKER_ALGORITHM_CONTRACT_IT") != "1":
         pytest.fail("fixture plugin IT must run in its owned Docker Ray Jobs cluster")
     gate_root = Path(f"/workspace/tributo-work/tributo-recipe-{uuid.uuid4().hex}")
@@ -165,11 +178,16 @@ def test_out_of_tree_torch_recipe_completes_on_ray_cluster(
             job_client,
             root=gate_root,
             plugin_bundle=_torch_recipe_plugin_bundle(),
+            single_input_block=single_input_block,
         )
         assert job_result["status"] == JobStatus.SUCCEEDED, (
             f"Torch recipe Gate failed:\n{job_result['message']}\n{job_result['logs']}"
         )
-        results = _result_from_logs(str(job_result["logs"]))
+        logs = str(job_result["logs"])
+        assert logs.count(
+            "Repartitioning Torch training rows after a mixed empty shard"
+        ) == int(single_input_block)
+        results = _result_from_logs(logs)
         assert len(results) == 1
         result = results[0]
         receipt = result["receipt"]
@@ -182,9 +200,12 @@ def test_out_of_tree_torch_recipe_completes_on_ray_cluster(
         assert receipt["cluster_distributed"] is True
         assert receipt["result_policy"] == "bundle_required"
         assert receipt["artifact_ids"]
-        assert sum(worker["input_rows"]["train"] for worker in receipt["workers"]) == 65
-        assert len(receipt["workers"]) == 2
-        assert all(worker["input_rows"]["train"] > 0 for worker in receipt["workers"])
+        assert sorted(
+            worker["input_rows"]["train"] for worker in receipt["workers"]
+        ) == [
+            32,
+            33,
+        ]
         assert all(
             worker["batch_count"] <= worker["collective_steps"]
             for worker in receipt["workers"]

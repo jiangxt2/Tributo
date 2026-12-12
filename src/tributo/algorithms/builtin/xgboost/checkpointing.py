@@ -476,7 +476,7 @@ def check_final_result(result: Any, group: Mapping[str, Any], invocation: str) -
 def evidence_callback(collector: Any, invocation: str, world_size: int) -> Any:
     """Commit final evidence only after Ray persists the complete group report."""
     import ray
-    from ray.train import UserCallback
+    from ray.train.v2.api.callback import UserCallback
 
     class FinalEvidence(UserCallback):
         def after_report(

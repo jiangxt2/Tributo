@@ -7,7 +7,7 @@ multi-node Ray cluster, or in a KubeRay RayJob.
 
 ## Install the release
 
-Use Python 3.12 and Tributo 2.0.0. On Linux, install the CPU-only XGBoost
+Use Python 3.12 and Tributo 2.1.0. On Linux, install the CPU-only XGBoost
 extra. Use the standard XGBoost extra on Apple Silicon (macOS 12+).
 
 ```bash
@@ -18,19 +18,13 @@ source .venv/bin/activate
 On Linux:
 
 ```bash
-python -m pip install "tributo[xgboost-cpu]==2.0.0" "ray==2.59.0" "xgboost-cpu==3.3.0"
+python -m pip install "tributo[xgboost-cpu]==2.1.0" "ray==2.59.0" "xgboost-cpu==3.3.0"
 ```
 
 On Apple Silicon (macOS 12+):
 
 ```bash
-python -m pip install "tributo[xgboost]==2.0.0" "ray==2.59.0" "xgboost==3.3.0"
-```
-
-Enable Ray Train V2 on either platform:
-
-```bash
-export RAY_TRAIN_V2_ENABLED=1
+python -m pip install "tributo[xgboost]==2.1.0" "ray==2.59.0" "xgboost==3.3.0"
 ```
 
 Save {download}`classification_case.py <doc_code/classification_case.py>` in the
@@ -71,8 +65,7 @@ only the example program. Setting `--working-dir` uploads that program to Ray Jo
 
 ```bash
 export RAY_ADDRESS=http://127.0.0.1:8265
-ray job submit --address "$RAY_ADDRESS" --working-dir . \
-  --runtime-env-json '{"env_vars":{"RAY_TRAIN_V2_ENABLED":"1"}}' -- \
+ray job submit --address "$RAY_ADDRESS" --working-dir . -- \
   python classification_case.py all --profile cluster \
   --workspace /shared/tributo-classifier
 ```
@@ -96,12 +89,12 @@ and build the release image. Replace `<registry>` with a registry your
 Kubernetes nodes can pull from.
 
 ```bash
-docker build --tag <registry>/tributo-classification:2.0.0 \
+docker build --tag <registry>/tributo-classification:2.1.0 \
   --file classification.Dockerfile .
-docker push <registry>/tributo-classification:2.0.0
+docker push <registry>/tributo-classification:2.1.0
 ```
 
-The Dockerfile pins the Ray base and installs Tributo 2.0.0 with CPU XGBoost.
+The Dockerfile pins the Ray base and installs Tributo 2.1.0 with CPU XGBoost.
 Use the built image in both container entries in the RayJob manifest.
 
 Save {download}`classification_rayjob.yaml <doc_code/classification_rayjob.yaml>`

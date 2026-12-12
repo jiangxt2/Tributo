@@ -11,10 +11,7 @@ from pydantic import ValidationError
 from tributo.data import CsvSourceConfig, ParquetSourceConfig, SqlSourceConfig
 from tributo.data.ingestion import RayDataHandle
 from tributo.exceptions import EngineNotAvailableError, JobConfigurationError
-from tributo.training.data_loader import (
-    load_ray_dataset_from_config,
-    load_ray_dataset_from_source,
-)
+from tributo.training.data_loader import load_ray_dataset_from_source
 
 
 def test_s3_parquet_uses_ray_ingestion_binding() -> None:
@@ -55,6 +52,30 @@ def test_s3_csv_uses_ray_ingestion_binding() -> None:
     result.close.assert_called_once_with()
 
 
+def test_relative_project_root_is_anchored_before_file_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project_dir = tmp_path / "project"
+    source_path = project_dir / "inputs" / "train.parquet"
+    source_path.parent.mkdir(parents=True)
+    source_path.touch()
+    monkeypatch.chdir(tmp_path)
+    result = MagicMock(handle=RayDataHandle(MagicMock()))
+
+    with (
+        patch("tributo.data._source_paths.find_project_root", return_value=project_dir),
+        patch(
+            "tributo.training.data_loader.open_ingestion", return_value=result
+        ) as open_,
+    ):
+        load_ray_dataset_from_source(
+            {"type": "parquet", "path": "train.parquet"},
+            project_root_path=Path("inputs"),
+        )
+
+    assert open_.call_args.args[0].source == ParquetSourceConfig(path=str(source_path))
+
+
 def test_training_loader_rejects_non_ray_handle_and_closes_result() -> None:
     result = MagicMock(handle=MagicMock())
     with (
@@ -68,31 +89,6 @@ def test_training_loader_rejects_non_ray_handle_and_closes_result() -> None:
             {"type": "parquet", "path": "s3://bucket/data.parquet"}
         )
 
-    result.close.assert_called_once_with()
-
-
-def test_legacy_flat_config_uses_ray_ingestion_gateway(tmp_path: Path) -> None:
-    source_path = tmp_path / "data.parquet"
-    source_path.touch()
-    dataset = MagicMock()
-    result = MagicMock(handle=RayDataHandle(dataset))
-    with (
-        patch(
-            "tributo.training.data_loader.open_ingestion", return_value=result
-        ) as open_,
-        pytest.warns(
-            FutureWarning,
-            match=r"load_ray_dataset_from_config\(\) is deprecated",
-        ),
-    ):
-        actual = load_ray_dataset_from_config(
-            {"type": "parquet", "path": str(source_path)}
-        )
-
-    request = open_.call_args.args[0]
-    assert isinstance(request.source, ParquetSourceConfig)
-    assert request.engine == "tributo.ray_data"
-    assert actual is dataset
     result.close.assert_called_once_with()
 
 

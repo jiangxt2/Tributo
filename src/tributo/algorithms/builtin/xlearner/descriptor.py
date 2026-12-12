@@ -82,7 +82,7 @@ X_LEARNER_DESCRIPTOR = AlgorithmBuilder.from_distributed_algorithm(
     ),
     allowed_config_keys=("data", "model", "output", "ray", "training"),
     strategy=DistributionStrategy.FRAMEWORK_NATIVE,
-    supported_worker_range=WorkerRange(2, 128),
+    supported_worker_range=WorkerRange(1, 128),
     supported_execution_profiles=(ExecutionProfile.LOCAL, ExecutionProfile.CLUSTER),
     resources_per_worker=WorkerResources(num_cpus=1),
     policy=FrameworkNativePolicy(

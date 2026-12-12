@@ -7,6 +7,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from tributo.algorithms.api import AlgorithmConfigurationError, QualifiedReference
+from tributo.algorithms.builtin._worker_coverage import validate_fit_coverage
 
 
 def _checkpoint_evaluation_config(
@@ -287,17 +288,11 @@ class XGBoostCoverageValidator:
     schema_digest = "4" * 64
 
     def validate(self, value: Mapping[str, Any]) -> Mapping[str, Any]:
-        if value.get("input_complete") is not True:
-            raise ValueError("XGBoost input coverage is incomplete")
-        worker_count = value.get("requested_worker_count")
-        single_worker = (
-            type(worker_count) is int
-            and worker_count == 1
-            and value.get("distributed") is False
+        return validate_fit_coverage(
+            value,
+            "XGBoost input coverage is incomplete",
+            "XGBoost distributed coverage is incomplete",
         )
-        if not single_worker and value.get("distributed") is not True:
-            raise ValueError("XGBoost distributed coverage is incomplete")
-        return value
 
 
 __all__ = [

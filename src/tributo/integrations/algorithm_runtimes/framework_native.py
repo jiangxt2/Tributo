@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import sys
 from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, cast
@@ -40,10 +41,12 @@ from tributo.algorithms.spi import (
     PreparedInput,
     RuntimeExecutionEnvelope,
 )
+from tributo.algorithms.spi.execution import _default_empty_training_input_error
 from tributo.exceptions import BundleExportError
 from tributo.integrations.algorithm_runtimes.portable_metrics import (
     portable_fit_only_metrics,
 )
+from tributo.integrations.algorithm_runtimes.ray_train import enable_ray_train_v2
 from tributo.util.annotations import DeveloperAPI
 
 FRAMEWORK_NATIVE_RUNTIME_ID = FORMAL_DISTRIBUTED_STRATEGY_CONTRACTS[
@@ -128,9 +131,9 @@ def _framework_input_coverage_snapshot(
     prepared_views: Mapping[str, object],
     datasets: Mapping[str, object],
     policy: FrameworkNativePolicy,
-    empty_training_input_error: Callable[[], AlgorithmConfigurationError] = (
-        FrameworkNativeAlgorithm._empty_training_input_error
-    ),
+    empty_training_input_error: Callable[
+        [], AlgorithmConfigurationError
+    ] = _default_empty_training_input_error,
 ) -> tuple[int, dict[str, str], dict[str, int]]:
     """Validate trainer input roles and count each routed Dataset once."""
     if any(not isinstance(role, str) or not role for role in datasets):
@@ -588,6 +591,36 @@ def _algorithm(envelope: RuntimeExecutionEnvelope) -> FrameworkNativeAlgorithm:
     return value
 
 
+def _fit_trainer(trainer: object, result_policy: ResultPolicy) -> object:
+    legacy_module = sys.modules.get("ray.train.base_trainer")
+    legacy_trainer = getattr(legacy_module, "BaseTrainer", None)
+    if isinstance(legacy_trainer, type) and isinstance(trainer, legacy_trainer):
+        raise AlgorithmConfigurationError(
+            "framework-native Ray Train plugins must build a Ray Train V2 "
+            "Trainer with V2 configuration types"
+        )
+    if result_policy is ResultPolicy.FIT_ONLY:
+        from tributo.training.portable_tune import _trial_reporter
+
+        reporter = _trial_reporter.get()
+        if reporter is not None:
+            from ray.train.v2.api.callback import UserCallback
+            from ray.train.v2.api.config import RunConfig as TrainRunConfig
+            from ray.train.v2.api.data_parallel_trainer import DataParallelTrainer
+
+            if isinstance(trainer, DataParallelTrainer):
+                config = cast(TrainRunConfig, trainer.run_config)
+                # Ray Train V2 initializes callbacks to a list.
+                callbacks = cast(list[UserCallback], config.callbacks)
+                callbacks.append(reporter)
+    fit = getattr(trainer, "fit", None)
+    if not callable(fit):
+        raise AlgorithmConfigurationError(
+            "framework-native build_trainer must return a fit-capable object"
+        )
+    return fit()
+
+
 @DeveloperAPI
 class FrameworkNativeRuntime:
     """Run an installed framework trainer and require framework evidence."""
@@ -625,6 +658,7 @@ class FrameworkNativeRuntime:
                 raise AlgorithmDependencyError(
                     f"{exc}; install either tributo[{extra}] or tributo[{extra}-cpu]"
                 ) from exc
+        enable_ray_train_v2()
         algorithm = _algorithm(envelope)
         algorithm.validate_environment()
         input_adapter = _load_reference(envelope.plan.runtime.worker_input_adapter_ref)
@@ -665,32 +699,12 @@ class FrameworkNativeRuntime:
                 policy=policy,
                 empty_training_input_error=algorithm._empty_training_input_error,
             )
-            trainer = algorithm.build_trainer(
+            result = algorithm._fit(
                 plan.algorithm_config,
                 datasets,
+                expected_input_role_rows,
+                lambda trainer: _fit_trainer(trainer, distribution.result_policy),
             )
-            if distribution.result_policy is ResultPolicy.FIT_ONLY:
-                from tributo.training.portable_tune import _trial_reporter
-
-                reporter = _trial_reporter.get()
-                if reporter is not None:
-                    from ray.train.v2.api.callback import UserCallback
-                    from ray.train.v2.api.config import RunConfig as TrainRunConfig
-                    from ray.train.v2.api.data_parallel_trainer import (
-                        DataParallelTrainer,
-                    )
-
-                    if isinstance(trainer, DataParallelTrainer):
-                        config = cast(TrainRunConfig, trainer.run_config)
-                        # Ray Train V2 initializes callbacks to a list.
-                        callbacks = cast(list[UserCallback], config.callbacks)
-                        callbacks.append(reporter)
-            fit = getattr(trainer, "fit", None)
-            if not callable(fit):
-                raise AlgorithmConfigurationError(
-                    "framework-native build_trainer must return a fit-capable object"
-                )
-            result = fit()
             evidence = algorithm.collect_evidence(result)
             if not isinstance(evidence, Mapping):
                 raise AlgorithmExecutionError(

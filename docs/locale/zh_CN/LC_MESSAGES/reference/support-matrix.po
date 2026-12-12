@@ -550,6 +550,15 @@ msgstr "Alpha"
 msgid "Portable, capability-gated algorithms only"
 msgstr "通过能力声明校验的可移植算法"
 
+msgid "Ray Train runtime"
+msgstr "Ray Train 运行时"
+
+msgid "V2"
+msgstr "V2"
+
+msgid "Tributo selects V2 for the Ray Train-backed algorithms it launches"
+msgstr "Tributo 为自己启动的 Ray Train 算法选择 V2"
+
 msgid "Portable distributed execution"
 msgstr "可移植分布式执行"
 

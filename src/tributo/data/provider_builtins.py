@@ -98,7 +98,7 @@ _SQL_OPTION_KEYS = frozenset(_SQL_OPTION_TYPES)
 _ICEBERG_OPTION_KEYS = frozenset(_ICEBERG_OPTION_TYPES)
 
 
-# Dialect connection defaults (mirror of _DIALECT_DEFAULTS in source_config).
+# Dialect connection defaults.
 _DIALECT_DEFAULTS: dict[str, dict[str, int | str]] = {
     "clickhouse": {"port": 8123, "user": "default"},
     "doris": {"port": 9030, "user": "root"},
@@ -737,7 +737,7 @@ class IcebergProvider(DataSourceProvider):
 
 
 # ---------------------------------------------------------------------------
-# SQL readers (migrated from training/data_loader.py)
+# SQL connection settings
 # ---------------------------------------------------------------------------
 
 
@@ -746,9 +746,8 @@ def _resolve_connection(
 ) -> tuple[str, int, str, str, str]:
     """Fill connection fields: explicit value > env var > dialect default.
 
-    Same semantics as ``LegacyConfigNormalizer.resolve_env`` — ``None``
-    fields signal env fallback at connection time (never baked into the
-    ResolvedSource).
+    Resolve missing fields at connection time. Persist only the credential-free
+    source identity.
     """
     prefix = f"TRIBUTO_{dialect.upper()}"
     defaults = _DIALECT_DEFAULTS.get(dialect, {})
@@ -1145,6 +1144,8 @@ class _SqlProvider(DataSourceProvider):
             }.items()
             if value is not None
         }
+        if self._dialect() == "clickhouse" and raw_partitioning is None:
+            plan_options["partitioning_omitted"] = True
         return SqlScan(
             provider_id=self.provider_id,
             connector_id=self._dialect(),

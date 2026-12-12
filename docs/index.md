@@ -5,12 +5,12 @@ training, tuning, and inference on Ray.
 
 ## Prepare the environment
 
-Use Python 3.12 or 3.13 and install the 2.0.0 documentation branch with its
-locked dependencies and verified examples. This example uses Tributo 2.0.0
+Use Python 3.12 or 3.13 and install the 2.1.0 documentation branch with its
+locked dependencies and verified examples. This example uses Tributo 2.1.0
 and Ray 2.59.0.
 
 ```bash
-git clone --branch releases/2.0.0 --depth 1 https://github.com/jiangxt2/Tributo.git
+git clone --branch releases/2.1.0 --depth 1 https://github.com/jiangxt2/Tributo.git
 cd Tributo
 uv sync --locked --no-dev
 ```

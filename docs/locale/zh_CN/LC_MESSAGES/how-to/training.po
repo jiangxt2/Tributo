@@ -26,6 +26,9 @@ msgstr ""
 "训练读取有界表格数据，拟合所选算法并发布模型 Bundle。使用 `local` 配置时，Tributo 在单机上管理 Ray 运行时。通过 Ray Jobs 或 KubeRay 提交到现有 "
 "Ray 环境时，使用 `cluster` 配置。"
 
+msgid "Tributo configures Ray Train automatically for its training algorithms on both profiles."
+msgstr "在这两种运行配置下，Tributo 都会为训练算法自动配置 Ray Train。"
+
 msgid "Train XGBoost"
 msgstr "训练 XGBoost"
 
@@ -44,6 +47,17 @@ msgstr ""
 " 训练。准备足够的 Parquet 数据块以保证两个 worker 均能读取数据。"
 
 msgid ""
+"Empty-shard recovery applies to fresh XGBoost fits. Once a worker restores a checkpoint, an "
+"empty shard raises a training error handled by the configured Ray Train failure policy. During "
+"recovery, the driver triggers materialization of the affected input in the Ray object store. "
+"The receipt field `driver_materialized_training_rows` counts rows collected into the driver "
+"process, which can be zero even when Ray materializes the input."
+msgstr ""
+"空分片恢复适用于新启动的 XGBoost 训练。worker 从 checkpoint 恢复后，如果收到空分片，会抛出训练错误，由 Ray Train 配置的失败策略处理。"
+"恢复时，Driver 触发 Ray 将受影响的输入物化到对象存储。回执字段 `driver_materialized_training_rows` 统计收集到 Driver 进程中的行数。"
+"即使 Ray 已物化输入，该字段也可能为零。"
+
+msgid ""
 "Check `training-result.json` for the validation metric, worker receipt, and Bundle identity. Use "
 "the ONNX `inference` role for the case's batch and HTTP paths. Read the [model support "
 "matrix](../reference/support-matrix.md#bundle-and-inference) for formats and runtime "
@@ -57,11 +71,11 @@ msgstr "训练表格 DNN"
 
 #, python-brace-format
 msgid ""
-"Install the `dnn` extra with Tributo 2.0.0 and Ray 2.59.0. Save {download}`algorithm_examples.py "
+"Install the `dnn` extra with Tributo 2.1.0 and Ray 2.59.0. Save {download}`algorithm_examples.py "
 "<../examples/doc_code/algorithm_examples.py>` and {download}`classification_case.py "
 "<../examples/doc_code/classification_case.py>` in the same directory."
 msgstr ""
-"使用 Tributo 2.0.0、Ray 2.59.0 和 `dnn` 依赖组。将 {download}`algorithm_examples.py "
+"使用 Tributo 2.1.0、Ray 2.59.0 和 `dnn` 依赖组。将 {download}`algorithm_examples.py "
 "<../examples/doc_code/algorithm_examples.py>` 和 {download}`classification_case.py "
 "<../examples/doc_code/classification_case.py>` 保存在同一目录。"
 

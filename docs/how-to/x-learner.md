@@ -11,8 +11,7 @@ and {download}`classification_case.py <../examples/doc_code/classification_case.
 in the same directory. On Linux run:
 
 ```bash
-python -m pip install "tributo[xlearner-cpu]==2.0.0" "ray==2.59.0" "xgboost-cpu==3.3.0"
-export RAY_TRAIN_V2_ENABLED=1
+python -m pip install "tributo[xlearner-cpu]==2.1.0" "ray==2.59.0" "xgboost-cpu==3.3.0"
 python algorithm_examples.py prepare x_learner --workspace ./uplift
 ```
 
@@ -34,10 +33,10 @@ python algorithm_examples.py predict x_learner --workspace ./uplift
 
 The Bundle contains the `inference` role and a causal report. Check training
 metrics such as AUUC and Qini on the reported evaluation split. The batch
-request binds `usage` and `tenure` to `float_input`. Bind all seven outputs from
-the 2.0.0 signature. The predictions include `cate`, `quadrant`, and the five
-component outputs. CATE is the estimated difference in outcome probability
-for an example with and without treatment.
+request binds `usage` and `tenure` to `float_input`. Bind the seven outputs
+listed in the Bundle manifest for this example. The predictions include
+`cate`, `quadrant`, and the five component outputs. CATE is the estimated
+difference in outcome probability for an example with and without treatment.
 
 X-Learner uses its batch runtime flavor. Keep the treatment and outcome binary
 and ensure treated and control rows are present in every cross-fitting fold.

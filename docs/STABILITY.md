@@ -3,19 +3,21 @@
 For annotated symbols, `@PublicAPI` records symbol-level stability. Annotations
 are optional. The [generated API reference](reference/index.md) covers annotated
 objects and CI checks their consistency with the source inventory.
-This page provides module-level guidance and deprecation notes.
+This page provides module-level guidance and links to migration options.
 
 ## Stability Levels
 
 | Level | Meaning | Backward Compatibility |
 |-------|---------|----------------------|
 | `stable` | Public API with SemVer guarantee | Breaking changes require major version bump |
-| `beta` | Public API under active development | May change with deprecation notice (≥ 2 minor versions) |
+| `beta` | Public API under active development | May change between releases |
 | `alpha` | Experimental public API | May change without notice |
-| `deprecated` | Will be removed; use replacement | Deprecation window per ADR 001 |
+| `deprecated` | Older API with a recommended replacement | See the notes for the affected API |
 | `prototype` | Validation-only code; not for production use | No compatibility promise |
 | `developer` | Internal implementation detail | May change in any release |
-| `legacy` | Old path kept as compat adapter | Will be removed per migration plan |
+| `legacy` | Older path kept as a compatibility adapter | See the notes for the affected API |
+
+See the [version policy](architecture/version-policy.md) for release guidance.
 
 ## Module Inventory
 
@@ -66,7 +68,7 @@ from the legacy setup-only propagation rule.
 | `tributo.training.causal_estimator` | `beta` | Causal domain value types |
 | `tributo.training.algorithm_spec` | `beta` | Algorithm capability declarations |
 | `tributo.training.catalog` | `beta` | Algorithm registry |
-| `tributo.training.data_loader` | `beta` | Ray compatibility adapter over IngestionGateway |
+| `tributo.training.data_loader` | `beta` | Canonical source dictionary to Ray Dataset adapter over IngestionGateway |
 | `tributo.training.tune_config` | `beta` | Hyperparameter tuning config |
 | `tributo.training.portable_tune` | `alpha` | Portable distributed fit-only Tune execution; `extract_best_params` remains `beta` |
 | `tributo.training.tune_space` | `beta` | Search space definitions |
@@ -113,7 +115,6 @@ from the legacy setup-only propagation rule.
 | Module | Level | Notes |
 |--------|-------|-------|
 | `tributo.data.source_config` — canonical models and projection helpers | `stable` | Stable fields, defaults, JSON shapes, and projection semantics; `BuiltinSourceConfig`, `SourceConfig`, and `CanonicalSourceInput` use the same stable members |
-| `tributo.data.source_config` — legacy conversion and `RawSourceConfig` | `beta` | Compatibility input conversion and unknown-source passthrough |
 | `tributo.data.provider` — `DataSourceProvider` | `beta` | Logical normalization/planning contract; `normalize()` and `plan()` drive canonical ingestion, while `open()`/`DatasetHandle` remain an independent Provider SPI |
 | `tributo.data.transform_ir` | `stable` | Versioned bounded ETL contract; execution remains subject to the documented Ray and connector limitations |
 | `tributo.data.transform_compiler` | `developer` | Internal Ray expression translation |
@@ -311,34 +312,17 @@ custom Flavor execution follows its own declared contract.
 | `tributo._common` | `developer` | Internal shared package |
 | All other `tributo._common.*` | `developer` | Internal shared utilities |
 
-## Deprecation Schedule
+## Migrate older APIs
 
-| Old API | Replacement | Deprecated Since | Removal Window |
-|---------|------------|-----------------|----------------|
-| `tributo.training.exporters.*` | `tributo.exporting.*` + `tributo.integrations.exporters.*` | v1.0.0 | ≥ 2 minor versions (E4) |
-| `tributo.exporting.protocols.SourceProvider` (name) | `ExportSourceProvider` (E1) | After E1 merge | 2 minor versions with DeprecationWarning |
-| Legacy flat data config | `CanonicalSourceInput` / `IngestionRequest` | v1.0.0 | Conversion-only adapter retained for its deprecation window; direct dispatch removed |
-| `TRIBUTO_DATA_BACKEND=legacy` | Default Provider/Gateway path | v1.0.0 | Selector is accepted with `FutureWarning` during the compatibility window; it no longer restores direct dispatch |
-| Third-party Provider `normalize()+open()` SPI | `plan()` + `EngineBinding` | v1.0.0 | Provider `open()` remains a standalone SPI; canonical Gateway never falls back and the removed Ray adapter warning is no longer emitted |
-| `tributo.job.RayJob` | `tributo.job.TributoClient` | Runtime warning exists in v1.0.0 | Removal version is not declared; the `stable` annotation remains authoritative until a separate API decision changes it |
-
-## Beta compatibility exception
-
-The legacy Trainer lifecycle and batch inference entry points are removed
-without the usual Beta deprecation window as an approved exception. Use
-portable algorithm execution and `InferenceRequest`; see the
-[training](how-to/training.md) and [inference](how-to/inference.md) guides.
-
-The legacy `tributo.serving.streaming_runner` API and `serve streaming` CLI
-are removed without the usual Beta deprecation window as an approved exception.
-For LLM serving, use Ray Serve LLM directly. See the
-[migration guide](how-to/serving.md#migrate-the-legacy-llm-service).
-
-The MLflow-backed `tributo.registry` Beta APIs, including the training callback
-and Registry schema, and the built-in MLflow publication Hook are removed
-without the usual Beta deprecation window as an approved exception. See the
-[MLflow migration guide](how-to/mlflow.md) for affected configuration and
-alternatives.
+- For model exporters, use `tributo.exporting` and
+  `tributo.integrations.exporters`. Use `ExportSourceProvider` in place of
+  `tributo.exporting.protocols.SourceProvider`.
+- For old data configurations, see [data migration](architecture/migration-safety.md).
+- For the former Trainer lifecycle or batch inference entry points, see
+  [training](how-to/training.md) and [inference](how-to/inference.md).
+- For the former streaming runner or MLflow integration, see
+  [LLM serving](how-to/serving.md#migrate-the-legacy-llm-service) and
+  [MLflow migration](how-to/mlflow.md).
 
 ## Unannotated Code
 
