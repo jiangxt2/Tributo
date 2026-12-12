@@ -1396,6 +1396,7 @@ def _algorithm_execution_inputs(
             else None
         ),
         resume_from=execution_config.resume_from,
+        cpu_io=execution_config.cpu_io,
     )
     return (
         request,

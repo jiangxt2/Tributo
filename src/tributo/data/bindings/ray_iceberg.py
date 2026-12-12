@@ -8,6 +8,7 @@ from typing import Any
 
 import pyarrow as pa
 
+from tributo._common.cpu_io import io_read_options
 from tributo.data.bindings._shared import (
     canonical_engine_schema,
     iceberg_catalog_properties,
@@ -53,6 +54,8 @@ def _require_iceberg(plan: Any) -> TableScan:
 class RayIcebergBinding:
     """Compile Iceberg requests into native lazy Ray Data plans."""
 
+    supports_cpu_io = True
+
     def compile(self, request: BindingCompileRequest) -> BindingCompilation:
         with binding_stage("validate_capabilities"):
             plan = _require_iceberg(request.plan)
@@ -91,7 +94,7 @@ class RayIcebergBinding:
             options["snapshot_id"] = plan.version_ref.snapshot_id
         if request.read_options.target_parallelism is not None:
             options["override_num_blocks"] = request.read_options.target_parallelism
-        dataset = ray.data.read_iceberg(**options)
+        dataset = ray.data.read_iceberg(**options, **io_read_options())
         engine_schema = dataset.schema(fetch_if_missing=False)
         empty_schema_from_catalog = False
         if engine_schema is None:

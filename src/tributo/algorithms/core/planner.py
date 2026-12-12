@@ -322,6 +322,7 @@ class AlgorithmPlanner:
             strategy=distribution.strategy,
             distribution_digest=distribution.digest,
             resume_from=request.resume_from,
+            cpu_io=request.cpu_io,
         )
 
     @staticmethod

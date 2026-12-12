@@ -14,6 +14,7 @@ from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from tributo._common.cpu_io import CpuIOConfig
 from tributo.data import (
     DataWriteTargetRequest,
     IngestionDescriptor,
@@ -284,6 +285,7 @@ class RayExecutionPolicy(_FrozenContract):
     concurrency: int = Field(default=4, ge=1)
     num_cpus_per_actor: float = Field(default=1.0, ge=0)
     num_gpus_per_actor: float = Field(default=0.0, ge=0)
+    cpu_io: CpuIOConfig | None = None
 
 
 @PublicAPI(stability="alpha")

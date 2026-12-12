@@ -1,0 +1,73 @@
+x-ray: &ray
+  image: ${TRIBUTO_CPU_IO_RAY_IMAGE:-rayproject/ray:2.59.0-py313}
+  entrypoint: ["bash", "-ec"]
+  working_dir: /work
+  volumes:
+    - ../..:/work:ro
+    - ${TRIBUTO_CPU_IO_WHEEL_DIR:?set by test runner}:/test-wheel:ro
+    - ${TRIBUTO_CPU_IO_DEPS_DIR:?set by test runner}:/test-deps:ro
+  environment:
+    PYTHONPATH: /test-deps
+    PYTHONDONTWRITEBYTECODE: "1"
+    OMP_NUM_THREADS: "1"
+    RAY_TRAIN_V2_ENABLED: "1"
+    TRIBUTO_CPU_IO_WHEEL: ${TRIBUTO_CPU_IO_WHEEL:?set by test runner}
+  shm_size: "1gb"
+
+services:
+  cpu:
+    <<: *ray
+    command:
+      - |
+        python -m pip --disable-pip-version-check install --no-index --no-deps "/test-wheel/$$TRIBUTO_CPU_IO_WHEEL"
+        ip=$$(getent ahostsv4 cpu-ray | awk 'NR == 1 {print $$1}')
+        ray start --head --node-ip-address="$$ip" --port=6379 --dashboard-host=0.0.0.0 --num-cpus=4 --object-store-memory=268435456 --disable-usage-stats --labels='{"tributo-pool":"cpu"}' --block
+    environment:
+      PYTHONPATH: /test-deps
+      PYTHONDONTWRITEBYTECODE: "1"
+      OMP_NUM_THREADS: "1"
+      RAY_TRAIN_V2_ENABLED: "1"
+      TRIBUTO_CPU_IO_WHEEL: ${TRIBUTO_CPU_IO_WHEEL:?set by test runner}
+      S3_ENDPOINT: http://storage:9000
+      AWS_ENDPOINT_URL_S3: http://storage:9000
+      AWS_REGION: us-east-1
+      AWS_ACCESS_KEY_ID: ${TRIBUTO_CPU_IO_ACCESS_KEY:?set by test runner}
+      AWS_SECRET_ACCESS_KEY: ${TRIBUTO_CPU_IO_SECRET_KEY:?set by test runner}
+    networks:
+      ray:
+        aliases:
+          - cpu-ray
+      storage: {}
+  compute:
+    <<: *ray
+    command:
+      - |
+        python -m pip --disable-pip-version-check install --no-index --no-deps "/test-wheel/$$TRIBUTO_CPU_IO_WHEEL"
+        ray start --address=cpu-ray:6379 --num-cpus=4 --num-gpus=1 --resources='{"dnn_worker":2}' --object-store-memory=268435456 --labels='{"tributo-pool":"simulate-gpu"}' --block
+    networks: [ray]
+  storage:
+    image: ${TRIBUTO_CPU_IO_RAY_IMAGE:-rayproject/ray:2.59.0-py313}
+    entrypoint: ["/usr/local/bin/minio"]
+    command: ["server", "/data"]
+    user: "0:0"
+    environment:
+      MINIO_ROOT_USER: ${TRIBUTO_CPU_IO_ACCESS_KEY:?set by test runner}
+      MINIO_ROOT_PASSWORD: ${TRIBUTO_CPU_IO_SECRET_KEY:?set by test runner}
+    networks: [storage]
+    volumes:
+      - type: bind
+        source: ${TRIBUTO_CPU_IO_MINIO_BINARY:?set to an executable MinIO release binary}
+        target: /usr/local/bin/minio
+        read_only: true
+        bind:
+          create_host_path: false
+      - data:/data
+
+networks:
+  ray:
+    internal: true
+  storage:
+    internal: true
+
+volumes:
+  data: {}

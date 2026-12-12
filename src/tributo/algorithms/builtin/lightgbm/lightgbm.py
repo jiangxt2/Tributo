@@ -11,6 +11,7 @@ from typing import Any, cast
 
 import numpy as np
 
+from tributo._common.cpu_io import cpu_io_scope
 from tributo.algorithms.api import (
     AlgorithmConfigurationError,
     AlgorithmExecutionError,
@@ -20,6 +21,7 @@ from tributo.algorithms.api import (
 )
 from tributo.algorithms.spi import FrameworkNativeAlgorithm
 from tributo.integrations.algorithm_runtimes.ray_train import enable_ray_train_v2
+from tributo.training.checkpoint_io import report_checkpoint
 
 
 class _EvidenceCollector:
@@ -102,6 +104,11 @@ def _training_params(model: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def _train_loop(config: dict[str, Any]) -> None:
+    with cpu_io_scope(config.get("cpu_io")):
+        _fit_worker(config)
+
+
+def _fit_worker(config: dict[str, Any]) -> None:
     from tributo.algorithms import validate_worker_environment
 
     actual = validate_worker_environment(config["expected_environment_spec"])
@@ -111,7 +118,6 @@ def _train_loop(config: dict[str, Any]) -> None:
     import numpy as np
     import ray
     from ray import train
-    from ray.train import Checkpoint
     from ray.train.lightgbm import get_network_params
 
     shard = train.get_dataset_shard("train")
@@ -200,16 +206,15 @@ def _train_loop(config: dict[str, Any]) -> None:
                 ),
                 encoding="utf-8",
             )
-            train.report(
-                {"model_state_digest": digest},
-                checkpoint=Checkpoint.from_directory(root),
-            )
+            report_checkpoint({"model_state_digest": digest}, root)
     else:
-        train.report({"model_state_digest": digest})
+        report_checkpoint({"model_state_digest": digest}, None)
 
 
 class DistributedLightGBM(FrameworkNativeAlgorithm):
     """Train one synchronized LightGBM Booster through Ray Train."""
+
+    supports_cpu_io = True
 
     def __init__(self, plan: ResolvedAlgorithmPlan) -> None:
         self.plan = plan
@@ -280,6 +285,7 @@ class DistributedLightGBM(FrameworkNativeAlgorithm):
         return LightGBMTrainer(
             train_loop_per_worker=_train_loop,
             train_loop_config={
+                "cpu_io": self.plan.runtime.cpu_io,
                 "expected_environment_spec": self.plan.environment,
                 "expected_environment_versions": expected_versions,
                 "feature_names": list(binding.feature_names),

@@ -354,7 +354,9 @@ class RayTrainCollectiveRuntime:
                 ),
                 dataset_config=ExactCoverageDataConfig(),
             )
-            result = trainer.fit()
+            from tributo.training.checkpoint_io import fit_on_cpu
+
+            result = fit_on_cpu(trainer.fit, plan.runtime.cpu_io)
             metrics = result.metrics or {}
             workers, global_digest = _worker_evidence(
                 metrics,

@@ -541,6 +541,8 @@ class _XLearnerDriver:
 
 
 class DistributedXLearner(FrameworkNativeAlgorithm):
+    supports_cpu_io = True
+
     def __init__(self, plan: ResolvedAlgorithmPlan) -> None:
         self.plan = plan
 

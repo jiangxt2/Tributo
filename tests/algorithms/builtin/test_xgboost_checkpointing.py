@@ -601,6 +601,7 @@ def test_trainer_uses_public_failure_and_checkpoint_policies(monkeypatch: Any) -
             num_gpus=0,
             num_cpus=1,
             custom_resources={},
+            cpu_io=None,
         ),
         primary_input_binding=SimpleNamespace(feature_names=("f0",)),
         primary_input_descriptor=SimpleNamespace(binding_digest="binding"),
@@ -658,7 +659,7 @@ config = {
 plan = SimpleNamespace(
     environment=XGBOOST_DESCRIPTOR.registration.environment,
     runtime=SimpleNamespace(
-        resume_from=None, worker_count=1, num_gpus=0, num_cpus=1, custom_resources={},
+        resume_from=None, worker_count=1, num_gpus=0, num_cpus=1, custom_resources={}, cpu_io=None,
     ),
     primary_input_binding=SimpleNamespace(feature_names=('f0',)),
     primary_input_descriptor=SimpleNamespace(binding_digest='binding'),

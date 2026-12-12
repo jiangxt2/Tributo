@@ -35,6 +35,10 @@ class BoundResultSinkAdapter:
     def sink_id(self) -> str:
         return self._sink_id
 
+    @property
+    def supports_cpu_io(self) -> bool:
+        return bool(getattr(self._sink, "supports_cpu_io", False))
+
     def write(
         self,
         dataset: object,

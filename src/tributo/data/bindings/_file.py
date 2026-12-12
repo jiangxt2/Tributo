@@ -7,6 +7,7 @@ from typing import Any, ClassVar, cast
 
 import pyarrow.fs as pafs
 
+from tributo._common.cpu_io import current_cpu_io, io_read_options, io_remote_args
 from tributo.data._s3 import to_pyarrow_s3_kwargs
 from tributo.data.bindings._shared import (
     _RayReadPlan,
@@ -35,6 +36,7 @@ class RayFileBinding:
     filesystem_ids: ClassVar[frozenset[str]] = frozenset({"local", "file", "s3"})
     plan_includes_transport: ClassVar[bool] = True
     split_detail: ClassVar[str] = "physical blocks are delegated to Ray Data"
+    supports_cpu_io: ClassVar[bool] = True
 
     def compile(self, request: BindingCompileRequest) -> BindingCompilation:
         with binding_stage("validate_capabilities"):
@@ -83,8 +85,28 @@ class RayFileBinding:
             if self.connector_id == "parquet"
             else ray.data.read_csv
         )
-        dataset = reader(path, **options)
-        schema, transforms = prepare_ray_transforms(dataset, request.transforms)
+        policy = current_cpu_io()
+        if policy is None:
+            dataset = reader(path, **options)
+            schema, transforms = prepare_ray_transforms(dataset, request.transforms)
+        else:
+            # In Ray 2.59, the V2 ListFiles operator has no per-read label
+            # parameter. Use the native V1 reader in this isolated plan task.
+            context = ray.data.DataContext.get_current()
+            previous_v2 = context.use_datasource_v2
+            previous_labels = context.execution_options.label_selector
+            try:
+                context.use_datasource_v2 = False
+                context.execution_options.label_selector = io_remote_args(
+                    policy, {"label_selector": previous_labels}
+                )["label_selector"]
+                dataset = reader(path, **options, **io_read_options())
+                schema, transforms = prepare_ray_transforms(dataset, request.transforms)
+            finally:
+                context.use_datasource_v2 = previous_v2
+                context.execution_options.label_selector = previous_labels
+            # Computation appended by the caller keeps its own scheduler options.
+            dataset.context.execution_options.label_selector = previous_labels
         if self.plan_includes_transport:
             return cast(
                 _RayReadPlan,
