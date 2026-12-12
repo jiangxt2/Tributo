@@ -253,6 +253,7 @@ ScanKind
 schema
 schemas
 SchemaContract
+scikit
 SDK
 SemVer
 serveable
