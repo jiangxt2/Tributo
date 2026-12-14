@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from contextvars import ContextVar
 from dataclasses import replace
 from pathlib import Path
@@ -122,6 +122,7 @@ def _trial_request(
     sampled_values: dict[str, Any],
     *,
     checkpoint_dir: str,
+    trial_id: str | None = None,
 ) -> ExecutionRequest:
     algorithm_request = base.algorithm_request
     config = apply_dot_overrides(
@@ -135,6 +136,11 @@ def _trial_request(
                 "portable Tune runtime config must be a mapping"
             )
         runtime["checkpoint_dir"] = checkpoint_dir
+    ray_config = config.get("ray")
+    if trial_id and isinstance(ray_config, dict):
+        storage = ray_config.get("storage_path")
+        if isinstance(storage, str) and storage:
+            ray_config["storage_path"] = f"{storage.rstrip('/')}/tune-{trial_id}"
     return replace(
         base,
         algorithm_request=replace(
@@ -151,6 +157,84 @@ def _trial_checkpoint_enabled(plan: ResolvedAlgorithmPlan) -> bool:
         plan.distribution_spec is not None
         and plan.distribution_spec.strategy is DistributionStrategy.RAY_TRAIN_TORCH
     )
+
+
+def resolve_tune_objective(
+    descriptor: DistributedAlgorithmDescriptor,
+    request: ExecutionRequest,
+    metric: str | None,
+    mode: str | None,
+    *,
+    search_paths: Iterable[str] = (),
+) -> tuple[str, str]:
+    """Resolve the objective before Tune allocates workers."""
+    if mode is not None and mode not in {"min", "max"}:
+        raise JobConfigurationError("Tune optimization mode must be min or max")
+    spec = descriptor.registration.spec
+    declared = {objective.name: objective for objective in spec.tune_objectives}
+    if not declared:
+        if not metric:
+            raise JobConfigurationError("portable Tune requires a target metric")
+        return metric, mode or "min"
+
+    effective_config = {
+        **spec.default_config,
+        **request.algorithm_request.algorithm_config,
+    }
+    available_objectives = (
+        spec.tune_available_objectives(effective_config, frozenset(search_paths))
+        if spec.tune_available_objectives is not None
+        else None
+    )
+    if metric is None and available_objectives is not None:
+        metric = next(iter(available_objectives), None)
+        if metric not in declared:
+            raise JobConfigurationError(
+                f"Set an explicit Tune metric for {descriptor.name}; "
+                "the effective configuration does not select a default"
+            )
+    selected = metric if metric is not None else next(iter(declared))
+    objective = declared.get(selected)
+    default_mode: str
+    if objective is not None:
+        role = objective.required_role
+        default_mode = objective.mode
+    else:
+        native_role, _, native_name = selected.partition("-")
+        value: object = effective_config
+        for key in (spec.tune_native_metrics or "").split("."):
+            value = value.get(key) if isinstance(value, Mapping) else None
+        names = {value} if isinstance(value, str) else value
+        if (
+            native_role not in {"train", "validation"}
+            or not isinstance(names, (set, list, tuple))
+            or native_name not in names
+        ):
+            available = ", ".join(declared)
+            native_hint = (
+                " or a configured native metric" if spec.tune_native_metrics else ""
+            )
+            raise JobConfigurationError(
+                f"Unknown Tune objective {selected!r} for {descriptor.name}; "
+                f"choose one of {available}{native_hint}"
+            )
+        if mode is None:
+            raise JobConfigurationError(f"Set the optimization mode for {selected!r}")
+        role = native_role
+        default_mode = mode
+    if role is not None and role not in {
+        binding.name for binding in request.algorithm_request.input_bindings.bindings
+    }:
+        raise JobConfigurationError(
+            f"Tune objective {selected!r} requires a {role!r} input binding"
+        )
+    if available_objectives is not None and selected not in available_objectives:
+        available = ", ".join(available_objectives) or "none"
+        raise JobConfigurationError(
+            f"Tune objective {selected!r} for {descriptor.name} will not be reported "
+            f"with the effective configuration; available objectives: {available}"
+        )
+    return selected, mode or default_mode
 
 
 def _validate_tune_config(tune_config: TuneConfig, progress_attr: str | None) -> str:
@@ -268,7 +352,16 @@ class PortableTuneRunner:
                 algorithm_config=effective_config,
             ),
         )
-        metric = _validate_tune_config(tune_config, progress_attr)
+        metric, mode = resolve_tune_objective(
+            descriptor,
+            request,
+            tune_config.metric,
+            tune_config.mode,
+            search_paths=search_space,
+        )
+        _validate_tune_config(
+            replace(tune_config, metric=metric, mode=mode), progress_attr
+        )
         self._descriptor = descriptor
         self._request = request
         self._input_context = input_context
@@ -312,12 +405,14 @@ class PortableTuneRunner:
             from tributo.algorithms import build_algorithm_dispatcher
             from tributo.training.portable_tune import _trial_reporter
 
-            trial_dir = Path(ray_tune.get_context().get_trial_dir())
+            context = ray_tune.get_context()
+            trial_dir = Path(context.get_trial_dir())
             checkpoint_dir = trial_dir / "algorithm-checkpoint"
             trial_request = _trial_request(
                 request,
                 sampled_values,
                 checkpoint_dir=str(checkpoint_dir),
+                trial_id=trial_dir.name,
             )
             dispatcher = build_algorithm_dispatcher()
             plan = dispatcher.plan(trial_request, resolution_context)
@@ -367,7 +462,14 @@ class PortableTuneRunner:
             raise JobExecutionError(
                 "portable Tune requires an initialized Ray cluster connection"
             )
-        tune_config = replace(self._ray_tune_config)
+        metric, mode = resolve_tune_objective(
+            self._descriptor,
+            self._request,
+            self._ray_tune_config.metric,
+            self._ray_tune_config.mode,
+            search_paths=self._search_keys,
+        )
+        tune_config = replace(self._ray_tune_config, metric=metric, mode=mode)
         self._metric_name = _validate_tune_config(tune_config, self._progress_attr)
         from ray.tune.execution.placement_groups import PlacementGroupFactory
 

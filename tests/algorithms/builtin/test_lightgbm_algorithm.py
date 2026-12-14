@@ -18,6 +18,7 @@ from ray.train import Checkpoint
 from tributo._common.immutable import deep_freeze
 from tributo.algorithms.api import AlgorithmConfigurationError, ResolvedAlgorithmPlan
 from tributo.algorithms.builtin.lightgbm.lightgbm import (
+    _loss_contribution,
     _training_dataset,
     _training_params,
     export_result,
@@ -170,6 +171,33 @@ def test_lightgbm_default_threads_respect_native_alias() -> None:
     assert params["n_jobs"] == 4
     assert "num_threads" not in params
     assert _training_params({})["num_threads"] == 1
+
+
+@pytest.mark.parametrize(
+    ("task", "class_count", "labels", "predictions", "expected"),
+    [
+        ("regression", 1, [1, 0], [0.0, 0.5], 1.25),
+        ("classification", 2, [1, 1], [0.9, 0.75], -np.log(0.9 * 0.75)),
+        (
+            "classification",
+            3,
+            [2, 0],
+            [[0.1, 0.2, 0.7], [0.6, 0.2, 0.2]],
+            -np.log(0.7 * 0.6),
+        ),
+    ],
+)
+def test_lightgbm_tune_loss_preserves_shard_counts(
+    task, class_count, labels, predictions, expected
+) -> None:
+    from types import SimpleNamespace
+
+    model = SimpleNamespace(predict=lambda _data: predictions)
+    shard = SimpleNamespace(get_label=lambda: labels, get_data=lambda: object())
+    loss, rows = _loss_contribution(model, shard, task, class_count)
+
+    assert rows == len(labels)
+    assert loss == pytest.approx(expected)
 
 
 def test_lightgbm_config_reaches_native_training() -> None:

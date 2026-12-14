@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+
 from tributo import __version__ as _VERSION
 from tributo.algorithms import AlgorithmBuilder
 from tributo.algorithms.api import (
@@ -17,12 +19,14 @@ from tributo.algorithms.api import (
     WorkerRange,
     WorkerResources,
 )
+from tributo.exceptions import JobConfigurationError
 from tributo.training.algorithm_spec import (
     AlgorithmSpec,
     Capability,
     DataLoadingMode,
     ProblemType,
     ResourceHints,
+    TuneObjective,
 )
 
 _PACKAGE = "tributo"
@@ -39,8 +43,70 @@ def _binding(contract_id: str, digest: str, validator: str) -> ContractBinding:
     )
 
 
+_TRAIN_OBJECTIVES = (
+    TuneObjective("train-rmse", "min"),
+    TuneObjective("train-logloss", "min"),
+    TuneObjective("train-mlogloss", "min"),
+    TuneObjective("train-auc", "max"),
+)
+
+
+def _available_tune_objectives(
+    config: Mapping[str, object], search_paths: frozenset[str]
+) -> tuple[str, ...]:
+    blocked = search_paths.intersection(
+        {
+            "model",
+            "model.objective",
+            "model.eval_metric",
+            "model.disable_default_eval_metric",
+        }
+    )
+    if blocked:
+        raise JobConfigurationError(
+            "XGBoost Tune search cannot vary metric settings: "
+            + ", ".join(sorted(blocked))
+        )
+    model = config.get("model", {})
+    if not isinstance(model, Mapping):
+        return ()
+    configured = model.get("eval_metric")
+    metrics: tuple[str, ...]
+    if isinstance(configured, str):
+        metrics = (configured,)
+    elif isinstance(configured, (tuple, list)) and configured:
+        metrics = tuple(name for name in configured if isinstance(name, str))
+    elif configured is None or configured == () or configured == []:
+        if model.get("disable_default_eval_metric", False) not in (False, "0", "false"):
+            return ()
+        objective = model.get("objective", "reg:squarederror")
+        if not isinstance(objective, str):
+            return ()
+        default_metric = {
+            "reg:squarederror": "rmse",
+            "binary:logistic": "logloss",
+            "multi:softprob": "mlogloss",
+            "multi:softmax": "mlogloss",
+        }.get(objective)
+        metrics = (default_metric,) if default_metric else ()
+    else:
+        return ()
+    return tuple(
+        f"{role}-{name}" for role in ("train", "validation") for name in metrics
+    )
+
+
 _SPEC = AlgorithmSpec(
     name="xgboost",
+    tune_objectives=(
+        *_TRAIN_OBJECTIVES,
+        TuneObjective("validation-logloss", "min", "validation"),
+        TuneObjective("validation-mlogloss", "min", "validation"),
+        TuneObjective("validation-rmse", "min", "validation"),
+        TuneObjective("validation-auc", "max", "validation"),
+    ),
+    tune_native_metrics="model.eval_metric",
+    tune_available_objectives=_available_tune_objectives,
     trainer_cls=None,
     version="1.0.0",
     default_config={},

@@ -32,6 +32,7 @@ from tributo.algorithms.api import (
     ExecutionProfile,
     ExecutionRequest,
     FrameworkNativePolicy,
+    InputBindingSet,
     WorkerResources,
 )
 from tributo.algorithms.builtin.lightgbm.lightgbm_descriptor import LIGHTGBM_DESCRIPTOR
@@ -94,6 +95,7 @@ def test_tune_cli_uses_portable_request_and_input_contexts(tmp_path) -> None:
             "training": {"seed": 0}
         }
         descriptor.return_value.registration.implementation.tune_config_sections = None
+        descriptor.return_value.registration.spec.tune_objectives = ()
         manager.return_value.open.return_value = MagicMock()
         result = CliRunner().invoke(
             main,
@@ -273,9 +275,10 @@ def test_tune_placement_and_concurrency_use_strategy(
     runner = _runner_for_trainable()
     runner._descriptor = SimpleNamespace(
         registration=SimpleNamespace(
+            spec=map_reduce_registration().spec,
             distribution_spec=SimpleNamespace(
                 strategy=strategy, resources_per_worker=declared
-            )
+            ),
         )
     )
     if override:
@@ -336,9 +339,10 @@ def test_torch_tune_rejects_unbounded_concurrency_before_start(
     runner = _runner_for_trainable()
     runner._descriptor = SimpleNamespace(
         registration=SimpleNamespace(
+            spec=map_reduce_registration().spec,
             distribution_spec=SimpleNamespace(
                 strategy=DistributionStrategy.RAY_TRAIN_TORCH
-            )
+            ),
         )
     )
     runner._ray_tune_config = tune.TuneConfig(
@@ -373,6 +377,7 @@ def test_trial_request_applies_only_sampled_config_and_isolates_checkpoint() -> 
             algorithm_config={
                 "learning_rate": 0.1,
                 "runtime": {"checkpoint_dir": "/old"},
+                "ray": {"storage_path": "s3://bucket/train"},
             },
         ),
         profile=ExecutionProfile.CLUSTER,
@@ -383,6 +388,10 @@ def test_trial_request_applies_only_sampled_config_and_isolates_checkpoint() -> 
         base,
         {"learning_rate": 0.2},
         checkpoint_dir="/trial/checkpoint",
+        trial_id="trial-1",
+    )
+    assert trial.algorithm_request.algorithm_config["ray"]["storage_path"] == (
+        "s3://bucket/train/tune-trial-1"
     )
     assert trial.resume_from is None
     assert trial.algorithm_request.algorithm_config["learning_rate"] == 0.2
@@ -855,7 +864,7 @@ def test_xgboost_tune_search_paths_match_in_cli_and_sdk(
     runner_args = (
         XGBOOST_DESCRIPTOR,
         request,
-        tune.TuneConfig(metric="loss"),
+        tune.TuneConfig(),
         {path: tune.choice([3])},
         input_context,
         resolution_context,
@@ -893,10 +902,173 @@ def test_builtin_tune_accepts_missing_training_section(
     PortableTuneRunner(
         descriptor,
         request,
-        tune.TuneConfig(metric="loss"),
+        tune.TuneConfig(),
         {path: tune.grid_search([2, 3])},
         InputExecutionContext({}),
         InputResolutionContext({}),
+    )
+
+
+@pytest.mark.parametrize(
+    ("model", "search_paths", "expected"),
+    [
+        ({"objective": "binary:logistic"}, (), ("train-logloss", "min")),
+        ({"objective": "multi:softprob"}, (), ("train-mlogloss", "min")),
+        (
+            {"objective": "binary:logistic", "eval_metric": ["auc"]},
+            (),
+            ("train-auc", "max"),
+        ),
+        (
+            {"objective": "binary:logistic", "disable_default_eval_metric": True},
+            (),
+            None,
+        ),
+        ({"objective": "binary:logistic", "eval_metric": ["error"]}, (), None),
+        ({"objective": "binary:logistic"}, ("model.eval_metric",), None),
+    ],
+)
+def test_xgboost_tune_default_matches_configured_metrics(model, search_paths, expected):
+    from tributo.algorithms.builtin.xgboost.descriptor import XGBOOST_DESCRIPTOR
+    from tributo.training.portable_tune import resolve_tune_objective
+
+    request = ExecutionRequest(
+        algorithm_request=request_for(
+            "xgboost", AlgorithmOperation.FIT, config={"model": model}
+        ),
+        profile=ExecutionProfile.CLUSTER,
+        worker_count=1,
+    )
+    if expected is None:
+        message = (
+            "cannot vary metric settings"
+            if search_paths
+            else "Set an explicit Tune metric"
+        )
+        with pytest.raises(JobConfigurationError, match=message):
+            resolve_tune_objective(
+                XGBOOST_DESCRIPTOR, request, None, None, search_paths=search_paths
+            )
+    else:
+        assert (
+            resolve_tune_objective(
+                XGBOOST_DESCRIPTOR, request, None, None, search_paths=search_paths
+            )
+            == expected
+        )
+
+
+@pytest.mark.parametrize(
+    ("eval_metric", "search_space", "error"),
+    [
+        (["auc"], {"model.max_depth": tune.choice([2, 3])}, "will not be reported"),
+        (
+            ["logloss"],
+            {"model.eval_metric": tune.choice(["auc"])},
+            "cannot vary metric settings",
+        ),
+    ],
+    ids=["unavailable-explicit-metric", "search-replaces-explicit-metric"],
+)
+def test_xgboost_tune_rejects_invalid_explicit_metrics_before_training(
+    eval_metric, search_space, error
+) -> None:
+    from tributo.algorithms.builtin.xgboost.descriptor import XGBOOST_DESCRIPTOR
+
+    request = ExecutionRequest(
+        algorithm_request=request_for(
+            "xgboost",
+            AlgorithmOperation.FIT,
+            config={
+                "model": {"objective": "binary:logistic", "eval_metric": eval_metric}
+            },
+        ),
+        profile=ExecutionProfile.CLUSTER,
+        worker_count=1,
+    )
+    with pytest.raises(JobConfigurationError, match=error):
+        PortableTuneRunner(
+            XGBOOST_DESCRIPTOR,
+            request,
+            tune.TuneConfig(metric="train-logloss"),
+            search_space,
+            InputExecutionContext({}),
+            InputResolutionContext({}),
+        )
+
+
+def test_declared_tune_objectives_validate_before_trial() -> None:
+    from tributo.algorithms.builtin.xgboost.descriptor import XGBOOST_DESCRIPTOR
+    from tributo.training.portable_tune import resolve_tune_objective
+
+    request = ExecutionRequest(
+        algorithm_request=request_for("xgboost", AlgorithmOperation.FIT),
+        profile=ExecutionProfile.CLUSTER,
+        worker_count=1,
+    )
+    assert resolve_tune_objective(XGBOOST_DESCRIPTOR, request, None, None) == (
+        "train-rmse",
+        "min",
+    )
+    with pytest.raises(JobConfigurationError, match="optimization mode"):
+        resolve_tune_objective(XGBOOST_DESCRIPTOR, request, None, "lower")
+    with pytest.raises(JobConfigurationError, match="Unknown Tune objective"):
+        resolve_tune_objective(XGBOOST_DESCRIPTOR, request, "row_count", None)
+    with pytest.raises(JobConfigurationError, match="requires a 'validation'"):
+        resolve_tune_objective(XGBOOST_DESCRIPTOR, request, "validation-logloss", None)
+
+    configured = replace(
+        request,
+        algorithm_request=replace(
+            request.algorithm_request,
+            algorithm_config={"model": {"eval_metric": ["mae"]}},
+        ),
+    )
+    assert resolve_tune_objective(
+        XGBOOST_DESCRIPTOR, configured, "train-mae", "min"
+    ) == (
+        "train-mae",
+        "min",
+    )
+    with pytest.raises(JobConfigurationError, match="Set the optimization mode"):
+        resolve_tune_objective(XGBOOST_DESCRIPTOR, configured, "train-mae", None)
+
+
+@pytest.mark.parametrize(
+    ("descriptor", "metric", "mode"),
+    [
+        pytest.param(DNN_DESCRIPTOR, "val_loss", "min", id="dnn-loss"),
+        pytest.param(PU_DESCRIPTOR, "val_loss", "min", id="pu-loss"),
+        pytest.param(DNN_DESCRIPTOR, "val_accuracy", "max", id="dnn-quality"),
+        pytest.param(
+            PU_DESCRIPTOR, "val_observed_positive_recall", "max", id="pu-quality"
+        ),
+    ],
+)
+def test_torch_tune_accepts_validation_metric_with_val_binding(
+    descriptor: DistributedAlgorithmDescriptor, metric: str, mode: str
+) -> None:
+    from tributo.training.portable_tune import resolve_tune_objective
+
+    request = ExecutionRequest(
+        algorithm_request=request_for(descriptor.name, AlgorithmOperation.FIT),
+        profile=ExecutionProfile.CLUSTER,
+        worker_count=1,
+    )
+    with pytest.raises(JobConfigurationError, match="requires a 'val'"):
+        resolve_tune_objective(descriptor, request, metric, None)
+
+    train = request.algorithm_request.input_bindings.primary
+    with_validation = replace(
+        request,
+        algorithm_request=replace(
+            request.algorithm_request,
+            input_binding=InputBindingSet((train, replace(train, name="val"))),
+        ),
+    )
+    assert resolve_tune_objective(descriptor, with_validation, metric, None) == (
+        metric,
+        mode,
     )
 
 

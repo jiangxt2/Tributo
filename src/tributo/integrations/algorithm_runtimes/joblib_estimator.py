@@ -20,12 +20,14 @@ from tributo.algorithms.api import (
     DistributionStrategy,
     JoblibEstimatorPolicy,
     ResolvedAlgorithmPlan,
+    ResultPolicy,
     WorkerExecutionEvidence,
     WorkerExecutionResult,
     WorkerResources,
 )
 from tributo.algorithms.api.models import FORMAL_DISTRIBUTED_STRATEGY_CONTRACTS
 from tributo.algorithms.spi import (
+    FittedModelEvaluator,
     JoblibEstimatorRecipe,
     MaterializedTabularInputView,
     RuntimeExecutionEnvelope,
@@ -37,6 +39,7 @@ from tributo.integrations.algorithm_runtimes.decomposition import (
     assigned_resources,
     codec_payload,
     execution_result,
+    fitted_model_metrics,
     load_algorithm,
     prepare_input,
     runtime_identity,
@@ -139,6 +142,7 @@ def _fit_prepared_estimator(
     rows: int,
     operations: tuple[str, ...],
     versions: Mapping[str, str] | None = None,
+    inputs: Mapping[str, object] | None = None,
 ) -> _JoblibFitResult:
     """Fit, bound the model and finish the result in the same process."""
     single_worker = plan.runtime.worker_count == 1
@@ -193,7 +197,10 @@ def _fit_prepared_estimator(
             model=model,
             plan=plan,
             run_id=run_id,
-            metrics={"row_count": rows},
+            metrics={
+                "row_count": rows,
+                **fitted_model_metrics(plan, recipe, model, inputs or {}),
+            },
         ),
         actual_versions=versions if versions is not None else actual_versions(plan),
         model_digest=model_digest,
@@ -253,16 +260,38 @@ def _fit_estimator(
                 "Joblib fit_arguments must return (tuple, mapping)"
             )
         fit_arguments = (arguments[0], dict(arguments[1]))
+        evaluation_inputs = (
+            prepared.views
+            if plan.distribution_spec is not None
+            and plan.distribution_spec.result_policy is ResultPolicy.FIT_ONLY
+            and isinstance(recipe, FittedModelEvaluator)
+            else None
+        )
         if plan.runtime.worker_count == 1:
             # Ray Data must finish reading before the fit holds its CPUs.
             result: _JoblibFitResult = ray.get(
                 _fit_single_worker.options(**_worker_options(plan)).remote(
-                    plan, recipe, fit, fit_arguments, run_id, rows, operations
+                    plan,
+                    recipe,
+                    fit,
+                    fit_arguments,
+                    run_id,
+                    rows,
+                    operations,
+                    inputs=evaluation_inputs,
                 )
             )
             return result
         return _fit_prepared_estimator(
-            plan, recipe, fit, fit_arguments, run_id, rows, operations, versions
+            plan,
+            recipe,
+            fit,
+            fit_arguments,
+            run_id,
+            rows,
+            operations,
+            versions,
+            evaluation_inputs,
         )
     finally:
         prepared.close()

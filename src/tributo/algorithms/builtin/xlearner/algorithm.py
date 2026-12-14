@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Mapping
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, replace
 from typing import Any, cast
 
 from tributo.algorithms.api import (
@@ -13,6 +13,7 @@ from tributo.algorithms.api import (
     AlgorithmExecutionError,
     EnvironmentSpec,
     ResolvedAlgorithmPlan,
+    ResultPolicy,
     WorkerResources,
 )
 from tributo.algorithms.builtin.xgboost import XGBoostStageRunner
@@ -581,6 +582,37 @@ class DistributedXLearner(FrameworkNativeAlgorithm):
     ) -> object:
         del config
         return _XLearnerDriver(plan=self.plan, dataset=datasets["train"])
+
+    def _fit(
+        self,
+        config: Mapping[str, Any],
+        datasets: Mapping[str, object],
+        expected_role_rows: Mapping[str, int],
+        fit_trainer: Callable[[object], object],
+    ) -> object:
+        result = super()._fit(config, datasets, expected_role_rows, fit_trainer)
+        distribution = self.plan.distribution_spec
+        if (
+            distribution is not None
+            and distribution.result_policy is ResultPolicy.FIT_ONLY
+        ):
+            if not isinstance(result, XLearnerResult):
+                raise AlgorithmExecutionError("X-Learner returned an invalid result")
+            status = cast(Mapping[str, str], result.metrics["metric_status"])
+            metrics = {
+                f"oof-{name}": result.metrics[name]
+                for name in ("auuc", "qini")
+                if status.get(name) == "ok"
+            }
+            if "oof-auuc" in metrics:
+                normalization = cast(
+                    Mapping[str, float], result.metrics["normalization"]
+                )
+                if normalization["full_cohort_gain"] < 0:
+                    # Tune maximizes gain area even when OOF normalization reverses it.
+                    metrics["oof-auuc"] = -cast(float, metrics["oof-auuc"])
+            result = replace(result, metrics=metrics)
+        return result
 
     def collect_evidence(self, result: object) -> Mapping[str, Any]:
         if not isinstance(result, XLearnerResult):

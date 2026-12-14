@@ -1641,12 +1641,12 @@ def tune():
 )
 @click.option(
     "--metric",
-    default="loss",
-    help="Optimization metric name",
+    default=None,
+    help="Optimization metric name (defaults to the algorithm objective)",
 )
 @click.option(
     "--mode",
-    default="min",
+    default=None,
     type=click.Choice(["min", "max"]),
     help="Optimization direction",
 )
@@ -1695,8 +1695,8 @@ def tune_run(
     space: str,
     config: str,
     output: str,
-    metric: str,
-    mode: str,
+    metric: str | None,
+    mode: str | None,
     num_samples: int,
     search_alg: str,
     scheduler: str,
@@ -1718,7 +1718,11 @@ def tune_run(
         _SEARCH_ALG_MAP,
         _join_storage_path,
     )
-    from tributo.training.portable_tune import PortableTuneRunner, extract_best_params
+    from tributo.training.portable_tune import (
+        PortableTuneRunner,
+        extract_best_params,
+        resolve_tune_objective,
+    )
     from tributo.training.registry import _registry
     from tributo.training.tune_config import TuneSearchConfig
     from tributo.training.tune_space import (
@@ -1747,13 +1751,24 @@ def tune_run(
             execution_config.implementation_id,
         )
         space_spec = parse_search_space(space)
-        if descriptor.registration.implementation.tune_config_sections is None:
-            effective_config = dict(
-                deep_thaw(descriptor.registration.spec.default_config)
-            )
-            effective_config.update(deep_thaw(execution_config.algorithm_config))
-            validate_search_targets(effective_config, space_spec)
+        effective_config = dict(deep_thaw(descriptor.registration.spec.default_config))
+        effective_config.update(deep_thaw(execution_config.algorithm_config))
+        validate_search_targets(
+            effective_config,
+            space_spec,
+            optional_sections=descriptor.registration.implementation.tune_config_sections
+            or (),
+        )
         warn_search_space_conflicts(execution_config.algorithm_config, space_spec)
+        ray_param_space = to_ray_param_space(space_spec)
+        metric, mode = resolve_tune_objective(
+            descriptor,
+            request,
+            metric
+            or ("loss" if not descriptor.registration.spec.tune_objectives else None),
+            mode,
+            search_paths=ray_param_space,
+        )
         search_config = TuneSearchConfig(
             metric=metric,
             mode=mode,
@@ -1782,7 +1797,7 @@ def tune_run(
             descriptor,
             request,
             tune_config,
-            to_ray_param_space(space_spec),
+            ray_param_space,
             input_context,
             resolution_context,
         )

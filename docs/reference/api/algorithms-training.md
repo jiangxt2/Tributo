@@ -521,6 +521,10 @@ documentation for every public stability tier.
 :no-members:
 ```
 
+```{autoclass} tributo.algorithms.spi.execution.FittedModelEvaluator
+:no-members:
+```
+
 ```{autoclass} tributo.algorithms.spi.execution.FrameworkNativeAlgorithm
 :no-members:
 ```
@@ -730,6 +734,10 @@ documentation for every public stability tier.
 ```
 
 ```{autoclass} tributo.training.algorithm_spec.ResourceHints
+:no-members:
+```
+
+```{autoclass} tributo.training.algorithm_spec.TuneObjective
 :no-members:
 ```
 

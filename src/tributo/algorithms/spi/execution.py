@@ -75,6 +75,16 @@ class Fittable(Protocol):
 
 @PublicAPI(stability="alpha")
 @runtime_checkable
+class FittedModelEvaluator(Protocol):
+    """Compute final Tune objectives while the fitted model is still available."""
+
+    def evaluate_fitted_model(
+        self, model: object, inputs: Mapping[str, object]
+    ) -> Mapping[str, int | float]: ...
+
+
+@PublicAPI(stability="alpha")
+@runtime_checkable
 class Evaluable(Protocol):
     """Capability protocol for bounded evaluation."""
 
@@ -411,6 +421,7 @@ __all__ = [
     "CollectiveAlgorithm",
     "Evaluable",
     "Fittable",
+    "FittedModelEvaluator",
     "FrameworkNativeAlgorithm",
     "EnsembleUnitSpec",
     "IterativeOptimizationAlgorithm",

@@ -5,13 +5,14 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Any, Literal, cast
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 from tributo.algorithms.api import (
     AlgorithmInputError,
     InputBinding,
     ResolvedAlgorithmPlan,
     ResolvedInputDescriptor,
+    ResultPolicy,
     RuntimeTopology,
     canonical_digest,
 )
@@ -40,6 +41,9 @@ from tributo.data.ingestion import (
 )
 from tributo.exceptions import EngineNotAvailableError, JobConfigurationError
 from tributo.util.annotations import DeveloperAPI, PublicAPI
+
+if TYPE_CHECKING:
+    from ray.data import Dataset
 
 INGESTION_RESOLVER_ID = "tributo.ingestion"
 _BRIDGE_DESCRIPTOR_VERSION = 1
@@ -446,11 +450,27 @@ class IngestionInputRuntimeAdapter:
                 for rank, partition in enumerate(partitions)
             )
             return RuntimeInputBinding(payloads)
+        handle = lease.handle
+        distribution = plan.distribution_spec
+        if (
+            plan.runtime.topology is RuntimeTopology.RAY_PARALLEL_ENSEMBLE
+            and distribution is not None
+            and distribution.result_policy is ResultPolicy.FIT_ONLY
+        ):
+            # Training and scoring both consume this bounded Ray Data snapshot.
+            try:
+                handle = RayDataHandle(
+                    _bounded_ray_dataset(handle, binding).materialize()
+                )
+            except Exception as exc:
+                raise _input_failure(
+                    "Ray Data input snapshot failed", "prepare_input", exc
+                ) from exc
         return RuntimeInputBinding(
             WorkerInputPayload(
                 input_name=binding.name,
                 binding=binding,
-                value=lease.handle,
+                value=handle,
             )
         )
 
@@ -595,6 +615,12 @@ def _enforce_materialized_row_limit(
         )
 
 
+def _bounded_ray_dataset(handle: RayDataHandle, binding: InputBinding) -> Dataset:
+    return handle.dataset.select_columns(list(_required_columns(binding))).limit(
+        _MAX_MATERIALIZED_ROWS + 1
+    )
+
+
 @DeveloperAPI
 def prepare_ray_data_input(
     payload: WorkerInputPayload | WorkerInputPayloadSet,
@@ -604,9 +630,7 @@ def prepare_ray_data_input(
         return _prepare_role_payloads(payload, prepare_ray_data_input)
     batches: Any
     if isinstance(payload.value, RayDataHandle):
-        batches = payload.value.dataset.select_columns(
-            list(_required_columns(payload.binding))
-        ).limit(_MAX_MATERIALIZED_ROWS + 1)
+        batches = _bounded_ray_dataset(payload.value, payload.binding)
     elif isinstance(payload.value, _RayDataIteratorPayload):
         batches = payload.value.iterator
     else:

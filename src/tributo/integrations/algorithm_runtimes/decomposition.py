@@ -25,7 +25,7 @@ from tributo.algorithms.core.worker import (
     _load_reference,
     _validate_module_digest,
 )
-from tributo.algorithms.spi import PreparedInput
+from tributo.algorithms.spi import FittedModelEvaluator, PreparedInput
 
 
 def load_algorithm(
@@ -172,6 +172,23 @@ def codec_payload(codec: object, value: object, *, max_bytes: int) -> tuple[byte
             f"actual={len(payload)}, limit={max_bytes}"
         )
     return payload, hashlib.sha256(payload).hexdigest()
+
+
+def fitted_model_metrics(
+    plan: ResolvedAlgorithmPlan,
+    algorithm: object,
+    model: object,
+    inputs: Mapping[str, object],
+) -> Mapping[str, int | float]:
+    """Evaluate a fit-only model through the same optional runtime hook."""
+    distribution = plan.distribution_spec
+    if (
+        distribution is not None
+        and distribution.result_policy is ResultPolicy.FIT_ONLY
+        and isinstance(algorithm, FittedModelEvaluator)
+    ):
+        return algorithm.evaluate_fitted_model(model, inputs)
+    return {}
 
 
 def execution_result(

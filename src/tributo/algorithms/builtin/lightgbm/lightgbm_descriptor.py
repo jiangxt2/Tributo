@@ -21,6 +21,7 @@ from tributo.training.algorithm_spec import (
     Capability,
     DataLoadingMode,
     ProblemType,
+    TuneObjective,
 )
 
 _PACKAGE = "tributo"
@@ -42,6 +43,7 @@ def _binding(contract_id: str, digest: str, validator: str) -> ContractBinding:
 
 _SPEC = AlgorithmSpec(
     name="lightgbm",
+    tune_objectives=(TuneObjective("train-loss", "min"),),
     trainer_cls=None,
     version="1.0.0",
     default_config={},

@@ -21,6 +21,7 @@ from tributo.algorithms.api import (
     DistributionStrategy,
     ParallelEnsemblePolicy,
     ResolvedAlgorithmPlan,
+    ResultPolicy,
     WorkerExecutionEvidence,
     WorkerExecutionResult,
 )
@@ -28,6 +29,7 @@ from tributo.algorithms.api.models import FORMAL_DISTRIBUTED_STRATEGY_CONTRACTS
 from tributo.algorithms.spi import (
     AlgorithmExecutionContext,
     EnsembleUnitSpec,
+    FittedModelEvaluator,
     MaterializedTabularInputView,
     ParallelEnsembleAlgorithm,
     RuntimeExecutionEnvelope,
@@ -37,6 +39,7 @@ from tributo.integrations.algorithm_runtimes.decomposition import (
     assigned_resources,
     configured_seed,
     execution_result,
+    fitted_model_metrics,
     load_algorithm,
     prepare_input,
     runtime_identity,
@@ -348,13 +351,11 @@ def _fit_units(
 
 @ray.remote(num_cpus=0, max_retries=0)
 def _finalize_ensemble(
-    plan: ResolvedAlgorithmPlan,
-    ordered_units: tuple[_UnitPayload, ...],
-    run_id: str,
-    artifacts: tuple[ArtifactDraft, ...],
+    envelope: RuntimeExecutionEnvelope, ordered_units: tuple[_UnitPayload, ...]
 ) -> _EnsembleFinalResult:
+    plan = envelope.plan
     policy = _policy(plan)
-    algorithm = load_algorithm(plan, ParallelEnsembleAlgorithm, artifacts)
+    algorithm = load_algorithm(plan, ParallelEnsembleAlgorithm, envelope.artifacts)
     models: list[object] = []
     for unit in ordered_units:
         if hashlib.sha256(unit.payload).hexdigest() != unit.digest:
@@ -375,8 +376,21 @@ def _finalize_ensemble(
         max_bytes=max_model_bytes,
         label="final ensemble model",
     )
+    metrics: Mapping[str, int | float] = {}
+    if (
+        plan.distribution_spec is not None
+        and plan.distribution_spec.result_policy is ResultPolicy.FIT_ONLY
+        and isinstance(algorithm, FittedModelEvaluator)
+    ):
+        prepared = prepare_input(plan, envelope.input_payloads[0])
+        try:
+            metrics = fitted_model_metrics(plan, algorithm, model, prepared.views)
+        finally:
+            prepared.close()
     return _EnsembleFinalResult(
-        execution=execution_result(model=model, plan=plan, run_id=run_id),
+        execution=execution_result(
+            model=model, plan=plan, run_id=envelope.run_id, metrics=metrics
+        ),
         model_digest=model_digest,
     )
 
@@ -477,14 +491,14 @@ class RayParallelUnitRuntime:
                     "Parallel Ensemble unit coverage is incomplete or duplicated"
                 )
             ordered = tuple(by_id[unit_id] for unit_id in expected_ids)
-            final = ray.get(
-                _finalize_ensemble.remote(
-                    envelope.plan,
-                    ordered,
-                    envelope.run_id,
-                    envelope.artifacts,
-                )
-            )
+            distribution = envelope.plan.distribution_spec
+            finalizer = _finalize_ensemble
+            if (
+                distribution is not None
+                and distribution.result_policy is ResultPolicy.FIT_ONLY
+            ):
+                finalizer = finalizer.options(num_cpus=envelope.plan.runtime.num_cpus)
+            final = ray.get(finalizer.remote(envelope, ordered))
         except ray.exceptions.RayError as exc:
             raise AlgorithmExecutionError(
                 f"Ray Parallel Ensemble execution failed: {type(exc).__name__}"

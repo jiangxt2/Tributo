@@ -22,6 +22,7 @@ from tributo.training.algorithm_spec import (
     Capability,
     DataLoadingMode,
     ProblemType,
+    TuneObjective,
 )
 
 _PACKAGE = "tributo"
@@ -45,6 +46,7 @@ def _binding(contract_id: str, digest: str, validator: str) -> ContractBinding:
 def _spec(name: str) -> AlgorithmSpec:
     return AlgorithmSpec(
         name=name,
+        tune_objectives=(TuneObjective("inertia", "min"),),
         trainer_cls=None,
         version="1.0.0",
         default_config={"n_clusters": 8},
