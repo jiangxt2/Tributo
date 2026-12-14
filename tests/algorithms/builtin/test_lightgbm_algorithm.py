@@ -12,8 +12,10 @@ import numpy as np
 import pandas as pd
 import pyarrow as pa
 import pytest
+from click.testing import CliRunner
 from ray.train import Checkpoint
 
+from tributo._common.immutable import deep_freeze
 from tributo.algorithms.api import AlgorithmConfigurationError, ResolvedAlgorithmPlan
 from tributo.algorithms.builtin.lightgbm.lightgbm import (
     _training_dataset,
@@ -25,6 +27,7 @@ from tributo.algorithms.builtin.lightgbm.lightgbm_contracts import (
 )
 from tributo.algorithms.builtin.lightgbm.lightgbm_descriptor import LIGHTGBM_DESCRIPTOR
 from tributo.algorithms.core.contracts import resolve_algorithm_config
+from tributo.cli import main
 from tributo.exporting.bundle_reader import BundleReader
 
 
@@ -73,6 +76,102 @@ def test_lightgbm_model_cannot_override_framework_controls(key: str) -> None:
         )
 
 
+@pytest.mark.parametrize(
+    ("key", "device"), [("device_type", "cuda"), ("device", "gpu")]
+)
+def test_lightgbm_planning_rejects_non_cpu_device(key: str, device: str) -> None:
+    with pytest.raises(AlgorithmConfigurationError, match=f"model.{key} must be cpu"):
+        resolve_algorithm_config(
+            LIGHTGBM_DESCRIPTOR.registration,
+            {
+                "data": {"label_col": "label"},
+                "model": {key: device},
+                "ray": {"storage_path": "/tmp/ray"},
+                "output": {"bundle_uri": "/tmp/bundle"},
+            },
+        )
+
+
+def test_lightgbm_training_rejects_unknown_native_option() -> None:
+    with pytest.raises(AlgorithmConfigurationError, match="feature_fracton_seed"):
+        _training_params({"feature_fracton_seed": 42})
+
+
+@pytest.mark.parametrize(
+    "model",
+    [
+        pytest.param({"metric": "l2 extra=value"}, id="string"),
+        pytest.param({"metric": [["l2", "auc\nextra"]]}, id="nested-list"),
+        pytest.param({"metric": "l2\0auc"}, id="null"),
+        pytest.param({"metric ": "l2"}, id="option-name"),
+    ],
+)
+def test_lightgbm_planning_rejects_malformed_parameter_without_native_registry(
+    monkeypatch: pytest.MonkeyPatch, model: dict[str, object]
+) -> None:
+    monkeypatch.setattr(
+        "tributo.algorithms.builtin.lightgbm.lightgbm_contracts._native_parameter_aliases",
+        lambda: None,
+    )
+    with pytest.raises(AlgorithmConfigurationError, match="one native parameter"):
+        resolve_algorithm_config(
+            LIGHTGBM_DESCRIPTOR.registration,
+            {
+                "data": {"label_col": "label"},
+                "model": model,
+                "ray": {"storage_path": "/tmp/ray"},
+                "output": {"bundle_uri": "/tmp/bundle"},
+            },
+        )
+
+
+@pytest.mark.parametrize(
+    "has_registry", [True, False], ids=["installed", "without-extra"]
+)
+def test_lightgbm_cli_validate_checks_available_native_registry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, has_registry: bool
+) -> None:
+    if not has_registry:
+        monkeypatch.setattr(
+            "tributo.algorithms.builtin.lightgbm.lightgbm_contracts._native_parameter_aliases",
+            lambda: None,
+        )
+    config_path = tmp_path / "lightgbm.json"
+    config_path.write_text(
+        json.dumps(
+            {
+                "data": {"label_col": "label"},
+                "model": {"feature_fracton_seed": 42},
+                "ray": {"storage_path": "/tmp/ray"},
+                "output": {"bundle_uri": "/tmp/bundle"},
+            }
+        ),
+        encoding="utf-8",
+    )
+    result = CliRunner().invoke(
+        main, ["algo", "validate", "--algo", "lightgbm", "--config", str(config_path)]
+    )
+    if has_registry:
+        assert result.exit_code == 1, result.output
+        assert (
+            "unsupported LightGBM model keys: ['feature_fracton_seed']" in result.output
+        )
+    else:
+        assert result.exit_code == 0, result.output
+
+
+def test_lightgbm_training_restores_native_nested_lists() -> None:
+    model = {"interaction_constraints": [[0, 1]]}
+    assert _training_params(deep_freeze(model))["interaction_constraints"] == [[0, 1]]
+
+
+def test_lightgbm_default_threads_respect_native_alias() -> None:
+    params = _training_params({"n_jobs": 4})
+    assert params["n_jobs"] == 4
+    assert "num_threads" not in params
+    assert _training_params({})["num_threads"] == 1
+
+
 def test_lightgbm_config_reaches_native_training() -> None:
     config = resolve_algorithm_config(
         LIGHTGBM_DESCRIPTOR.registration,
@@ -81,6 +180,7 @@ def test_lightgbm_config_reaches_native_training() -> None:
             "model": {
                 "feature_fraction": 0.5,
                 "feature_fraction_seed": 42,
+                "device": "cpu",
                 "min_data_in_leaf": 1,
                 "verbosity": -1,
             },

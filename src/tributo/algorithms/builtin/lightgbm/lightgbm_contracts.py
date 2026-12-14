@@ -2,10 +2,60 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
+from functools import cache
 from typing import Any
 
 from tributo.algorithms.api.errors import AlgorithmConfigurationError
+
+_PARAMETER_NAME = re.compile(r"[A-Za-z_][A-Za-z_0-9]*")
+_VALUE_DELIMITERS = frozenset("= \t\n\r\0")
+
+
+@cache
+def _native_parameter_aliases() -> dict[str, list[str]] | None:
+    try:
+        from lightgbm.basic import _ConfigAliases
+    except ModuleNotFoundError as exc:
+        if exc.name == "lightgbm":
+            return None
+        raise
+    return _ConfigAliases._get_all_param_aliases()
+
+
+def _is_native_parameter_value(value: object, sequence_depth: int = 2) -> bool:
+    # LightGBM packs scalars, lists, and one level of nested lists into one token.
+    if isinstance(value, str):
+        return _VALUE_DELIMITERS.isdisjoint(value)
+    if isinstance(value, (list, tuple)):
+        return sequence_depth > 0 and all(
+            _is_native_parameter_value(item, sequence_depth - 1) for item in value
+        )
+    return value is None or isinstance(value, (bool, int, float))
+
+
+def validate_lightgbm_model_options(
+    model: Mapping[str, Any],
+) -> dict[str, list[str]] | None:
+    """Validate native parameter boundaries and use the local registry if available."""
+    for key, value in model.items():
+        if not _PARAMETER_NAME.fullmatch(key) or not _is_native_parameter_value(value):
+            raise AlgorithmConfigurationError(
+                f"LightGBM model option {key!r} must serialize as one native parameter"
+            )
+    for key in ("device_type", "device"):
+        if key in model and model[key] != "cpu":
+            raise AlgorithmConfigurationError(f"LightGBM model.{key} must be cpu")
+
+    native_aliases = _native_parameter_aliases()
+    if native_aliases is not None:
+        native_keys = {key for aliases in native_aliases.values() for key in aliases}
+        if unsupported := sorted(set(model) - native_keys - {"task"}):
+            raise AlgorithmConfigurationError(
+                f"unsupported LightGBM model keys: {unsupported}"
+            )
+    return native_aliases
 
 
 class LightGBMConfigValidator:
@@ -84,6 +134,7 @@ class LightGBMConfigValidator:
             raise AlgorithmConfigurationError(
                 f"reserved LightGBM model keys: {reserved}"
             )
+        validate_lightgbm_model_options(model)
         task = model.get("task")
         if task is not None and task not in {"classification", "regression"}:
             raise ValueError("LightGBM model.task must be classification or regression")

@@ -783,6 +783,97 @@ def test_native_tune_accepts_missing_optional_config_section() -> None:
         make_runner({"model": {"nested": {}}}, "model.nested")
 
 
+@pytest.mark.parametrize("entry_point", ["cli", "sdk"])
+def test_xgboost_tune_plans_sampled_model_section(
+    tmp_path, monkeypatch, entry_point
+) -> None:
+    from contextlib import nullcontext
+
+    from tributo.algorithms.core import AlgorithmDispatcher, RayRuntimeManager
+    from tributo.cli import _algorithm_execution_inputs, main
+    from tributo.config import AlgorithmExecutionConfig
+    from tributo.training import portable_tune
+
+    storage = str(tmp_path)
+    config = {
+        "algorithm": "xgboost",
+        "profile": "cluster",
+        "worker_count": 2,
+        "input": {
+            "ingestion": {
+                "source": {"type": "parquet", "path": str(tmp_path / "input.parquet")},
+                "engine": "ray",
+            },
+            "features": ["feature"],
+            "label": "label",
+        },
+        "algorithm_config": {
+            "data": {"label_col": "label"},
+            "output": {"bundle_uri": str(tmp_path / "bundle")},
+            "ray": {"storage_path": storage},
+        },
+    }
+    plans = []
+
+    def capture_plan(_dispatcher, plan, _context):
+        plans.append(plan)
+        return SimpleNamespace(execution=SimpleNamespace(metrics={"loss": 0.5}))
+
+    sample = {"model.max_depth": 3}
+    monkeypatch.setattr(AlgorithmDispatcher, "execute_plan", capture_plan)
+    monkeypatch.setattr(
+        tune, "get_context", lambda: SimpleNamespace(get_trial_dir=lambda: storage)
+    )
+    monkeypatch.setattr(tune, "report", lambda *_args, **_kwargs: None)
+    if entry_point == "cli":
+        config_path = tmp_path / "execution.json"
+        config_path.write_text(json.dumps(config))
+        space_path = tmp_path / "space.json"
+        space_path.write_text(
+            json.dumps(
+                {"search_space": {"model.max_depth": {"type": "choice", "values": [3]}}}
+            )
+        )
+        monkeypatch.setattr(RayRuntimeManager, "open", lambda *_args: nullcontext())
+        monkeypatch.setattr(
+            PortableTuneRunner,
+            "run",
+            lambda runner, **_kwargs: runner._trainable()(sample),
+        )
+        monkeypatch.setattr(portable_tune, "extract_best_params", lambda *_args: sample)
+        result = CliRunner().invoke(
+            main,
+            [
+                "tune",
+                "run",
+                "--config",
+                str(config_path),
+                "--space",
+                str(space_path),
+                "--output",
+                storage,
+            ],
+        )
+        assert result.exit_code == 0, result.output
+    else:
+        request, inputs, resolution = _algorithm_execution_inputs(
+            AlgorithmExecutionConfig.model_validate(config)
+        )
+        runner = PortableTuneRunner(
+            XGBOOST_DESCRIPTOR,
+            request,
+            tune.TuneConfig(metric="loss"),
+            {"model.max_depth": tune.grid_search([3])},
+            inputs,
+            resolution,
+        )
+        runner._trainable()(sample)
+
+    assert len(plans) == 1
+    assert plans[0].resolution.algorithm == "xgboost"
+    assert plans[0].algorithm_config["model"] == {"max_depth": 3}
+
+
 @pytest.mark.parametrize(
     ("descriptor", "path"),
     [

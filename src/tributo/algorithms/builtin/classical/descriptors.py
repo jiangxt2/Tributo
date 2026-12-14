@@ -137,7 +137,7 @@ RANDOM_FOREST_JOBLIB_DESCRIPTOR = AlgorithmBuilder.from_joblib_estimator_recipe(
     contract_bindings=_contracts(
         "tributo.official.random_forest.config.v1",
         "tributo.official.random_forest.onnx.v1",
-        "RandomForestConfigValidator",
+        "RandomForestJoblibConfigValidator",
     ),
     descriptor_api_version=2,
     is_default=False,
@@ -171,7 +171,7 @@ RANDOM_FOREST_NATIVE_DESCRIPTOR = AlgorithmBuilder.from_parallel_ensemble(
     contract_bindings=_contracts(
         "tributo.official.random_forest.config.v1",
         "tributo.official.random_forest.onnx.v1",
-        "RandomForestConfigValidator",
+        "RandomForestEnsembleConfigValidator",
     ),
     descriptor_api_version=2,
     is_default=True,

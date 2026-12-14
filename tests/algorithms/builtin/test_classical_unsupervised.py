@@ -20,6 +20,7 @@ from tributo.algorithms.builtin.classical.unsupervised_exporter import (
     _kmeans_onnx,
 )
 from tributo.algorithms.builtin.classical.unsupervised_models import KMeansModel
+from tributo.algorithms.core.contracts import resolve_algorithm_config
 from tributo.algorithms.input.tabular import InMemoryTabularInputView
 from tributo.algorithms.spi import AlgorithmExecutionContext
 
@@ -58,6 +59,12 @@ def test_descriptors_use_dotted_entrypoint_implementations() -> None:
     assert KMEANS_DESCRIPTOR.registration.spec.output_contract_ref == (
         "tributo.official.unsupervised.kmeans.clustering.v1"
     )
+
+
+@pytest.mark.parametrize(("key", "value"), [("batch_size", 16), ("learning_rate", 0.1)])
+def test_kmeans_config_rejects_unused_options(key: str, value: float) -> None:
+    with pytest.raises(AlgorithmConfigurationError, match=key):
+        resolve_algorithm_config(KMEANS_DESCRIPTOR.registration, {key: value})
 
 
 def test_kmeans_converges_with_feature_only_input() -> None:

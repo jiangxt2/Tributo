@@ -11,6 +11,7 @@ import pytest
 from packaging.specifiers import SpecifierSet
 from sklearn.ensemble import RandomForestClassifier
 
+from tributo.algorithms.api import AlgorithmConfigurationError
 from tributo.algorithms.builtin.classical import (
     LINEAR_REGRESSION_DESCRIPTOR,
     LOGISTIC_REGRESSION_DESCRIPTOR,
@@ -112,6 +113,18 @@ def test_random_forest_passes_leaf_limit_to_sklearn(descriptor) -> None:
         context = AlgorithmExecutionContext(inputs={"train": view})
         estimator = algorithm.fit_unit(unit, {"train": view}, context).estimator
     assert cast(Any, estimator).min_samples_leaf == 3
+
+
+def test_random_forest_bootstrap_requires_joblib() -> None:
+    options = {"bootstrap": False}
+    normalized = resolve_algorithm_config(
+        RANDOM_FOREST_JOBLIB_DESCRIPTOR.registration, options
+    )
+    estimator = RandomForestJoblibRecipe().build_estimator(normalized)
+    assert isinstance(estimator, RandomForestClassifier)
+    assert estimator.bootstrap is False
+    with pytest.raises(AlgorithmConfigurationError, match="bootstrap"):
+        resolve_algorithm_config(RANDOM_FOREST_NATIVE_DESCRIPTOR.registration, options)
 
 
 def test_native_random_forest_matches_fixed_sklearn_predictions() -> None:

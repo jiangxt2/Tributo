@@ -96,15 +96,65 @@ class ClassicalConfigValidator:
         return normalized
 
 
-class RandomForestConfigValidator(ClassicalConfigValidator):
-    """Leave estimator options to scikit-learn after checking runtime controls."""
+class _RandomForestConfigValidator(ClassicalConfigValidator):
+    _ALLOWED = {
+        "ccp_alpha",
+        "class_weight",
+        "criterion",
+        "max_depth",
+        "max_features",
+        "max_leaf_nodes",
+        "min_impurity_decrease",
+        "min_samples_leaf",
+        "min_samples_split",
+        "min_weight_fraction_leaf",
+        "monotonic_cst",
+        "n_estimators",
+        "output",
+        "seed",
+        "task",
+    }
 
     def validate(self, value: Mapping[str, Any]) -> Mapping[str, Any]:
         if reserved := sorted(set(value) & {"n_jobs", "random_state"}):
             raise AlgorithmConfigurationError(
                 f"reserved Random Forest options: {reserved}"
             )
-        return self._normalize(value)
+        if unsupported := sorted(set(value) - self._ALLOWED):
+            raise AlgorithmConfigurationError(
+                f"unsupported Random Forest options: {unsupported}"
+            )
+        normalized = self._normalize(value)
+        if (
+            normalized.get("task") == "regression"
+            and normalized.get("class_weight") is not None
+        ):
+            raise AlgorithmConfigurationError(
+                "unsupported Random Forest regression option: class_weight"
+            )
+        return normalized
+
+
+class RandomForestJoblibConfigValidator(_RandomForestConfigValidator):
+    """Validate options for the scikit-learn forest estimator."""
+
+    _ALLOWED = _RandomForestConfigValidator._ALLOWED | {
+        "bootstrap",
+        "max_samples",
+        "oob_score",
+        "verbose",
+        "warm_start",
+    }
+
+
+class RandomForestEnsembleConfigValidator(_RandomForestConfigValidator):
+    """Validate options for the decision trees and Tributo's ensemble runtime."""
+
+    _ALLOWED = _RandomForestConfigValidator._ALLOWED | {
+        "runtime",
+        "splitter",
+        "unit_count",
+    }
 
 
 class LinearRegressionConfigValidator(ClassicalConfigValidator):

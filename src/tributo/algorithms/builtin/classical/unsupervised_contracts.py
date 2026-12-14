@@ -101,9 +101,7 @@ class UnsupervisedConfigValidator:
 
 class KMeansConfigValidator(UnsupervisedConfigValidator):
     _ALLOWED = {
-        "batch_size",
         "feature_count",
-        "learning_rate",
         "max_iter",
         "n_clusters",
         "output",
