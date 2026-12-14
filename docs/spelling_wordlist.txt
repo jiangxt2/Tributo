@@ -139,6 +139,7 @@ JSON
 json
 Kafka
 Kerberos
+KMeans
 Kubernetes
 KubeRay
 kwargs
