@@ -278,11 +278,13 @@ class AlgorithmSpec:
         config_contract_ref: Versioned configuration contract identifier.
         input_contract_ref: Versioned input contract identifier.
         output_contract_ref: Versioned output contract identifier.
-        tune_objectives: Supported final objectives. The first is the default.
+        tune_objectives: Supported final objectives. The first is the default
+            when no availability resolver is declared.
         tune_native_metrics: Config path containing explicitly selected native
             metric names, exposed as train and validation metrics.
-        tune_default_objective: Optional selector called with the effective config
-            and search paths. A missing result requires an explicit objective.
+        tune_available_objectives: Optional resolver called with the effective config
+            and search paths. It returns emittable metrics in default preference order
+            and rejects search paths that can change the metric set.
     """
 
     # -- required fields -------------------------------------------------------
@@ -339,8 +341,8 @@ class AlgorithmSpec:
     output_contract_ref: str | None = None
     tune_objectives: tuple[TuneObjective, ...] = ()
     tune_native_metrics: str | None = None
-    tune_default_objective: (
-        Callable[[Mapping[str, Any], frozenset[str]], str | None] | None
+    tune_available_objectives: (
+        Callable[[Mapping[str, Any], frozenset[str]], tuple[str, ...]] | None
     ) = None
 
     def __post_init__(self) -> None:
@@ -385,11 +387,11 @@ class AlgorithmSpec:
             for objective in objectives
         ) or len({objective.name for objective in objectives}) != len(objectives):
             raise ValueError("Tune objectives must have unique names and valid modes")
-        if self.tune_default_objective is not None and (
-            not callable(self.tune_default_objective) or not objectives
+        if self.tune_available_objectives is not None and (
+            not callable(self.tune_available_objectives) or not objectives
         ):
             raise ValueError(
-                "A default Tune objective selector requires declared objectives"
+                "A Tune objective availability resolver requires declared objectives"
             )
         object.__setattr__(self, "tune_objectives", objectives)
         object.__setattr__(self, "operations", tuple(self.operations))

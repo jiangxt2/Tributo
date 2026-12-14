@@ -74,9 +74,10 @@ an alternative from the CLI. The SDK uses the same rules for `TuneConfig`.
 
 XGBoost can also use a metric declared in `model.eval_metric`. Use its
 `train-` or `validation-` name and specify a direction for native metrics
-outside the built-in declarations. Set an explicit metric when the
-configuration cannot determine a default or the search varies settings that
-control evaluation metrics. XGBoost validation objectives require a
+outside the built-in declarations. Select a metric that the effective
+configuration reports. XGBoost Tune keeps `model.objective`,
+`model.eval_metric`, and `model.disable_default_eval_metric` fixed across
+trials. XGBoost validation objectives require a
 `validation` input binding. Use an independent evaluation dataset to assess
 generalization. With a `val` input binding, DNN supports `val_loss` and
 `val_accuracy`. PU supports `val_loss` and `val_observed_positive_recall`.

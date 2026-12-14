@@ -181,12 +181,17 @@ def resolve_tune_objective(
         **spec.default_config,
         **request.algorithm_request.algorithm_config,
     }
-    if metric is None and spec.tune_default_objective is not None:
-        metric = spec.tune_default_objective(effective_config, frozenset(search_paths))
+    available_objectives = (
+        spec.tune_available_objectives(effective_config, frozenset(search_paths))
+        if spec.tune_available_objectives is not None
+        else None
+    )
+    if metric is None and available_objectives is not None:
+        metric = next(iter(available_objectives), None)
         if metric not in declared:
             raise JobConfigurationError(
                 f"Set an explicit Tune metric for {descriptor.name}; "
-                "the effective configuration and search space do not select a default"
+                "the effective configuration does not select a default"
             )
     selected = metric if metric is not None else next(iter(declared))
     objective = declared.get(selected)
@@ -222,6 +227,12 @@ def resolve_tune_objective(
     }:
         raise JobConfigurationError(
             f"Tune objective {selected!r} requires a {role!r} input binding"
+        )
+    if available_objectives is not None and selected not in available_objectives:
+        available = ", ".join(available_objectives) or "none"
+        raise JobConfigurationError(
+            f"Tune objective {selected!r} for {descriptor.name} will not be reported "
+            f"with the effective configuration; available objectives: {available}"
         )
     return selected, mode or default_mode
 

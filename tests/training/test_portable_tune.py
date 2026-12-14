@@ -940,7 +940,12 @@ def test_xgboost_tune_default_matches_configured_metrics(model, search_paths, ex
         worker_count=1,
     )
     if expected is None:
-        with pytest.raises(JobConfigurationError, match="Set an explicit Tune metric"):
+        message = (
+            "cannot vary metric settings"
+            if search_paths
+            else "Set an explicit Tune metric"
+        )
+        with pytest.raises(JobConfigurationError, match=message):
             resolve_tune_objective(
                 XGBOOST_DESCRIPTOR, request, None, None, search_paths=search_paths
             )
@@ -950,6 +955,45 @@ def test_xgboost_tune_default_matches_configured_metrics(model, search_paths, ex
                 XGBOOST_DESCRIPTOR, request, None, None, search_paths=search_paths
             )
             == expected
+        )
+
+
+@pytest.mark.parametrize(
+    ("eval_metric", "search_space", "error"),
+    [
+        (["auc"], {"model.max_depth": tune.choice([2, 3])}, "will not be reported"),
+        (
+            ["logloss"],
+            {"model.eval_metric": tune.choice(["auc"])},
+            "cannot vary metric settings",
+        ),
+    ],
+    ids=["unavailable-explicit-metric", "search-replaces-explicit-metric"],
+)
+def test_xgboost_tune_rejects_invalid_explicit_metrics_before_training(
+    eval_metric, search_space, error
+) -> None:
+    from tributo.algorithms.builtin.xgboost.descriptor import XGBOOST_DESCRIPTOR
+
+    request = ExecutionRequest(
+        algorithm_request=request_for(
+            "xgboost",
+            AlgorithmOperation.FIT,
+            config={
+                "model": {"objective": "binary:logistic", "eval_metric": eval_metric}
+            },
+        ),
+        profile=ExecutionProfile.CLUSTER,
+        worker_count=1,
+    )
+    with pytest.raises(JobConfigurationError, match=error):
+        PortableTuneRunner(
+            XGBOOST_DESCRIPTOR,
+            request,
+            tune.TuneConfig(metric="train-logloss"),
+            search_space,
+            InputExecutionContext({}),
+            InputResolutionContext({}),
         )
 
 

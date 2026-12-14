@@ -19,6 +19,7 @@ from tributo.algorithms.api import (
     WorkerRange,
     WorkerResources,
 )
+from tributo.exceptions import JobConfigurationError
 from tributo.training.algorithm_spec import (
     AlgorithmSpec,
     Capability,
@@ -50,44 +51,49 @@ _TRAIN_OBJECTIVES = (
 )
 
 
-def _default_tune_objective(
+def _available_tune_objectives(
     config: Mapping[str, object], search_paths: frozenset[str]
-) -> str | None:
-    if search_paths.intersection(
+) -> tuple[str, ...]:
+    blocked = search_paths.intersection(
         {
             "model",
             "model.objective",
             "model.eval_metric",
             "model.disable_default_eval_metric",
         }
-    ):
-        return None
+    )
+    if blocked:
+        raise JobConfigurationError(
+            "XGBoost Tune search cannot vary metric settings: "
+            + ", ".join(sorted(blocked))
+        )
     model = config.get("model", {})
     if not isinstance(model, Mapping):
-        return None
+        return ()
     configured = model.get("eval_metric")
-    if configured is not None:
-        if isinstance(configured, (tuple, list)):
-            configured = configured[0] if configured else None
-        if not isinstance(configured, str):
-            return None
-        name = f"train-{configured}"
-        return (
-            name
-            if any(objective.name == name for objective in _TRAIN_OBJECTIVES)
-            else None
-        )
-    if model.get("disable_default_eval_metric", False) not in (False, "0", "false"):
-        return None
-    objective = model.get("objective", "reg:squarederror")
-    if not isinstance(objective, str):
-        return None
-    return {
-        "reg:squarederror": "train-rmse",
-        "binary:logistic": "train-logloss",
-        "multi:softprob": "train-mlogloss",
-        "multi:softmax": "train-mlogloss",
-    }.get(objective)
+    metrics: tuple[str, ...]
+    if isinstance(configured, str):
+        metrics = (configured,)
+    elif isinstance(configured, (tuple, list)) and configured:
+        metrics = tuple(name for name in configured if isinstance(name, str))
+    elif configured is None or configured == () or configured == []:
+        if model.get("disable_default_eval_metric", False) not in (False, "0", "false"):
+            return ()
+        objective = model.get("objective", "reg:squarederror")
+        if not isinstance(objective, str):
+            return ()
+        default_metric = {
+            "reg:squarederror": "rmse",
+            "binary:logistic": "logloss",
+            "multi:softprob": "mlogloss",
+            "multi:softmax": "mlogloss",
+        }.get(objective)
+        metrics = (default_metric,) if default_metric else ()
+    else:
+        return ()
+    return tuple(
+        f"{role}-{name}" for role in ("train", "validation") for name in metrics
+    )
 
 
 _SPEC = AlgorithmSpec(
@@ -100,7 +106,7 @@ _SPEC = AlgorithmSpec(
         TuneObjective("validation-auc", "max", "validation"),
     ),
     tune_native_metrics="model.eval_metric",
-    tune_default_objective=_default_tune_objective,
+    tune_available_objectives=_available_tune_objectives,
     trainer_cls=None,
     version="1.0.0",
     default_config={},
