@@ -8,6 +8,7 @@ from collections.abc import Mapping
 from dataclasses import replace
 from typing import Any, cast
 
+from tributo._common.cpu_io import cpu_io_scope
 from tributo._common.immutable import deep_thaw
 from tributo._common.reporting.session import reporting_operation
 from tributo.algorithms.api import (
@@ -598,11 +599,14 @@ class AlgorithmDispatcher:
             memory_bytes=getattr(plan.runtime, "memory_bytes", None),
             custom=plan.runtime.custom_resources,
         )
-        with self._runtime_manager.open(
-            plan.runtime.execution_profile,
-            resources_per_worker=resources,
-            worker_count=plan.runtime.worker_count,
-        ) as runtime_session:
+        with (
+            self._runtime_manager.open(
+                plan.runtime.execution_profile,
+                resources_per_worker=resources,
+                worker_count=plan.runtime.worker_count,
+            ) as runtime_session,
+            cpu_io_scope(plan.runtime.cpu_io),
+        ):
             result = self._coordinator.execute(
                 plan,
                 context,

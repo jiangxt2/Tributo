@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from tributo._common.cpu_io import cpu_io_call, current_cpu_io
 from tributo.data.contracts.handles import RayDataHandle
 from tributo.data.writing.bindings import WriteBinding
 from tributo.data.writing.contracts import (
@@ -67,12 +68,17 @@ class WriteGateway:
         """Run one terminal native write; the caller retains handle ownership."""
         plan = self._target_plan(request)
         registered, binding = self._binding(request, input_handle)
+        cpu_io = current_cpu_io()
+        if cpu_io is not None and not getattr(binding, "supports_cpu_io", False):
+            raise WriteCapabilityError(
+                f"Write binding {registered.descriptor.binding_id!r} does not support CPU I/O"
+            )
         context = WriteExecutionContext(
             request_digest=request.request_digest,
             runtime_options=request.runtime_options,
         )
         try:
-            receipt = binding.execute(plan, input_handle, context)
+            receipt = cpu_io_call(cpu_io, binding.execute, plan, input_handle, context)
         except WriteAmbiguousError as exc:
             raise WriteAmbiguousError(
                 f"Write outcome is ambiguous: {_safe_exception_summary(exc)}",

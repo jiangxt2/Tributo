@@ -13,6 +13,7 @@ from collections.abc import Mapping
 from typing import Any, Literal
 from urllib.parse import unquote, urlsplit
 
+from tributo._common.cpu_io import io_connector_options
 from tributo._common.runtime_versions import RAY_VERSION_SPEC
 from tributo.data.contracts.handles import RayDataHandle
 from tributo.data.contracts.modes import WriteMode
@@ -114,6 +115,7 @@ _ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 class _RayFileWriteBinding:
     """Shared file write preparation; Ray owns the actual writer."""
 
+    supports_cpu_io = True
     target_kind: Literal["parquet", "csv"]
     binding_id: str
     _descriptor: WriteDescriptor
@@ -152,7 +154,7 @@ class _RayFileWriteBinding:
             if self.target_kind == "parquet"
             else input_handle.dataset.write_csv
         )
-        writer(native_path(plan.target), **kwargs)
+        writer(native_path(plan.target), **kwargs, **io_connector_options())
         return write_receipt(
             plan=plan,
             binding_id=self.binding_id,
@@ -198,6 +200,7 @@ class RayCsvWriteBinding(_RayFileWriteBinding):
 class RayIcebergWriteBinding:
     """Use Ray Data for file writes and PyIceberg for atomic table creation."""
 
+    supports_cpu_io = True
     binding_id = "tributo.ray.iceberg"
     _descriptor = _ray_descriptor(
         "iceberg",
@@ -251,6 +254,7 @@ class RayIcebergWriteBinding:
                     location=location,
                     table_properties=table_properties,
                     snapshot_properties=snapshot_properties,
+                    **io_connector_options(),
                 )
                 return write_receipt(
                     plan=plan,
@@ -281,7 +285,7 @@ class RayIcebergWriteBinding:
         }
         if "snapshot_properties" in plan.options:
             kwargs["snapshot_properties"] = snapshot_properties
-        input_handle.dataset.write_iceberg(**kwargs)
+        input_handle.dataset.write_iceberg(**kwargs, **io_connector_options())
         return write_receipt(
             plan=plan,
             binding_id=self.binding_id,
@@ -324,6 +328,8 @@ class RayClickHouseWriteBinding:
         _clickhouse_password_env(plan.runtime_options)
         return self._descriptor.model_copy(deep=True)
 
+    supports_cpu_io = True
+
     def execute(
         self,
         plan: LogicalWritePlan,
@@ -349,7 +355,9 @@ class RayClickHouseWriteBinding:
         for name in _CLICKHOUSE_OPTIONS:
             if name in plan.options:
                 kwargs[name] = plan.options[name]
-        native = write_clickhouse(input_handle.dataset, **kwargs)
+        native = write_clickhouse(
+            input_handle.dataset, **kwargs, **io_connector_options()
+        )
         if str(native.status) != "confirmed" or int(native.ambiguous_batches) != 0:
             raise WriteCapabilityError(
                 "ray-clickhouse write completed without an unambiguous confirmation"
@@ -400,6 +408,8 @@ class RayDorisWriteBinding:
         _doris_password_env(plan.runtime_options)
         return self._descriptor.model_copy(deep=True)
 
+    supports_cpu_io = True
+
     def execute(
         self,
         plan: LogicalWritePlan,
@@ -432,6 +442,7 @@ class RayDorisWriteBinding:
                 handle.dataset,
                 connection=connection,
                 table=DorisTable(database, table),
+                **io_connector_options(),
                 **{
                     name: plan.options[name]
                     for name in _DORIS_WRITE_OPTIONS

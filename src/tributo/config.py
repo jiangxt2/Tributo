@@ -17,6 +17,7 @@ from pydantic import (
 )
 
 from tributo._common.config import StrictConfigModel
+from tributo._common.cpu_io import CpuIOConfig
 from tributo.algorithms.api import AlgorithmOperation, ExecutionProfile
 from tributo.algorithms.api.artifacts import AlgorithmArtifact, ImageProfile
 from tributo.data import IngestionRequest
@@ -193,6 +194,7 @@ class AlgorithmExecutionConfig(StrictConfigModel):
     resources_per_worker: AlgorithmWorkerResourcesConfig | None = None
     local_runtime: LocalRayRuntimeConfig | None = None
     resume_from: str | None = None
+    cpu_io: CpuIOConfig | None = None
 
     @model_validator(mode="after")
     def validate_profile_options(self) -> AlgorithmExecutionConfig:

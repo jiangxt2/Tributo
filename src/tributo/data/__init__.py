@@ -20,6 +20,7 @@ Usage example::
 
 from importlib import import_module
 
+from tributo._common.cpu_io import CpuIOConfig, cpu_io_scope
 from tributo.data.contracts import S3Config, WriteMode
 from tributo.data.graph import GraphDataBundle, GraphSchema
 from tributo.data.ingestion import (
@@ -119,6 +120,8 @@ from tributo.data.writing import (
 )
 
 __all__ = [
+    "CpuIOConfig",
+    "cpu_io_scope",
     # Neutral shared contracts
     "S3Config",
     "WriteMode",

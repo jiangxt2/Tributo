@@ -19,7 +19,7 @@ from tributo._common.logging import bootstrap_logging, emit_event
 from tributo._common.reporting.session import ray_options, reporting_operation
 
 if TYPE_CHECKING:
-    from tributo.inference.contracts import InferenceResult
+    from tributo.inference.contracts import InferenceResult, ResolvedInference
 
 logger = logging.getLogger(__name__)
 
@@ -28,10 +28,14 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Distributed batch inference via Ray Data"
     )
-    parser.add_argument(
+    entry = parser.add_mutually_exclusive_group(required=True)
+    entry.add_argument(
         "--resolved-plan-env",
-        required=True,
         help="Environment variable containing a base64 encoded ResolvedInference",
+    )
+    entry.add_argument(
+        "--request-env",
+        help="Environment variable containing a base64 encoded InferenceRequest",
     )
     return parser.parse_args(argv)
 
@@ -46,7 +50,11 @@ def main(args: argparse.Namespace | None = None) -> int:
     ray.init(address="auto", **ray_options(driver=True))
 
     try:
-        inference_result = _run_resolved_plan(args.resolved_plan_env)
+        request_env = getattr(args, "request_env", None)
+        if request_env is not None:
+            inference_result = _run_deferred_request(request_env)
+        else:
+            inference_result = _run_resolved_plan(args.resolved_plan_env)
         if inference_result.status != "succeeded":
             failure = inference_result.failure
             emit_event(
@@ -73,19 +81,35 @@ def main(args: argparse.Namespace | None = None) -> int:
         return 1
 
 
-def _run_resolved_plan(env_name: str) -> InferenceResult:
-    """Validate and execute an immutable plan transported by Ray Jobs."""
-    from tributo.inference.api import run_resolved_inference
-    from tributo.inference.contracts import ResolvedInference
-
+def _decode_env(env_name: str) -> str:
     raw = os.environ.get(env_name)
     if raw is None:
         raise ValueError(f"Required environment variable {env_name!r} is not set")
     try:
-        decoded = base64.urlsafe_b64decode(raw.encode("ascii")).decode("utf-8")
+        return base64.urlsafe_b64decode(raw.encode("ascii")).decode("utf-8")
     except Exception:
-        raise ValueError("Resolved inference plan is not valid base64 UTF-8") from None
-    plan = ResolvedInference.model_validate_json(decoded)
+        raise ValueError("Inference job payload is not valid base64 UTF-8") from None
+
+
+def _run_deferred_request(env_name: str) -> InferenceResult:
+    from tributo.inference.api import resolve_inference
+    from tributo.inference.contracts import InferenceRequest
+
+    request = InferenceRequest.model_validate_json(_decode_env(env_name))
+    if request.execution.cpu_io is None:
+        raise ValueError("Deferred inference requires CPU I/O")
+    return _run_job_plan(resolve_inference(request))
+
+
+def _run_resolved_plan(env_name: str) -> InferenceResult:
+    from tributo.inference.contracts import ResolvedInference
+
+    return _run_job_plan(ResolvedInference.model_validate_json(_decode_env(env_name)))
+
+
+def _run_job_plan(plan: ResolvedInference) -> InferenceResult:
+    from tributo.inference.api import run_resolved_inference
+
     if os.environ.get("TRIBUTO_RUN_ID") != plan.run_id:
         raise ValueError("Resolved plan run_id conflicts with TRIBUTO_RUN_ID")
     if os.environ.get("TRIBUTO_ATTEMPT_ID") != plan.attempt_id:

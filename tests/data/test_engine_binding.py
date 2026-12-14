@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib
 import importlib.metadata
 import logging
+import pickle
 from typing import Any
 
 import pyarrow as pa
@@ -761,6 +762,25 @@ def test_missing_transform_column_stays_in_safe_metadata(
     diagnostic = _failure_diagnostic(caught.value)
     assert diagnostic is not None
     assert diagnostic.missing_column == expected
+
+
+def test_binding_stage_error_preserves_diagnostics_across_pickle() -> None:
+    error = BindingStageError(
+        stage="compile_transforms",
+        category="data_source",
+        exception_type="ValueError",
+        diagnostic_code="missing_column",
+        diagnostic="Required column missing",
+        source_diagnostic_code="unknown_column",
+        mysql_error_code=1054,
+        missing_column="signal",
+    )
+
+    restored = pickle.loads(pickle.dumps(error))
+
+    assert type(restored) is BindingStageError
+    assert vars(restored) == vars(error)
+    assert restored.args == error.args
 
 
 def test_binding_metadata_and_install_hints_reject_credentials() -> None:

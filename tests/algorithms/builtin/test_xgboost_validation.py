@@ -282,6 +282,7 @@ def evaluation_export(tmp_path: Path) -> tuple[Any, Any, Path, Any]:
 def _evaluation_plan(bundle: Path, evaluation: object) -> Any:
     return SimpleNamespace(
         distribution_spec=None,
+        runtime=SimpleNamespace(cpu_io=None),
         implementation=SimpleNamespace(
             exporter_ref=QualifiedReference.parse(
                 "tributo.algorithms.builtin.xgboost.algorithm:export_result"

@@ -111,6 +111,7 @@ def _submit_ray_job_with_client(
     entrypoint_num_cpus: float | None = None,
     entrypoint_num_gpus: float | None = None,
     entrypoint_memory: int | None = None,
+    entrypoint_label_selector: dict[str, str] | None = None,
 ) -> RayJobSubmission:
     """Submit through an existing client; shared by Core workload adapters."""
     job_metadata = dict(metadata or {})
@@ -135,6 +136,7 @@ def _submit_ray_job_with_client(
             entrypoint_num_cpus=entrypoint_num_cpus,
             entrypoint_num_gpus=entrypoint_num_gpus,
             entrypoint_memory=entrypoint_memory,
+            entrypoint_label_selector=entrypoint_label_selector,
         )
     except Exception as submit_error:
         try:

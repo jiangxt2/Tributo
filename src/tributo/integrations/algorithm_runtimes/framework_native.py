@@ -11,6 +11,7 @@ from typing import Any, cast
 
 import ray
 
+from tributo._common.cpu_io import CpuIOConfig, cpu_io_call
 from tributo.algorithms.api import (
     AlgorithmConfigurationError,
     AlgorithmDependencyError,
@@ -108,7 +109,9 @@ def _framework_execution_result(
     exporter = _load_reference(exporter_ref)
     if not callable(exporter):
         raise AlgorithmConfigurationError("framework-native exporter is not callable")
-    execution = exporter(
+    execution = cpu_io_call(
+        plan.runtime.cpu_io,
+        exporter,
         result=result,
         checkpoint=checkpoint,
         plan=plan,
@@ -591,7 +594,11 @@ def _algorithm(envelope: RuntimeExecutionEnvelope) -> FrameworkNativeAlgorithm:
     return value
 
 
-def _fit_trainer(trainer: object, result_policy: ResultPolicy) -> object:
+def _fit_trainer(
+    trainer: object, result_policy: ResultPolicy, cpu_io: CpuIOConfig | None = None
+) -> object:
+    from tributo.training.checkpoint_io import fit_on_cpu
+
     legacy_module = sys.modules.get("ray.train.base_trainer")
     legacy_trainer = getattr(legacy_module, "BaseTrainer", None)
     if isinstance(legacy_trainer, type) and isinstance(trainer, legacy_trainer):
@@ -618,7 +625,7 @@ def _fit_trainer(trainer: object, result_policy: ResultPolicy) -> object:
         raise AlgorithmConfigurationError(
             "framework-native build_trainer must return a fit-capable object"
         )
-    return fit()
+    return fit_on_cpu(fit, cpu_io)
 
 
 @DeveloperAPI
@@ -660,6 +667,12 @@ class FrameworkNativeRuntime:
                 ) from exc
         enable_ray_train_v2()
         algorithm = _algorithm(envelope)
+        if envelope.plan.runtime.cpu_io is not None and not getattr(
+            algorithm, "supports_cpu_io", False
+        ):
+            raise AlgorithmConfigurationError(
+                "Framework-native algorithm does not support CPU I/O"
+            )
         algorithm.validate_environment()
         input_adapter = _load_reference(envelope.plan.runtime.worker_input_adapter_ref)
         if not callable(input_adapter):
@@ -703,7 +716,9 @@ class FrameworkNativeRuntime:
                 plan.algorithm_config,
                 datasets,
                 expected_input_role_rows,
-                lambda trainer: _fit_trainer(trainer, distribution.result_policy),
+                lambda trainer: _fit_trainer(
+                    trainer, distribution.result_policy, plan.runtime.cpu_io
+                ),
             )
             evidence = algorithm.collect_evidence(result)
             if not isinstance(evidence, Mapping):

@@ -189,6 +189,7 @@ STABILITY_MAP: dict[str, str] = {
     "tributo._common": "developer",
     "tributo._common.storage_profiles": "stable",
     "tributo._common.dependencies": "beta",
+    "tributo._common.cpu_io": "alpha",
 }
 
 #: Symbol-level stability overrides for modules with mixed stability.

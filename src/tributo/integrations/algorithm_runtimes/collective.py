@@ -8,6 +8,7 @@ from typing import Any, cast
 
 import ray
 
+from tributo._common.cpu_io import cpu_io_call
 from tributo.algorithms.api import (
     AlgorithmConfigurationError,
     AlgorithmExecutionError,
@@ -73,7 +74,9 @@ def _collective_execution_result(
         raise AlgorithmConfigurationError(
             "collective exporter reference is not callable"
         )
-    execution = exporter(result=result, plan=plan, run_id=run_id)
+    execution = cpu_io_call(
+        plan.runtime.cpu_io, exporter, result=result, plan=plan, run_id=run_id
+    )
     if not isinstance(execution, AlgorithmExecutionResult):
         raise AlgorithmExecutionError(
             "collective exporter must return AlgorithmExecutionResult"
@@ -354,7 +357,9 @@ class RayTrainCollectiveRuntime:
                 ),
                 dataset_config=ExactCoverageDataConfig(),
             )
-            result = trainer.fit()
+            from tributo.training.checkpoint_io import fit_on_cpu
+
+            result = fit_on_cpu(trainer.fit, plan.runtime.cpu_io)
             metrics = result.metrics or {}
             workers, global_digest = _worker_evidence(
                 metrics,

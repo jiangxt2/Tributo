@@ -21,12 +21,14 @@ from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
+from tributo._common.cpu_io import cpu_io_call, cpu_io_scope
 from tributo._common.reporting.session import current_policy, reporting_worker
 
 if TYPE_CHECKING:
     import torch
     from ray.data import Dataset
 
+    from tributo.algorithms.api import ResolvedAlgorithmPlan
     from tributo.training.features.fitted import FittedPreprocessing
 
 from tributo.algorithms.api import (
@@ -1860,7 +1862,10 @@ def torch_recipe_train_loop_per_worker(config: Mapping[str, Any]) -> bool | None
     @reporting_worker
     def run(worker_config: Mapping[str, Any]) -> None:
         nonlocal needs_repartition
-        needs_repartition = _run_logged_worker(worker_config, _recipe_worker, "recipe")
+        with cpu_io_scope(worker_config.get("_core_cpu_io")):
+            needs_repartition = _run_logged_worker(
+                worker_config, _recipe_worker, "recipe"
+            )
 
     run(config)
     return needs_repartition
@@ -1870,7 +1875,8 @@ def torch_recipe_train_loop_per_worker(config: Mapping[str, Any]) -> bool | None
 @reporting_worker
 def ray_torch_adapter_train_loop_per_worker(config: Mapping[str, Any]) -> None:
     """Run the Core-selected Adapter Worker wrapper."""
-    _run_logged_worker(config, _adapter_worker, "adapter")
+    with cpu_io_scope(config.get("_core_cpu_io")):
+        _run_logged_worker(config, _adapter_worker, "adapter")
 
 
 def _adapter_worker(config: Mapping[str, Any]) -> None:
@@ -2239,6 +2245,7 @@ class RayTrainTorchRuntime:
                             else None
                         ),
                         "_core_stage_context": _worker_stage_context(context).to_dict(),
+                        "_core_cpu_io": base.plan.runtime.cpu_io,
                         "_core_batch_size": int(
                             base.plan.algorithm_config.get("training", {}).get(
                                 "batch_size", 32
@@ -2289,6 +2296,7 @@ class RayTrainTorchRuntime:
                 from tributo.integrations.algorithm_runtimes.ray_data_config import (
                     TorchRoleDataConfig,
                 )
+                from tributo.training.checkpoint_io import fit_on_cpu
 
                 storage_path = configured_storage_path
                 if (
@@ -2335,9 +2343,10 @@ class RayTrainTorchRuntime:
                         backend=None if policy.backend == "auto" else policy.backend
                     ),
                 )
-                last_result = build_trainer(
-                    dataset_config=TorchRoleDataConfig(routes)
-                ).fit()
+                last_result = fit_on_cpu(
+                    build_trainer(dataset_config=TorchRoleDataConfig(routes)).fit,
+                    base.plan.runtime.cpu_io,
+                )
                 # The V2 result carries the recovery signal from rank zero.
                 if rebalance_empty_train and last_result.return_value is True:
                     logger.warning(
@@ -2349,11 +2358,14 @@ class RayTrainTorchRuntime:
                         base.plan.runtime.worker_count,
                     )
                     train_config["_core_rebalance_empty_train"] = False
-                    last_result = build_trainer(
-                        dataset_config=TorchRoleDataConfig(
-                            routes, train_shards=train_shards
-                        )
-                    ).fit()
+                    last_result = fit_on_cpu(
+                        build_trainer(
+                            dataset_config=TorchRoleDataConfig(
+                                routes, train_shards=train_shards
+                            )
+                        ).fit,
+                        base.plan.runtime.cpu_io,
+                    )
                 if stage.stage_id == policy.execution_plan.final_stage_id:
                     final_result = last_result
                 metrics = last_result.metrics or {}
@@ -2655,13 +2667,16 @@ class RayTrainTorchRuntime:
                         metrics=metrics,
                         core_evidence_attested=True,
                     )
-                execution = export_ray_train_torch_result(
-                    result=export_result,
-                    plan=base.plan,
-                    run_id=base.run_id,
-                    state_details_sink=export_state_details,
-                    fitted_preprocessing=fitted,
-                )
+                with cpu_io_scope(base.plan.runtime.cpu_io):
+                    execution, details = cpu_io_call(
+                        base.plan.runtime.cpu_io,
+                        _export_torch_bundle,
+                        export_result,
+                        base.plan,
+                        base.run_id,
+                        fitted,
+                    )
+                export_state_details.update(details)
             raw_worker_metadata = metrics.get("execution_workers", [])
             normalized_worker_metadata = (
                 [
@@ -2931,6 +2946,23 @@ def export_ray_train_torch_result(
         ),
         outputs=outputs,
     )
+
+
+def _export_torch_bundle(
+    result: Any,
+    plan: ResolvedAlgorithmPlan,
+    run_id: str,
+    fitted: FittedPreprocessing | None,
+) -> tuple[AlgorithmExecutionResult, dict[str, object]]:
+    details: dict[str, object] = {}
+    execution = export_ray_train_torch_result(
+        result=result,
+        plan=plan,
+        run_id=run_id,
+        state_details_sink=details,
+        fitted_preprocessing=fitted,
+    )
+    return execution, details
 
 
 __all__ = [

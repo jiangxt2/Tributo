@@ -47,6 +47,12 @@ def run_resolved_inference(
     plan = ResolvedInference.model_validate(plan.model_dump(mode="python"))
     if sink is not None and bound_sink is not None:
         raise ValueError("sink and bound_sink are mutually exclusive")
+    if (
+        plan.execution.cpu_io is not None
+        and executor is not None
+        and not getattr(executor, "supports_cpu_io", False)
+    ):
+        raise ValueError("Inference executor does not support CPU I/O")
     if executor is not None and not passthrough_exceptions:
         if bound_sink is not None:
             raise ValueError("custom InferenceExecutor requires the legacy sink port")

@@ -1065,15 +1065,13 @@ def _report_torch_checkpoint(
     report_metrics = portable_metrics
     report_metrics["checkpoint_descriptor"] = descriptor.to_dict()
     import ray.train
-    from ray.train import Checkpoint
+
+    from tributo.training.checkpoint_io import report_checkpoint
 
     rank = ray.train.get_context().get_world_rank()
-    checkpoint = (
-        Checkpoint.from_directory(str(root))
-        if rank == payload_draft.checkpoint_owner_rank
-        else None
+    report_checkpoint(
+        report_metrics, root if rank == payload_draft.checkpoint_owner_rank else None
     )
-    ray.train.report(report_metrics, checkpoint=checkpoint)
 
 
 def _scan_checkpoint_files(root: Path) -> dict[str, str]:
@@ -1180,7 +1178,9 @@ def _opened_checkpoint(checkpoint: object) -> Generator[Path, None, None]:
     if not callable(as_directory):
         raise AlgorithmExecutionError("Torch checkpoint cannot be opened")
     try:
-        with as_directory() as directory:
+        from tributo.training.checkpoint_io import open_checkpoint
+
+        with open_checkpoint(cast(Any, checkpoint)) as directory:
             yield Path(directory)
     except Exception as exc:
         raise AlgorithmExecutionError("Torch checkpoint could not be opened") from exc

@@ -538,6 +538,7 @@ def test_framework_native_runtime_counts_routes_before_trainer_and_fit(
             worker_count=2,
             num_cpus=1.0,
             num_gpus=0.0,
+            cpu_io=None,
             memory_bytes=None,
             custom_resources={},
         ),

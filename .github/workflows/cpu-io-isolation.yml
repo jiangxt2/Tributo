@@ -1,0 +1,48 @@
+name: CPU I/O Isolation
+
+on:
+  pull_request:
+    paths:
+      - "src/tributo/**"
+      - "tests/integrations/docker-compose.cpu-io.yml"
+      - "tests/integrations/jobs/cpu_io_isolation.py"
+      - "tools/run_cpu_io_ci.py"
+      - "pyproject.toml"
+      - "uv.lock"
+      - ".github/workflows/cpu-io-isolation.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  network-isolation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      TRIBUTO_CPU_IO_RAY_IMAGE: rayproject/ray:2.59.0-py313
+      MINIO_RELEASE: RELEASE.2025-09-07T16-13-09Z
+      MINIO_SHA256: 7c5bd8512c6e966455b1d198209358b2d191c77a83ab377c4073281065fb855f
+    steps:
+      - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a
+      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884
+        with:
+          version: "0.11.23"
+          python-version: "3.12"
+      - name: Prepare locked dependencies and the candidate Wheel
+        run: |
+          uv sync --locked --extra dev
+          uv build --wheel --out-dir "$RUNNER_TEMP/cpu-io-wheel"
+      - name: Prepare Ray image and MinIO release
+        run: |
+          docker pull "$TRIBUTO_CPU_IO_RAY_IMAGE"
+          minio_binary="$RUNNER_TEMP/cpu-io-minio"
+          curl --fail --silent --show-error --location --retry 3 \
+            --output "$minio_binary" \
+            "https://github.com/minio/minio/releases/download/$MINIO_RELEASE/minio.linux-amd64.$MINIO_RELEASE"
+          printf '%s  %s\n' "$MINIO_SHA256" "$minio_binary" | sha256sum --check --strict
+          chmod 755 "$minio_binary"
+          printf 'TRIBUTO_CPU_IO_MINIO_BINARY=%s\n' "$minio_binary" >> "$GITHUB_ENV"
+      - name: Run Ray Jobs with isolated compute and storage networks
+        run: |
+          uv run --locked --no-sync python scripts/ci_test_plan.py run --suite cpu-io-isolation --wheel "$RUNNER_TEMP"/cpu-io-wheel/tributo-*.whl

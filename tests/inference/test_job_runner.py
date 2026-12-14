@@ -3,14 +3,23 @@
 from __future__ import annotations
 
 import base64
+from collections.abc import Callable
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
 from ray.job_submission import JobStatus
 
 from tests.inference.test_executor import _plan
+from tests.inference.test_resolver import _request
 from tributo import RuntimeTarget
-from tributo.inference.contracts import PredictorReference, ResolvedInference
+from tributo.exceptions import JobConfigurationError
+from tributo.inference.contracts import (
+    InferenceRequest,
+    PredictorReference,
+    RayExecutionPolicy,
+    ResolvedInference,
+)
 from tributo.inference.job_runner import (
     map_ray_job_status,
     submit_inference_request,
@@ -26,6 +35,168 @@ def _runtime_env(*args, **kwargs):
 
 
 class TestResolvedRequestSubmission:
+    @pytest.mark.parametrize(
+        ("submit", "master"),
+        [
+            pytest.param(submit_inference_request, None, id="single"),
+            pytest.param(submit_inference_request_with_retry, None, id="retry"),
+            pytest.param(
+                submit_inference_request_with_retry, "local", id="local-retry"
+            ),
+        ],
+    )
+    def test_detached_cpu_io_rejects_a_custom_resolver(
+        self, submit: Callable[..., object], master: str | None
+    ) -> None:
+        request = _request(Path("/bundle")).model_copy(
+            update={
+                "execution": RayExecutionPolicy.model_validate(
+                    {"cpu_io": {"label_selector": {"pool": "cpu"}}}
+                )
+            }
+        )
+        resolver = MagicMock()
+        resolver.resolve.side_effect = AssertionError("The resolver ran on the client")
+        target = RuntimeTarget.from_master(master) if master is not None else None
+        with (
+            patch(
+                "tributo.inference.job_runner.ray.is_initialized", return_value=False
+            ),
+            patch("tributo.inference.job_runner._get_submission_client") as client,
+            patch(
+                "tributo.inference.job_runner.open_job_submission_client"
+            ) as provider,
+            pytest.raises(JobConfigurationError, match="custom inference resolver"),
+        ):
+            submit(request, resolver=resolver, runtime_target=target)
+        resolver.resolve.assert_not_called()
+        client.assert_not_called()
+        provider.assert_not_called()
+
+    def test_detached_cpu_io_retry_rejects_unpinned_bundle(self) -> None:
+        request = _request(Path("/bundle")).model_copy(
+            update={
+                "execution": RayExecutionPolicy.model_validate(
+                    {"cpu_io": {"label_selector": {"pool": "cpu"}}}
+                )
+            }
+        )
+        with (
+            patch(
+                "tributo.inference.job_runner.ray.is_initialized", return_value=False
+            ),
+            patch("tributo.inference.job_runner._get_submission_client") as client,
+            pytest.raises(JobConfigurationError, match="pinned Bundle manifest digest"),
+        ):
+            submit_inference_request_with_retry(request, max_attempts=2)
+        client.assert_not_called()
+
+    @pytest.mark.parametrize(
+        ("expected_digest", "run_id", "expect_new_job"),
+        [
+            pytest.param(None, None, True, id="unpinned-alias"),
+            pytest.param("a" * 64, None, False, id="pinned-manifest"),
+            pytest.param(None, "explicit-run", False, id="explicit-run-id"),
+        ],
+    )
+    def test_detached_cpu_io_defers_resolution_to_a_cpu_job(
+        self,
+        expected_digest: str | None,
+        run_id: str | None,
+        expect_new_job: bool,
+    ) -> None:
+        request = _request(
+            Path("/bundle/aliases/latest.json"), expected_digest=expected_digest
+        ).model_copy(
+            update={
+                "run_id": run_id,
+                "execution": RayExecutionPolicy.model_validate(
+                    {
+                        "cpu_io": {"label_selector": {"pool": "cpu"}},
+                        "num_gpus_per_actor": 1,
+                    }
+                ),
+            }
+        )
+        client = MagicMock()
+        with (
+            patch(
+                "tributo.inference.job_runner.ray.is_initialized", return_value=False
+            ),
+            patch("tributo.inference.job_runner.InferenceResolver") as resolver,
+            patch(
+                "tributo.inference.job_runner._get_submission_client",
+                return_value=client,
+            ),
+            patch(
+                "tributo.inference.job_runner.build_runtime_env",
+                side_effect=_runtime_env,
+            ),
+        ):
+            submission_id = submit_inference_request(request)
+            repeated_submission_id = submit_inference_request(request)
+
+        resolver.assert_not_called()
+        assert (repeated_submission_id != submission_id) is expect_new_job
+        options = client.submit_job.call_args.kwargs
+        env = options["runtime_env"]["env_vars"]
+        assert options["entrypoint_label_selector"] == {"pool": "cpu"}
+        assert (
+            options["submission_id"]
+            == env["TRIBUTO_SUBMISSION_ID"]
+            == repeated_submission_id
+        )
+        if run_id is not None:
+            assert env["TRIBUTO_RUN_ID"] == run_id
+        assert "--request-env TRIBUTO_INFERENCE_REQUEST_B64" in options["entrypoint"]
+        assert (
+            InferenceRequest.model_validate_json(
+                base64.urlsafe_b64decode(env["TRIBUTO_INFERENCE_REQUEST_B64"])
+            )
+            == request
+        )
+
+    def test_detached_cpu_io_retry_reuses_pinned_request(self) -> None:
+        request = _request(Path("/bundle"), expected_digest="a" * 64).model_copy(
+            update={
+                "execution": RayExecutionPolicy.model_validate(
+                    {"cpu_io": {"label_selector": {"pool": "cpu"}}}
+                )
+            }
+        )
+        client = MagicMock()
+        client.get_job_status.side_effect = [JobStatus.FAILED, JobStatus.SUCCEEDED]
+        client.get_job_logs.side_effect = ["transient", "ok"]
+        with (
+            patch(
+                "tributo.inference.job_runner.ray.is_initialized", return_value=False
+            ),
+            patch(
+                "tributo.inference.job_runner._get_submission_client",
+                return_value=client,
+            ),
+            patch(
+                "tributo.inference.job_runner.build_runtime_env",
+                side_effect=_runtime_env,
+            ),
+        ):
+            result = submit_inference_request_with_retry(
+                request,
+                max_attempts=2,
+                retry_classifier=lambda _, logs: logs == "transient",
+            )
+        envs = [
+            call.kwargs["runtime_env"]["env_vars"]
+            for call in client.submit_job.call_args_list
+        ]
+        assert result.status == "succeeded"
+        assert envs[0]["TRIBUTO_RUN_ID"] == envs[1]["TRIBUTO_RUN_ID"] == result.run_id
+        assert (
+            envs[0]["TRIBUTO_INFERENCE_REQUEST_B64"]
+            == envs[1]["TRIBUTO_INFERENCE_REQUEST_B64"]
+        )
+        assert envs[0]["TRIBUTO_SUBMISSION_ID"] != envs[1]["TRIBUTO_SUBMISSION_ID"]
+
     def test_already_resolved_plan_is_submitted_without_a_resolver(self) -> None:
         plan = _plan()
         client = MagicMock()
@@ -74,7 +245,9 @@ class TestResolvedRequestSubmission:
                 side_effect=_runtime_env,
             ),
         ):
-            job_id = submit_inference_request(object(), resolver=resolver)
+            job_id = submit_inference_request(
+                _request(Path("/bundle")), resolver=resolver
+            )
 
         assert job_id == plan.submission_id
         resolver.resolve.assert_called_once()
@@ -109,7 +282,9 @@ class TestResolvedRequestSubmission:
                 side_effect=_runtime_env,
             ),
         ):
-            job_id = submit_inference_request(object(), resolver=resolver)
+            job_id = submit_inference_request(
+                _request(Path("/bundle")), resolver=resolver
+            )
 
         assert job_id == plan.submission_id
         client.get_job_status.assert_called_once_with(plan.submission_id)
@@ -117,7 +292,8 @@ class TestResolvedRequestSubmission:
     def test_reserved_identity_environment_is_rejected(self) -> None:
         with pytest.raises(ValueError, match="reserved inference keys"):
             submit_inference_request(
-                object(), env_vars={"TRIBUTO_SUBMISSION_ID": "override"}
+                _request(Path("/bundle")),
+                env_vars={"TRIBUTO_SUBMISSION_ID": "override"},
             )
 
     def test_oversized_frozen_plan_fails_before_ray_job_submission(self) -> None:
@@ -172,7 +348,7 @@ class TestJobStatusAndRetry:
             ),
         ):
             result = submit_inference_request_with_retry(
-                object(),
+                _request(Path("/bundle")),
                 runtime_target=RuntimeTarget.from_master("local"),
                 resolver=resolver,
                 timeout=1,
@@ -247,7 +423,7 @@ class TestJobStatusAndRetry:
             ),
         ):
             result = submit_inference_request_with_retry(
-                object(),
+                _request(Path("/bundle")),
                 resolver=resolver,
                 max_attempts=3,
                 timeout=1,
@@ -279,7 +455,7 @@ class TestJobStatusAndRetry:
             ),
         ):
             result = submit_inference_request_with_retry(
-                object(),
+                _request(Path("/bundle")),
                 resolver=resolver,
                 max_attempts=2,
                 timeout=1,

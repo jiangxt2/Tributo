@@ -8,6 +8,7 @@ import os
 from collections.abc import Iterable
 from typing import Any, Protocol, runtime_checkable
 
+from tributo._common.cpu_io import cpu_io_call
 from tributo._common.submission_id import generate_submission_id
 from tributo.data import IngestionRequest, SelectColumns, TransformPipeline
 from tributo.exceptions import JobConfigurationError, UnsupportedArtifactFormat
@@ -80,7 +81,9 @@ class InferenceResolver:
                 output_signature=ManifestSignature(),
             )
         else:
-            resolved_model = self._models.resolve(request.model)
+            resolved_model = cpu_io_call(
+                request.execution.cpu_io, self._models.resolve, request.model
+            )
             if not isinstance(resolved_model.selection, ResolvedModelSelection):
                 raise JobConfigurationError(
                     "model resolver must return a Bundle selection"
@@ -242,7 +245,10 @@ def _plan_digest(
         "result_sink": request.result_sink.model_dump(
             mode="json", exclude={"storage_profile"}
         ),
-        "execution": request.execution.model_dump(mode="json"),
+        "execution": request.execution.model_dump(
+            mode="json",
+            exclude={"cpu_io"} if request.execution.cpu_io is None else None,
+        ),
     }
     if request.preprocessing is not None:
         if not isinstance(model, ResolvedModelSelection):

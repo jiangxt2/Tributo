@@ -127,3 +127,31 @@ they have different access rights. Each named profile must resolve on the
 cluster. Use a profile reference or the runtime identity. Check the
 [read guide](../data/user-guides/read-data.md) and
 [write guide](../data/user-guides/write-data.md) for connector-specific options.
+
+## Keep storage I/O on CPU nodes
+
+Set `execution.cpu_io.label_selector` in the inference request to a label map
+that matches the Ray nodes allowed to access storage. For example, use
+`{"pool": "cpu"}` for a CPU pool with that label. Tributo applies placement
+to supported source and sink operations and stages the requested Bundle
+through CPU nodes. The prediction actors retain the execution policy's
+CPU and GPU resource requests.
+
+Use `tributo infer --config inference.json --master <ray-jobs-url>` to submit
+from a client that is not connected to Ray. With CPU I/O enabled, the Job
+resolves the model on the CPU pool inside the cluster. If you omit both
+`run_id` and the Bundle's `expected_manifest_sha256`, each submission starts
+a new job and resolves the current Bundle, even if the request is identical.
+For multiple detached attempts with `submit_inference_request_with_retry`,
+provide the Bundle's `expected_manifest_sha256` so retries use the same
+model version.
+
+Detached submission returns a job ID without waiting for the CPU pool.
+If no matching node becomes available, Ray Jobs marks the pending job as
+failed at its startup deadline. Ray defaults to 900 seconds and reads
+`RAY_JOB_START_TIMEOUT_SECONDS` from the Jobs server environment. An SDK
+wait timeout (180 seconds by default) ends the local wait only. The
+120-second Tributo CPU I/O task startup deadline applies after the job
+starts, when it submits an I/O helper task.
+
+You can also use `run_inference` from a connected Ray driver.

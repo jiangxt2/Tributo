@@ -9,6 +9,16 @@ a public annotation or moving a public object.
 Stable, Beta, and Alpha objects appear because Ray-style API policy requires
 documentation for every public stability tier.
 
+## `tributo._common.cpu_io`
+
+```{autoclass} tributo._common.cpu_io.CpuIOConfig
+:no-members:
+```
+
+```{autofunction} tributo._common.cpu_io.cpu_io_scope
+```
+
+
 ## `tributo._common.dependencies`
 
 ```{autoclass} tributo._common.dependencies.DependencySpec

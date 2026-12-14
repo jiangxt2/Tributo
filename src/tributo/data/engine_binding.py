@@ -13,6 +13,7 @@ import re
 import threading
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from functools import partial
 from typing import (
     Any,
     Callable,
@@ -27,6 +28,7 @@ from typing import (
 from packaging.specifiers import InvalidSpecifier, SpecifierSet
 from packaging.version import InvalidVersion, Version
 
+from tributo._common.cpu_io import cpu_io_task, current_cpu_io
 from tributo.data.ingestion import (
     _DIAGNOSTIC_COLUMN_PATTERN,
     DistributionVersionEvidence,
@@ -177,6 +179,23 @@ class BindingStageError(Exception):
         if diagnostic_code is not None:
             message = f"{message} [{diagnostic_code}] {diagnostic}"
         super().__init__(message)
+
+    def __reduce__(self) -> tuple[Callable[[], "BindingStageError"], tuple[()]]:
+        """Rebuild the exception from its validated fields after Ray transport."""
+        return (
+            partial(
+                type(self),
+                stage=self.stage,
+                category=self.category,
+                exception_type=self.exception_type,
+                diagnostic_code=self.diagnostic_code,
+                diagnostic=self.diagnostic,
+                source_diagnostic_code=self.source_diagnostic_code,
+                mysql_error_code=self.mysql_error_code,
+                missing_column=self.missing_column,
+            ),
+            (),
+        )
 
     @classmethod
     def from_exception(
@@ -743,17 +762,23 @@ class EngineBindings:
             raise JobConfigurationError(
                 f"Binding factory for {key!r} did not return an EngineBinding"
             )
+        cpu_io = current_cpu_io()
+        if cpu_io is not None and not getattr(binding, "supports_cpu_io", False):
+            raise JobConfigurationError(f"Binding {key!r} does not support CPU I/O")
         failure: BindingStageError | None = None
+        request = BindingCompileRequest(
+            plan=plan,
+            runtime_options=runtime_options,
+            transforms=transforms,
+            read_options=read_options,
+            source_ref=source_ref,
+            runtime_context=runtime_context,
+        )
         try:
-            compilation = binding.compile(
-                BindingCompileRequest(
-                    plan=plan,
-                    runtime_options=runtime_options,
-                    transforms=transforms,
-                    read_options=read_options,
-                    source_ref=source_ref,
-                    runtime_context=runtime_context,
-                )
+            compilation = (
+                binding.compile(request)
+                if cpu_io is None
+                else cpu_io_task(cpu_io, binding.compile, request)
             )
         except BindingStageError as exc:
             failure = (

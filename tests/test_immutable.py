@@ -8,12 +8,30 @@ from enum import Enum
 
 import pytest
 
+from tributo._common.cpu_io import CpuIOConfig
 from tributo._common.immutable import FrozenDict, deep_freeze, deep_thaw
 
 
 class Color(Enum):
     RED = 1
     GREEN = 2
+
+
+def test_cpu_io_selector_keeps_an_immutable_snapshot() -> None:
+    selector = {"pool": "cpu"}
+    config = CpuIOConfig(label_selector=selector)
+    selector.clear()
+    for saved in (
+        config,
+        CpuIOConfig.model_validate_json(config.model_dump_json()),
+        pickle.loads(pickle.dumps(config)),
+    ):
+        labels = saved.label_selector
+        with pytest.raises(TypeError, match="immutable"):
+            labels.clear()
+        with pytest.raises(TypeError, match="immutable"):
+            labels |= {"pool": "gpu"}
+        assert labels == {"pool": "cpu"}
 
 
 # ---------------------------------------------------------------------------

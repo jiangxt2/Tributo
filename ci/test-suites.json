@@ -574,6 +574,26 @@
       "rationale": "Owned single-node real database proof of filter forwarding, native source results, and ClickHouse and Doris writes; no external credentials or multi-node cluster."
     },
     {
+      "id": "cpu-io-isolation",
+      "owner": "data",
+      "domain": "data",
+      "tier": "ci_cpu_io",
+      "workflow": "cpu_io",
+      "owns_tests": true,
+      "entrypoint": ["python", "tools/run_cpu_io_ci.py"],
+      "args": [],
+      "extras": ["dev"],
+      "test_paths": ["tests/integrations/jobs/cpu_io_isolation.py"],
+      "trigger_domains": [],
+      "trigger_paths": ["src/tributo/**", "tests/integrations/docker-compose.cpu-io.yml", "tests/integrations/jobs/cpu_io_isolation.py", "tools/run_cpu_io_ci.py", "scripts/ci_test_plan.py", "ci/test-suites.json", "pyproject.toml", "uv.lock", ".github/workflows/cpu-io-isolation.yml"],
+      "requires": ["docker", "owned_ray", "owned_minio"],
+      "budget_seconds": 450,
+      "ci_allowed": true,
+      "forbid_skips": true,
+      "log_contract": "Ray Jobs terminal logs and exact Compose project cleanup",
+      "rationale": "Two CPU containers verify Ray placement, network isolation, and checkpoint and Bundle handoff with an owned S3-compatible store."
+    },
+    {
       "id": "log-reporting-cluster",
       "owner": "core",
       "domain": "core",

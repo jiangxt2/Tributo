@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Any, cast
 
+from tributo._common.cpu_io import CpuIOConfig
 from tributo._common.immutable import FrozenDict
 from tributo.algorithms.api.distribution import (
     DistributionStrategy,
@@ -85,6 +86,7 @@ class ExecutionRequest:
     worker_count: int
     resources_per_worker: WorkerResources | None = None
     resume_from: str | None = None
+    cpu_io: CpuIOConfig | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.algorithm_request, AlgorithmRequest):
@@ -112,6 +114,8 @@ class ExecutionRequest:
             )
         if self.resume_from is not None:
             _non_empty(self.resume_from, "resume_from")
+        if self.cpu_io is not None and not isinstance(self.cpu_io, CpuIOConfig):
+            raise AlgorithmConfigurationError("cpu_io must be a CpuIOConfig")
 
 
 @PublicAPI(stability="alpha")
