@@ -516,6 +516,7 @@ class PreparedInferencePlan(_FrozenContract):
     input_binding: InputBindingSpec
     preprocessing: PreprocessingInput | None = None
     output_binding: OutputBindingSpec
+    output_signature: ManifestSignature = Field(default_factory=ManifestSignature)
     execution: RayExecutionPolicy
     run_id: str
     attempt_id: str

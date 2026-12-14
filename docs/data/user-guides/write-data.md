@@ -41,6 +41,34 @@ verified. Mode support is defined by the selected native Binding's capability
 descriptor; there is no format-specific compatibility facade that changes that
 boundary.
 
+## Create an Iceberg table
+
+The built-in Iceberg binding supports `WriteMode.CREATE`, which requires a
+new table, and can create a missing table on `APPEND` or `OVERWRITE`. Create
+the catalog namespace before writing. For catalogs other than REST, the
+binding writes the dataset once with Ray Data, then publishes the new table
+and its first data snapshot in one PyIceberg transaction. This path requires
+at least one output row.
+
+Iceberg REST catalogs create the table through the server before Ray's
+native Iceberg write. The server can choose the table location. Batch
+inference uses the known result schema when the model's output shapes,
+types, and retained columns determine a complete Iceberg schema. If the
+schema is incomplete, Ray may sample the dataset to infer it. A write
+failure can leave the newly created table without data.
+
+The binding creates tables without partitioning or a sort order on local or
+S3 storage. Set `options["create_kwargs"]` to supply `location` and string
+`properties`. For the atomic path, the table location defaults to the table
+name under its namespace location, or under the namespace directory in the warehouse.
+Ray workers need write access to the table's `data` directory or to the
+configured `write.data.path`. PyIceberg reads the Parquet files from the same
+directory. Prepare partitioned or sorted tables in the catalog before writing.
+
+If another writer creates the target concurrently, the write fails with a
+conflict. If the commit outcome is ambiguous, reconcile the catalog and
+snapshot before retrying. The binding retains the output files in that case.
+
 ## Append a Ray Dataset to ClickHouse
 
 Start with the [database round-trip](#run-a-database-round-trip) to supply a

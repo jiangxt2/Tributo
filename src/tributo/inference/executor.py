@@ -11,6 +11,7 @@ from tributo._common.reporting.session import current_policy
 from tributo.data import IngestionPlanReceipt, WriteError
 from tributo.data.ingestion import _failure_diagnostic
 from tributo.exceptions import ResultMaterializationError
+from tributo.inference._result_schema import result_schema_scope
 from tributo.inference.contracts import (
     BoundResultSink,
     FailureDiagnostic,
@@ -224,11 +225,12 @@ class RayMapBatchesExecutor:
             )
 
         try:
-            receipt = sink.write(
-                predicted,
-                run_id=plan.run_id,
-                plan_digest=plan.plan_digest,
-            )
+            with result_schema_scope(predicted, opened.dataset, plan):
+                receipt = sink.write(
+                    predicted,
+                    run_id=plan.run_id,
+                    plan_digest=plan.plan_digest,
+                )
         except Exception as exc:
             _cancel_safely(opened)
             materialization_failed = isinstance(exc, ResultMaterializationError)
@@ -415,6 +417,7 @@ def prepared_inference_plan(plan: ResolvedInference) -> PreparedInferencePlan:
         input_binding=plan.input_binding,
         preprocessing=plan.preprocessing,
         output_binding=plan.output_binding,
+        output_signature=plan.output_signature,
         execution=plan.execution,
         run_id=plan.run_id,
         attempt_id=plan.attempt_id,
