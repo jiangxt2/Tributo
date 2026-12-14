@@ -184,7 +184,7 @@ def create_iceberg_table(
         dataset.write_parquet(
             path,
             filesystem=filesystem,
-            ray_remote_args=ray_remote_args,
+            ray_remote_args=ray_remote_args or {},
             **parquet_options,
         )
         files = filesystem.get_file_info(pafs.FileSelector(path, allow_not_found=True))
