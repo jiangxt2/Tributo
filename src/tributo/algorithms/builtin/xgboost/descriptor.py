@@ -117,6 +117,7 @@ XGBOOST_DESCRIPTOR = AlgorithmBuilder.from_distributed_algorithm(
         ),
     ),
     descriptor_api_version=2,
+    tune_config_sections=("model", "training"),
     is_default=True,
 )
 

@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
+from click.testing import CliRunner
 
 from tributo.algorithms.api import (
     AlgorithmConfigurationError,
@@ -262,21 +265,59 @@ def test_registration_rejects_contract_identity_drift() -> None:
         )
 
 
-def test_planner_loads_selected_contracts_and_normalizes_config() -> None:
+@pytest.mark.parametrize(
+    ("config", "expected", "error"),
+    [
+        pytest.param({}, 0.7, None, id="default"),
+        pytest.param({"threshold": 1}, 1.0, None, id="override"),
+        pytest.param({"extra": 1}, None, "undeclared key", id="unknown"),
+        pytest.param(
+            {"threshold": "invalid"}, None, "contract validation failed", id="invalid"
+        ),
+    ],
+)
+def test_cli_and_planner_validate_the_selected_config_contract(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    config: dict[str, object],
+    expected: float | None,
+    error: str | None,
+) -> None:
+    from tributo.cli import main
+
     registration = formal_registration()
     registration = replace(
         registration,
+        spec=replace(registration.spec, default_config={"threshold": 0.7}),
         contract_bindings=_contracts(registration),
     )
     registry = AlgorithmRegistrationRegistry()
     registry.register(registration)
+    monkeypatch.setattr(
+        "tributo.training.registry.get_execution_registry", lambda: registry
+    )
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps(config), encoding="utf-8")
+    result = CliRunner().invoke(
+        main,
+        ["algo", "validate", "--algo", registration.spec.name, "--config", str(path)],
+    )
     resolver = FakeInputResolver()
-
-    plan = AlgorithmPlanner(registry, {resolver.resolver_id: resolver}).plan(
-        formal_request(request_for("external_function", AlgorithmOperation.FIT))
+    planner = AlgorithmPlanner(registry, {resolver.resolver_id: resolver})
+    request = formal_request(
+        request_for(registration.spec.name, AlgorithmOperation.FIT, config=config)
     )
 
-    assert dict(plan.algorithm_config) == {"threshold": 0.5}
+    if error is not None:
+        assert result.exit_code == 1
+        assert error in result.output
+        with pytest.raises(AlgorithmConfigurationError, match=error):
+            planner.plan(request)
+        return
+
+    assert result.exit_code == 0, result.output
+    plan = planner.plan(request)
+    assert dict(plan.algorithm_config) == {"threshold": expected}
     assert plan.contract_bindings == registration.contract_bindings
     assert plan.to_dict()["contract_bindings"]["config"]["schema_digest"] == ("a" * 64)
 

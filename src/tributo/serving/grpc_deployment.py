@@ -56,6 +56,10 @@ def _validate_features(request: inference_pb2.PredictRequest) -> np.ndarray | No
 
 #: Input protocol schema version understood by this service.
 _SUPPORTED_SCHEMA_VERSION = 1
+_BUNDLE_INPUT_ERROR = (
+    "Bundle inference requires named inputs with "
+    f"schema_version={_SUPPORTED_SCHEMA_VERSION}"
+)
 
 
 def _prepare_inputs(
@@ -202,6 +206,9 @@ class gRPCInferenceService:
     Based on Ray Serve's gRPC support, provides Unary, Server streaming,
     and Client streaming RPC modes.
 
+    For a Bundle, send named ``inputs`` with ``schema_version=1``. Legacy
+    ``features`` are supported for directly loaded single-input ONNX files.
+
     Note: Do not apply @serve.deployment decorator directly on this class.
     The decoration is handled by deploy_serve_app() to support parameter
     overrides like num_replicas.
@@ -248,11 +255,30 @@ class gRPCInferenceService:
         self._bundle_id = self._model._bundle_id
         self._model_version = self._model._model_version
 
+    def _prepare_request(
+        self,
+        request: inference_pb2.PredictRequest,
+        grpc_context: RayServegRPCContext,
+    ) -> dict[str, np.ndarray] | np.ndarray | None:
+        if (
+            self._bundle_id is not None
+            and len(self._input_names) == 1
+            and not request.inputs
+            and request.features
+        ):
+            _set_invalid_argument(grpc_context, _BUNDLE_INPUT_ERROR)
+            return None
+        return _prepare_inputs_or_invalid(
+            request,
+            grpc_context,
+            self._input_names,
+            self._input_dtypes or None,
+            self._input_shapes or None,
+        )
+
     def _run(self, inputs: dict[str, np.ndarray] | np.ndarray) -> list[np.ndarray]:
         """Return the primary model output used by the gRPC contract."""
         if isinstance(inputs, np.ndarray):
-            # The existing bundle path accepts only named, versioned inputs.
-            assert self._model._runtime is None
             inputs = {self._model.input_name: inputs}
         return [self._model.predict_numpy(inputs)]
 
@@ -334,6 +360,10 @@ class gRPCInferenceService:
 
         Yields:
             Batched predict results.
+
+        Raises:
+            ValueError: Signals an invalid request to Ray Serve before the first
+                response. The gRPC context carries the status and error details.
         """
         context = InferenceContext.from_grpc(grpc_context)
         began = time.perf_counter()
@@ -346,7 +376,9 @@ class gRPCInferenceService:
                 predictions = self._predict_values(request, grpc_context, context)
             if predictions is None:
                 status = "invalid_argument"
-                return
+                # Ray Serve needs a response or exception to forward the gRPC
+                # context. Keep request-specific details out of the traceback.
+                raise ValueError("Invalid gRPC prediction request")
             for pred in predictions:
                 with reporting_context(
                     snapshot, request_id=context.request_id, trace_id=context.trace_id
@@ -356,7 +388,8 @@ class gRPCInferenceService:
                 yield response
             status = "succeeded"
         except Exception:
-            status = "failed"
+            if status != "invalid_argument":
+                status = "failed"
             raise
         finally:
             if active_session() is not None:
@@ -382,14 +415,9 @@ class gRPCInferenceService:
         *,
         log_unary: bool = False,
     ) -> list[Any] | None:
+        """Return predictions or None after setting INVALID_ARGUMENT on the context."""
         started = time.perf_counter()
-        inputs = _prepare_inputs_or_invalid(
-            request,
-            grpc_context,
-            self._input_names,
-            self._input_dtypes or None,
-            self._input_shapes or None,
-        )
+        inputs = self._prepare_request(request, grpc_context)
         if inputs is None:
             self._audit(context, "invalid_argument", started)
             return
@@ -445,13 +473,7 @@ class gRPCInferenceService:
         started = time.perf_counter()
         inputs_list = []
         async for request in request_stream:
-            inputs = _prepare_inputs_or_invalid(
-                request,
-                grpc_context,
-                self._input_names,
-                self._input_dtypes or None,
-                self._input_shapes or None,
-            )
+            inputs = self._prepare_request(request, grpc_context)
             if inputs is None:
                 self._audit(context, "invalid_argument", started)
                 return self._response(context=context)
