@@ -16,7 +16,10 @@ from tributo.algorithms.builtin.classical import (
     RANDOM_FOREST_JOBLIB_DESCRIPTOR,
     RANDOM_FOREST_NATIVE_DESCRIPTOR,
 )
-from tributo.algorithms.builtin.classical.contracts import ClassicalConfigValidator
+from tributo.algorithms.builtin.classical.contracts import (
+    ClassicalConfigValidator,
+    TabularInputValidator,
+)
 from tributo.algorithms.builtin.classical.linear_regression import (
     DistributedLinearRegression,
 )
@@ -86,6 +89,16 @@ def test_classical_config_accepts_finite_logistic_optimizer_values() -> None:
     assert validated["C"] == 1.0
     assert validated["learning_rate"] == 0.25
     assert validated["tolerance"] == 1e-6
+
+
+def test_classical_input_rejects_missing_label_during_planning() -> None:
+    with pytest.raises(ValueError, match="classical training requires a label"):
+        TabularInputValidator().validate(
+            {
+                "bindings": [{"name": "train", "label_name": None}],
+                "descriptors": {"train": {}},
+            }
+        )
 
 
 def test_random_forest_native_is_conditional_until_parity_gate() -> None:

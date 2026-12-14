@@ -9,11 +9,16 @@ from typing import Any, cast
 
 import lightgbm
 import numpy as np
+import pandas as pd
+import pyarrow as pa
 import pytest
 from ray.train import Checkpoint
 
 from tributo.algorithms.api import ResolvedAlgorithmPlan
-from tributo.algorithms.builtin.lightgbm.lightgbm import export_result
+from tributo.algorithms.builtin.lightgbm.lightgbm import (
+    _training_dataset,
+    export_result,
+)
 from tributo.algorithms.builtin.lightgbm.lightgbm_contracts import (
     LightGBMConfigValidator,
 )
@@ -57,6 +62,37 @@ def test_lightgbm_config_requires_bounded_training_namespaces() -> None:
                 "ray": {"storage_path": "/tmp/ray"},
             }
         )
+
+
+@pytest.mark.parametrize(
+    "dtype", [pa.float32(), pa.float16()], ids=["float32", "float16"]
+)
+def test_lightgbm_worker_uses_arrow_backed_pandas_input(dtype: pa.DataType) -> None:
+    values = np.asarray([0.0, 1.25, np.nan, 3.5], dtype=dtype.to_pandas_dtype())
+    frame = pa.table(
+        {
+            "label": pa.array([0, 1, 0, 1], type=pa.int32()),
+            "x": pa.array(values, mask=np.isnan(values), type=dtype),
+            "flag": pa.array([True, False, None, True]),
+        }
+    ).to_pandas(types_mapper=pd.ArrowDtype)
+    frame["category"] = pd.Categorical(["a", "b", "a", "b"])
+    feature_names = ["flag", "x", "category"]
+    dataset = _training_dataset(frame, feature_names, "label")
+    booster = lightgbm.train(
+        {"num_threads": 1, "verbosity": -1, "min_data_in_leaf": 1},
+        dataset,
+        num_boost_round=2,
+    )
+
+    assert booster.feature_name() == feature_names
+    features = cast(pd.DataFrame, dataset.get_data())
+    pd.testing.assert_series_equal(features["category"], frame["category"])
+    np.testing.assert_allclose(
+        features["x"].to_numpy(dtype=np.float32, na_value=np.nan), values
+    )
+    assert features["flag"].isna().tolist() == [False, False, True, False]
+    np.testing.assert_array_equal(dataset.get_label(), [0, 1, 0, 1])
 
 
 @pytest.mark.parametrize(

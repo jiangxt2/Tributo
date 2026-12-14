@@ -7,6 +7,8 @@ import math
 from collections.abc import Mapping
 from typing import Any
 
+from tributo.algorithms.builtin._worker_coverage import validate_fit_coverage
+
 
 def _digest(name: str) -> str:
     return hashlib.sha256(f"tributo.tabular-torch.{name}.v2".encode()).hexdigest()
@@ -168,12 +170,9 @@ class DNNTorchCoverageValidator:
     schema_digest = _digest("dnn-coverage")
 
     def validate(self, value: Mapping[str, Any]) -> Mapping[str, Any]:
-        if (
-            value.get("input_complete") is not True
-            or value.get("distributed") is not True
-        ):
-            raise ValueError("tabular-torch distributed coverage is incomplete")
-        return value
+        return validate_fit_coverage(
+            value, "tabular-torch distributed coverage is incomplete"
+        )
 
 
 class PUTorchBundleOutputValidator(DNNTorchBundleOutputValidator):
