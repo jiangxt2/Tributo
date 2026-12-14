@@ -79,14 +79,14 @@ def resolve_algorithm_config(
     """Merge top-level defaults and apply the selected configuration contract."""
     config = dict(deep_thaw(registration.spec.default_config))
     config.update(deep_thaw(user_config))
-    allowed = set(registration.implementation.allowed_config_keys)
-    if unknown := sorted(set(config) - allowed):
+    allowed = registration.implementation.allowed_config_keys
+    if allowed is not None and (unknown := sorted(set(config) - set(allowed))):
         raise AlgorithmConfigurationError(
             f"configuration contains undeclared key(s): {unknown}"
         )
     if registration.contract_bindings is not None:
         config = validate_contract_value(registration.contract_bindings.config, config)
-        if unknown := sorted(set(config) - allowed):
+        if allowed is not None and (unknown := sorted(set(config) - set(allowed))):
             raise AlgorithmConfigurationError(
                 f"validated configuration contains undeclared key(s): {unknown}"
             )

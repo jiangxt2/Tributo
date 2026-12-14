@@ -7,6 +7,7 @@ import math
 from collections.abc import Mapping
 from typing import Any
 
+from tributo.algorithms.api.errors import AlgorithmConfigurationError
 from tributo.algorithms.builtin._worker_coverage import validate_fit_coverage
 
 
@@ -21,7 +22,9 @@ class TabularTorchConfigValidator:
     def validate(self, value: Mapping[str, Any]) -> Mapping[str, Any]:
         allowed = {"loss", "metrics", "model", "optimizer", "output", "ray", "training"}
         if unknown := sorted(set(value) - allowed):
-            raise ValueError(f"unknown tabular-torch config keys: {unknown}")
+            raise AlgorithmConfigurationError(
+                f"unknown tabular-torch config keys: {unknown}"
+            )
         normalized = dict(value)
         for name in allowed:
             item = normalized.get(name)
@@ -36,7 +39,13 @@ class TabularTorchConfigValidator:
             raise ValueError("output.bundle_uri is required")
         optimizer = normalized.get("optimizer", {})
         if isinstance(optimizer, Mapping):
-            learning_rate = optimizer.get("learning_rate", 0.001)
+            if "params" in optimizer:
+                raise AlgorithmConfigurationError(
+                    "optimizer.params is supplied by Tributo"
+                )
+            if "learning_rate" in optimizer and "lr" in optimizer:
+                raise ValueError("optimizer.learning_rate and optimizer.lr conflict")
+            learning_rate = optimizer.get("learning_rate", optimizer.get("lr", 0.001))
             accumulation = optimizer.get("accumulation_steps", 1)
             if (
                 not isinstance(learning_rate, (int, float))
@@ -51,6 +60,12 @@ class TabularTorchConfigValidator:
                 or accumulation < 1
             ):
                 raise ValueError("optimizer.accumulation_steps must be positive")
+        model = normalized.get("model", {})
+        if isinstance(model, Mapping):
+            if unknown_model := sorted(set(model) - {"hidden_units", "input_features"}):
+                raise AlgorithmConfigurationError(
+                    f"unknown tabular-torch model keys: {unknown_model}"
+                )
         return normalized
 
 

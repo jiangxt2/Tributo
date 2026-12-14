@@ -27,11 +27,17 @@ from tests.algorithms.conftest import map_reduce_registration, request_for
 from tributo.algorithms.api import (
     AlgorithmOperation,
     AlgorithmRequest,
+    DistributedAlgorithmDescriptor,
     DistributionStrategy,
     ExecutionProfile,
     ExecutionRequest,
     FrameworkNativePolicy,
     WorkerResources,
+)
+from tributo.algorithms.builtin.lightgbm.lightgbm_descriptor import LIGHTGBM_DESCRIPTOR
+from tributo.algorithms.builtin.tabular_torch.descriptor import (
+    DNN_DESCRIPTOR,
+    PU_DESCRIPTOR,
 )
 from tributo.algorithms.core import AlgorithmPlanner, AlgorithmRegistrationRegistry
 from tributo.algorithms.input import FakeInputResolver
@@ -866,6 +872,32 @@ def test_xgboost_tune_search_paths_match_in_cli_and_sdk(
     assert result.exit_code == 0, result.output
     run.assert_called_once()
     plan_trial(PortableTuneRunner(*runner_args))
+
+
+@pytest.mark.parametrize(
+    ("descriptor", "path"),
+    [
+        pytest.param(LIGHTGBM_DESCRIPTOR, "training.num_rounds", id="lightgbm"),
+        pytest.param(DNN_DESCRIPTOR, "training.epochs", id="dnn"),
+        pytest.param(PU_DESCRIPTOR, "training.epochs", id="pu"),
+    ],
+)
+def test_builtin_tune_accepts_missing_training_section(
+    descriptor: DistributedAlgorithmDescriptor, path: str
+) -> None:
+    request = ExecutionRequest(
+        algorithm_request=request_for(descriptor.name, AlgorithmOperation.FIT),
+        profile=ExecutionProfile.CLUSTER,
+        worker_count=2,
+    )
+    PortableTuneRunner(
+        descriptor,
+        request,
+        tune.TuneConfig(metric="loss"),
+        {path: tune.grid_search([2, 3])},
+        InputExecutionContext({}),
+        InputResolutionContext({}),
+    )
 
 
 def test_searcher_cannot_add_undeclared_trial_parameters(tmp_path) -> None:

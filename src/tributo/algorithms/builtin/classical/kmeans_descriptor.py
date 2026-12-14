@@ -91,17 +91,7 @@ def _descriptor(
                 f"tributo=={_VERSION}",
             ),
         ),
-        allowed_config_keys=(
-            "batch_size",
-            "feature_count",
-            "learning_rate",
-            "max_iter",
-            "n_clusters",
-            "output",
-            "runtime",
-            "seed",
-            "tolerance",
-        ),
+        allowed_config_keys=None,
         strategy=DistributionStrategy.RAY_ITERATIVE_OPTIMIZATION,
         supported_worker_range=WorkerRange(1, 1024),
         supported_execution_profiles=(ExecutionProfile.LOCAL, ExecutionProfile.CLUSTER),
@@ -119,7 +109,7 @@ def _descriptor(
         flavor_id="onnx-runtime-v1",
         contract_bindings=ContractBindingSet(
             config=_binding(
-                spec.config_contract_ref or "", "6", "UnsupervisedConfigValidator"
+                spec.config_contract_ref or "", "6", "KMeansConfigValidator"
             ),
             input=_binding(_INPUT, "7", "UnlabeledDenseInputValidator"),
             output=_binding(_OUTPUT, "9", "KMeansOutputValidator"),

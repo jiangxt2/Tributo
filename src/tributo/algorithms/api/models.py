@@ -497,7 +497,8 @@ class ImplementationDescriptor:
     framework: str | None = None
     code_digest: str | None = None
     artifact_format: Literal["none", "trusted_pickle"] = "none"
-    allowed_config_keys: tuple[str, ...] = ()
+    # None delegates algorithm configuration to the implementation's contract.
+    allowed_config_keys: tuple[str, ...] | None = ()
     runtime_id: str | None = None
     worker_input_adapter_ref: QualifiedReference | None = None
     exporter_ref: QualifiedReference | None = None
@@ -573,18 +574,17 @@ class ImplementationDescriptor:
             raise AlgorithmConfigurationError(
                 "artifact_format must be 'none' or 'trusted_pickle'"
             )
-        object.__setattr__(self, "allowed_config_keys", tuple(self.allowed_config_keys))
-        if any(not isinstance(key, str) or not key for key in self.allowed_config_keys):
-            raise AlgorithmConfigurationError(
-                "allowed_config_keys must contain non-empty strings"
-            )
-        if len(set(self.allowed_config_keys)) != len(self.allowed_config_keys):
-            raise AlgorithmConfigurationError(
-                "allowed_config_keys must not contain duplicates"
-            )
-        object.__setattr__(
-            self, "allowed_config_keys", tuple(sorted(self.allowed_config_keys))
-        )
+        if self.allowed_config_keys is not None:
+            keys = tuple(self.allowed_config_keys)
+            if any(not isinstance(key, str) or not key for key in keys):
+                raise AlgorithmConfigurationError(
+                    "allowed_config_keys must contain non-empty strings"
+                )
+            if len(set(keys)) != len(keys):
+                raise AlgorithmConfigurationError(
+                    "allowed_config_keys must not contain duplicates"
+                )
+            object.__setattr__(self, "allowed_config_keys", tuple(sorted(keys)))
         sections = self.tune_config_sections
         if sections is not None:
             if isinstance(sections, str) or any(
@@ -920,10 +920,13 @@ class AlgorithmRegistration:
             raise AlgorithmConfigurationError(
                 "bundle_required formal fit must declare exporter_ref and flavor_id"
             )
-        unknown_defaults = sorted(
-            set(self.spec.default_config) - set(self.implementation.allowed_config_keys)
-        )
-        if unknown_defaults:
+        allowed = self.implementation.allowed_config_keys
+        if allowed is None:
+            if self.contract_bindings is None:
+                raise AlgorithmConfigurationError(
+                    "delegated algorithm configuration requires a config contract"
+                )
+        elif unknown_defaults := sorted(set(self.spec.default_config) - set(allowed)):
             raise AlgorithmConfigurationError(
                 f"AlgorithmSpec defaults contain undeclared key(s): {unknown_defaults}"
             )
@@ -1637,10 +1640,10 @@ class ResolvedAlgorithmPlan:
                 raise AlgorithmConfigurationError(
                     "plan input descriptor conflicts with its input binding"
                 )
-        unknown = sorted(
-            set(self.algorithm_config) - set(self.implementation.allowed_config_keys)
-        )
-        if unknown:
+        allowed = self.implementation.allowed_config_keys
+        if allowed is not None and (
+            unknown := sorted(set(self.algorithm_config) - set(allowed))
+        ):
             raise AlgorithmConfigurationError(
                 f"plan configuration contains undeclared key(s): {unknown}"
             )
@@ -1754,7 +1757,11 @@ class ResolvedAlgorithmPlan:
                 "framework": self.implementation.framework,
                 "code_digest": self.implementation.code_digest,
                 "artifact_format": self.implementation.artifact_format,
-                "allowed_config_keys": list(self.implementation.allowed_config_keys),
+                "allowed_config_keys": (
+                    list(self.implementation.allowed_config_keys)
+                    if self.implementation.allowed_config_keys is not None
+                    else None
+                ),
                 "runtime_id": self.implementation.runtime_id,
                 "worker_input_adapter_ref": (
                     str(self.implementation.worker_input_adapter_ref)
