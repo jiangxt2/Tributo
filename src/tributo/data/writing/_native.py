@@ -143,6 +143,7 @@ def create_iceberg_table(
     location: str | None,
     table_properties: dict[str, str],
     snapshot_properties: dict[str, str],
+    ray_remote_args: dict[str, Any] | None = None,
 ) -> None:
     """Write one Ray graph and publish the new table with its first snapshot."""
     import pyarrow as pa
@@ -150,6 +151,12 @@ def create_iceberg_table(
     import pyarrow.parquet as pq
     from pyiceberg.exceptions import CommitFailedException, TableAlreadyExistsError
     from pyiceberg.io.pyarrow import PyArrowFileIO
+    from pyiceberg.table import DOWNCAST_NS_TIMESTAMP_TO_US_ON_WRITE
+    from pyiceberg.utils.config import Config
+
+    parquet_options: dict[str, Any] = {}
+    if Config().get_bool(DOWNCAST_NS_TIMESTAMP_TO_US_ON_WRITE):
+        parquet_options.update(coerce_timestamps="us", allow_truncated_timestamps=True)
 
     data_location = table_properties.get("write.data.path")
     if not data_location:
@@ -174,7 +181,12 @@ def create_iceberg_table(
         raise WriteCapabilityError("Iceberg creation requires a local or S3 data path")
     filesystem = file_io.fs_by_scheme(scheme, authority)
     try:
-        dataset.write_parquet(path, filesystem=filesystem)
+        dataset.write_parquet(
+            path,
+            filesystem=filesystem,
+            ray_remote_args=ray_remote_args,
+            **parquet_options,
+        )
         files = filesystem.get_file_info(pafs.FileSelector(path, allow_not_found=True))
         file_paths: list[str] = []
         schemas: list[pa.Schema] = []

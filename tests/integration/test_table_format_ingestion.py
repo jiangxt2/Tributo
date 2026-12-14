@@ -66,12 +66,13 @@ def _iceberg_write_request(
     *,
     mode: WriteMode,
     catalog_name: str = "integration-write",
+    target: str = "default.events",
     **options: Any,
 ) -> WriteRequest:
     return WriteRequest(
         engine="ray",
         target_kind="iceberg",
-        target="default.events",
+        target=target,
         mode=mode,
         options=options,
         runtime_options={
@@ -91,6 +92,72 @@ def iceberg_write_catalog(tmp_path: Path) -> tuple[SqlCatalog, dict[str, str]]:
     catalog = SqlCatalog("integration-write", **properties)
     catalog.create_namespace("default")
     return catalog, properties
+
+
+def test_iceberg_create_downcasts_nanoseconds(
+    iceberg_write_catalog: tuple[SqlCatalog, dict[str, str]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import ray
+
+    catalog, properties = iceberg_write_catalog
+    monkeypatch.setenv("PYICEBERG_DOWNCAST_NS_TIMESTAMP_TO_US_ON_WRITE", "true")
+    source = pa.table({"event_time": pa.array([1234567891], type=pa.timestamp("ns"))})
+    receipt = default_write_gateway().execute(
+        _iceberg_write_request(properties, mode=WriteMode.CREATE),
+        RayDataHandle(ray.data.from_arrow(source)),
+    )
+    assert receipt.committed is True
+    result = catalog.load_table("default.events").scan().to_arrow()
+    assert result.schema.field("event_time").type == pa.timestamp("us")
+    assert result["event_time"].cast(pa.int64()).to_pylist() == [1234567]
+
+
+@pytest.mark.skipif(
+    not os.environ.get("TRIBUTO_TEST_ICEBERG_REST_URI"),
+    reason="requires a disposable Iceberg REST server with a shared warehouse",
+)
+def test_iceberg_rest_catalog_assigns_location() -> None:
+    import ray
+    from pyiceberg.catalog import load_catalog
+
+    properties = {
+        "type": "rest",
+        "uri": os.environ["TRIBUTO_TEST_ICEBERG_REST_URI"],
+    }
+    # This test server uses a shared filesystem and does not vend credentials.
+    properties["header.X-Iceberg-Access-Delegation"] = ""
+    catalog = load_catalog("integration-rest", **properties)
+    namespace = f"tributo_{uuid.uuid4().hex}"
+    target = f"{namespace}.events"
+    catalog.create_namespace(namespace)
+    try:
+        assert "location" not in catalog.load_namespace_properties(namespace)
+        assert not catalog.properties.get("warehouse")
+        receipt = default_write_gateway().execute(
+            _iceberg_write_request(
+                properties,
+                mode=WriteMode.APPEND,
+                catalog_name="integration-rest",
+                target=target,
+            ),
+            RayDataHandle(ray.data.from_arrow(_input_table())),
+        )
+        assert receipt.committed is True
+        table = catalog.load_table(target)
+        file_paths = table.inspect.data_files()["file_path"].to_pylist()
+        assert file_paths and all(
+            path.startswith(f"{table.location()}/data/") for path in file_paths
+        )
+        assert (
+            table.scan().to_arrow().sort_by("id").to_pylist()
+            == _input_table().to_pylist()
+        )
+    finally:
+        if catalog.table_exists(target):
+            # The test harness owns and removes the disposable warehouse.
+            catalog.drop_table(target)
+        catalog.drop_namespace(namespace)
 
 
 def test_iceberg_create_executes_lazy_prediction_once(

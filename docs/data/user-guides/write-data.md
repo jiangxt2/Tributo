@@ -45,14 +45,20 @@ boundary.
 
 The built-in Iceberg binding supports `WriteMode.CREATE`, which requires a
 new table, and can create a missing table on `APPEND` or `OVERWRITE`. Create
-the catalog namespace before writing. The binding writes the dataset once
-with Ray Data, then publishes the new table and its first data snapshot in
-one PyIceberg transaction. A missing target requires at least one output row.
+the catalog namespace before writing. For catalogs other than REST, the
+binding writes the dataset once with Ray Data, then publishes the new table
+and its first data snapshot in one PyIceberg transaction. This path requires
+at least one output row.
+
+Iceberg REST catalogs create the table through the server before Ray's
+native Iceberg write. The server can choose the table location. This path
+may sample the dataset to obtain its schema, and a write failure can leave
+the newly created table without data.
 
 The binding creates tables without partitioning or a sort order on local or
 S3 storage. Set `options["create_kwargs"]` to supply `location` and string
-`properties`. The table location defaults to the table name under its
-namespace location, or under the namespace directory in the warehouse.
+`properties`. For the atomic path, the table location defaults to the table
+name under its namespace location, or under the namespace directory in the warehouse.
 Ray workers need write access to the table's `data` directory or to the
 configured `write.data.path`. PyIceberg reads the Parquet files from the same
 directory. Prepare partitioned or sorted tables in the catalog before writing.

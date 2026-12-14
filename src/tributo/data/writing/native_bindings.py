@@ -227,6 +227,7 @@ class RayIcebergWriteBinding:
         context: WriteExecutionContext,
     ) -> WriteReceipt:
         from pyiceberg.catalog import load_catalog
+        from pyiceberg.catalog.rest import RestCatalog
         from pyiceberg.exceptions import NoSuchTableError, TableAlreadyExistsError
 
         input_handle = _require_ray(plan, input_handle, "iceberg")
@@ -238,34 +239,50 @@ class RayIcebergWriteBinding:
         )
         catalog = load_catalog(catalog_name, **properties)
         snapshot_properties = dict(plan.options.get("snapshot_properties", {}))
+        mode = plan.mode
         try:
             catalog.load_table(table_identifier)
         except NoSuchTableError:
-            create_iceberg_table(
-                input_handle.dataset,
-                catalog,
-                table_identifier,
+            if not isinstance(catalog, RestCatalog):
+                create_iceberg_table(
+                    input_handle.dataset,
+                    catalog,
+                    table_identifier,
+                    location=location,
+                    table_properties=table_properties,
+                    snapshot_properties=snapshot_properties,
+                )
+                return write_receipt(
+                    plan=plan,
+                    binding_id=self.binding_id,
+                    native_api="pyiceberg.catalog.Catalog.create_table_transaction",
+                )
+            # REST servers can assign both the location and the table's storage
+            # credentials. Let the catalog create it before Ray writes any files.
+            schema = input_handle.dataset.schema()
+            catalog.create_table(
+                identifier=table_identifier,
+                schema=getattr(schema, "base_schema", schema),
                 location=location,
-                table_properties=table_properties,
-                snapshot_properties=snapshot_properties,
+                properties=table_properties,
             )
-            native_api = "pyiceberg.catalog.Catalog.create_table_transaction"
+            if mode is WriteMode.CREATE:
+                mode = WriteMode.APPEND
         else:
-            if plan.mode is WriteMode.CREATE:
+            if mode is WriteMode.CREATE:
                 raise TableAlreadyExistsError("Iceberg target table already exists")
-            kwargs: dict[str, Any] = {
-                "table_identifier": table_identifier,
-                "catalog_kwargs": {"name": catalog_name, **properties},
-                "mode": ray_mode(plan.mode),
-            }
-            if "snapshot_properties" in plan.options:
-                kwargs["snapshot_properties"] = snapshot_properties
-            input_handle.dataset.write_iceberg(**kwargs)
-            native_api = "ray.data.Dataset.write_iceberg"
+        kwargs: dict[str, Any] = {
+            "table_identifier": table_identifier,
+            "catalog_kwargs": {"name": catalog_name, **properties},
+            "mode": ray_mode(mode),
+        }
+        if "snapshot_properties" in plan.options:
+            kwargs["snapshot_properties"] = snapshot_properties
+        input_handle.dataset.write_iceberg(**kwargs)
         return write_receipt(
             plan=plan,
             binding_id=self.binding_id,
-            native_api=native_api,
+            native_api="ray.data.Dataset.write_iceberg",
         )
 
 
