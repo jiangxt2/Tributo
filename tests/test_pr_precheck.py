@@ -143,6 +143,53 @@ def test_static_tool_unavailable_fails(monkeypatch: pytest.MonkeyPatch) -> None:
     assert all(issue.startswith("FAIL:") for issue in issues)
 
 
+def test_spelling_reports_the_word_before_the_build_summary(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    precheck = _load_precheck()
+    monkeypatch.delenv("SPHINXBUILD", raising=False)
+    diagnostic = "docs/guide.md:27: : Spell check: unpartitioned"
+
+    def fail_spelling(
+        command: list[str], **kwargs: object
+    ) -> subprocess.CompletedProcess[str]:
+        assert command == [
+            "make",
+            "spelling",
+            "SPHINXBUILD=.docs-venv/bin/sphinx-build",
+        ]
+        assert kwargs["cwd"] == str(tmp_path)
+        return subprocess.CompletedProcess(
+            command, 2, stdout=diagnostic + "\nprogress" * 50, stderr="Error 1"
+        )
+
+    monkeypatch.setattr(precheck.subprocess, "run", fail_spelling)
+    issues = precheck.check_docs_spelling(str(tmp_path))
+    assert len(issues) == 1
+    assert issues[0].startswith("FAIL:")
+    assert diagnostic in issues[0]
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        pytest.param(FileNotFoundError("make unavailable"), id="missing-tool"),
+        pytest.param(subprocess.TimeoutExpired("make spelling", 120), id="timeout"),
+    ],
+)
+def test_spelling_cannot_run_fails(
+    monkeypatch: pytest.MonkeyPatch, error: Exception
+) -> None:
+    precheck = _load_precheck()
+
+    def unavailable(*args: object, **kwargs: object) -> None:
+        raise error
+
+    monkeypatch.setattr(precheck.subprocess, "run", unavailable)
+    issues = precheck.check_docs_spelling(str(ROOT))
+    assert issues == [f"FAIL: documentation spelling check could not run: {error}"]
+
+
 def test_main_reports_static_checks_and_returns_failure(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -165,17 +212,25 @@ def test_main_reports_static_checks_and_returns_failure(
     assert exit_info.value.code == 1
     output = capsys.readouterr().out
     assert "FAIL: audit" in output
+    assert "Documentation spelling" not in output
     assert "tests not run" in output
 
 
+@pytest.mark.parametrize(
+    "changed_path",
+    ["docs/example.md", "docs/spelling_wordlist.txt", "docs/conf.py", "Makefile"],
+)
 def test_main_succeeds_when_static_checks_pass(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    changed_path: str,
 ) -> None:
     precheck = _load_precheck()
     monkeypatch.setattr(precheck.sys, "argv", ["precheck", "--worktree", str(ROOT)])
-    monkeypatch.setattr(precheck, "get_changed_files", lambda root: ["docs/example.md"])
+    monkeypatch.setattr(precheck, "get_changed_files", lambda root: [changed_path])
     for name in (
         "check_format_lint",
+        "check_docs_spelling",
         "check_dependency_resolution",
         "check_ci_test_policy",
         "check_python_safety",
@@ -186,5 +241,6 @@ def test_main_succeeds_when_static_checks_pass(
         monkeypatch.setattr(precheck, name, lambda *args: [])
     precheck.main()
     output = capsys.readouterr().out
+    assert "Documentation spelling: PASS" in output
     assert "RESULT: 0 error(s), 0 warning(s); tests not run" in output
     assert "Public API:" not in output
