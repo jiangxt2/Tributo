@@ -45,6 +45,7 @@ from tributo.training.config import apply_dot_overrides
 from tributo.training.tune_space import (
     _check_search_prefix_conflict,
     _validate_search_param_path,
+    _validate_search_target,
 )
 from tributo.util.annotations import PublicAPI
 
@@ -232,6 +233,7 @@ class PortableTuneRunner:
         seen: set[str] = set()
         effective_config = deep_thaw(descriptor.registration.spec.default_config)
         effective_config.update(deep_thaw(request.algorithm_request.algorithm_config))
+        optional_sections = descriptor.registration.implementation.tune_config_sections
         for path, value in search_space.items():
             _validate_search_param_path(path)
             _check_search_prefix_conflict(path, seen)
@@ -249,18 +251,9 @@ class PortableTuneRunner:
                 raise JobConfigurationError(
                     "portable Tune param_space must use flat dot-path keys"
                 )
-            parent = effective_config
-            for key in path.split(".")[:-1]:
-                child = parent.setdefault(key, {})
-                if not isinstance(child, dict):
-                    raise JobConfigurationError(
-                        f"Search path {path!r}: non-mapping parent"
-                    )
-                parent = child
-            if isinstance(parent.get(path.split(".")[-1]), Mapping):
-                raise JobConfigurationError(
-                    f"Search path {path!r}: target is a mapping"
-                )
+            _validate_search_target(
+                effective_config, path, optional_sections=optional_sections
+            )
         distribution = descriptor.registration.distribution_spec
         if distribution is None:
             raise JobConfigurationError("portable Tune descriptor is not distributed")

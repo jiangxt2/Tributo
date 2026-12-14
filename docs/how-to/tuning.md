@@ -52,7 +52,9 @@ reports a Bundle ID. Read the run's worker receipt and validation metric in
 ## Choose a parameter for another algorithm
 
 Use a parameter declared by that algorithm's configuration. XGBoost exposes
-parameters such as `model.max_depth`. DNN and PU expose
+parameters such as `model.max_depth`. The CLI and SDK can target a parameter
+in an omitted `model` or `training` section for XGBoost. Use a specific
+parameter path and keep each parent section a mapping. DNN and PU expose
 `optimizer.learning_rate`. Use a metric emitted by the chosen algorithm.
 Portable Tune requires `Capability.TUNABLE`. The X-Learner workflow uses its
 explicit stage configuration.
