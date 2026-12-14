@@ -27,6 +27,7 @@ services:
       PYTHONDONTWRITEBYTECODE: "1"
       OMP_NUM_THREADS: "1"
       RAY_TRAIN_V2_ENABLED: "1"
+      RAY_JOB_START_TIMEOUT_SECONDS: "30"
       TRIBUTO_CPU_IO_WHEEL: ${TRIBUTO_CPU_IO_WHEEL:?set by test runner}
       S3_ENDPOINT: http://storage:9000
       AWS_ENDPOINT_URL_S3: http://storage:9000

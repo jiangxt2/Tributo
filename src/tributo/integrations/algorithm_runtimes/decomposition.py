@@ -10,6 +10,7 @@ from typing import Any, cast
 
 import ray
 
+from tributo._common.cpu_io import cpu_io_call
 from tributo.algorithms.api import (
     AlgorithmConfigurationError,
     AlgorithmExecutionError,
@@ -201,7 +202,9 @@ def execution_result(
         raise AlgorithmConfigurationError(
             "decomposition exporter reference is not callable"
         )
-    result = exporter(model=model, plan=plan, run_id=run_id)
+    result = cpu_io_call(
+        plan.runtime.cpu_io, exporter, model=model, plan=plan, run_id=run_id
+    )
     if not isinstance(result, AlgorithmExecutionResult):
         raise AlgorithmExecutionError(
             "decomposition exporter must return AlgorithmExecutionResult"

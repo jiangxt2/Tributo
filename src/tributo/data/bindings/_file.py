@@ -92,6 +92,8 @@ class RayFileBinding:
         else:
             # In Ray 2.59, the V2 ListFiles operator has no per-read label
             # parameter. Use the native V1 reader in this isolated plan task.
+            # Remove the override once V2 passes the isolation test with both
+            # file listing and scan tasks constrained to the CPU pool.
             context = ray.data.DataContext.get_current()
             previous_v2 = context.use_datasource_v2
             previous_labels = context.execution_options.label_selector

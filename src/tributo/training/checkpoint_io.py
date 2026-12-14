@@ -1,4 +1,4 @@
-"""Route Ray Train checkpoint I/O through the selected CPU node pool."""
+"""Route checkpoint I/O through the selected CPU node pool."""
 
 from __future__ import annotations
 
@@ -10,6 +10,11 @@ from typing import TYPE_CHECKING, Any, TypeVar
 from uuid import uuid4
 
 from tributo._common.cpu_io import CpuIOConfig, cpu_io_call, current_cpu_io
+from tributo.training.checkpoint import (
+    _is_s3_uri,
+    materialize_checkpoint_directory,
+    publish_checkpoint_directory,
+)
 
 if TYPE_CHECKING:
     from ray.train import Checkpoint
@@ -44,6 +49,39 @@ def _local_checkpoint(files: Mapping[str, bytes]) -> Iterator[str]:
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(data)
         yield directory
+
+
+def _publish_directory(target: str, files: Mapping[str, bytes]) -> str:
+    with _local_checkpoint(files) as directory:
+        return publish_checkpoint_directory(directory, target)
+
+
+def publish_runtime_checkpoint(
+    source: Path, target: str, policy: CpuIOConfig | None
+) -> str:
+    """Publish an S3 checkpoint from the CPU pool using the existing format."""
+    if policy is None or not _is_s3_uri(target):
+        return publish_checkpoint_directory(source, target)
+    return cpu_io_call(policy, _publish_directory, target, _directory_files(source))
+
+
+def _read_directory(target: str | Path) -> dict[str, bytes]:
+    with materialize_checkpoint_directory(target) as directory:
+        return _directory_files(directory)
+
+
+@contextmanager
+def open_runtime_checkpoint(
+    target: str | Path, policy: CpuIOConfig | None
+) -> Iterator[Path]:
+    """Stage S3 checkpoint contents locally for the runtime that restores them."""
+    if policy is None or not _is_s3_uri(target):
+        with materialize_checkpoint_directory(target) as directory:
+            yield directory
+        return
+    files = cpu_io_call(policy, _read_directory, target)
+    with _local_checkpoint(files) as directory:
+        yield Path(directory)
 
 
 def _persist_checkpoint(

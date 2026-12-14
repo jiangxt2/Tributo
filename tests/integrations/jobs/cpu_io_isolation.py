@@ -5,10 +5,12 @@ from __future__ import annotations
 import io
 import os
 import socket
+import subprocess
 import time
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, cast
 from unittest.mock import patch
 
 import boto3
@@ -18,6 +20,7 @@ import pyarrow.fs as fs
 import pyarrow.parquet as pq
 import ray
 from botocore.config import Config
+from ray.job_submission import JobStatus, JobSubmissionClient
 from ray.train import RunConfig
 from ray.train.v2.api.config import ScalingConfig
 from ray.train.v2.api.data_parallel_trainer import DataParallelTrainer
@@ -25,14 +28,17 @@ from ray.util.state import list_actors
 
 from tributo._common.cpu_io import cpu_io_task
 from tributo.algorithms import (
+    AlgorithmExecutionResult,
     AlgorithmOperation,
     AlgorithmRequest,
     ExecutionProfile,
     ExecutionRequest,
     InputBinding,
+    ResultPolicy,
     WorkerResources,
     build_algorithm_dispatcher,
 )
+from tributo.algorithms.api import ResolvedAlgorithmPlan
 from tributo.algorithms.spi import InputExecutionContext, InputResolutionContext
 from tributo.data import (
     CpuIOConfig,
@@ -52,18 +58,21 @@ from tributo.inference import (
     RayExecutionPolicy,
     TensorInputBinding,
     TensorOutputBinding,
-    run_inference,
 )
 from tributo.inference.contracts import ResolvedModelSelection
+from tributo.inference.job_runner import wait_for_job
 from tributo.integrations.algorithm_inputs import (
     INGESTION_RESOLVER_ID,
     IngestionInputInvocation,
 )
+from tributo.integrations.algorithm_runtimes.decomposition import execution_result
 from tributo.integrations.model_runtimes.bundle import BundlePredictionKernelFactory
 from tributo.integrations.sinks.parquet import ParquetResultSink
 from tributo.training.checkpoint_io import (
     fit_on_cpu,
     open_checkpoint,
+    open_runtime_checkpoint,
+    publish_runtime_checkpoint,
     report_checkpoint,
 )
 
@@ -136,6 +145,42 @@ def _check_checkpoint(checkpoint: Any, address: str) -> None:
     _assert_storage_blocked(address)
     with cpu_io_scope(CPU), open_checkpoint(checkpoint) as directory:
         assert (Path(directory) / "model.txt").read_text() == "saved on CPU"
+
+
+def _export_from_cpu(**kwargs: Any) -> AlgorithmExecutionResult:
+    assert ray.get_runtime_context().get_node_labels()["tributo-pool"] == "cpu"
+    return AlgorithmExecutionResult(
+        status="succeeded", outputs={"bundle_uri": f"s3://{BUCKET}/runtime-bundle"}
+    )
+
+
+@ray.remote(num_cpus=1, label_selector=COMPUTE)
+def _check_runtime_storage(address: str) -> None:
+    _assert_storage_blocked(address)
+    plan = SimpleNamespace(
+        runtime=SimpleNamespace(cpu_io=CPU),
+        distribution_spec=SimpleNamespace(result_policy=ResultPolicy.BUNDLE_REQUIRED),
+        implementation=SimpleNamespace(exporter_ref="test-exporter"),
+    )
+    with patch(
+        "tributo.integrations.algorithm_runtimes.decomposition._load_reference",
+        return_value=_export_from_cpu,
+    ):
+        assert (
+            execution_result(
+                model=None, plan=cast(ResolvedAlgorithmPlan, plan), run_id="test"
+            ).status
+            == "succeeded"
+        )
+    target = f"s3://{BUCKET}/runtime-checkpoint"
+    with TemporaryDirectory() as directory:
+        source = Path(directory)
+        (source / "state.bin").write_bytes(b"runtime-state")
+        (source / "manifest.json").write_text("{}", encoding="utf-8")
+        assert publish_runtime_checkpoint(source, target, CPU) == target
+    with open_runtime_checkpoint(target, CPU) as restored:
+        assert (restored / "state.bin").read_bytes() == b"runtime-state"
+        assert (restored / "manifest.json").read_text(encoding="utf-8") == "{}"
 
 
 def _write_parquet(client: Any, key: str, table: pa.Table) -> None:
@@ -232,6 +277,20 @@ def _local_scores(bundle: BundleRef, features: np.ndarray, address: str) -> np.n
     return scores
 
 
+def _submit_detached(request: InferenceRequest, dashboard_url: str) -> str:
+    with TemporaryDirectory() as directory:
+        config = Path(directory) / "request.json"
+        config.write_text(request.model_dump_json(), encoding="utf-8")
+        result = subprocess.run(
+            ["tributo", "infer", "--config", str(config), "--master", dashboard_url],
+            text=True,
+            capture_output=True,
+            timeout=15,
+        )
+    assert result.returncode == 0, result.stderr
+    return result.stdout.strip().splitlines()[-1]
+
+
 def _check_dnn(client: Any, compute_node: str, address: str) -> None:
     rng = np.random.default_rng(7)
     features = rng.normal(size=(TRAIN_ROWS + 16, len(FEATURES))).astype(np.float32)
@@ -287,12 +346,24 @@ def _check_dnn(client: Any, compute_node: str, address: str) -> None:
         ),
         result_sink=ParquetResultSinkRequest(uri=f"s3://{BUCKET}/dnn/predictions"),
     )
-    result = run_inference(request)
-    assert result.status == "succeeded", result.failure
-    assert result.manifest_sha256 == bundle.manifest_sha256
-    actors = list_actors(
-        filters=[("job_id", "=", ray.get_runtime_context().get_job_id())]
+    dashboard_url = "http://127.0.0.1:8265"
+    jobs = JobSubmissionClient(dashboard_url)
+    missing_pool = CpuIOConfig(label_selector={"tributo-pool": "missing-cpu-pool"})
+    blocked = request.model_copy(
+        update={
+            "execution": request.execution.model_copy(update={"cpu_io": missing_pool}),
+            "result_sink": ParquetResultSinkRequest(uri=f"s3://{BUCKET}/dnn/blocked"),
+        }
     )
+    blocked_id = _submit_detached(blocked, dashboard_url)
+    success_id = _submit_detached(request, dashboard_url)
+    result = wait_for_job(jobs, success_id, timeout=70)
+    assert result["status"] is JobStatus.SUCCEEDED, result["logs"]
+    assert (
+        jobs.get_job_info(success_id).driver_node_id
+        == ray.get_runtime_context().get_node_id()
+    )
+    actors = list_actors()
     assert {
         actor.node_id for actor in actors if "KernelBatchPredictor" in actor.class_name
     } == {compute_node}
@@ -306,6 +377,15 @@ def _check_dnn(client: Any, compute_node: str, address: str) -> None:
     np.testing.assert_allclose(scores, expected, rtol=1e-5, atol=1e-6)
     print(
         "Isolated DNN batch scores matched the ONNX Bundle and Parquet row IDs",
+        flush=True,
+    )
+    assert wait_for_job(jobs, blocked_id, timeout=50)["status"] is JobStatus.FAILED
+    info = jobs.get_job_info(blocked_id)
+    assert "Job supervisor actor failed to start within" in (info.message or "")
+    assert info.driver_exit_code is None
+    assert client.list_objects_v2(Bucket=BUCKET, Prefix="dnn/blocked/")["KeyCount"] == 0
+    print(
+        "Detached inference honored CPU placement and failed without a matching pool",
         flush=True,
     )
 
@@ -373,6 +453,8 @@ def main() -> None:
         flush=True,
     )
     _check_dnn(client, compute_node, address)
+    ray.get(_check_runtime_storage.remote(address), timeout=25)
+    print("Classical runtime export and S3 checkpoint handoff passed", flush=True)
     ray.get(_check_cpu_task_start_timeout.remote(), timeout=30)
     print("CPU I/O placement deadline and long operation checks passed", flush=True)
 

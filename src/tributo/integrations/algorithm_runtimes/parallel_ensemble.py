@@ -42,9 +42,9 @@ from tributo.integrations.algorithm_runtimes.decomposition import (
     runtime_identity,
     serialized,
 )
-from tributo.training.checkpoint import (
-    materialize_checkpoint_directory,
-    publish_checkpoint_directory,
+from tributo.training.checkpoint_io import (
+    open_runtime_checkpoint,
+    publish_runtime_checkpoint,
 )
 from tributo.util.annotations import DeveloperAPI
 
@@ -197,7 +197,7 @@ def _write_checkpoint(
             json.dumps(manifest, sort_keys=True, separators=(",", ":")),
             encoding="utf-8",
         )
-        return publish_checkpoint_directory(directory, target)
+        return publish_runtime_checkpoint(directory, target, plan.runtime.cpu_io)
 
 
 def _load_checkpoint(
@@ -208,7 +208,7 @@ def _load_checkpoint(
     if plan.runtime.resume_from is None:
         return {}
     target = plan.runtime.resume_from
-    with materialize_checkpoint_directory(target) as directory:
+    with open_runtime_checkpoint(target, plan.runtime.cpu_io) as directory:
         try:
             manifest = json.loads((directory / "manifest.json").read_text())
         except (OSError, json.JSONDecodeError) as exc:

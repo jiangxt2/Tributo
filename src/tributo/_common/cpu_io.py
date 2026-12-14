@@ -9,6 +9,7 @@ from typing import Any, TypeVar, cast
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from tributo._common.immutable import FrozenDict
 from tributo.util.annotations import PublicAPI
 
 _T = TypeVar("_T")
@@ -32,7 +33,7 @@ class CpuIOConfig(BaseModel):
             for key, label in value.items()
         ):
             raise ValueError("CPU I/O requires nonempty, exact node label matches")
-        return dict(value)
+        return FrozenDict(value)
 
 
 _ACTIVE: ContextVar[CpuIOConfig | None] = ContextVar("tributo_cpu_io", default=None)
@@ -99,7 +100,7 @@ def cpu_io_task(
     import ray
 
     task: Any = ray.remote(num_cpus=0, max_retries=0)(_run_io_on_cpu)
-    results = task.options(label_selector=policy.label_selector).remote(
+    results = task.options(label_selector=dict(policy.label_selector)).remote(
         policy, operation, args, kwargs
     )
     ready, _ = ray.wait([results], timeout=_CPU_IO_START_TIMEOUT_SECONDS)
@@ -116,7 +117,7 @@ def cpu_io_task(
 def io_read_options() -> dict[str, Any]:
     """Return named Ray Data options for one read operator."""
     policy = current_cpu_io()
-    return {"label_selector": policy.label_selector} if policy else {}
+    return {"label_selector": dict(policy.label_selector)} if policy else {}
 
 
 def io_connector_options(existing: Mapping[str, Any] | None = None) -> dict[str, Any]:

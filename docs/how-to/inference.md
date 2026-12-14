@@ -146,4 +146,12 @@ For multiple detached attempts with `submit_inference_request_with_retry`,
 provide the Bundle's `expected_manifest_sha256` so retries use the same
 model version.
 
+Detached submission returns a job ID without waiting for the CPU pool.
+If no matching node becomes available, Ray Jobs marks the pending job as
+failed at its startup deadline. Ray defaults to 900 seconds and reads
+`RAY_JOB_START_TIMEOUT_SECONDS` from the Jobs server environment. An SDK
+wait timeout (180 seconds by default) ends the local wait only. The
+120-second Tributo CPU I/O task startup deadline applies after the job
+starts, when it submits an I/O helper task.
+
 You can also use `run_inference` from a connected Ray driver.

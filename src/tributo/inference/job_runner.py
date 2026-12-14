@@ -393,7 +393,7 @@ def _submit_deferred_request(
         attempt_id=attempt_id,
         submission_id=submission_id,
         request_digest=request_digest,
-        entrypoint_label_selector=cpu_io.label_selector,
+        entrypoint_label_selector=dict(cpu_io.label_selector),
     )
 
 
@@ -442,7 +442,9 @@ def _submit_resolved_plan(
         submission_id=plan.submission_id,
         request_digest=plan.plan_digest,
         entrypoint_label_selector=(
-            plan.execution.cpu_io.label_selector if plan.execution.cpu_io else None
+            dict(plan.execution.cpu_io.label_selector)
+            if plan.execution.cpu_io
+            else None
         ),
     )
     logger.info(

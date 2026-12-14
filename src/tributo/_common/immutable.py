@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 from enum import Enum
-from typing import Any
+from typing import Any, Never
 
 # ---------------------------------------------------------------------------
 # FrozenDict
@@ -79,6 +79,11 @@ class FrozenDict(dict[str, Any]):
 
     def update(self, *args: Any, **kwargs: Any) -> None:  # type: ignore[override]
         raise TypeError("FrozenDict is immutable")
+
+    def _reject_merge(self, other: object, /) -> Never:
+        raise TypeError("FrozenDict is immutable")
+
+    __ior__ = _reject_merge
 
     # -- hash / equality -----------------------------------------------------
 
