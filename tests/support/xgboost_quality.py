@@ -69,3 +69,26 @@ def assert_quality(metrics: Mapping[str, float]) -> None:
         f"held-out roc_auc={metrics['roc_auc']} is below "
         f"{QUALITY_THRESHOLDS['min_roc_auc']}"
     )
+
+
+def assert_quality_evidence(evidence: Mapping[str, Any], wheel_digest: str) -> None:
+    """Check the same evidence before publishing and after reading the result."""
+    assert evidence["cluster_nodes"] >= 2
+    assert evidence["worker_count"] == 2
+    assert {worker["rank"] for worker in evidence["workers"]} == {0, 1}
+    assert evidence["core_wheel_sha256"] == wheel_digest
+    assert evidence["worker_wheels"] == {
+        worker["worker_id"]: wheel_digest for worker in evidence["workers"]
+    }
+    failure = evidence["missing_feature"]
+    assert failure["submission_id"]
+    assert failure["status"] == "failed"
+    assert failure["missing"] == FEATURE_NAMES[0], "missing feature diagnostic"
+    assert set(evidence["predictions"]) == {"inference", "native"}
+    assert evidence["data"]["training_input_blocks"] == {"train": 4, "validation": 4}
+    assert_quality(evidence["reference_metrics"])
+    expected_rows = evidence["data"]["split_rows"]["test"]
+    for prediction in evidence["predictions"].values():
+        assert set(prediction["worker_wheels"].values()) == {wheel_digest}
+        assert prediction["sample_count"] == prediction["unique_ids"] == expected_rows
+        assert_quality(prediction["metrics"])

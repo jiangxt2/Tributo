@@ -181,6 +181,8 @@ class _MissingTransformColumnError(ValueError):
 def _require_columns(columns: tuple[str, ...], schema: pa.Schema, name: str) -> None:
     for column in columns:
         if schema.get_field_index(column) == -1:
+            if schema.get_all_field_indices(column):
+                raise ValueError(f"Column {column!r} is ambiguous in schema for {name}")
             raise _MissingTransformColumnError(
                 f"Column {column!r} not found in schema for {name}. "
                 f"Available: {schema.names}",

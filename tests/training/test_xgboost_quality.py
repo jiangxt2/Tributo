@@ -16,7 +16,7 @@ from click.testing import CliRunner
 from ray.job_submission import JobStatus, JobSubmissionClient
 
 from tests.support.core_wheel import core_wheel_runtime_env
-from tests.support.xgboost_quality import FEATURE_NAMES, assert_quality
+from tests.support.xgboost_quality import assert_quality_evidence
 from tributo._common import DEFAULT_DASHBOARD_URL
 from tributo.cli import main
 from tributo.training import wait_for_job
@@ -169,24 +169,7 @@ def test_xgboost_training_and_persisted_predictions_preserve_quality(
             assert phase.count(message) == int(role in recovered), phase
     evidence = json.loads(result_path.read_text(encoding="utf-8"))
     assert evidence["status"] == "succeeded"
-    assert evidence["cluster_nodes"] >= 2
-    assert evidence["worker_count"] == 2
-    assert {worker["rank"] for worker in evidence["workers"]} == {0, 1}
-    digest = runtime_env["env_vars"]["TRIBUTO_CORE_WHEEL_SHA256"]
-    assert evidence["core_wheel_sha256"] == digest
-    assert evidence["worker_wheels"] == {
-        worker["worker_id"]: digest for worker in evidence["workers"]
-    }
-    failure = evidence["missing_feature"]
-    assert failure["submission_id"]
-    assert failure["status"] == "failed"
-    assert failure["missing"] == FEATURE_NAMES[0]
-    assert set(evidence["predictions"]) == {"inference", "native"}
-    assert evidence["data"]["training_input_blocks"] == {"train": 4, "validation": 4}
-    assert_quality(evidence["reference_metrics"])
-    expected_rows = evidence["data"]["split_rows"]["test"]
-    for prediction in evidence["predictions"].values():
-        assert set(prediction["worker_wheels"].values()) == {digest}
-        assert prediction["sample_count"] == prediction["unique_ids"] == expected_rows
-        assert_quality(prediction["metrics"])
+    assert_quality_evidence(
+        evidence, runtime_env["env_vars"]["TRIBUTO_CORE_WHEEL_SHA256"]
+    )
     print("XGBOOST_QUALITY_RESULT: " + json.dumps(evidence), flush=True)

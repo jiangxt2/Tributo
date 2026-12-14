@@ -28,6 +28,7 @@ from tests.support.xgboost_quality import (
     QUALITY_THRESHOLDS,
     TRAINING_OPTIONS,
     assert_quality,
+    assert_quality_evidence,
     quality_data,
     quality_metrics,
 )
@@ -441,7 +442,6 @@ def _verify(root: Path) -> dict[str, Any]:
         print(f"XGBOOST_QUALITY_PHASE: batch-{role}", flush=True)
         predictions[role] = _infer(root, paths["test"], bundle, role, test, expected)
     return {
-        "status": "succeeded",
         "cluster_nodes": sum(node["Alive"] for node in ray.nodes()),
         "worker_count": len(receipt.workers),
         "worker_wheels": _worker_wheels(root / "train-workers"),
@@ -505,6 +505,8 @@ def main() -> None:
         versions=versions,
         core_wheel_sha256=wheel_digest,
     )
+    assert_quality_evidence(result, wheel_digest)
+    result["status"] = "succeeded"
     result_path.write_text(json.dumps(result, indent=2, allow_nan=False) + "\n")
     print("XGBOOST_QUALITY_RESULT: " + json.dumps(result, allow_nan=False), flush=True)
 

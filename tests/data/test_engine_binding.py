@@ -714,6 +714,7 @@ def test_framework_binding_diagnostic_rejects_credentials() -> None:
     ("first_party", "column", "expected"),
     [
         pytest.param(True, "signal", "signal", id="first-party"),
+        pytest.param(True, "ambiguous", None, id="duplicate-schema-column"),
         pytest.param(False, "signal", None, id="third-party"),
         pytest.param(True, "unsafe\ncolumn", None, id="unsafe-identifier"),
         pytest.param(True, "api_key", None, id="credential-like-identifier"),
@@ -729,7 +730,13 @@ def test_missing_transform_column_stays_in_safe_metadata(
                 ConcreteTransformCompiler().compile(
                     TransformPipeline(steps=(SelectColumns(columns=(column,)),)),
                     TransformBackend.RAY,
-                    pa.schema([("private_source_column", pa.int64())]),
+                    pa.schema(
+                        [
+                            ("private_source_column", pa.int64()),
+                            ("ambiguous", pa.int64()),
+                            ("ambiguous", pa.float64()),
+                        ]
+                    ),
                 )
             raise AssertionError("missing column should interrupt compilation")
 
