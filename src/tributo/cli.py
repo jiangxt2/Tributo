@@ -1307,7 +1307,7 @@ def algo_config_schema(name: str):
     help="Path to config JSON file",
 )
 def algo_validate(algo_name: str, config_path: str):
-    """Validate a config against a portable algorithm's declared contract."""
+    """Validate a config against the algorithm's default fit implementation."""
     from tributo.algorithms.api import AlgorithmOperation
     from tributo.algorithms.core.contracts import resolve_algorithm_config
     from tributo.training.registry import get_execution_registry
@@ -1747,7 +1747,9 @@ def tune_run(
         )
         space_spec = parse_search_space(space)
         if descriptor.registration.implementation.tune_config_sections is None:
-            effective_config = deep_thaw(descriptor.registration.spec.default_config)
+            effective_config = dict(
+                deep_thaw(descriptor.registration.spec.default_config)
+            )
             effective_config.update(deep_thaw(execution_config.algorithm_config))
             validate_search_targets(effective_config, space_spec)
         warn_search_space_conflicts(execution_config.algorithm_config, space_spec)

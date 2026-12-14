@@ -323,11 +323,11 @@ def validate_search_targets(
     effective_config: dict[str, Any],
     space_spec: SearchSpaceSpec,
 ) -> None:
-    """Validate that search paths target existing, non-scalar-compatible nodes.
+    """Validate that each search path has mapping parents and a non-mapping target.
 
     Raises:
-        JobConfigurationError: A search path would replace a mapping with
-            a scalar, or vice versa.
+        JobConfigurationError: A parent is missing or scalar, or a target would
+            replace a mapping.
     """
     for param in space_spec.parameters:
         _validate_search_target(effective_config, param.path, optional_sections=())
@@ -336,7 +336,10 @@ def validate_search_targets(
 def _validate_search_target(
     config: dict[str, Any], path: str, *, optional_sections: tuple[str, ...] | None
 ) -> None:
-    """Resolve a search target; None keeps the legacy SDK's open parent paths."""
+    """Create declared optional parents while validating a path.
+
+    Descriptors without declarations use ``None`` for legacy SDK behavior.
+    """
     keys = path.split(".")
     parent = config
     for depth, key in enumerate(keys[:-1], start=1):
@@ -355,8 +358,8 @@ def _validate_search_target(
         parent = child
     if path in (optional_sections or ()) or isinstance(parent.get(keys[-1]), Mapping):
         raise JobConfigurationError(
-            f"Search path {path!r}: target is a mapping — "
-            "use a more specific path instead of replacing an entire section"
+            f"Search path {path!r}: target is a mapping. "
+            "Use a more specific path instead of replacing an entire section."
         )
 
 

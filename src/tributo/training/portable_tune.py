@@ -233,6 +233,7 @@ class PortableTuneRunner:
         seen: set[str] = set()
         effective_config = deep_thaw(descriptor.registration.spec.default_config)
         effective_config.update(deep_thaw(request.algorithm_request.algorithm_config))
+        optional_sections = descriptor.registration.implementation.tune_config_sections
         for path, value in search_space.items():
             _validate_search_param_path(path)
             _check_search_prefix_conflict(path, seen)
@@ -251,9 +252,7 @@ class PortableTuneRunner:
                     "portable Tune param_space must use flat dot-path keys"
                 )
             _validate_search_target(
-                effective_config,
-                path,
-                optional_sections=descriptor.registration.implementation.tune_config_sections,
+                effective_config, path, optional_sections=optional_sections
             )
         distribution = descriptor.registration.distribution_spec
         if distribution is None:

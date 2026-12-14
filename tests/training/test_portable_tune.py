@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import replace
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -38,7 +39,6 @@ from tributo.algorithms.builtin.tabular_torch.descriptor import (
     DNN_DESCRIPTOR,
     PU_DESCRIPTOR,
 )
-from tributo.algorithms.builtin.xgboost.descriptor import XGBOOST_DESCRIPTOR
 from tributo.algorithms.core import AlgorithmPlanner, AlgorithmRegistrationRegistry
 from tributo.algorithms.input import FakeInputResolver
 from tributo.algorithms.spi import InputExecutionContext, InputResolutionContext
@@ -54,17 +54,7 @@ from tributo.training.portable_tune import (
 )
 
 
-@pytest.mark.parametrize(
-    ("search_path", "defaults", "optional_sections"),
-    [
-        ("training.seed", {"training": {"seed": 0}}, None),
-        ("model.feature_fraction_seed", {}, ("model",)),
-    ],
-    ids=["legacy", "declared-model-section"],
-)
-def test_tune_cli_uses_portable_request_and_input_contexts(
-    tmp_path, search_path, defaults, optional_sections
-) -> None:
+def test_tune_cli_uses_portable_request_and_input_contexts(tmp_path) -> None:
     from tributo.cli import main
 
     config = tmp_path / "execution.json"
@@ -88,7 +78,9 @@ def test_tune_cli_uses_portable_request_and_input_contexts(
     )
     space = tmp_path / "space.json"
     space.write_text(
-        json.dumps({"search_space": {search_path: {"type": "choice", "values": [3]}}})
+        json.dumps(
+            {"search_space": {"training.seed": {"type": "choice", "values": [3]}}}
+        )
     )
     with (
         patch(
@@ -98,10 +90,10 @@ def test_tune_cli_uses_portable_request_and_input_contexts(
         patch("tributo.training.portable_tune.extract_best_params", return_value={}),
         patch("tributo.algorithms.core.RayRuntimeManager") as manager,
     ):
-        descriptor.return_value.registration.spec.default_config = defaults
-        descriptor.return_value.registration.implementation.tune_config_sections = (
-            optional_sections
-        )
+        descriptor.return_value.registration.spec.default_config = {
+            "training": {"seed": 0}
+        }
+        descriptor.return_value.registration.implementation.tune_config_sections = None
         manager.return_value.open.return_value = MagicMock()
         result = CliRunner().invoke(
             main,
@@ -125,7 +117,7 @@ def test_tune_cli_uses_portable_request_and_input_contexts(
     assert args[1].algorithm_request.algorithm == "external_map_reduce"
     assert isinstance(args[2], tune.TuneConfig)
     assert args[2].metric == "loss"
-    assert set(args[3]) == {search_path}
+    assert set(args[3]) == {"training.seed"}
     assert args[4].values == args[5].values
     assert "tributo.cli-input" in args[4].values
     runner.return_value.run.assert_called_once()
@@ -747,15 +739,6 @@ def test_native_tune_rejects_invalid_parameters_and_scheduler(
 
 def test_native_tune_accepts_missing_optional_config_section() -> None:
     descriptor, request = _descriptor_and_request()
-    descriptor = replace(
-        descriptor,
-        registration=replace(
-            descriptor.registration,
-            implementation=replace(
-                descriptor.registration.implementation, tune_config_sections=("model",)
-            ),
-        ),
-    )
 
     def make_runner(config: dict, path: str) -> PortableTuneRunner:
         return PortableTuneRunner(
@@ -773,112 +756,128 @@ def test_native_tune_accepts_missing_optional_config_section() -> None:
         )
 
     make_runner({}, "model.max_depth")
-    with pytest.raises(JobConfigurationError, match="not found"):
-        make_runner({}, "misspelled.max_depth")
-    with pytest.raises(JobConfigurationError, match="target is a mapping"):
-        make_runner({}, "model")
     with pytest.raises(JobConfigurationError):
         make_runner({"model": 1}, "model.max_depth")
     with pytest.raises(JobConfigurationError, match="target is a mapping"):
         make_runner({"model": {"nested": {}}}, "model.nested")
 
 
-@pytest.mark.parametrize("entry_point", ["cli", "sdk"])
-def test_xgboost_tune_plans_sampled_model_section(
-    tmp_path, monkeypatch, entry_point
+@pytest.mark.parametrize(
+    ("path", "model_config", "error"),
+    [
+        pytest.param("model.max_depth", {}, None, id="omitted-model"),
+        pytest.param("training.num_rounds", {}, None, id="omitted-training"),
+        pytest.param("typo.max_depth", {}, "not found", id="unknown-parent"),
+        pytest.param(
+            "model.max_depth", {"model": 1}, "non-mapping", id="scalar-parent"
+        ),
+        pytest.param("model", {}, "target is a mapping", id="omitted-mapping-target"),
+        pytest.param(
+            "model.nested",
+            {"model": {"nested": {}}},
+            "target is a mapping",
+            id="mapping-target",
+        ),
+    ],
+)
+def test_xgboost_tune_search_paths_match_in_cli_and_sdk(
+    tmp_path: Path, path: str, model_config: dict[str, object], error: str | None
 ) -> None:
-    from contextlib import nullcontext
-
-    from tributo.algorithms.core import AlgorithmDispatcher, RayRuntimeManager
+    from tributo.algorithms import build_algorithm_dispatcher
+    from tributo.algorithms.builtin.xgboost.descriptor import XGBOOST_DESCRIPTOR
     from tributo.cli import _algorithm_execution_inputs, main
     from tributo.config import AlgorithmExecutionConfig
-    from tributo.training import portable_tune
 
-    storage = str(tmp_path)
-    config = {
-        "algorithm": "xgboost",
-        "profile": "cluster",
-        "worker_count": 2,
-        "input": {
-            "ingestion": {
-                "source": {"type": "parquet", "path": str(tmp_path / "input.parquet")},
-                "engine": "ray",
-            },
-            "features": ["feature"],
-            "label": "label",
-        },
-        "algorithm_config": {
-            "data": {"label_col": "label"},
-            "output": {"bundle_uri": str(tmp_path / "bundle")},
-            "ray": {"storage_path": storage},
-        },
-    }
-    plans = []
-
-    def capture_plan(_dispatcher, plan, _context):
-        plans.append(plan)
-        return SimpleNamespace(execution=SimpleNamespace(metrics={"loss": 0.5}))
-
-    sample = {"model.max_depth": 3}
-    monkeypatch.setattr(AlgorithmDispatcher, "execute_plan", capture_plan)
-    monkeypatch.setattr(
-        tune, "get_context", lambda: SimpleNamespace(get_trial_dir=lambda: storage)
+    config = tmp_path / "execution.json"
+    config.write_text(
+        json.dumps(
+            {
+                "algorithm": "xgboost",
+                "profile": "cluster",
+                "worker_count": 2,
+                "input": {
+                    "ingestion": {
+                        "source": {"type": "parquet", "path": str(tmp_path / "train")},
+                        "engine": "ray",
+                    },
+                    "features": ["feature"],
+                    "label": "label",
+                },
+                "algorithm_config": {
+                    "data": {"label_col": "label"},
+                    "output": {"bundle_uri": str(tmp_path / "bundle")},
+                    "ray": {"storage_path": str(tmp_path / "ray")},
+                    **model_config,
+                },
+            }
+        ),
+        encoding="utf-8",
     )
-    monkeypatch.setattr(tune, "report", lambda *_args, **_kwargs: None)
-    if entry_point == "cli":
-        config_path = tmp_path / "execution.json"
-        config_path.write_text(json.dumps(config))
-        space_path = tmp_path / "space.json"
-        space_path.write_text(
-            json.dumps(
-                {"search_space": {"model.max_depth": {"type": "choice", "values": [3]}}}
-            )
+    space = tmp_path / "space.json"
+    space.write_text(
+        json.dumps({"search_space": {path: {"type": "choice", "values": [3]}}}),
+        encoding="utf-8",
+    )
+
+    def plan_trial(runner: PortableTuneRunner, **kwargs: object) -> None:
+        trial = _trial_request(
+            runner._request, {path: 3}, checkpoint_dir=str(tmp_path / "checkpoint")
         )
-        monkeypatch.setattr(RayRuntimeManager, "open", lambda *_args: nullcontext())
-        monkeypatch.setattr(
-            PortableTuneRunner,
-            "run",
-            lambda runner, **_kwargs: runner._trainable()(sample),
-        )
-        monkeypatch.setattr(portable_tune, "extract_best_params", lambda *_args: sample)
+        plan = build_algorithm_dispatcher().plan(trial, runner._resolution_context)
+        section, key = path.split(".")
+        assert plan.algorithm_config[section][key] == 3
+
+    with (
+        patch.object(
+            PortableTuneRunner, "run", autospec=True, side_effect=plan_trial
+        ) as run,
+        patch("tributo.training.portable_tune.extract_best_params", return_value={}),
+        patch("tributo.algorithms.core.RayRuntimeManager") as manager,
+    ):
         result = CliRunner().invoke(
             main,
             [
                 "tune",
                 "run",
                 "--config",
-                str(config_path),
+                str(config),
                 "--space",
-                str(space_path),
+                str(space),
                 "--output",
-                storage,
+                str(tmp_path),
             ],
         )
-        assert result.exit_code == 0, result.output
-    else:
-        request, inputs, resolution = _algorithm_execution_inputs(
-            AlgorithmExecutionConfig.model_validate(config)
-        )
-        runner = PortableTuneRunner(
-            XGBOOST_DESCRIPTOR,
-            request,
-            tune.TuneConfig(metric="loss"),
-            {"model.max_depth": tune.grid_search([3])},
-            inputs,
-            resolution,
-        )
-        runner._trainable()(sample)
 
-    assert len(plans) == 1
-    assert plans[0].resolution.algorithm == "xgboost"
-    assert plans[0].algorithm_config["model"] == {"max_depth": 3}
+    parsed = AlgorithmExecutionConfig.model_validate_json(
+        config.read_text(encoding="utf-8")
+    )
+    request, input_context, resolution_context = _algorithm_execution_inputs(parsed)
+    runner_args = (
+        XGBOOST_DESCRIPTOR,
+        request,
+        tune.TuneConfig(metric="loss"),
+        {path: tune.choice([3])},
+        input_context,
+        resolution_context,
+    )
+    if error is not None:
+        assert result.exit_code == 1
+        assert error in result.output
+        run.assert_not_called()
+        manager.assert_not_called()
+        with pytest.raises(JobConfigurationError, match=error):
+            PortableTuneRunner(*runner_args)
+        return
+
+    assert result.exit_code == 0, result.output
+    run.assert_called_once()
+    plan_trial(PortableTuneRunner(*runner_args))
 
 
 @pytest.mark.parametrize(
     ("descriptor", "path"),
     [
         pytest.param(LIGHTGBM_DESCRIPTOR, "training.num_rounds", id="lightgbm"),
-        pytest.param(XGBOOST_DESCRIPTOR, "training.num_rounds", id="xgboost"),
         pytest.param(DNN_DESCRIPTOR, "training.epochs", id="dnn"),
         pytest.param(PU_DESCRIPTOR, "training.epochs", id="pu"),
     ],

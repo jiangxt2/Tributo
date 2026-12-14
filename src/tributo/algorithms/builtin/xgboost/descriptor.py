@@ -87,7 +87,6 @@ XGBOOST_DESCRIPTOR = AlgorithmBuilder.from_distributed_algorithm(
         dependency_alternatives=(("xgboost>=2.1,<4", "xgboost-cpu>=2.1,<4"),),
     ),
     allowed_config_keys=None,
-    tune_config_sections=("model", "training"),
     strategy=DistributionStrategy.FRAMEWORK_NATIVE,
     supported_worker_range=WorkerRange(1, 1024),
     supported_execution_profiles=(ExecutionProfile.LOCAL, ExecutionProfile.CLUSTER),
@@ -118,6 +117,7 @@ XGBOOST_DESCRIPTOR = AlgorithmBuilder.from_distributed_algorithm(
         ),
     ),
     descriptor_api_version=2,
+    tune_config_sections=("model", "training"),
     is_default=True,
 )
 

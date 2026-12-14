@@ -9,8 +9,10 @@ import sys
 import zipfile
 from pathlib import Path
 from typing import cast
+from unittest.mock import patch
 
 import pytest
+from click.testing import CliRunner
 from packaging.version import Version
 
 import tributo._common.algorithm_distribution as distribution_module
@@ -247,6 +249,69 @@ def test_code_only_wheel_is_validated_and_wired_to_py_modules(tmp_path: Path) ->
     assert prepared.receipt.tributo_version
     assert prepared.receipt.ray_version == RAY_VERSION
     assert prepared.receipt.python_version == _profile().python_version
+
+
+@pytest.mark.parametrize(
+    "dependency_version",
+    [pytest.param("1", id="compatible"), pytest.param("2", id="incompatible")],
+)
+def test_submit_config_validates_artifact_before_sending_runtime_env(
+    tmp_path: Path, dependency_version: str
+) -> None:
+    from tributo.cli import main
+
+    wheel = _write_wheel(tmp_path, "demo-algorithm", plugin_name="demo_algorithm")
+    project_root = tmp_path / "source"
+    package = project_root / "src" / "tributo"
+    package.mkdir(parents=True)
+    profile = _profile()
+    config = tmp_path / "job.json"
+    config.write_text(
+        json.dumps(
+            {
+                "project_root": str(project_root),
+                "algorithm_artifact": {"source": str(wheel)},
+                "image_profile": profile.model_dump(mode="json"),
+                "declared_dependencies": [f"demo-algorithm=={dependency_version}"],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    with patch("tributo.job.JobSubmissionClient") as ray_client:
+        submit_job = ray_client.return_value.submit_job
+        submit_job.return_value = "job-demo"
+        result = CliRunner().invoke(
+            main,
+            [
+                "submit",
+                "--address",
+                "http://127.0.0.1:8265",
+                "--config",
+                str(config),
+                "--entrypoint",
+                "python train.py",
+            ],
+        )
+
+    if dependency_version == "2":
+        assert result.exit_code == 1
+        assert (
+            "demo-algorithm==1.0.0 does not satisfy 'demo-algorithm==2'"
+            in result.output
+        )
+        submit_job.assert_not_called()
+        return
+
+    assert result.exit_code == 0, result.output
+    assert "job-demo" in result.output
+    submit_job.assert_called_once()
+    runtime_env = submit_job.call_args.kwargs["runtime_env"]
+    assert runtime_env["working_dir"] == str(project_root)
+    assert runtime_env["py_modules"] == [str(package), str(wheel)]
+    receipt = json.loads(runtime_env["env_vars"]["TRIBUTO_ALGORITHM_PREFLIGHT_RECEIPT"])
+    assert receipt["image_profile_id"] == profile.profile_id
+    assert receipt["artifact_sha256"] == hashlib.sha256(wheel.read_bytes()).hexdigest()
 
 
 @pytest.mark.parametrize(

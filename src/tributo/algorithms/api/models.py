@@ -503,6 +503,7 @@ class ImplementationDescriptor:
     worker_input_adapter_ref: QualifiedReference | None = None
     exporter_ref: QualifiedReference | None = None
     flavor_id: str | None = None
+    # Missing declarations preserve the existing Tune behavior for plugins.
     tune_config_sections: tuple[str, ...] | None = None
 
     def __post_init__(self) -> None:
@@ -584,9 +585,9 @@ class ImplementationDescriptor:
                     "allowed_config_keys must not contain duplicates"
                 )
             object.__setattr__(self, "allowed_config_keys", tuple(sorted(keys)))
-        if self.tune_config_sections is not None:
-            sections = tuple(self.tune_config_sections)
-            if any(
+        sections = self.tune_config_sections
+        if sections is not None:
+            if isinstance(sections, str) or any(
                 not isinstance(path, str) or not all(path.split("."))
                 for path in sections
             ):
