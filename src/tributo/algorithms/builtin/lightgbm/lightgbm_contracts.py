@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping
 from functools import cache
-from typing import Any
+from typing import Any, cast
 
 from tributo.algorithms.api.errors import AlgorithmConfigurationError
 from tributo.algorithms.builtin._worker_coverage import validate_fit_coverage
@@ -22,7 +22,7 @@ def _native_parameter_aliases() -> dict[str, list[str]] | None:
         if exc.name == "lightgbm":
             return None
         raise
-    return _ConfigAliases._get_all_param_aliases()
+    return cast(dict[str, list[str]], _ConfigAliases._get_all_param_aliases())
 
 
 def _is_native_parameter_value(value: object, sequence_depth: int = 2) -> bool:
