@@ -6,19 +6,19 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
-from unittest.mock import Mock
 
 import lightgbm
 import numpy as np
 import pandas as pd
 import pyarrow as pa
 import pytest
-import ray.train
-import ray.train.lightgbm
 from ray.train import Checkpoint
 
 from tributo.algorithms.api import ResolvedAlgorithmPlan
-from tributo.algorithms.builtin.lightgbm.lightgbm import _train_loop, export_result
+from tributo.algorithms.builtin.lightgbm.lightgbm import (
+    _training_dataset,
+    export_result,
+)
 from tributo.algorithms.builtin.lightgbm.lightgbm_contracts import (
     LightGBMConfigValidator,
 )
@@ -64,40 +64,35 @@ def test_lightgbm_config_requires_bounded_training_namespaces() -> None:
         )
 
 
-def test_lightgbm_worker_accepts_arrow_numeric_columns(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    class DatasetConstructed(Exception):
-        """Stop after the native library consumes the input."""
-
-    def inspect_training_input(
-        params: dict[str, Any], dataset: lightgbm.Dataset, **_: Any
-    ) -> None:
-        dataset.construct()
-        assert dataset.num_data() == 4
-        np.testing.assert_array_equal(dataset.get_label(), [0, 0, 1, 1])
-        raise DatasetConstructed
-
-    shard = Mock()
-    shard.materialize.return_value.to_pandas.return_value = pa.table(
-        {"x": [-2.0, None, 1.0, 2.0], "label": [0, 0, 1, 1]}
+@pytest.mark.parametrize(
+    "dtype", [pa.float32(), pa.float16()], ids=["float32", "float16"]
+)
+def test_lightgbm_worker_uses_arrow_backed_pandas_input(dtype: pa.DataType) -> None:
+    values = np.asarray([0.0, 1.25, np.nan, 3.5], dtype=dtype.to_pandas_dtype())
+    frame = pa.table(
+        {
+            "label": pa.array([0, 1, 0, 1], type=pa.int32()),
+            "x": pa.array(values, mask=np.isnan(values), type=dtype),
+            "flag": pa.array([True, False, None, True]),
+        }
     ).to_pandas(types_mapper=pd.ArrowDtype)
-    monkeypatch.setattr("tributo.algorithms.validate_worker_environment", lambda _: {})
-    monkeypatch.setattr(ray.train, "get_dataset_shard", lambda _: shard)
-    monkeypatch.setattr(ray.train.lightgbm, "get_network_params", dict)
-    monkeypatch.setattr(lightgbm, "train", inspect_training_input)
+    frame["category"] = pd.Categorical(["a", "b", "a", "b"])
+    feature_names = ["flag", "x", "category"]
+    dataset = _training_dataset(frame, feature_names, "label")
+    booster = lightgbm.train(
+        {"num_threads": 1, "verbosity": -1, "min_data_in_leaf": 1},
+        dataset,
+        num_boost_round=2,
+    )
 
-    with pytest.raises(DatasetConstructed):
-        _train_loop(
-            {
-                "expected_environment_spec": None,
-                "expected_environment_versions": {},
-                "feature_names": ["x"],
-                "label_name": "label",
-                "params": {},
-                "num_boost_round": 1,
-            }
-        )
+    assert booster.feature_name() == feature_names
+    features = cast(pd.DataFrame, dataset.get_data())
+    pd.testing.assert_series_equal(features["category"], frame["category"])
+    np.testing.assert_allclose(
+        features["x"].to_numpy(dtype=np.float32, na_value=np.nan), values
+    )
+    assert features["flag"].isna().tolist() == [False, False, True, False]
+    np.testing.assert_array_equal(dataset.get_label(), [0, 1, 0, 1])
 
 
 @pytest.mark.parametrize(
