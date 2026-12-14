@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Run Tributo's local PR static checks.
 
-Run tests and documentation checks separately using the repository test plan.
+Check spelling when documentation inputs change. Run tests and other
+documentation checks separately using the repository test plan.
 """
 
 from __future__ import annotations
@@ -224,6 +225,43 @@ def _command_output_tail(result: subprocess.CompletedProcess[str]) -> str:
             -40:
         ]
     )
+
+
+def _affects_docs_spelling(path: str) -> bool:
+    return (
+        path
+        in {
+            "Makefile",
+            "requirements-doc.in",
+            "requirements-doc.lock",
+            "docs/conf.py",
+            "docs/spelling_wordlist.txt",
+        }
+        or (path.startswith("docs/") and path.endswith(".md"))
+        or (path.startswith("docs/_ext/") and path.endswith(".py"))
+    )
+
+
+def check_docs_spelling(root: str) -> list[str]:
+    """Run the same spelling target as CI using the prepared docs environment."""
+    sphinx = os.environ.get("SPHINXBUILD") or ".docs-venv/bin/sphinx-build"
+    try:
+        result = subprocess.run(
+            ["make", "spelling", f"SPHINXBUILD={sphinx}"],
+            capture_output=True,
+            text=True,
+            cwd=root,
+            timeout=120,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return [f"FAIL: documentation spelling check could not run: {exc}"]
+    if result.returncode == 0:
+        return []
+    # Sphinx can print the offending word long before the final build summary.
+    output = f"{result.stdout}\n{result.stderr}"
+    errors = [line for line in output.splitlines() if "Spell check:" in line]
+    detail = "\n".join(errors) or _command_output_tail(result)
+    return [f"FAIL: documentation spelling check failed:\n{detail}"]
 
 
 # =============================================================================
@@ -509,13 +547,11 @@ def main() -> None:
         sys.exit(1)
 
     print(f"Worktree: {root}\nChanged: {len(changed_files)} files")
-    print(
-        "Tests and documentation builds are not included; run the applicable test plan separately."
-    )
+    print("Run tests and other documentation checks separately.")
     if not changed_files:
         print("No changed files detected.")
         return
-    checks = (
+    checks = [
         ("Format and lint", lambda: check_format_lint(root, changed_files)),
         ("Dependency lock", lambda: check_dependency_resolution(root)),
         ("CI test policy", lambda: check_ci_test_policy(root)),
@@ -523,7 +559,9 @@ def main() -> None:
         ("Suppressions", lambda: check_suppressions(root, changed_files)),
         ("Commit messages", lambda: check_commit_messages(root)),
         ("File hygiene", lambda: check_hygiene(root, changed_files)),
-    )
+    ]
+    if any(_affects_docs_spelling(path) for path in changed_files):
+        checks.append(("Documentation spelling", lambda: check_docs_spelling(root)))
     issues = []
     try:
         for label, check in checks:
