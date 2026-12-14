@@ -8,6 +8,7 @@ from functools import cache
 from typing import Any
 
 from tributo.algorithms.api.errors import AlgorithmConfigurationError
+from tributo.algorithms.builtin._worker_coverage import validate_fit_coverage
 
 _PARAMETER_NAME = re.compile(r"[A-Za-z_][A-Za-z_0-9]*")
 _VALUE_DELIMITERS = frozenset("= \t\n\r\0")
@@ -246,17 +247,17 @@ class LightGBMOutputValidator:
 
 
 class LightGBMCoverageValidator:
-    """Require complete framework-native distributed coverage."""
+    """Require complete framework-native training input and worker evidence."""
 
     api_version = 1
     schema_digest = "8" * 64
 
     def validate(self, value: Mapping[str, Any]) -> Mapping[str, Any]:
-        if value.get("input_complete") is not True:
-            raise ValueError("LightGBM input coverage is incomplete")
-        if value.get("distributed") is not True:
-            raise ValueError("LightGBM execution did not prove distribution")
-        return value
+        return validate_fit_coverage(
+            value,
+            "LightGBM input coverage is incomplete",
+            "LightGBM execution did not prove distribution",
+        )
 
 
 __all__ = [

@@ -147,7 +147,8 @@ def _train_loop(config: dict[str, Any]) -> None:
     from ray.train.lightgbm import get_network_params
 
     shard = train.get_dataset_shard("train")
-    # The pandas input path materializes one complete Ray shard per worker.
+    # The native LightGBM API consumes pandas, so this materializes one
+    # complete Ray shard per worker; external-memory training is out of scope.
     frame = shard.materialize().to_pandas()
     feature_names = list(config["feature_names"])
     label_name = str(config["label_name"])

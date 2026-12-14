@@ -7,6 +7,7 @@ from math import isfinite
 from typing import Any
 
 from tributo.algorithms.api.errors import AlgorithmConfigurationError
+from tributo.algorithms.builtin._worker_coverage import validate_fit_coverage
 
 
 def _finite_number(value: object, name: str) -> float:
@@ -121,11 +122,7 @@ class XLearnerCoverageValidator:
     schema_digest = "4" * 64
 
     def validate(self, value: Mapping[str, Any]) -> Mapping[str, Any]:
-        if (
-            value.get("input_complete") is not True
-            or value.get("distributed") is not True
-        ):
-            raise ValueError("X-Learner coverage is incomplete")
+        validate_fit_coverage(value, "X-Learner coverage is incomplete")
         state = value.get("state")
         details = state.get("details") if isinstance(state, Mapping) else None
         if not isinstance(details, Mapping):

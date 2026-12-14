@@ -13,9 +13,14 @@ from ray.exceptions import RayError
 
 from tests.support.runtime_versions import RAY_VERSION
 from tributo.data import IngestionDescriptor, IngestionPlanReceipt, IngestionRequest
+from tributo.data.ingestion import _FailureDiagnostic, _with_failure_diagnostic
 from tributo.data.source_config import ParquetSourceConfig
 from tributo.data.writing.contracts import WriteAmbiguousError
-from tributo.exceptions import ResultMaterializationError, ResultWriteError
+from tributo.exceptions import (
+    DataSourceError,
+    ResultMaterializationError,
+    ResultWriteError,
+)
 from tributo.exporting.manifest import ManifestSignature, SignatureField
 from tributo.exporting.models import BundleRef
 from tributo.inference.contracts import (
@@ -342,7 +347,9 @@ class TestRayMapBatchesExecutor:
         assert plan.output_port_id == "parquet-v1"
         assert plan.model_provenance.runtime_id == "onnx-runtime-v1"
 
-    def test_acquisition_failure_is_structured(self) -> None:
+    def test_acquisition_failure_is_structured(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
         result = _executor(_Inputs(error=RuntimeError("credential detail"))).execute(
             _plan(), _Sink()
         )
@@ -353,6 +360,45 @@ class TestRayMapBatchesExecutor:
         assert result.failure.error_type == "RuntimeError"
         assert result.ingestion_receipt is None
         assert "credential detail" not in result.model_dump_json()
+        assert "credential detail" not in caplog.text
+        assert "is missing required column" not in caplog.text
+
+    @pytest.mark.parametrize(
+        "broken_handler",
+        [False, True],
+        ids=["working-handler", "broken-handler"],
+    )
+    def test_acquisition_logs_safe_missing_column(
+        self,
+        caplog: pytest.LogCaptureFixture,
+        monkeypatch: pytest.MonkeyPatch,
+        broken_handler: bool,
+    ) -> None:
+        class BrokenHandler(logging.Handler):
+            def emit(self, record: logging.LogRecord) -> None:
+                raise OSError("log sink failed")
+
+        logger = logging.getLogger("tributo.inference.executor")
+        caplog.set_level(logging.ERROR, logger=logger.name)
+        if broken_handler:
+            monkeypatch.setattr(logger, "handlers", [caplog.handler, BrokenHandler()])
+            monkeypatch.setattr(logger, "propagate", False)
+        error = _with_failure_diagnostic(
+            DataSourceError("sensitive source error details"),
+            _FailureDiagnostic(
+                stage="compile_transforms",
+                category="unexpected",
+                error_type="ValueError",
+                missing_column="feature",
+            ),
+        )
+        result = _executor(_Inputs(error=error)).execute(_plan(), _Sink())
+
+        assert result.status == "failed"
+        assert result.failure is not None
+        assert result.failure.phase == "acquisition"
+        assert "missing required column 'feature'" in caplog.text
+        assert "sensitive source error details" not in caplog.text
 
     @pytest.mark.parametrize(
         ("phase", "origin"),

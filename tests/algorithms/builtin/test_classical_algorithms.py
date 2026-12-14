@@ -9,6 +9,7 @@ from typing import Any, cast
 import numpy as np
 import pytest
 from packaging.specifiers import SpecifierSet
+from sklearn.base import is_regressor
 from sklearn.ensemble import RandomForestClassifier
 
 from tributo.algorithms.api import AlgorithmConfigurationError
@@ -18,7 +19,10 @@ from tributo.algorithms.builtin.classical import (
     RANDOM_FOREST_JOBLIB_DESCRIPTOR,
     RANDOM_FOREST_NATIVE_DESCRIPTOR,
 )
-from tributo.algorithms.builtin.classical.contracts import ClassicalConfigValidator
+from tributo.algorithms.builtin.classical.contracts import (
+    ClassicalConfigValidator,
+    TabularInputValidator,
+)
 from tributo.algorithms.builtin.classical.linear_regression import (
     DistributedLinearRegression,
 )
@@ -92,6 +96,16 @@ def test_classical_config_accepts_finite_logistic_optimizer_values() -> None:
     assert validated["tolerance"] == 1e-6
 
 
+def test_classical_input_rejects_missing_label_during_planning() -> None:
+    with pytest.raises(ValueError, match="classical training requires a label"):
+        TabularInputValidator().validate(
+            {
+                "bindings": [{"name": "train", "label_name": None}],
+                "descriptors": {"train": {}},
+            }
+        )
+
+
 def test_random_forest_native_is_conditional_until_parity_gate() -> None:
     policy = RANDOM_FOREST_NATIVE_DESCRIPTOR.registration.distribution_spec.policy
     assert policy.exactness.value == "conditional"
@@ -113,6 +127,41 @@ def test_random_forest_passes_leaf_limit_to_sklearn(descriptor) -> None:
         context = AlgorithmExecutionContext(inputs={"train": view})
         estimator = algorithm.fit_unit(unit, {"train": view}, context).estimator
     assert cast(Any, estimator).min_samples_leaf == 3
+
+
+@pytest.mark.parametrize("task_count", [3, None])
+def test_random_forest_joblib_accepts_legacy_task_count(task_count: int | None) -> None:
+    config = resolve_algorithm_config(
+        RANDOM_FOREST_JOBLIB_DESCRIPTOR.registration, {"task_count": task_count}
+    )
+
+    assert config["task_count"] == task_count
+    estimator = RandomForestJoblibRecipe().build_estimator(config)
+    assert isinstance(estimator, RandomForestClassifier)
+    assert estimator.n_jobs is None
+
+
+@pytest.mark.parametrize(
+    "descriptor",
+    [RANDOM_FOREST_JOBLIB_DESCRIPTOR, RANDOM_FOREST_NATIVE_DESCRIPTOR],
+    ids=["joblib", "ensemble"],
+)
+def test_random_forest_regression_accepts_legacy_class_weight(descriptor) -> None:
+    config = resolve_algorithm_config(
+        descriptor.registration, {"task": "regression", "class_weight": "balanced"}
+    )
+
+    assert config["class_weight"] == "balanced"
+    if descriptor is RANDOM_FOREST_JOBLIB_DESCRIPTOR:
+        estimator = RandomForestJoblibRecipe().build_estimator(config)
+    else:
+        inputs = {"train": _view()}
+        algorithm = RandomForestEnsemble()
+        unit = algorithm.plan_units(config, object(), seed=7)[0]
+        context = AlgorithmExecutionContext(inputs=inputs)
+        estimator = algorithm.fit_unit(unit, inputs, context).estimator
+
+    assert is_regressor(estimator)
 
 
 def test_random_forest_bootstrap_requires_joblib() -> None:

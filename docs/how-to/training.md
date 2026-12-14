@@ -20,14 +20,19 @@ such as `min_samples_leaf` at the top level of `algorithm_config`. The
 Joblib implementation accepts forest options such as `bootstrap`, and the
 ensemble implementation accepts options for individual scikit-learn trees.
 
-Tributo still manages job resources, input and output, and runtime controls.
+Tributo manages job resources, input and output, and runtime controls. Each
+adapter validates the Tributo options it accepts. Native option validation
+depends on the adapter and backend. For example, XGBoost can warn about an
+unknown native option during training and continue.
+
 Set LightGBM boosting rounds with `training.num_rounds`. The adapter rejects
 round-count aliases, distributed topology settings, and non-CPU devices in
 `model`. Each option must serialize as a single LightGBM parameter. Configuration
 validation checks the native parameter registry when LightGBM is installed on
 the client. The training process always checks its installed registry.
-Random Forest manages worker parallelism and
-seeds through its Tributo configuration.
+For Random Forest with Joblib, set parallelism with the job's `worker_count`.
+The legacy `algorithm_config.task_count` is accepted for compatibility and has
+no effect. Set the Random Forest seed with `algorithm_config.seed`.
 
 ## Train XGBoost
 

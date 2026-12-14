@@ -128,7 +128,7 @@ class AlgorithmInputConfig(StrictConfigModel):
 
     ingestion: IngestionRequest
     features: list[str] = Field(min_length=1)
-    label: str
+    label: str | None = None
     sample_weight: str | None = None
 
     @model_validator(mode="after")
@@ -136,7 +136,7 @@ class AlgorithmInputConfig(StrictConfigModel):
         """Reject duplicate or overlapping tabular roles before planning."""
         if len(set(self.features)) != len(self.features):
             raise ValueError("input.features must contain unique column names")
-        if not self.label:
+        if self.label == "":
             raise ValueError("input.label must be non-empty")
         if self.label in self.features:
             raise ValueError("input.label must not also be an input feature")
