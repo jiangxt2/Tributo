@@ -622,7 +622,12 @@ class DistributedXGBoost(FrameworkNativeAlgorithm):
         )
         interval, failures = _validate_recovery_options(training, ray_config, model)
         self.invocation = uuid4().hex
-        collector_type = ray.remote(_EvidenceCollector).options(num_cpus=0)
+        cpu_io = self.plan.runtime.cpu_io
+        # Keep the collector alive when an isolated training node is replaced.
+        collector_type = ray.remote(_EvidenceCollector).options(
+            num_cpus=0,
+            label_selector=dict(cpu_io.label_selector) if cpu_io is not None else None,
+        )
         self.collector = collector_type.remote()
         return XGBoostTrainer(
             train_loop_per_worker=_train_loop,
