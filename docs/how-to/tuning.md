@@ -64,7 +64,7 @@ an alternative from the CLI. The SDK uses the same rules for `TuneConfig`.
 
 | Implementation | Default objective | Direction |
 | --- | --- | --- |
-| XGBoost | `train-rmse` for regression. Select `train-logloss` or `train-mlogloss` for classification. | Minimize |
+| XGBoost | The first configured and declared metric in `model.eval_metric`, or the objective's native default for regression or classification | Depends on the metric |
 | LightGBM | `train-loss`, mean squared error for regression or log loss for classification | Minimize |
 | DNN and PU | `train_loss` | Minimize |
 | Linear and logistic regression | `loss` | Minimize |
@@ -74,7 +74,9 @@ an alternative from the CLI. The SDK uses the same rules for `TuneConfig`.
 
 XGBoost can also use a metric declared in `model.eval_metric`. Use its
 `train-` or `validation-` name and specify a direction for native metrics
-outside the built-in declarations. XGBoost validation objectives require a
+outside the built-in declarations. Set an explicit metric when the
+configuration cannot determine a default or the search varies settings that
+control evaluation metrics. XGBoost validation objectives require a
 `validation` input binding. Use an independent evaluation dataset to assess
 generalization. With a `val` input binding, DNN supports `val_loss` and
 `val_accuracy`. PU supports `val_loss` and `val_observed_positive_recall`.

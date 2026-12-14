@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import TYPE_CHECKING, Any, Literal
@@ -281,6 +281,8 @@ class AlgorithmSpec:
         tune_objectives: Supported final objectives. The first is the default.
         tune_native_metrics: Config path containing explicitly selected native
             metric names, exposed as train and validation metrics.
+        tune_default_objective: Optional selector called with the effective config
+            and search paths. A missing result requires an explicit objective.
     """
 
     # -- required fields -------------------------------------------------------
@@ -337,6 +339,9 @@ class AlgorithmSpec:
     output_contract_ref: str | None = None
     tune_objectives: tuple[TuneObjective, ...] = ()
     tune_native_metrics: str | None = None
+    tune_default_objective: (
+        Callable[[Mapping[str, Any], frozenset[str]], str | None] | None
+    ) = None
 
     def __post_init__(self) -> None:
         # Runtime plugin entry points are not type-checked. Normalize valid
@@ -380,6 +385,12 @@ class AlgorithmSpec:
             for objective in objectives
         ) or len({objective.name for objective in objectives}) != len(objectives):
             raise ValueError("Tune objectives must have unique names and valid modes")
+        if self.tune_default_objective is not None and (
+            not callable(self.tune_default_objective) or not objectives
+        ):
+            raise ValueError(
+                "A default Tune objective selector requires declared objectives"
+            )
         object.__setattr__(self, "tune_objectives", objectives)
         object.__setattr__(self, "operations", tuple(self.operations))
         object.__setattr__(self, "data_modalities", tuple(self.data_modalities))

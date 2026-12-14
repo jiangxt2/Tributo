@@ -322,15 +322,24 @@ def _resolve_dot_path(mapping: Mapping[str, Any], path: str) -> Any:
 def validate_search_targets(
     effective_config: dict[str, Any],
     space_spec: SearchSpaceSpec,
+    *,
+    optional_sections: tuple[str, ...] = (),
 ) -> None:
     """Validate that each search path has mapping parents and a non-mapping target.
+
+    Args:
+        effective_config: The algorithm configuration after merging defaults.
+        space_spec: Paths and distributions to validate.
+        optional_sections: Declared mapping parents that may be created.
 
     Raises:
         JobConfigurationError: A parent is missing or scalar, or a target would
             replace a mapping.
     """
     for param in space_spec.parameters:
-        _validate_search_target(effective_config, param.path, optional_sections=())
+        _validate_search_target(
+            effective_config, param.path, optional_sections=optional_sections
+        )
 
 
 def _validate_search_target(

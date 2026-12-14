@@ -21,6 +21,7 @@ from tributo.algorithms.api import (
     InputBinding,
     QualifiedReference,
     ResolvedAlgorithmPlan,
+    ResultPolicy,
     RuntimeTopology,
 )
 from tributo.algorithms.core import AlgorithmPlanner, AlgorithmRegistrationRegistry
@@ -412,6 +413,57 @@ def test_map_reduce_binding_counts_input_before_public_streaming_split() -> None
         assert [
             payload.expected_total_rows for payload in runtime_binding.payloads
         ] == [len(_COLUMNS["x0"]), len(_COLUMNS["x0"])]
+    finally:
+        runtime_binding.close()
+        lease.close()
+
+
+@pytest.mark.parametrize(
+    "policy", [ResultPolicy.FIT_ONLY, ResultPolicy.BUNDLE_REQUIRED]
+)
+def test_ensemble_tune_binding_shares_one_bounded_ray_snapshot(
+    policy: ResultPolicy,
+) -> None:
+    snapshot = StubRayDataset(_COLUMNS)
+
+    class Source(StubRayDataset):
+        snapshots = 0
+
+        def materialize(self) -> StubRayDataset:
+            self.snapshots += 1
+            return snapshot
+
+    source = Source(_COLUMNS)
+    lease = ResolvedInputLease(handle=RayDataHandle(source), provenance={})
+    plan = cast(
+        ResolvedAlgorithmPlan,
+        SimpleNamespace(
+            runtime=SimpleNamespace(topology=RuntimeTopology.RAY_PARALLEL_ENSEMBLE),
+            primary_input_binding=_binding(),
+            distribution_spec=SimpleNamespace(result_policy=policy),
+        ),
+    )
+
+    runtime_binding = IngestionInputRuntimeAdapter().bind(lease, plan)
+    try:
+        payload = runtime_binding.payloads[0]
+        assert isinstance(payload, WorkerInputPayload)
+        handle = cast(RayDataHandle, payload.value)
+        if policy is ResultPolicy.BUNDLE_REQUIRED:
+            assert handle.dataset is source
+            assert source.snapshots == 0
+            return
+        assert handle.dataset is snapshot
+        assert source.selected == ("x0", "x1", "label")
+        assert source.row_limit == ingestion_bridge._MAX_MATERIALIZED_ROWS + 1
+        for _ in range(2):
+            prepared = prepare_ingestion_input(payload)
+            try:
+                view = cast(MaterializedTabularInputView, prepared.views["train"])
+                assert view.row_count == len(_COLUMNS["label"])
+            finally:
+                prepared.close()
+        assert source.snapshots == 1
     finally:
         runtime_binding.close()
         lease.close()

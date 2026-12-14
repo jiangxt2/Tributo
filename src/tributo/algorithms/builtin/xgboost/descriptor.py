@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+
 from tributo import __version__ as _VERSION
 from tributo.algorithms import AlgorithmBuilder
 from tributo.algorithms.api import (
@@ -40,19 +42,65 @@ def _binding(contract_id: str, digest: str, validator: str) -> ContractBinding:
     )
 
 
+_TRAIN_OBJECTIVES = (
+    TuneObjective("train-rmse", "min"),
+    TuneObjective("train-logloss", "min"),
+    TuneObjective("train-mlogloss", "min"),
+    TuneObjective("train-auc", "max"),
+)
+
+
+def _default_tune_objective(
+    config: Mapping[str, object], search_paths: frozenset[str]
+) -> str | None:
+    if search_paths.intersection(
+        {
+            "model",
+            "model.objective",
+            "model.eval_metric",
+            "model.disable_default_eval_metric",
+        }
+    ):
+        return None
+    model = config.get("model", {})
+    if not isinstance(model, Mapping):
+        return None
+    configured = model.get("eval_metric")
+    if configured is not None:
+        if isinstance(configured, (tuple, list)):
+            configured = configured[0] if configured else None
+        if not isinstance(configured, str):
+            return None
+        name = f"train-{configured}"
+        return (
+            name
+            if any(objective.name == name for objective in _TRAIN_OBJECTIVES)
+            else None
+        )
+    if model.get("disable_default_eval_metric", False) not in (False, "0", "false"):
+        return None
+    objective = model.get("objective", "reg:squarederror")
+    if not isinstance(objective, str):
+        return None
+    return {
+        "reg:squarederror": "train-rmse",
+        "binary:logistic": "train-logloss",
+        "multi:softprob": "train-mlogloss",
+        "multi:softmax": "train-mlogloss",
+    }.get(objective)
+
+
 _SPEC = AlgorithmSpec(
     name="xgboost",
     tune_objectives=(
-        TuneObjective("train-rmse", "min"),
-        TuneObjective("train-logloss", "min"),
-        TuneObjective("train-mlogloss", "min"),
+        *_TRAIN_OBJECTIVES,
         TuneObjective("validation-logloss", "min", "validation"),
         TuneObjective("validation-mlogloss", "min", "validation"),
         TuneObjective("validation-rmse", "min", "validation"),
         TuneObjective("validation-auc", "max", "validation"),
-        TuneObjective("train-auc", "max"),
     ),
     tune_native_metrics="model.eval_metric",
+    tune_default_objective=_default_tune_objective,
     trainer_cls=None,
     version="1.0.0",
     default_config={},

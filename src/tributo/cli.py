@@ -1750,19 +1750,23 @@ def tune_run(
             execution_config.implementation_id,
         )
         space_spec = parse_search_space(space)
-        if descriptor.registration.implementation.tune_config_sections is None:
-            effective_config = dict(
-                deep_thaw(descriptor.registration.spec.default_config)
-            )
-            effective_config.update(deep_thaw(execution_config.algorithm_config))
-            validate_search_targets(effective_config, space_spec)
+        effective_config = dict(deep_thaw(descriptor.registration.spec.default_config))
+        effective_config.update(deep_thaw(execution_config.algorithm_config))
+        validate_search_targets(
+            effective_config,
+            space_spec,
+            optional_sections=descriptor.registration.implementation.tune_config_sections
+            or (),
+        )
         warn_search_space_conflicts(execution_config.algorithm_config, space_spec)
+        ray_param_space = to_ray_param_space(space_spec)
         metric, mode = resolve_tune_objective(
             descriptor,
             request,
             metric
             or ("loss" if not descriptor.registration.spec.tune_objectives else None),
             mode,
+            search_paths=ray_param_space,
         )
         search_config = TuneSearchConfig(
             metric=metric,
@@ -1792,7 +1796,7 @@ def tune_run(
             descriptor,
             request,
             tune_config,
-            to_ray_param_space(space_spec),
+            ray_param_space,
             input_context,
             resolution_context,
         )

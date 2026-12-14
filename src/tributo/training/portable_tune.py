@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from contextvars import ContextVar
 from dataclasses import replace
 from pathlib import Path
@@ -164,6 +164,8 @@ def resolve_tune_objective(
     request: ExecutionRequest,
     metric: str | None,
     mode: str | None,
+    *,
+    search_paths: Iterable[str] = (),
 ) -> tuple[str, str]:
     """Resolve the objective before Tune allocates workers."""
     if mode is not None and mode not in {"min", "max"}:
@@ -175,6 +177,17 @@ def resolve_tune_objective(
             raise JobConfigurationError("portable Tune requires a target metric")
         return metric, mode or "min"
 
+    effective_config = {
+        **spec.default_config,
+        **request.algorithm_request.algorithm_config,
+    }
+    if metric is None and spec.tune_default_objective is not None:
+        metric = spec.tune_default_objective(effective_config, frozenset(search_paths))
+        if metric not in declared:
+            raise JobConfigurationError(
+                f"Set an explicit Tune metric for {descriptor.name}; "
+                "the effective configuration and search space do not select a default"
+            )
     selected = metric if metric is not None else next(iter(declared))
     objective = declared.get(selected)
     default_mode: str
@@ -183,10 +196,7 @@ def resolve_tune_objective(
         default_mode = objective.mode
     else:
         native_role, _, native_name = selected.partition("-")
-        value: object = {
-            **spec.default_config,
-            **request.algorithm_request.algorithm_config,
-        }
+        value: object = effective_config
         for key in (spec.tune_native_metrics or "").split("."):
             value = value.get(key) if isinstance(value, Mapping) else None
         names = {value} if isinstance(value, str) else value
@@ -332,7 +342,11 @@ class PortableTuneRunner:
             ),
         )
         metric, mode = resolve_tune_objective(
-            descriptor, request, tune_config.metric, tune_config.mode
+            descriptor,
+            request,
+            tune_config.metric,
+            tune_config.mode,
+            search_paths=search_space,
         )
         _validate_tune_config(
             replace(tune_config, metric=metric, mode=mode), progress_attr
@@ -442,6 +456,7 @@ class PortableTuneRunner:
             self._request,
             self._ray_tune_config.metric,
             self._ray_tune_config.mode,
+            search_paths=self._search_keys,
         )
         tune_config = replace(self._ray_tune_config, metric=metric, mode=mode)
         self._metric_name = _validate_tune_config(tune_config, self._progress_attr)

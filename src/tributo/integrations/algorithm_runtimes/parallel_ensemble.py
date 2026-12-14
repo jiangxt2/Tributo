@@ -491,7 +491,14 @@ class RayParallelUnitRuntime:
                     "Parallel Ensemble unit coverage is incomplete or duplicated"
                 )
             ordered = tuple(by_id[unit_id] for unit_id in expected_ids)
-            final = ray.get(_finalize_ensemble.remote(envelope, ordered))
+            distribution = envelope.plan.distribution_spec
+            finalizer = _finalize_ensemble
+            if (
+                distribution is not None
+                and distribution.result_policy is ResultPolicy.FIT_ONLY
+            ):
+                finalizer = finalizer.options(num_cpus=envelope.plan.runtime.num_cpus)
+            final = ray.get(finalizer.remote(envelope, ordered))
         except ray.exceptions.RayError as exc:
             raise AlgorithmExecutionError(
                 f"Ray Parallel Ensemble execution failed: {type(exc).__name__}"

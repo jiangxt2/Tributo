@@ -909,6 +909,50 @@ def test_builtin_tune_accepts_missing_training_section(
     )
 
 
+@pytest.mark.parametrize(
+    ("model", "search_paths", "expected"),
+    [
+        ({"objective": "binary:logistic"}, (), ("train-logloss", "min")),
+        ({"objective": "multi:softprob"}, (), ("train-mlogloss", "min")),
+        (
+            {"objective": "binary:logistic", "eval_metric": ["auc"]},
+            (),
+            ("train-auc", "max"),
+        ),
+        (
+            {"objective": "binary:logistic", "disable_default_eval_metric": True},
+            (),
+            None,
+        ),
+        ({"objective": "binary:logistic", "eval_metric": ["error"]}, (), None),
+        ({"objective": "binary:logistic"}, ("model.eval_metric",), None),
+    ],
+)
+def test_xgboost_tune_default_matches_configured_metrics(model, search_paths, expected):
+    from tributo.algorithms.builtin.xgboost.descriptor import XGBOOST_DESCRIPTOR
+    from tributo.training.portable_tune import resolve_tune_objective
+
+    request = ExecutionRequest(
+        algorithm_request=request_for(
+            "xgboost", AlgorithmOperation.FIT, config={"model": model}
+        ),
+        profile=ExecutionProfile.CLUSTER,
+        worker_count=1,
+    )
+    if expected is None:
+        with pytest.raises(JobConfigurationError, match="Set an explicit Tune metric"):
+            resolve_tune_objective(
+                XGBOOST_DESCRIPTOR, request, None, None, search_paths=search_paths
+            )
+    else:
+        assert (
+            resolve_tune_objective(
+                XGBOOST_DESCRIPTOR, request, None, None, search_paths=search_paths
+            )
+            == expected
+        )
+
+
 def test_declared_tune_objectives_validate_before_trial() -> None:
     from tributo.algorithms.builtin.xgboost.descriptor import XGBOOST_DESCRIPTOR
     from tributo.training.portable_tune import resolve_tune_objective

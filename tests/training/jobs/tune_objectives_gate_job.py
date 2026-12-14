@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import ast
 import json
 import math
 import traceback
@@ -15,10 +16,12 @@ import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
 import ray
+from click.testing import CliRunner
 from ray import tune
 
 from tributo.algorithms.api import AlgorithmOperation
 from tributo.cli import _algorithm_execution_inputs
+from tributo.cli import main as tune_cli
 from tributo.config import AlgorithmExecutionConfig
 from tributo.training.portable_tune import PortableTuneRunner, resolve_tune_objective
 from tributo.training.registry import _registry
@@ -30,14 +33,20 @@ class Case:
     path: str
     candidates: tuple[int | float, int | float]
     implementation: str | None = None
+    binary_objective: bool = False
 
     @property
     def name(self) -> str:
-        return self.implementation or self.algorithm
+        return (
+            "xgboost-binary"
+            if self.binary_objective
+            else self.implementation or self.algorithm
+        )
 
 
 CASES = (
     Case("xgboost", "model.max_depth", (1, 3)),
+    Case("xgboost", "training.num_rounds", (1, 3), binary_objective=True),
     Case("lightgbm", "training.num_rounds", (1, 3)),
     Case("dnn", "optimizer.learning_rate", (0.01, 0.1)),
     Case("pu", "optimizer.learning_rate", (0.01, 0.1)),
@@ -85,10 +94,11 @@ def configuration(case: Case, root: Path, dataset: Path) -> AlgorithmExecutionCo
     features = ["x", "z"]
     config: dict[str, Any] = {"output": {"bundle_uri": str(root / "bundle")}}
     if algorithm == "xgboost":
-        label = "target"
+        objective = "binary:logistic" if case.binary_objective else "reg:squarederror"
+        label = "label" if case.binary_objective else "target"
         config.update(
             data={"label_col": label},
-            model={"objective": "reg:squarederror", "nthread": 1},
+            model={"objective": objective, "nthread": 1},
             training={"num_rounds": 3},
         )
     elif algorithm == "lightgbm":
@@ -149,6 +159,64 @@ def configuration(case: Case, root: Path, dataset: Path) -> AlgorithmExecutionCo
     )
 
 
+def _verify_binary_cli(
+    case: Case, config: AlgorithmExecutionConfig, case_root: Path
+) -> list[float]:
+    config_path = case_root / "execution.json"
+    config_path.write_text(config.model_dump_json(exclude_none=True), encoding="utf-8")
+    space_path = case_root / "search.json"
+    space_path.write_text(
+        json.dumps(
+            {
+                "search_space": {
+                    case.path: {"type": "grid_search", "values": list(case.candidates)}
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    output = case_root / "cli"
+    result = CliRunner().invoke(
+        tune_cli,
+        [
+            "tune",
+            "run",
+            "--config",
+            str(config_path),
+            "--space",
+            str(space_path),
+            "--output",
+            str(output),
+            "--max-concurrent",
+            "1",
+            "--fail-fast",
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    best = ast.literal_eval(
+        next(
+            line.removeprefix("Best parameters: ")
+            for line in result.output.splitlines()
+            if line.startswith("Best parameters: ")
+        )
+    )
+    trials = [
+        json.loads(path.read_text(encoding="utf-8").splitlines()[-1])
+        for path in (output / "trials").glob("*/*/result.json")
+    ]
+    assert len(trials) == 2
+    assert sorted(trial["config"][case.path] for trial in trials) == sorted(
+        case.candidates
+    )
+    scores = [float(trial["train-logloss"]) for trial in trials]
+    assert all(math.isfinite(score) for score in scores)
+    assert (
+        best[case.path]
+        == min(trials, key=lambda row: row["train-logloss"])["config"][case.path]
+    )
+    return scores
+
+
 def verify(case: Case, root: Path, dataset: Path) -> dict[str, object]:
     case_root = root / case.name
     config = configuration(case, case_root, dataset)
@@ -186,7 +254,12 @@ def verify(case: Case, root: Path, dataset: Path) -> dict[str, object]:
         min(values) if mode == "min" else max(values)
     )
     assert not (case_root / "bundle").exists()
+    cli_evidence = {}
+    if case.binary_objective:
+        assert (metric, mode) == ("train-logloss", "min")
+        cli_evidence["cli_scores"] = _verify_binary_cli(case, config, case_root)
     return {
+        **cli_evidence,
         "implementation": case.name,
         "metric": metric,
         "mode": mode,
@@ -212,7 +285,8 @@ def main() -> None:
         ).registration.implementation.implementation_id
         for case in CASES
     }
-    assert covered == builtins and len(CASES) == len(covered), (builtins, covered)
+    assert covered == builtins, (builtins, covered)
+    assert len({case.name for case in CASES}) == len(CASES)
     root = args.root.resolve()
     root.mkdir(parents=True, exist_ok=True)
     dataset = write_input(root)
