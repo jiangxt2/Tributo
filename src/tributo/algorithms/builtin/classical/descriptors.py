@@ -18,7 +18,12 @@ from tributo.algorithms.api import (
     WorkerRange,
     WorkerResources,
 )
-from tributo.training.algorithm_spec import AlgorithmSpec, Capability, ProblemType
+from tributo.training.algorithm_spec import (
+    AlgorithmSpec,
+    Capability,
+    ProblemType,
+    TuneObjective,
+)
 
 _PACKAGE = "tributo"
 
@@ -71,6 +76,11 @@ def _spec(
 ) -> AlgorithmSpec:
     return AlgorithmSpec(
         name=name,
+        tune_objectives=(
+            (TuneObjective("train-score", "max"),)
+            if name == "random_forest"
+            else (TuneObjective("loss", "min"),)
+        ),
         trainer_cls=None,
         version="1.0.0",
         default_config={},

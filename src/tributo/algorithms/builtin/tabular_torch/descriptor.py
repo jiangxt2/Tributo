@@ -39,6 +39,7 @@ from tributo.training.algorithm_spec import (
     DataLoadingMode,
     ProblemType,
     ResourceHints,
+    TuneObjective,
 )
 
 _PACKAGE = "tributo"
@@ -64,8 +65,15 @@ def _binding(
 
 
 def _spec(name: str, *, pu: bool) -> AlgorithmSpec:
+    quality_metric = "observed_positive_recall" if pu else "accuracy"
     return AlgorithmSpec(
         name=name,
+        tune_objectives=(
+            TuneObjective("train_loss", "min"),
+            TuneObjective("val_loss", "min", "val"),
+            TuneObjective(quality_metric, "max"),
+            TuneObjective(f"val_{quality_metric}", "max", "val"),
+        ),
         trainer_cls=None,
         version="1.0.0",
         default_config={},

@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 from tributo._common.immutable import deep_freeze
 from tributo.util.annotations import PublicAPI
@@ -223,6 +223,16 @@ class ResourceHints:
 # ---------------------------------------------------------------------------
 
 
+@PublicAPI(stability="alpha")
+@dataclass(frozen=True)
+class TuneObjective:
+    """Describe a final metric, its default direction, and required input."""
+
+    name: str
+    mode: Literal["min", "max"]
+    required_role: str | None = None
+
+
 @PublicAPI(stability="beta")
 @dataclass(frozen=True)
 class AlgorithmSpec:
@@ -268,6 +278,9 @@ class AlgorithmSpec:
         config_contract_ref: Versioned configuration contract identifier.
         input_contract_ref: Versioned input contract identifier.
         output_contract_ref: Versioned output contract identifier.
+        tune_objectives: Supported final objectives. The first is the default.
+        tune_native_metrics: Config path containing explicitly selected native
+            metric names, exposed as train and validation metrics.
     """
 
     # -- required fields -------------------------------------------------------
@@ -322,6 +335,8 @@ class AlgorithmSpec:
     config_contract_ref: str | None = None
     input_contract_ref: str | None = None
     output_contract_ref: str | None = None
+    tune_objectives: tuple[TuneObjective, ...] = ()
+    tune_native_metrics: str | None = None
 
     def __post_init__(self) -> None:
         # Runtime plugin entry points are not type-checked. Normalize valid
@@ -357,6 +372,15 @@ class AlgorithmSpec:
         object.__setattr__(self, "supported_tasks", tuple(self.supported_tasks))
         object.__setattr__(self, "data_modality", tuple(self.data_modality))
         object.__setattr__(self, "tags", tuple(self.tags))
+        objectives = tuple(self.tune_objectives)
+        if any(
+            not isinstance(objective, TuneObjective)
+            or not objective.name
+            or objective.mode not in ("min", "max")
+            for objective in objectives
+        ) or len({objective.name for objective in objectives}) != len(objectives):
+            raise ValueError("Tune objectives must have unique names and valid modes")
+        object.__setattr__(self, "tune_objectives", objectives)
         object.__setattr__(self, "operations", tuple(self.operations))
         object.__setattr__(self, "data_modalities", tuple(self.data_modalities))
         object.__setattr__(

@@ -22,6 +22,7 @@ from tributo.training.algorithm_spec import (
     DataLoadingMode,
     ProblemType,
     ResourceHints,
+    TuneObjective,
 )
 
 STAGES = ("mu0", "mu1", "tau0", "tau1", "propensity")
@@ -42,6 +43,10 @@ def _binding(contract_id: str, digest: str, validator: str) -> ContractBinding:
 
 _SPEC = AlgorithmSpec(
     name="x_learner",
+    tune_objectives=(
+        TuneObjective("oof-auuc", "max"),
+        TuneObjective("oof-qini", "max"),
+    ),
     trainer_cls=None,
     version="1.0.0",
     default_config={},
@@ -49,7 +54,7 @@ _SPEC = AlgorithmSpec(
     extras_group="xlearner",
     problem_types=(ProblemType.CAUSAL_EFFECT_ESTIMATION,),
     data_modality=("tabular",),
-    capabilities=(Capability.DISTRIBUTED, Capability.EXPORTABLE),
+    capabilities=(Capability.DISTRIBUTED, Capability.EXPORTABLE, Capability.TUNABLE),
     data_loading=DataLoadingMode.LEGACY_DRIVER,
     operations=("fit",),
     learning_paradigm="causal_meta_learner",

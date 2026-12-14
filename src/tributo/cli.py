@@ -1640,12 +1640,12 @@ def tune():
 )
 @click.option(
     "--metric",
-    default="loss",
-    help="Optimization metric name",
+    default=None,
+    help="Optimization metric name (defaults to the algorithm objective)",
 )
 @click.option(
     "--mode",
-    default="min",
+    default=None,
     type=click.Choice(["min", "max"]),
     help="Optimization direction",
 )
@@ -1694,8 +1694,8 @@ def tune_run(
     space: str,
     config: str,
     output: str,
-    metric: str,
-    mode: str,
+    metric: str | None,
+    mode: str | None,
     num_samples: int,
     search_alg: str,
     scheduler: str,
@@ -1717,7 +1717,11 @@ def tune_run(
         _SEARCH_ALG_MAP,
         _join_storage_path,
     )
-    from tributo.training.portable_tune import PortableTuneRunner, extract_best_params
+    from tributo.training.portable_tune import (
+        PortableTuneRunner,
+        extract_best_params,
+        resolve_tune_objective,
+    )
     from tributo.training.registry import _registry
     from tributo.training.tune_config import TuneSearchConfig
     from tributo.training.tune_space import (
@@ -1753,6 +1757,13 @@ def tune_run(
             effective_config.update(deep_thaw(execution_config.algorithm_config))
             validate_search_targets(effective_config, space_spec)
         warn_search_space_conflicts(execution_config.algorithm_config, space_spec)
+        metric, mode = resolve_tune_objective(
+            descriptor,
+            request,
+            metric
+            or ("loss" if not descriptor.registration.spec.tune_objectives else None),
+            mode,
+        )
         search_config = TuneSearchConfig(
             metric=metric,
             mode=mode,

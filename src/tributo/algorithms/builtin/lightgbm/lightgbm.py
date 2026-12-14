@@ -5,7 +5,8 @@ from __future__ import annotations
 import hashlib
 import json
 import tempfile
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
@@ -19,6 +20,7 @@ from tributo.algorithms.api import (
     AlgorithmExecutionResult,
     ArtifactDraft,
     ResolvedAlgorithmPlan,
+    ResultPolicy,
 )
 from tributo.algorithms.builtin.lightgbm.lightgbm_contracts import (
     validate_lightgbm_model_options,
@@ -34,14 +36,26 @@ if TYPE_CHECKING:
 class _EvidenceCollector:
     def __init__(self) -> None:
         self.records: dict[int, dict[str, object]] = {}
+        self.losses: dict[int, tuple[float, int]] = {}
 
-    def record(self, value: dict[str, object]) -> None:
+    def record(
+        self, value: dict[str, object], loss: tuple[float, int] | None = None
+    ) -> None:
         rank = value.get("rank")
         if not isinstance(rank, int) or isinstance(rank, bool):
             raise TypeError("LightGBM evidence rank must be an integer")
         if rank in self.records:
             raise ValueError(f"duplicate LightGBM evidence rank: {rank}")
         self.records[rank] = dict(value)
+        if loss is not None:
+            self.losses[rank] = loss
+
+    def mean_loss(self) -> float:
+        if not self.losses or self.losses.keys() != self.records.keys():
+            raise AlgorithmExecutionError("LightGBM loss contributions are incomplete")
+        return sum(loss for loss, _ in self.losses.values()) / sum(
+            count for _, count in self.losses.values()
+        )
 
     def snapshot(self) -> list[dict[str, object]]:
         return [self.records[rank] for rank in sorted(self.records)]
@@ -133,6 +147,29 @@ def _training_dataset(
     return Dataset(frame[feature_names], label=frame[label_name], free_raw_data=False)
 
 
+def _loss_contribution(
+    booster: Any, dataset: Dataset, task: str, class_count: int
+) -> tuple[float, int]:
+    from sklearn.metrics import log_loss
+
+    labels = np.asarray(dataset.get_label())
+    predictions = np.asarray(booster.predict(dataset.get_data()))
+    if task == "regression":
+        loss = float(np.square(labels - predictions).sum())
+    else:
+        probabilities = (
+            np.column_stack((1.0 - predictions, predictions))
+            if predictions.ndim == 1
+            else predictions / predictions.sum(axis=1, keepdims=True)
+        )
+        loss = float(
+            log_loss(
+                labels, probabilities, labels=list(range(class_count)), normalize=False
+            )
+        )
+    return loss, len(labels)
+
+
 def _train_loop(config: dict[str, Any]) -> None:
     from tributo.algorithms import validate_worker_environment
 
@@ -210,7 +247,12 @@ def _train_loop(config: dict[str, Any]) -> None:
             },
         },
     }
-    ray.get(config["evidence_actor"].record.remote(evidence))
+    loss = (
+        _loss_contribution(booster, train_set, config["task"], config["class_count"])
+        if config.get("evaluate_loss", False)
+        else None
+    )
+    ray.get(config["evidence_actor"].record.remote(evidence, loss))
     if rank == 0:
         with tempfile.TemporaryDirectory(prefix="tributo-lightgbm-") as directory:
             root = Path(directory)
@@ -315,6 +357,11 @@ class DistributedLightGBM(FrameworkNativeAlgorithm):
                 "params": params,
                 "task": task,
                 "class_count": class_count,
+                "evaluate_loss": (
+                    self.plan.distribution_spec is not None
+                    and self.plan.distribution_spec.result_policy
+                    is ResultPolicy.FIT_ONLY
+                ),
                 "num_boost_round": int(training.get("num_rounds", 10)),
                 "evidence_actor": self.collector,
                 "binding_digest": self.plan.primary_input_descriptor.binding_digest,
@@ -335,6 +382,31 @@ class DistributedLightGBM(FrameworkNativeAlgorithm):
                 storage_path=str(ray_config["storage_path"]),
             ),
         )
+
+    def _fit(
+        self,
+        config: Mapping[str, Any],
+        datasets: Mapping[str, object],
+        expected_role_rows: Mapping[str, int],
+        fit_trainer: Callable[[object], object],
+    ) -> object:
+        from ray.train.v2.api.result import Result
+
+        result = super()._fit(config, datasets, expected_role_rows, fit_trainer)
+        distribution = self.plan.distribution_spec
+        if (
+            distribution is not None
+            and distribution.result_policy is ResultPolicy.FIT_ONLY
+        ):
+            import ray
+
+            if self.collector is None or not isinstance(result, Result):
+                raise AlgorithmExecutionError("LightGBM returned no evaluation result")
+            loss = ray.get(self.collector.mean_loss.remote())
+            result = replace(
+                result, metrics={**(result.metrics or {}), "train-loss": loss}
+            )
+        return result
 
     def collect_evidence(self, result: object) -> Mapping[str, Any]:
         import ray

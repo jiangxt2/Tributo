@@ -44,7 +44,17 @@ def _arrays(
     return view, features, labels
 
 
-class RandomForestJoblibRecipe(JoblibEstimatorRecipe):
+class _RandomForestEvaluation:
+    def evaluate_fitted_model(
+        self, model: object, inputs: Mapping[str, object]
+    ) -> Mapping[str, int | float]:
+        _, features, labels = _arrays(inputs)
+        fitted = cast(SklearnModel, model)
+        estimator = cast(Any, fitted.estimator)
+        return {"train-score": float(estimator.score(features, labels))}
+
+
+class RandomForestJoblibRecipe(_RandomForestEvaluation, JoblibEstimatorRecipe):
     """Use sklearn's public Random Forest estimator with Ray Joblib."""
 
     def build_estimator(self, config: Mapping[str, Any]) -> object:
@@ -101,7 +111,9 @@ class RandomForestJoblibRecipe(JoblibEstimatorRecipe):
         return PickleCodec()
 
 
-class RandomForestEnsemble(ParallelEnsembleAlgorithm[TreeUnitModel, SklearnModel]):
+class RandomForestEnsemble(
+    _RandomForestEvaluation, ParallelEnsembleAlgorithm[TreeUnitModel, SklearnModel]
+):
     """Expose one deterministic bootstrap tree as each independent unit."""
 
     def plan_units(

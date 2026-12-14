@@ -23,6 +23,7 @@ from tributo.training.algorithm_spec import (
     DataLoadingMode,
     ProblemType,
     ResourceHints,
+    TuneObjective,
 )
 
 _PACKAGE = "tributo"
@@ -41,6 +42,17 @@ def _binding(contract_id: str, digest: str, validator: str) -> ContractBinding:
 
 _SPEC = AlgorithmSpec(
     name="xgboost",
+    tune_objectives=(
+        TuneObjective("train-rmse", "min"),
+        TuneObjective("train-logloss", "min"),
+        TuneObjective("train-mlogloss", "min"),
+        TuneObjective("validation-logloss", "min", "validation"),
+        TuneObjective("validation-mlogloss", "min", "validation"),
+        TuneObjective("validation-rmse", "min", "validation"),
+        TuneObjective("validation-auc", "max", "validation"),
+        TuneObjective("train-auc", "max"),
+    ),
+    tune_native_metrics="model.eval_metric",
     trainer_cls=None,
     version="1.0.0",
     default_config={},

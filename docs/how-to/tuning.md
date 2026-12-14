@@ -58,8 +58,30 @@ The CLI and SDK can target parameters in omitted sections declared by the
 implementation, such as `model` and `training` for XGBoost. Use a specific
 parameter path, keep each parent section a mapping, and choose a metric
 emitted by the algorithm.
-Portable Tune requires `Capability.TUNABLE`. The X-Learner workflow uses its
-explicit stage configuration.
+Portable Tune uses the selected implementation's declared objective and
+direction when you omit both options. Set `--metric` and `--mode` to select
+an alternative from the CLI. The SDK uses the same rules for `TuneConfig`.
+
+| Implementation | Default objective | Direction |
+| --- | --- | --- |
+| XGBoost | `train-rmse` for regression. Select `train-logloss` or `train-mlogloss` for classification. | Minimize |
+| LightGBM | `train-loss`, mean squared error for regression or log loss for classification | Minimize |
+| DNN and PU | `train_loss` | Minimize |
+| Linear and logistic regression | `loss` | Minimize |
+| KMeans | `inertia` | Minimize |
+| Random Forest, both implementations | `train-score`, training accuracy for classification or R² for regression | Maximize |
+| X-Learner | `oof-auuc` on cross-fitted predictions | Maximize |
+
+XGBoost can also use a metric declared in `model.eval_metric`. Use its
+`train-` or `validation-` name and specify a direction for native metrics
+outside the built-in declarations. XGBoost validation objectives require a
+`validation` input binding. Use an independent evaluation dataset to assess
+generalization. With a `val` input binding, DNN supports `val_loss` and
+`val_accuracy`. PU supports `val_loss` and `val_observed_positive_recall`.
+X-Learner's cross-fitted `oof-auuc` and optional `oof-qini` measure
+uplift ranking and require defined normalization. Tune reverses the sign of
+`oof-auuc` when full-cohort gain is negative so a greater gain area ranks
+higher.
 
 For the runnable DNN or PU recipes, save
 {download}`algorithm_examples.py <../examples/doc_code/algorithm_examples.py>`

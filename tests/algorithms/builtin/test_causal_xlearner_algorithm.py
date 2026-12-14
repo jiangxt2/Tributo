@@ -13,9 +13,14 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from tributo.algorithms.api import AlgorithmConfigurationError, AlgorithmExecutionError
+from tributo.algorithms.api import (
+    AlgorithmConfigurationError,
+    AlgorithmExecutionError,
+    ResultPolicy,
+)
 from tributo.algorithms.builtin.xlearner import X_LEARNER_DESCRIPTOR
 from tributo.algorithms.builtin.xlearner.algorithm import (
+    DistributedXLearner,
     XLearnerResult,
     _validate_treatment_batch,
 )
@@ -771,6 +776,45 @@ def test_oof_nonzero_gain_preserves_scale_and_normalized_area(
     assert report["auuc"] == auuc
     assert report["normalization"]["full_cohort_gain"] == gain
     assert report["normalization"]["zero_tolerance"] < abs(gain)
+
+
+def test_xlearner_tune_auuc_ranks_higher_gain_with_negative_normalization() -> None:
+    reports = [
+        _normalization_report([1, 0, 0, 0], [0.0, 1.0, 1.0, 1.0], batch_size=4),
+        _normalization_report([0, 0, 0, 1], [1.0, 1.0, 1.0, 0.0], batch_size=4),
+    ]
+    assert [report["normalization"]["full_cohort_gain"] for report in reports] == [
+        -1.0,
+        -1.0,
+    ]
+    original_auuc = [report["auuc"] for report in reports]
+    assert original_auuc[0] < original_auuc[1]
+
+    algorithm = DistributedXLearner(
+        SimpleNamespace(
+            distribution_spec=SimpleNamespace(result_policy=ResultPolicy.FIT_ONLY)
+        )
+    )
+    scores = []
+    for report in reports:
+        original = XLearnerResult(
+            booster_raw={},
+            stage_evidence={},
+            feature_names=(),
+            response_threshold=0.5,
+            propensity_clip=(0.01, 0.99),
+            metrics=report,
+            composition_digest="",
+        )
+        fitted = algorithm._fit(
+            {}, {"train": object()}, {}, lambda _, result=original: result
+        )
+        assert isinstance(fitted, XLearnerResult)
+        scores.append(fitted.metrics["oof-auuc"])
+
+    assert scores == [-value for value in original_auuc]
+    assert scores[0] > scores[1]
+    assert [report["auuc"] for report in reports] == original_auuc
 
 
 @pytest.mark.parametrize("extra_response,undefined", [(4e-16, True), (1e-12, False)])
