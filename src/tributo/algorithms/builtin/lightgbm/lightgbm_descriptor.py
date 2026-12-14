@@ -81,7 +81,7 @@ LIGHTGBM_DESCRIPTOR = AlgorithmBuilder.from_distributed_algorithm(
     ),
     allowed_config_keys=("data", "model", "output", "ray", "resource", "training"),
     strategy=DistributionStrategy.FRAMEWORK_NATIVE,
-    supported_worker_range=WorkerRange(2, 1024),
+    supported_worker_range=WorkerRange(1, 1024),
     supported_execution_profiles=(ExecutionProfile.LOCAL, ExecutionProfile.CLUSTER),
     resources_per_worker=WorkerResources(num_cpus=1),
     policy=FrameworkNativePolicy(

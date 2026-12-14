@@ -6,6 +6,8 @@ from collections.abc import Mapping
 from math import isfinite
 from typing import Any
 
+from tributo.algorithms.builtin._worker_coverage import validate_fit_coverage
+
 
 class ClassicalConfigValidator:
     """Validate the shared strict classical-algorithm configuration."""
@@ -100,11 +102,19 @@ class TabularInputValidator:
         descriptors = value.get("descriptors")
         if not isinstance(bindings, list) or not isinstance(descriptors, Mapping):
             raise ValueError("tabular input requires bindings and descriptors")
-        roles = {
-            binding.get("name") for binding in bindings if isinstance(binding, Mapping)
-        }
-        if "train" not in roles or "train" not in descriptors:
+        train = next(
+            (
+                binding
+                for binding in bindings
+                if isinstance(binding, Mapping) and binding.get("name") == "train"
+            ),
+            None,
+        )
+        if train is None or "train" not in descriptors:
             raise ValueError("tabular input requires the train role")
+        label = train.get("label_name")
+        if not isinstance(label, str) or not label:
+            raise ValueError("classical training requires a label")
         return value
 
 
@@ -124,17 +134,17 @@ class SklearnOutputValidator:
 
 
 class DistributedCoverageValidator:
-    """Require complete model-internal distributed execution evidence."""
+    """Require complete training input and evidence for the worker topology."""
 
     api_version = 1
     schema_digest = "4" * 64
 
     def validate(self, value: Mapping[str, Any]) -> Mapping[str, Any]:
-        if value.get("input_complete") is not True:
-            raise ValueError("classical distributed input coverage is incomplete")
-        if value.get("distributed") is not True:
-            raise ValueError("classical execution did not prove distributed training")
-        return value
+        return validate_fit_coverage(
+            value,
+            "classical distributed input coverage is incomplete",
+            "classical execution did not prove distributed training",
+        )
 
 
 __all__ = [

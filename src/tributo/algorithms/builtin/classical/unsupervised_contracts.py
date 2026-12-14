@@ -5,6 +5,8 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
+from tributo.algorithms.builtin._worker_coverage import validate_fit_coverage
+
 
 class UnsupervisedConfigValidator:
     """Validate the shared bounded configuration envelope."""
@@ -119,6 +121,8 @@ class UnlabeledDenseInputValidator:
             raise ValueError("unlabeled input requires the train role")
         if train.get("label_name") is not None:
             raise ValueError("unlabeled input must not declare label_name")
+        if train.get("sample_weight_name") is not None:
+            raise ValueError("KMeans does not support sample weights")
         features = train.get("feature_names")
         if not isinstance(features, list) or not features:
             raise ValueError("unlabeled input requires feature_names")
@@ -143,17 +147,17 @@ class KMeansOutputValidator:
 
 
 class UnsupervisedCoverageValidator:
-    """Require complete distributed input coverage."""
+    """Require complete input and evidence for the worker topology."""
 
     api_version = 1
     schema_digest = "a" * 64
 
     def validate(self, value: Mapping[str, Any]) -> Mapping[str, Any]:
-        if value.get("input_complete") is not True:
-            raise ValueError("unsupervised input coverage is incomplete")
-        if value.get("distributed") is not True:
-            raise ValueError("unsupervised execution did not prove distribution")
-        return value
+        return validate_fit_coverage(
+            value,
+            "unsupervised input coverage is incomplete",
+            "unsupervised execution did not prove distribution",
+        )
 
 
 __all__ = [

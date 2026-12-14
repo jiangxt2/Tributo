@@ -7,7 +7,7 @@ import json
 import tempfile
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
 
@@ -22,6 +22,10 @@ from tributo.algorithms.api import (
 from tributo.algorithms.spi import FrameworkNativeAlgorithm
 from tributo.integrations.algorithm_runtimes.ray_train import enable_ray_train_v2
 from tributo.training.checkpoint_io import report_checkpoint
+
+if TYPE_CHECKING:
+    from lightgbm import Dataset
+    from pandas import DataFrame
 
 
 class _EvidenceCollector:
@@ -103,6 +107,25 @@ def _training_params(model: Mapping[str, Any]) -> dict[str, Any]:
     return params
 
 
+def _training_dataset(
+    frame: DataFrame, feature_names: list[str], label_name: str
+) -> Dataset:
+    from lightgbm import Dataset
+    from pandas import ArrowDtype
+    from pyarrow import float16
+    from ray.train.lightgbm import normalize_pandas_for_lightgbm
+
+    # The Ray helper maps Arrow floats by width; pandas has no nullable Float16.
+    half_dtype = ArrowDtype(float16())
+    half_columns = {
+        name: "Float32" for name, dtype in frame.dtypes.items() if dtype == half_dtype
+    }
+    if half_columns:
+        frame = frame.astype(half_columns)
+    frame = normalize_pandas_for_lightgbm(frame)
+    return Dataset(frame[feature_names], label=frame[label_name], free_raw_data=False)
+
+
 def _train_loop(config: dict[str, Any]) -> None:
     with cpu_io_scope(config.get("cpu_io")):
         _fit_worker(config)
@@ -128,11 +151,7 @@ def _fit_worker(config: dict[str, Any]) -> None:
     label_name = str(config["label_name"])
     if frame.empty:
         raise AlgorithmExecutionError("LightGBM worker shard is empty")
-    train_set = lightgbm.Dataset(
-        frame[feature_names],
-        label=frame[label_name],
-        free_raw_data=False,
-    )
+    train_set = _training_dataset(frame, feature_names, label_name)
     params = dict(config["params"])
     params.update(
         {
