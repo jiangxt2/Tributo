@@ -67,10 +67,31 @@ def test_bundle_grpc_and_http_on_local_serve(tmp_path):
             batch = stub.BatchPredict(
                 iter([request, request]), metadata=metadata, timeout=30
             )
+            empty = inference_pb2.PredictRequest()
             with pytest.raises(grpc.RpcError) as exc:
-                stub.Predict(
-                    inference_pb2.PredictRequest(), metadata=metadata, timeout=30
-                )
+                stub.Predict(empty, metadata=metadata, timeout=30)
+
+            legacy = inference_pb2.PredictRequest(features=[0.5, 0.5])
+            with pytest.raises(grpc.RpcError) as unary_error:
+                stub.Predict(legacy, metadata=metadata, timeout=30)
+            with pytest.raises(grpc.RpcError) as batch_error:
+                stub.BatchPredict(iter([legacy]), metadata=metadata, timeout=30)
+            for error in (unary_error, batch_error):
+                assert error.value.code() == grpc.StatusCode.INVALID_ARGUMENT
+                assert "schema_version=1" in error.value.details()
+
+            bad_version = inference_pb2.PredictRequest()
+            bad_version.CopyFrom(request)
+            bad_version.inputs[0].schema_version = 99
+            for invalid, detail in (
+                (legacy, "schema_version=1"),
+                (empty, "must contain"),
+                (bad_version, "Unsupported input schema_version 99"),
+            ):
+                with pytest.raises(grpc.RpcError) as stream_error:
+                    next(stub.StreamPredict(invalid, metadata=metadata, timeout=30))
+                assert stream_error.value.code() == grpc.StatusCode.INVALID_ARGUMENT
+                assert detail in stream_error.value.details()
 
         assert len(unary.predictions) == 1 and unary.request_id == "grpc-it"
         assert unary.bundle_id == "bundle-e3-test"

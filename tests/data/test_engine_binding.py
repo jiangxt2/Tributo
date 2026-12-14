@@ -5,8 +5,10 @@ from __future__ import annotations
 import importlib
 import importlib.metadata
 import logging
+import pickle
 from typing import Any
 
+import pyarrow as pa
 import pytest
 
 import tributo.data.bindings as builtin_bindings
@@ -18,6 +20,7 @@ from tributo.data.engine_binding import (
     BindingPlanConstraints,
     BindingStageError,
     EngineBindings,
+    binding_stage,
     classify_transform_decisions,
 )
 from tributo.data.ingestion import (
@@ -28,6 +31,7 @@ from tributo.data.ingestion import (
     RayDataHandle,
     ReadOptions,
     TransformDecision,
+    _failure_diagnostic,
 )
 from tributo.data.scan_plan import (
     CatalogTableRef,
@@ -37,6 +41,7 @@ from tributo.data.scan_plan import (
     TableScan,
 )
 from tributo.data.source_config import SqlSourceConfig
+from tributo.data.transform_compiler import ConcreteTransformCompiler, TransformBackend
 from tributo.data.transform_ir import FilterEq, Limit, SelectColumns, TransformPipeline
 from tributo.exceptions import (
     DataSourceError,
@@ -704,6 +709,78 @@ def test_framework_binding_diagnostic_rejects_credentials() -> None:
             diagnostic_code="unsafe_detail",
             diagnostic="token=top-secret",
         )
+
+
+@pytest.mark.parametrize(
+    ("first_party", "column", "expected"),
+    [
+        pytest.param(True, "signal", "signal", id="first-party"),
+        pytest.param(True, "ambiguous", None, id="duplicate-schema-column"),
+        pytest.param(False, "signal", None, id="third-party"),
+        pytest.param(True, "unsafe\ncolumn", None, id="unsafe-identifier"),
+        pytest.param(True, "api_key", None, id="credential-like-identifier"),
+        pytest.param(True, "a" * 129, None, id="long-identifier"),
+    ],
+)
+def test_missing_transform_column_stays_in_safe_metadata(
+    first_party: bool, column: str, expected: str | None
+) -> None:
+    class _MissingColumnBinding:
+        def compile(self, request: object) -> BindingCompilation:
+            with binding_stage("compile_transforms"):
+                ConcreteTransformCompiler().compile(
+                    TransformPipeline(steps=(SelectColumns(columns=(column,)),)),
+                    TransformBackend.RAY,
+                    pa.schema(
+                        [
+                            ("private_source_column", pa.int64()),
+                            ("ambiguous", pa.int64()),
+                            ("ambiguous", pa.float64()),
+                        ]
+                    ),
+                )
+            raise AssertionError("missing column should interrupt compilation")
+
+    bindings = EngineBindings()
+    binding = _descriptor(factory=_MissingColumnBinding)
+    if first_party:
+        _MissingColumnBinding.__module__ = "tributo.data.bindings.test"
+        binding = _descriptor(
+            factory=_MissingColumnBinding,
+            distribution_name="tributo",
+            distribution_version="1.0.0",
+        )
+    bindings.register(binding)
+
+    with pytest.raises(DataSourceError, match="ValueError") as caught:
+        _compile(bindings)
+
+    assert caught.value.__cause__ is None
+    assert caught.value.__context__ is None
+    assert column not in str(caught.value)
+    assert "private_source_column" not in str(caught.value)
+    diagnostic = _failure_diagnostic(caught.value)
+    assert diagnostic is not None
+    assert diagnostic.missing_column == expected
+
+
+def test_binding_stage_error_preserves_diagnostics_across_pickle() -> None:
+    error = BindingStageError(
+        stage="compile_transforms",
+        category="data_source",
+        exception_type="ValueError",
+        diagnostic_code="missing_column",
+        diagnostic="Required column missing",
+        source_diagnostic_code="unknown_column",
+        mysql_error_code=1054,
+        missing_column="signal",
+    )
+
+    restored = pickle.loads(pickle.dumps(error))
+
+    assert type(restored) is BindingStageError
+    assert vars(restored) == vars(error)
+    assert restored.args == error.args
 
 
 def test_binding_metadata_and_install_hints_reject_credentials() -> None:

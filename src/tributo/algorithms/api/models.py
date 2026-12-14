@@ -503,6 +503,8 @@ class ImplementationDescriptor:
     worker_input_adapter_ref: QualifiedReference | None = None
     exporter_ref: QualifiedReference | None = None
     flavor_id: str | None = None
+    # Missing declarations preserve the existing Tune behavior for plugins.
+    tune_config_sections: tuple[str, ...] | None = None
 
     def __post_init__(self) -> None:
         _require_namespaced_id(self.implementation_id, "implementation_id")
@@ -584,6 +586,18 @@ class ImplementationDescriptor:
         object.__setattr__(
             self, "allowed_config_keys", tuple(sorted(self.allowed_config_keys))
         )
+        sections = self.tune_config_sections
+        if sections is not None:
+            if isinstance(sections, str) or any(
+                not isinstance(path, str) or not all(path.split("."))
+                for path in sections
+            ):
+                raise AlgorithmConfigurationError(
+                    "tune_config_sections must contain non-empty mapping paths"
+                )
+            object.__setattr__(
+                self, "tune_config_sections", tuple(sorted(set(sections)))
+            )
         if self.runtime_id is not None:
             _require_namespaced_id(self.runtime_id, "runtime_id")
         if self.flavor_id is not None:

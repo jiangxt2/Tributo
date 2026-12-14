@@ -6,6 +6,7 @@ import io
 import os
 import socket
 import subprocess
+import sys
 import time
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -291,6 +292,54 @@ def _submit_detached(request: InferenceRequest, dashboard_url: str) -> str:
     return result.stdout.strip().splitlines()[-1]
 
 
+def _check_detached_missing_column(
+    request: InferenceRequest, dashboard_url: str
+) -> None:
+    missing = request.model_copy(
+        update={
+            "input_binding": InputBindingSpec(
+                tensors=(
+                    TensorInputBinding(
+                        tensor_name="features",
+                        columns=(FEATURES[0], "signal"),
+                        dtype="float32",
+                    ),
+                ),
+                passthrough_columns=request.input_binding.passthrough_columns,
+            ),
+            "result_sink": ParquetResultSinkRequest(
+                uri=f"s3://{BUCKET}/dnn/missing-column"
+            ),
+        }
+    )
+    # A fresh client process exercises the detached SDK path.
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            """
+import sys
+
+from tributo.inference import InferenceRequest
+from tributo.inference.job_runner import submit_inference_request_with_retry
+
+request = InferenceRequest.model_validate_json(sys.stdin.read())
+result = submit_inference_request_with_retry(request, dashboard_url=sys.argv[1], timeout=45)
+assert result.status == "failed", result
+assert "missing required column 'signal'" in result.logs, result.logs
+""",
+            dashboard_url,
+        ],
+        input=missing.model_dump_json(),
+        text=True,
+        check=True,
+        timeout=55,
+    )
+    print(
+        "Detached CPU I/O inference preserved the missing signal diagnostic", flush=True
+    )
+
+
 def _check_dnn(client: Any, compute_node: str, address: str) -> None:
     rng = np.random.default_rng(7)
     features = rng.normal(size=(TRAIN_ROWS + 16, len(FEATURES))).astype(np.float32)
@@ -388,6 +437,7 @@ def _check_dnn(client: Any, compute_node: str, address: str) -> None:
         "Detached inference honored CPU placement and failed without a matching pool",
         flush=True,
     )
+    _check_detached_missing_column(request, dashboard_url)
 
 
 def _cpu_pool_after_delay(seconds: int) -> str:

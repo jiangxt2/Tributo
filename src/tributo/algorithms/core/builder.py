@@ -103,6 +103,7 @@ class AlgorithmBuilder:
         code_digest: str | None = None,
         contract_bindings: ContractBindingSet | None = None,
         descriptor_api_version: int = 1,
+        tune_config_sections: tuple[str, ...] | None = None,
     ) -> DistributedAlgorithmDescriptor:
         """Lower one formal distributed implementation to its public descriptor.
 
@@ -177,6 +178,7 @@ class AlgorithmBuilder:
                 code_digest=code_digest,
                 artifact_format="none",
                 allowed_config_keys=allowed_config_keys,
+                tune_config_sections=tune_config_sections,
                 runtime_id=runtime_id,
                 worker_input_adapter_ref=adapter,
                 exporter_ref=(

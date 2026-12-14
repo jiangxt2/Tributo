@@ -13,6 +13,7 @@ import re
 import threading
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from functools import partial
 from typing import (
     Any,
     Callable,
@@ -29,6 +30,7 @@ from packaging.version import InvalidVersion, Version
 
 from tributo._common.cpu_io import cpu_io_task, current_cpu_io
 from tributo.data.ingestion import (
+    _DIAGNOSTIC_COLUMN_PATTERN,
     DistributionVersionEvidence,
     HandleOwnership,
     IngestionHandle,
@@ -53,6 +55,7 @@ from tributo.data.scan_plan import (
     SourceCapability,
     TableScan,
 )
+from tributo.data.transform_compiler import _MissingTransformColumnError
 from tributo.data.transform_ir import Limit, TransformPipeline
 from tributo.exceptions import (
     DataSourceError,
@@ -123,6 +126,7 @@ class BindingStageError(Exception):
         diagnostic: str | None = None,
         source_diagnostic_code: str | None = None,
         mysql_error_code: int | None = None,
+        missing_column: str | None = None,
     ) -> None:
         if stage not in _BINDING_COMPILE_STAGES:
             raise ValueError(f"Unknown binding compile stage {stage!r}")
@@ -164,10 +168,34 @@ class BindingStageError(Exception):
         self.diagnostic = diagnostic
         self.source_diagnostic_code = source_diagnostic_code
         self.mysql_error_code = mysql_error_code
+        self.missing_column = (
+            missing_column
+            if type(missing_column) is str
+            and re.fullmatch(_DIAGNOSTIC_COLUMN_PATTERN, missing_column)
+            and not _credential_paths({missing_column: True})
+            else None
+        )
         message = f"{stage}:{category}:{exception_type}"
         if diagnostic_code is not None:
             message = f"{message} [{diagnostic_code}] {diagnostic}"
         super().__init__(message)
+
+    def __reduce__(self) -> tuple[Callable[[], "BindingStageError"], tuple[()]]:
+        """Rebuild the exception from its validated fields after Ray transport."""
+        return (
+            partial(
+                type(self),
+                stage=self.stage,
+                category=self.category,
+                exception_type=self.exception_type,
+                diagnostic_code=self.diagnostic_code,
+                diagnostic=self.diagnostic,
+                source_diagnostic_code=self.source_diagnostic_code,
+                mysql_error_code=self.mysql_error_code,
+                missing_column=self.missing_column,
+            ),
+            (),
+        )
 
     @classmethod
     def from_exception(
@@ -261,6 +289,13 @@ def binding_stage(
         yield
     except BindingStageError:
         raise
+    except _MissingTransformColumnError as exc:
+        failure = BindingStageError(
+            stage=stage,
+            category="unexpected",
+            exception_type="ValueError",
+            missing_column=exc.column,
+        )
     except Exception as exc:
         failure = BindingStageError.from_exception(
             stage, exc, source_namespace=source_namespace
@@ -1057,6 +1092,7 @@ def _binding_stage_exception(key: BindingKey, error: BindingStageError) -> Tribu
             binding_id=key.binding_id if len(key.binding_id) <= 128 else None,
             diagnostic_code=error.diagnostic_code or error.source_diagnostic_code,
             mysql_error_code=error.mysql_error_code,
+            missing_column=error.missing_column,
         ),
     )
 

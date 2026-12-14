@@ -22,6 +22,13 @@ Use the catalog to inspect configuration, available implementations, and
 compatibility. Check the [support matrix](../reference/support-matrix.md) for
 validation evidence and release stability.
 
+`tributo algo validate --algo xgboost --config algorithm-config.json` checks
+an algorithm configuration against the executable contract of the default fit
+implementation. It accepts the `algorithm_config` object by itself.
+`tributo algo config-schema <name>` prints JSON Schema when the algorithm
+declares a `config_model`. Executable configuration validation can work
+without a JSON Schema.
+
 ## Upgrade an earlier algorithm deployment
 
 Install the same Tributo version and extras on the driver and all workers.

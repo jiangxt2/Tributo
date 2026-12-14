@@ -127,7 +127,8 @@ async def test_grpc_stream_terminal_preserves_computation_audit_and_metrics(
             await anext(stream)
         assert caught.value is error
     elif mode == "invalid":
-        assert [item async for item in stream] == []
+        with pytest.raises(ValueError, match="Invalid gRPC prediction request"):
+            await anext(stream)
     else:
         assert (await asyncio.create_task(anext(stream))).predictions == [0.25]
         assert not terminals() and CONTEXT.get() is None
