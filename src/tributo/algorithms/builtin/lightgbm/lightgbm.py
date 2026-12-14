@@ -12,12 +12,17 @@ from typing import TYPE_CHECKING, Any, cast
 import numpy as np
 
 from tributo._common.cpu_io import cpu_io_scope
+from tributo._common.immutable import deep_thaw
 from tributo.algorithms.api import (
     AlgorithmConfigurationError,
+    AlgorithmDependencyError,
     AlgorithmExecutionError,
     AlgorithmExecutionResult,
     ArtifactDraft,
     ResolvedAlgorithmPlan,
+)
+from tributo.algorithms.builtin.lightgbm.lightgbm_contracts import (
+    validate_lightgbm_model_options,
 )
 from tributo.algorithms.spi import FrameworkNativeAlgorithm
 from tributo.integrations.algorithm_runtimes.ray_train import enable_ray_train_v2
@@ -94,7 +99,10 @@ def _model_task(model: Mapping[str, Any]) -> tuple[str, int]:
 
 def _training_params(model: Mapping[str, Any]) -> dict[str, Any]:
     """Return LightGBM params without Tributo-only control keys."""
-    params = dict(model)
+    native_aliases = validate_lightgbm_model_options(model)
+    if native_aliases is None:
+        raise AlgorithmDependencyError("LightGBM is required for training")
+    params = dict(deep_thaw(model))
     task, class_count = _model_task(model)
     params.pop("task", None)
     if task == "classification":
@@ -103,7 +111,8 @@ def _training_params(model: Mapping[str, Any]) -> dict[str, Any]:
             params.setdefault("num_class", class_count)
     else:
         params.setdefault("objective", "regression")
-    params.setdefault("num_threads", 1)
+    if set(params).isdisjoint(native_aliases["num_threads"]):
+        params["num_threads"] = 1
     return params
 
 

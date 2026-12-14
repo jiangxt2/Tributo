@@ -12,6 +12,7 @@ from tributo._common.reporting.session import current_policy
 from tributo.data import IngestionPlanReceipt, WriteError
 from tributo.data.ingestion import _failure_diagnostic
 from tributo.exceptions import ResultMaterializationError
+from tributo.inference._result_schema import result_schema_scope
 from tributo.inference.contracts import (
     BoundResultSink,
     FailureDiagnostic,
@@ -241,7 +242,10 @@ class RayMapBatchesExecutor:
             )
 
         try:
-            with cpu_io_scope(plan.execution.cpu_io):
+            with (
+                cpu_io_scope(plan.execution.cpu_io),
+                result_schema_scope(predicted, opened.dataset, plan),
+            ):
                 receipt = sink.write(
                     predicted,
                     run_id=plan.run_id,
@@ -437,6 +441,7 @@ def prepared_inference_plan(plan: ResolvedInference) -> PreparedInferencePlan:
         input_binding=plan.input_binding,
         preprocessing=plan.preprocessing,
         output_binding=plan.output_binding,
+        output_signature=plan.output_signature,
         execution=plan.execution,
         run_id=plan.run_id,
         attempt_id=plan.attempt_id,

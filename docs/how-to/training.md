@@ -24,6 +24,32 @@ to isolate compute nodes. The selector controls task placement. The network
 policy controls connectivity. Leave `cpu_io` out to use the default execution
 path.
 
+## Set native algorithm parameters
+
+Place native options in the selected implementation's `algorithm_config`.
+LightGBM and XGBoost forward `model` options to their native trainers.
+X-Learner forwards options in `model.outcome`, `model.effect`, and
+`model.propensity` to the corresponding XGBoost stages. DNN and PU pass native
+options such as `optimizer.betas` to Adam. Options previously accepted and ignored
+by the optimizer now take effect. Random Forest accepts estimator arguments
+such as `min_samples_leaf` at the top level of `algorithm_config`. The
+Joblib implementation accepts forest options such as `bootstrap`, and the
+ensemble implementation accepts options for individual scikit-learn trees.
+
+Tributo manages job resources, input and output, and runtime controls. Each
+adapter validates the Tributo options it accepts. Native option validation
+depends on the adapter and backend. For example, XGBoost can warn about an
+unknown native option during training and continue.
+
+Set LightGBM boosting rounds with `training.num_rounds`. The adapter rejects
+round-count aliases, distributed topology settings, and non-CPU devices in
+`model`. Each option must serialize as a single LightGBM parameter. Configuration
+validation checks the native parameter registry when LightGBM is installed on
+the client. The training process always checks its installed registry.
+For Random Forest with Joblib, set parallelism with the job's `worker_count`.
+The legacy `algorithm_config.task_count` is accepted for compatibility and has
+no effect. Set the Random Forest seed with `algorithm_config.seed`.
+
 ## Train XGBoost
 
 Follow the [case setup](../examples/end-to-end.md#install-the-release), then use

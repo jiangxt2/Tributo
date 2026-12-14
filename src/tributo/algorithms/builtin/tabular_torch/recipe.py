@@ -120,15 +120,16 @@ class _BaseDenseRecipe(TorchRecipe):
         optimizer_config = config.get("optimizer", {})
         if not isinstance(optimizer_config, Mapping):
             raise ValueError("optimizer config must be a mapping")
+        options = dict(optimizer_config)
+        accumulation_steps = options.pop("accumulation_steps", 1)
+        max_gradient_norm = options.pop("max_gradient_norm", 1.0)
+        options["lr"] = float(options.pop("learning_rate", options.get("lr", 0.001)))
+        options["weight_decay"] = float(options.get("weight_decay", 0.0))
         model = cast(torch.nn.Module, modules["model"])
         return TorchOptimizationPlan(
-            optimizer=torch.optim.Adam(
-                model.parameters(),
-                lr=float(optimizer_config.get("learning_rate", 0.001)),
-                weight_decay=float(optimizer_config.get("weight_decay", 0.0)),
-            ),
-            gradient_accumulation_steps=optimizer_config.get("accumulation_steps", 1),
-            max_gradient_norm=optimizer_config.get("max_gradient_norm", 1.0),
+            optimizer=torch.optim.Adam(model.parameters(), **options),
+            gradient_accumulation_steps=accumulation_steps,
+            max_gradient_norm=max_gradient_norm,
         )
 
     def artifact_plan(self, context: TorchArtifactContext) -> TorchArtifactPlan:

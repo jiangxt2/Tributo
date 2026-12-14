@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from math import isfinite
 from typing import Any
 
+from tributo.algorithms.api.errors import AlgorithmConfigurationError
 from tributo.algorithms.builtin._worker_coverage import validate_fit_coverage
 
 
@@ -39,7 +40,12 @@ class ClassicalConfigValidator:
     def validate(self, value: Mapping[str, Any]) -> Mapping[str, Any]:
         unknown = sorted(set(value) - self._ALLOWED)
         if unknown:
-            raise ValueError(f"unknown classical config keys: {unknown}")
+            raise AlgorithmConfigurationError(
+                f"unknown classical config keys: {unknown}"
+            )
+        return self._normalize(value)
+
+    def _normalize(self, value: Mapping[str, Any]) -> Mapping[str, Any]:
         normalized = dict(value)
         task = normalized.get("task")
         if task is not None and task not in {"classification", "regression"}:
@@ -89,6 +95,75 @@ class ClassicalConfigValidator:
         if runtime is not None and not isinstance(runtime, Mapping):
             raise ValueError("runtime must be a mapping")
         return normalized
+
+
+class _RandomForestConfigValidator(ClassicalConfigValidator):
+    _ALLOWED = {
+        "ccp_alpha",
+        "class_weight",
+        "criterion",
+        "max_depth",
+        "max_features",
+        "max_leaf_nodes",
+        "min_impurity_decrease",
+        "min_samples_leaf",
+        "min_samples_split",
+        "min_weight_fraction_leaf",
+        "monotonic_cst",
+        "n_estimators",
+        "output",
+        "seed",
+        "task",
+    }
+
+    def validate(self, value: Mapping[str, Any]) -> Mapping[str, Any]:
+        if reserved := sorted(set(value) & {"n_jobs", "random_state"}):
+            raise AlgorithmConfigurationError(
+                f"reserved Random Forest options: {reserved}"
+            )
+        if unsupported := sorted(set(value) - self._ALLOWED):
+            raise AlgorithmConfigurationError(
+                f"unsupported Random Forest options: {unsupported}"
+            )
+        return self._normalize(value)
+
+
+class RandomForestJoblibConfigValidator(_RandomForestConfigValidator):
+    """Validate options for the scikit-learn forest estimator."""
+
+    _ALLOWED = _RandomForestConfigValidator._ALLOWED | {
+        "bootstrap",
+        "max_samples",
+        "oob_score",
+        "task_count",
+        "verbose",
+        "warm_start",
+    }
+
+
+class RandomForestEnsembleConfigValidator(_RandomForestConfigValidator):
+    """Validate options for the decision trees and Tributo's ensemble runtime."""
+
+    _ALLOWED = _RandomForestConfigValidator._ALLOWED | {
+        "runtime",
+        "splitter",
+        "unit_count",
+    }
+
+
+class LinearRegressionConfigValidator(ClassicalConfigValidator):
+    _ALLOWED = {
+        "feature_count",
+        "learning_rate",
+        "output",
+        "runtime",
+        "seed",
+        "tolerance",
+    }
+
+
+class LogisticRegressionConfigValidator(LinearRegressionConfigValidator):
+    _ALLOWED = LinearRegressionConfigValidator._ALLOWED | {"C"}
 
 
 class TabularInputValidator:
