@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import warnings
 from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
@@ -446,9 +447,19 @@ class TestGrpcBundleAndVersionedInputs:
         assert not response.predictions
 
     @pytest.mark.asyncio
+    @pytest.mark.usefixtures("isolated_logging")
     async def test_bundle_rejects_legacy_stream_before_first_prediction(
-        self, bundle_service: gRPCInferenceService
+        self,
+        bundle_service: gRPCInferenceService,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
     ) -> None:
+        from tributo._common.reporting import session as sessions
+        from tributo.observability import SenderConfig
+
+        session = sessions.ReportingSession(producer=SenderConfig())
+        monkeypatch.setattr(sessions, "_ACTIVE", session)
+        caplog.set_level(logging.INFO, logger=gRPCInferenceService.__module__)
         request = inference_pb2.PredictRequest(features=[0.5, 0.5])
         context = _RpcContext()
 
@@ -457,6 +468,16 @@ class TestGrpcBundleAndVersionedInputs:
 
         assert context.code == grpc.StatusCode.INVALID_ARGUMENT
         assert "schema_version=1" in context.details
+        for event in (
+            "tributo.serving.inference.audit",
+            "tributo.serving.stream.finished",
+        ):
+            statuses = [
+                record.status
+                for record in caplog.records
+                if getattr(record, "event", None) == event
+            ]
+            assert statuses == ["invalid_argument"], event
 
     @pytest.mark.asyncio
     async def test_bundle_rejects_legacy_batch_before_reading_more_requests(
