@@ -11,6 +11,7 @@ from tributo.data.contracts.handles import RayDataHandle
 from tributo.data.writing.builtins import default_write_gateway
 from tributo.data.writing.gateway import WriteGateway
 from tributo.exceptions import ResultMaterializationError, ResultWriteError
+from tributo.inference._result_schema import known_result_schema
 from tributo.inference.contracts import ResultSinkReceipt, ResultSinkRequest
 from tributo.util.annotations import PublicAPI
 
@@ -46,7 +47,14 @@ class DataWriteResultSink:
         try:
             receipt = self._gateway.execute(
                 request.as_write_request(),
-                RayDataHandle(dataset),
+                RayDataHandle(
+                    dataset,
+                    schema_hint=(
+                        known_result_schema(dataset)
+                        if request.target_kind == "iceberg"
+                        else None
+                    ),
+                ),
             )
         except ResultWriteError:
             raise

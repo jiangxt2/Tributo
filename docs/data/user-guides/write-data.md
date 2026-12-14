@@ -51,9 +51,11 @@ and its first data snapshot in one PyIceberg transaction. This path requires
 at least one output row.
 
 Iceberg REST catalogs create the table through the server before Ray's
-native Iceberg write. The server can choose the table location. This path
-may sample the dataset to obtain its schema, and a write failure can leave
-the newly created table without data.
+native Iceberg write. The server can choose the table location. Batch
+inference uses the known result schema when the model's output shapes,
+types, and retained columns determine a complete Iceberg schema. If the
+schema is incomplete, Ray may sample the dataset to infer it. A write
+failure can leave the newly created table without data.
 
 The binding creates tables without partitioning or a sort order on local or
 S3 storage. Set `options["create_kwargs"]` to supply `location` and string

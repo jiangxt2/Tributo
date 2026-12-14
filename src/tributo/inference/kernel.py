@@ -53,6 +53,22 @@ class ModelKernelProvider(Protocol):
     def prediction_factory(self, model: object) -> PredictionKernelFactory: ...
 
 
+def _retained_result_columns(
+    inputs: InputBindingSpec,
+    outputs: OutputBindingSpec,
+    preprocessing: PreprocessingInput | None,
+) -> tuple[str, ...]:
+    columns = list(inputs.passthrough_columns)
+    if outputs.preserve_features:
+        if preprocessing is not None and preprocessing.mode == "raw":
+            columns.extend(preprocessing.raw_columns)
+        else:
+            columns.extend(
+                column for binding in inputs.tensors for column in binding.columns
+            )
+    return tuple(dict.fromkeys(columns))
+
+
 @PublicAPI(stability="alpha")
 class KernelBatchPredictor:
     """Bind table batches to one format-neutral resident prediction kernel."""
@@ -105,17 +121,9 @@ class KernelBatchPredictor:
         original_batch = batch
         if self._preprocessing is not None:
             batch = self._prepare_features(batch)
-        retained_columns = list(self._input_binding.passthrough_columns)
-        if self._output_binding.preserve_features:
-            if self._preprocessing is not None and self._preprocessing.mode == "raw":
-                retained_columns.extend(self._preprocessing.raw_columns)
-            else:
-                retained_columns.extend(
-                    column
-                    for binding in self._input_binding.tensors
-                    for column in binding.columns
-                )
-        retained_columns = list(dict.fromkeys(retained_columns))
+        retained_columns = _retained_result_columns(
+            self._input_binding, self._output_binding, self._preprocessing
+        )
         _validate_columns(
             original_batch,
             columns=tuple(

@@ -259,10 +259,13 @@ class RayIcebergWriteBinding:
                 )
             # REST servers can assign both the location and the table's storage
             # credentials. Let the catalog create it before Ray writes any files.
-            schema = input_handle.dataset.schema()
+            schema = input_handle.schema_hint
+            if schema is None:
+                inferred = input_handle.dataset.schema()
+                schema = getattr(inferred, "base_schema", inferred)
             catalog.create_table(
                 identifier=table_identifier,
-                schema=getattr(schema, "base_schema", schema),
+                schema=schema,
                 location=location,
                 properties=table_properties,
             )

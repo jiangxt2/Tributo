@@ -117,9 +117,40 @@ def test_iceberg_create_downcasts_nanoseconds(
     not os.environ.get("TRIBUTO_TEST_ICEBERG_REST_URI"),
     reason="requires a disposable Iceberg REST server with a shared warehouse",
 )
-def test_iceberg_rest_catalog_assigns_location() -> None:
-    import ray
+@pytest.mark.parametrize(
+    ("case", "shape", "squeeze", "expected_calls"),
+    [
+        ("known", ("batch", 1), True, 1),
+        ("unknown", (), False, 2),
+        ("invalid", ("batch",), False, 1),
+    ],
+)
+def test_iceberg_rest_catalog_assigns_location(
+    tmp_path: Path,
+    case: str,
+    shape: tuple[str | int, ...],
+    squeeze: bool,
+    expected_calls: int,
+) -> None:
+    import numpy as np
+    import pyarrow.parquet as pq
     from pyiceberg.catalog import load_catalog
+
+    from tributo.data import DataWriteTargetRequest, ParquetSourceConfig
+    from tributo.exporting.manifest import ManifestSignature, SignatureField
+    from tributo.exporting.models import BundleRef
+    from tributo.inference import (
+        BundleModelReference,
+        InferenceRequest,
+        InputBindingSpec,
+        OutputBindingSpec,
+        RayExecutionPolicy,
+        TensorInputBinding,
+        TensorOutputBinding,
+        run_inference,
+    )
+    from tributo.inference.contracts import ResolvedModelBinding, ResolvedModelSelection
+    from tributo.inference.resolver import InferenceResolver
 
     properties = {
         "type": "rest",
@@ -130,29 +161,123 @@ def test_iceberg_rest_catalog_assigns_location() -> None:
     catalog = load_catalog("integration-rest", **properties)
     namespace = f"tributo_{uuid.uuid4().hex}"
     target = f"{namespace}.events"
+    source = tmp_path / "input.parquet"
+    calls = tmp_path / "prediction-calls"
+    pq.write_table(pa.table({"id": [1, 2, 3]}), source)
+
+    class Resolver:
+        def resolve(self, reference: object) -> ResolvedModelBinding:
+            return ResolvedModelBinding(
+                selection=ResolvedModelSelection(
+                    bundle_ref=BundleRef(
+                        canonical_uri=str(tmp_path / "bundle"),
+                        bundle_id="rest-schema-test",
+                        manifest_sha256="a" * 64,
+                    ),
+                    role="inference",
+                    flavor_id="test",
+                    source_provenance="tributo-bundle",
+                ),
+                input_signature=ManifestSignature(
+                    input_fields=(
+                        SignatureField(name="feature", dtype="int64", shape=("batch",)),
+                    )
+                ),
+                output_signature=ManifestSignature(
+                    output_fields=(
+                        SignatureField(name="score", dtype="float32", shape=shape),
+                    )
+                ),
+            )
+
+    class Kernel:
+        def predict(self, inputs: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
+            with calls.open("a", encoding="utf-8") as output:
+                output.write("predict\n")
+            values = inputs["feature"]
+            if case == "invalid":
+                return {"score": np.full(values.shape, "invalid")}
+            scores = values.astype(np.float32)
+            return {"score": scores.reshape(-1, 1) if squeeze else scores}
+
+        def close(self) -> None:
+            pass
+
+    class Factory:
+        factory_id = "rest-schema-test"
+
+        def create(self) -> Kernel:
+            return Kernel()
+
+    class Provider:
+        def prediction_factory(self, model: object) -> Factory:
+            return Factory()
+
     catalog.create_namespace(namespace)
     try:
         assert "location" not in catalog.load_namespace_properties(namespace)
         assert not catalog.properties.get("warehouse")
-        receipt = default_write_gateway().execute(
-            _iceberg_write_request(
-                properties,
-                mode=WriteMode.APPEND,
-                catalog_name="integration-rest",
-                target=target,
+        result = run_inference(
+            InferenceRequest(
+                model=BundleModelReference(uri=str(tmp_path / "bundle")),
+                input=IngestionRequest(
+                    source=ParquetSourceConfig(path=str(source)), engine="ray"
+                ),
+                input_binding=InputBindingSpec(
+                    tensors=(
+                        TensorInputBinding(
+                            tensor_name="feature",
+                            columns=("id",),
+                            single_column_mode="scalar",
+                        ),
+                    ),
+                    passthrough_columns=("id",),
+                ),
+                output_binding=OutputBindingSpec(
+                    tensors=(
+                        TensorOutputBinding(
+                            tensor_name="score",
+                            column="prediction",
+                            semantic="score",
+                            squeeze_singleton=squeeze,
+                        ),
+                    )
+                ),
+                result_sink=DataWriteTargetRequest(
+                    target_kind="iceberg",
+                    target=target,
+                    runtime_options={
+                        "catalog_name": "integration-rest",
+                        "catalog_properties": properties,
+                    },
+                ),
+                execution=RayExecutionPolicy(
+                    batch_size=16, concurrency=1, num_cpus_per_actor=0.0
+                ),
             ),
-            RayDataHandle(ray.data.from_arrow(_input_table())),
+            resolver=InferenceResolver(model_resolver=Resolver()),
+            kernel_provider=Provider(),
         )
-        assert receipt.committed is True
+        assert (
+            calls.read_text(encoding="utf-8").splitlines()
+            == ["predict"] * expected_calls
+        )
         table = catalog.load_table(target)
+        if case == "invalid":
+            assert result.status == "failed"
+            assert (
+                result.failure is not None and result.failure.phase == "materialization"
+            )
+            assert table.current_snapshot() is None
+            return
+        assert result.status == "succeeded", result.failure
         file_paths = table.inspect.data_files()["file_path"].to_pylist()
         assert file_paths and all(
             path.startswith(f"{table.location()}/data/") for path in file_paths
         )
-        assert (
-            table.scan().to_arrow().sort_by("id").to_pylist()
-            == _input_table().to_pylist()
-        )
+        actual = table.scan().to_arrow().sort_by("id")
+        assert actual.schema.types == [pa.int64(), pa.float32()]
+        assert actual.to_pydict() == {"id": [1, 2, 3], "prediction": [1.0, 2.0, 3.0]}
     finally:
         if catalog.table_exists(target):
             # The test harness owns and removes the disposable warehouse.
