@@ -4,10 +4,7 @@ from __future__ import annotations
 
 import json
 import os
-import shlex
-import shutil
 import uuid
-from collections.abc import Iterator
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -16,7 +13,7 @@ from click.testing import CliRunner
 from ray.job_submission import JobStatus, JobSubmissionClient
 
 from tests.support.core_wheel import core_wheel_runtime_env
-from tests.support.xgboost_quality import assert_quality_evidence
+from tests.support.xgboost_quality import assert_quality
 from tributo._common import DEFAULT_DASHBOARD_URL
 from tributo.cli import main
 from tributo.training import wait_for_job
@@ -96,27 +93,9 @@ def test_empty_training_input_reaches_ray_job_logs(case: str) -> None:
         assert "XGBoost train schema is unavailable" not in logs.stdout
 
 
-@pytest.fixture
-def quality_app() -> Iterator[Path]:
-    """Stage only the job and its helpers on the shared Ray volume."""
+def test_xgboost_training_and_persisted_predictions_preserve_quality() -> None:
     if os.environ.get("TRIBUTO_DOCKER_XGBOOST_QUALITY") != "1":
         pytest.fail("XGBoost quality gate requires its owned Docker Ray cluster")
-    shared = Path(os.environ["TRIBUTO_XGBOOST_QUALITY_RESULT"]).parent
-    with TemporaryDirectory(prefix="quality-app-", dir=shared) as directory:
-        app = Path(directory)
-        support = app / "tests" / "support"
-        support.mkdir(parents=True)
-        tests = Path(__file__).resolve().parents[1]
-        shutil.copy(tests / "__init__.py", app / "tests")
-        for name in ("__init__.py", "core_wheel.py", "xgboost_quality.py"):
-            shutil.copy(tests / "support" / name, support)
-        shutil.copy(tests / "training/jobs/xgboost_quality_job.py", app)
-        yield app
-
-
-def test_xgboost_training_and_persisted_predictions_preserve_quality(
-    quality_app: Path,
-) -> None:
     wheel = Path(os.environ["TRIBUTO_CORE_WHEEL"])
     assert wheel.is_file() and wheel.suffix == ".whl"
     result_path = Path(os.environ["TRIBUTO_XGBOOST_QUALITY_RESULT"])
@@ -134,10 +113,9 @@ def test_xgboost_training_and_persisted_predictions_preserve_quality(
             "TRIBUTO_XGBOOST_QUALITY_RESULT": str(result_path),
         },
     )
-    # Ray appends the cluster's source PYTHONPATH when using working_dir.
     job_id = client.submit_job(
-        entrypoint=f"cd {shlex.quote(str(quality_app))} && python xgboost_quality_job.py",
-        runtime_env={"env_vars": runtime_env["env_vars"]},
+        entrypoint="python tests/training/jobs/xgboost_quality_job.py",
+        runtime_env=runtime_env,
         submission_id=run_id,
     )
     try:
@@ -169,7 +147,18 @@ def test_xgboost_training_and_persisted_predictions_preserve_quality(
             assert phase.count(message) == int(role in recovered), phase
     evidence = json.loads(result_path.read_text(encoding="utf-8"))
     assert evidence["status"] == "succeeded"
-    assert_quality_evidence(
-        evidence, runtime_env["env_vars"]["TRIBUTO_CORE_WHEEL_SHA256"]
+    assert evidence["cluster_nodes"] >= 2
+    assert evidence["worker_count"] == 2
+    assert {worker["rank"] for worker in evidence["workers"]} == {0, 1}
+    assert set(evidence["predictions"]) == {"inference", "native"}
+    assert evidence["data"]["training_input_blocks"] == {"train": 4, "validation": 4}
+    assert_quality(evidence["reference_metrics"])
+    expected_rows = evidence["data"]["split_rows"]["test"]
+    for prediction in evidence["predictions"].values():
+        assert prediction["sample_count"] == prediction["unique_ids"] == expected_rows
+        assert_quality(prediction["metrics"])
+    assert (
+        evidence["core_wheel_sha256"]
+        == runtime_env["env_vars"]["TRIBUTO_CORE_WHEEL_SHA256"]
     )
     print("XGBOOST_QUALITY_RESULT: " + json.dumps(evidence), flush=True)

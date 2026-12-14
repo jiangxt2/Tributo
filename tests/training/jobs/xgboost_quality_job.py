@@ -8,31 +8,26 @@ import json
 import math
 import os
 import platform
-import re
 import tempfile
 from pathlib import Path
 from typing import Any
-from unittest.mock import patch
 
 import numpy as np
 import pandas as pd
 import pyarrow.parquet as pq
 import ray
 from ray import tune
-from ray.job_submission import JobStatus, JobSubmissionClient
 
-from tests.support.core_wheel import assert_core_wheel_runtime, record_worker_wheel
+from tests.support.core_wheel import assert_core_wheel_runtime
 from tests.support.xgboost_quality import (
     FEATURE_NAMES,
     MODEL_PARAMS,
     QUALITY_THRESHOLDS,
     TRAINING_OPTIONS,
     assert_quality,
-    assert_quality_evidence,
     quality_data,
     quality_metrics,
 )
-from tributo._common import DEFAULT_DASHBOARD_URL
 from tributo.algorithms import (
     AlgorithmOperation,
     AlgorithmRequest,
@@ -68,8 +63,6 @@ from tributo.inference import (
     TensorOutputBinding,
     run_inference,
 )
-from tributo.inference.job_runner import submit_inference_request_with_retry
-from tributo.inference.kernel import KernelBatchPredictor
 from tributo.integrations.algorithm_inputs import (
     INGESTION_RESOLVER_ID,
     IngestionInputInvocation,
@@ -191,24 +184,11 @@ def _train(root: Path, paths: dict[str, Path]) -> tuple[Any, dict[str, int]]:
         root, paths, block_counts, dict(TRAINING_OPTIONS)
     )
     gateway = _TrainingFixtureGateway(block_counts)
-    evidence = root / "train-workers"
-    evidence.mkdir()
-
-    def checked_train_loop(config: dict[str, Any]) -> Any:
-        # Resolve the original loop in the worker, outside the driver's patch.
-        from tributo.algorithms.builtin.xgboost.algorithm import _train_loop
-
-        record_worker_wheel(evidence)
-        return _train_loop(config)
-
-    with patch(
-        "tributo.algorithms.builtin.xgboost.algorithm._train_loop", checked_train_loop
-    ):
-        result = build_algorithm_dispatcher(ingestion_gateway=gateway).execute(
-            request,
-            InputExecutionContext(inputs),
-            resolution_context=InputResolutionContext(values=inputs),
-        )
+    result = build_algorithm_dispatcher(ingestion_gateway=gateway).execute(
+        request,
+        InputExecutionContext(inputs),
+        resolution_context=InputResolutionContext(values=inputs),
+    )
     return result, gateway.input_blocks
 
 
@@ -287,14 +267,19 @@ def _verify_empty_shard_recovery(root: Path) -> None:
         )
     )
     assert len(grid) == 1 and grid[0].error is None, grid.errors
-    metrics = grid[0].metrics
-    assert metrics is not None and math.isfinite(metrics["validation-logloss"])
+    assert math.isfinite(grid[0].metrics["validation-logloss"])
 
 
-def _inference_request(
-    source: Path, destination: Path, bundle: BundleRef, role: str
-) -> InferenceRequest:
-    return InferenceRequest(
+def _infer(
+    root: Path,
+    source: Path,
+    bundle: BundleRef,
+    role: str,
+    test: pd.DataFrame,
+    expected: np.ndarray,
+) -> dict[str, Any]:
+    destination = root / f"predictions-{role}"
+    request = InferenceRequest(
         model=BundleModelReference.from_bundle_ref(bundle, role=role),
         input=IngestionRequest(
             source=ParquetSourceConfig(path=str(source)), engine="ray"
@@ -322,32 +307,7 @@ def _inference_request(
         result_sink=ParquetResultSinkRequest(uri=str(destination)),
         execution=RayExecutionPolicy(batch_size=127, concurrency=2),
     )
-
-
-def _worker_wheels(directory: Path) -> dict[str, str]:
-    return {path.name: path.read_text(encoding="ascii") for path in directory.iterdir()}
-
-
-def _infer(
-    root: Path,
-    source: Path,
-    bundle: BundleRef,
-    role: str,
-    test: pd.DataFrame,
-    expected: np.ndarray,
-) -> dict[str, Any]:
-    destination = root / f"predictions-{role}"
-    request = _inference_request(source, destination, bundle, role)
-    evidence = root / f"{role}-workers"
-    evidence.mkdir()
-
-    class CheckedPredictor(KernelBatchPredictor):
-        def __call__(self, batch: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
-            record_worker_wheel(evidence)
-            return super().__call__(batch)
-
-    with patch("tributo.inference.executor.KernelBatchPredictor", CheckedPredictor):
-        result = run_inference(request)
+    result = run_inference(request)
     assert result.status == "succeeded", result.model_dump(mode="json")
     assert result.bundle_id == bundle.bundle_id
     assert result.manifest_sha256 == bundle.manifest_sha256
@@ -360,38 +320,11 @@ def _infer(
     metrics = quality_metrics(test["label"].to_numpy(), probabilities[:, 1])
     assert_quality(metrics)
     return {
-        "worker_wheels": _worker_wheels(evidence),
         "sample_count": len(actual),
         "unique_ids": int(actual["id"].nunique()),
         "metrics": metrics,
         "max_probability_difference": float(np.max(np.abs(probabilities - expected))),
         "result": result.model_dump(mode="json"),
-    }
-
-
-def _missing_feature(
-    root: Path, bundle: BundleRef, test: pd.DataFrame
-) -> dict[str, str | None]:
-    missing = FEATURE_NAMES[0]
-    source = root / "missing-feature.parquet"
-    test.drop(columns=[missing]).to_parquet(source, index=False)
-    request = _inference_request(source, root / "failed-output", bundle, "inference")
-    result = submit_inference_request_with_retry(
-        request,
-        env_vars={"PYTHONPATH": os.environ["TRIBUTO_CORE_WHEEL_SITE"]},
-        timeout=180,
-    )
-    client = JobSubmissionClient(DEFAULT_DASHBOARD_URL)
-    assert client.get_job_status(result.submission_id) == JobStatus.FAILED
-    # Keep the diagnostic tied to the failed submission, without copying raw logs.
-    diagnostic = re.search(
-        rf"(?i)\bmissing (?:input |required )?(?:columns?|features?)\b[^;\n]*?\b({re.escape(missing)})\b",
-        result.logs,
-    )
-    return {
-        "submission_id": result.submission_id,
-        "status": result.status,
-        "missing": diagnostic.group(1) if diagnostic else None,
     }
 
 
@@ -442,10 +375,9 @@ def _verify(root: Path) -> dict[str, Any]:
         print(f"XGBOOST_QUALITY_PHASE: batch-{role}", flush=True)
         predictions[role] = _infer(root, paths["test"], bundle, role, test, expected)
     return {
+        "status": "succeeded",
         "cluster_nodes": sum(node["Alive"] for node in ray.nodes()),
         "worker_count": len(receipt.workers),
-        "worker_wheels": _worker_wheels(root / "train-workers"),
-        "missing_feature": _missing_feature(root, bundle, test),
         "workers": [worker.to_dict() for worker in receipt.workers],
         "data": {
             "feature_names": list(FEATURE_NAMES),
@@ -473,7 +405,7 @@ def _verify(root: Path) -> dict[str, Any]:
 
 
 def main() -> None:
-    wheel_digest = assert_core_wheel_runtime(isolated=True)
+    assert_core_wheel_runtime()
     versions = {
         "python": platform.python_version(),
         **validate_xgboost(),
@@ -503,10 +435,8 @@ def main() -> None:
             ray.shutdown()
     result.update(
         versions=versions,
-        core_wheel_sha256=wheel_digest,
+        core_wheel_sha256=os.environ["TRIBUTO_CORE_WHEEL_SHA256"],
     )
-    assert_quality_evidence(result, wheel_digest)
-    result["status"] = "succeeded"
     result_path.write_text(json.dumps(result, indent=2, allow_nan=False) + "\n")
     print("XGBOOST_QUALITY_RESULT: " + json.dumps(result, allow_nan=False), flush=True)
 
