@@ -255,20 +255,17 @@ class gRPCInferenceService:
         self._bundle_id = self._model._bundle_id
         self._model_version = self._model._model_version
 
-    def _is_legacy_bundle_request(self, request: inference_pb2.PredictRequest) -> bool:
-        return (
-            self._bundle_id is not None
-            and len(self._input_names) == 1
-            and not request.inputs
-            and bool(request.features)
-        )
-
     def _prepare_request(
         self,
         request: inference_pb2.PredictRequest,
         grpc_context: RayServegRPCContext,
     ) -> dict[str, np.ndarray] | np.ndarray | None:
-        if self._is_legacy_bundle_request(request):
+        if (
+            self._bundle_id is not None
+            and len(self._input_names) == 1
+            and not request.inputs
+            and request.features
+        ):
             _set_invalid_argument(grpc_context, _BUNDLE_INPUT_ERROR)
             return None
         return _prepare_inputs_or_invalid(
@@ -363,6 +360,10 @@ class gRPCInferenceService:
 
         Yields:
             Batched predict results.
+
+        Raises:
+            ValueError: Signals an invalid request to Ray Serve before the first
+                response. The gRPC context carries the status and error details.
         """
         context = InferenceContext.from_grpc(grpc_context)
         began = time.perf_counter()
@@ -375,11 +376,9 @@ class gRPCInferenceService:
                 predictions = self._predict_values(request, grpc_context, context)
             if predictions is None:
                 status = "invalid_argument"
-                # Ray Serve forwards the gRPC context with a yielded message or
-                # an exception. An empty stream would lose the validation error.
-                if self._is_legacy_bundle_request(request):
-                    raise ValueError(_BUNDLE_INPUT_ERROR)
-                return
+                # Ray Serve needs a response or exception to forward the gRPC
+                # context. Keep request-specific details out of the traceback.
+                raise ValueError("Invalid gRPC prediction request")
             for pred in predictions:
                 with reporting_context(
                     snapshot, request_id=context.request_id, trace_id=context.trace_id
@@ -416,6 +415,7 @@ class gRPCInferenceService:
         *,
         log_unary: bool = False,
     ) -> list[Any] | None:
+        """Return predictions or None after setting INVALID_ARGUMENT on the context."""
         started = time.perf_counter()
         inputs = self._prepare_request(request, grpc_context)
         if inputs is None:

@@ -463,10 +463,11 @@ class TestGrpcBundleAndVersionedInputs:
         request = inference_pb2.PredictRequest(features=[0.5, 0.5])
         context = _RpcContext()
 
-        with pytest.raises(ValueError, match="schema_version=1"):
+        with pytest.raises(ValueError, match="Invalid gRPC prediction request"):
             await anext(bundle_service.StreamPredict(request, context))
 
         assert context.code == grpc.StatusCode.INVALID_ARGUMENT
+        assert "named inputs" in context.details
         assert "schema_version=1" in context.details
         for event in (
             "tributo.serving.inference.audit",
@@ -625,26 +626,33 @@ class TestGrpcBundleAndVersionedInputs:
         assert "must contain" in context.details
 
     @pytest.mark.asyncio
-    async def test_empty_stream_request_is_invalid_argument(self):
-        """Empty server-streaming requests fail with INVALID_ARGUMENT."""
-        from tributo.serving.grpc_deployment import gRPCInferenceService
-
+    @pytest.mark.parametrize(
+        ("invalid_request", "detail"),
+        [
+            pytest.param(inference_pb2.PredictRequest(), "must contain", id="empty"),
+            pytest.param(
+                inference_pb2.PredictRequest(
+                    inputs=[
+                        inference_pb2.InputTensor(name="float_input", schema_version=99)
+                    ]
+                ),
+                "Unsupported input schema_version 99",
+                id="unsupported-schema",
+            ),
+        ],
+    )
+    async def test_invalid_stream_request_fails_before_first_response(
+        self, invalid_request: inference_pb2.PredictRequest, detail: str
+    ) -> None:
         service = gRPCInferenceService.__new__(gRPCInferenceService)
         service._input_names = ("float_input",)
         context = _RpcContext()
 
-        responses = [
-            item
-            async for item in service.StreamPredict(
-                inference_pb2.PredictRequest(), context
-            )
-        ]
+        with pytest.raises(ValueError, match="Invalid gRPC prediction request"):
+            await anext(service.StreamPredict(invalid_request, context))
 
-        import grpc as grpc_module
-
-        assert responses == []
-        assert context.code == grpc_module.StatusCode.INVALID_ARGUMENT
-        assert "must contain" in context.details
+        assert context.code == grpc.StatusCode.INVALID_ARGUMENT
+        assert detail in context.details
 
     @pytest.mark.asyncio
     async def test_health_reports_all_bundle_input_names(self):
