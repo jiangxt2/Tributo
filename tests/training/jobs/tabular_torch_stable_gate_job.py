@@ -46,6 +46,10 @@ from tributo.integrations.algorithm_inputs import (
 ROWS = 64
 POSITIVE_ROWS = 16
 TOLERANCE = 1e-6
+ROW_ID_BY_USAGE = {
+    float(value): index
+    for index, value in enumerate(np.linspace(-2.0, 2.0, ROWS, dtype=np.float32))
+}
 
 
 def _assert_wheel_installation() -> str:
@@ -128,17 +132,28 @@ def _configuration(
     }
 
 
-def _run_cli(config: dict[str, Any], case: Path) -> dict[str, Any]:
+def _run_cli(
+    config: dict[str, Any], case: Path, *, trace_actor: str | None = None
+) -> dict[str, Any]:
     path = case / "execution.json"
     case.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(config), encoding="utf-8")
+    entrypoint = (
+        "from ray.data import DataContext; "
+        "DataContext.get_current().target_min_block_size = 1; "
+    )
+    if trace_actor is not None:
+        entrypoint += (
+            "from tests.training.jobs.tabular_torch_stable_gate_job "
+            "import _enable_worker_trace; "
+            f"_enable_worker_trace({trace_actor!r}); "
+        )
+    entrypoint += "from tributo.cli import main; main()"
     completed = subprocess.run(
         [
             sys.executable,
             "-c",
-            "from ray.data import DataContext; "
-            "DataContext.get_current().target_min_block_size = 1; "
-            "from tributo.cli import main; main()",
+            entrypoint,
             "algo",
             "run",
             "--config",
@@ -154,7 +169,20 @@ def _run_cli(config: dict[str, Any], case: Path) -> dict[str, Any]:
             f"algo run failed with {completed.returncode}:\n"
             f"{completed.stdout}\n{completed.stderr}"
         )
-    return json.loads(completed.stdout)
+    for line in reversed(completed.stdout.splitlines()):
+        try:
+            result = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if (
+            isinstance(result, dict)
+            and "status" in result
+            and "execution_receipt" in result
+        ):
+            return result
+    raise AssertionError(
+        f"algo run returned no result JSON:\n{completed.stdout}\n{completed.stderr}"
+    )
 
 
 def _validate_receipt(result: dict[str, Any], algorithm: str) -> dict[str, Any]:
@@ -232,6 +260,7 @@ class _WorkerFailureState:
     def __init__(self) -> None:
         self.failures = 0
         self.starts = []
+        self.row_ids = {}
 
     def start(self, rank: int, version: str, origin: str, node_id: str) -> None:
         self.starts.append(
@@ -244,8 +273,116 @@ class _WorkerFailureState:
         self.failures += 1
         return True
 
+    def record_rows(self, rank: int, row_ids: list[int]) -> None:
+        self.row_ids.setdefault(rank, []).extend(row_ids)
+
     def read(self) -> dict[str, Any]:
-        return {"failures": self.failures, "starts": self.starts}
+        return {
+            "failures": self.failures,
+            "starts": self.starts,
+            "row_ids": self.row_ids,
+        }
+
+
+class _TracedShard:
+    def __init__(self, dataset: Any, actor: Any, rank: int) -> None:
+        self._dataset = dataset
+        self._actor = actor
+        self._rank = rank
+        self._epochs = 0
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._dataset, name)
+
+    def iter_torch_batches(self, *args: Any, **kwargs: Any) -> Any:
+        self._epochs += 1
+        batches = self._dataset.iter_torch_batches(*args, **kwargs)
+        if self._epochs > 1:
+            yield from batches
+            return
+        for batch in batches:
+            values = batch.get("row_id")
+            if values is not None:
+                row_ids = [int(value) for value in values.tolist()]
+            else:
+                usages = batch.get("usage")
+                if usages is None:
+                    raise AssertionError("training batch has no row identity")
+                try:
+                    row_ids = [ROW_ID_BY_USAGE[float(value)] for value in usages]
+                except KeyError as error:
+                    raise AssertionError("training batch has an unknown row") from error
+            ray.get(self._actor.record_rows.remote(self._rank, row_ids))
+            yield batch
+
+
+def _trace_loop(config: dict[str, Any], *, original: Any, actor_name: str) -> Any:
+    import tributo
+
+    actor = ray.get_actor(actor_name, namespace="tributo-stable-gate")
+    rank = ray.train.get_context().get_world_rank()
+    ray.get(
+        actor.start.remote(
+            rank,
+            importlib.metadata.version("tributo"),
+            str(Path(tributo.__file__).resolve()),
+            ray.get_runtime_context().get_node_id(),
+        )
+    )
+    original_get_dataset_shard = ray.train.get_dataset_shard
+
+    def traced_get_dataset_shard(role: str) -> Any:
+        dataset = original_get_dataset_shard(role)
+        return _TracedShard(dataset, actor, rank) if role == "train" else dataset
+
+    ray.train.get_dataset_shard = traced_get_dataset_shard
+    try:
+        return original(config)
+    finally:
+        ray.train.get_dataset_shard = original_get_dataset_shard
+
+
+def _enable_worker_trace(actor_name: str) -> None:
+    import tributo.integrations.algorithm_runtimes.ray_train_torch as torch_runtime
+
+    original = torch_runtime.torch_recipe_train_loop_per_worker
+    torch_runtime.torch_recipe_train_loop_per_worker = partial(
+        _trace_loop, original=original, actor_name=actor_name
+    )
+
+
+def _run_normal(config: dict[str, Any], case: Path, algorithm: str) -> dict[str, Any]:
+    actor_name = f"trace-{algorithm}-{case.name}"
+    actor = _WorkerFailureState.options(
+        name=actor_name, namespace="tributo-stable-gate"
+    ).remote()
+    try:
+        result = _run_cli(config, case, trace_actor=actor_name)
+        _validate_receipt(result, algorithm)
+        evidence = ray.get(actor.read.remote())
+        starts = evidence["starts"]
+        expected_site = Path(os.environ["TRIBUTO_CORE_WHEEL_SITE"]).resolve()
+        expected_version = os.environ["TRIBUTO_GATE_EXPECTED_VERSION"]
+        if (
+            {item["rank"] for item in starts} != {0, 1}
+            or len(starts) != 2
+            or any(
+                item["version"] != expected_version
+                or not Path(item["origin"]).is_relative_to(expected_site)
+                for item in starts
+            )
+        ):
+            raise AssertionError("normal training workers loaded the wrong Wheel")
+        row_ids = evidence["row_ids"]
+        if set(row_ids) != {0, 1} or sorted(
+            row_id for values in row_ids.values() for row_id in values
+        ) != list(range(ROWS)):
+            raise AssertionError(
+                "normal training did not consume every row exactly once"
+            )
+        return result
+    finally:
+        ray.kill(actor)
 
 
 def _fault_loop(config: dict[str, Any], *, original: Any, actor_name: str) -> Any:
@@ -376,7 +513,7 @@ def _release(root: Path) -> dict[str, Any]:
     summaries = {}
     for algorithm in ("dnn", "pu"):
         case = root / f"release-{algorithm}"
-        result = _run_cli(_configuration(algorithm, source, case), case)
+        result = _run_normal(_configuration(algorithm, source, case), case, algorithm)
         _validate_receipt(result, algorithm)
         predictions = _predict(result["outputs"], fixed, case / "predictions")
         summaries[algorithm] = {
@@ -408,7 +545,7 @@ def _candidate(root: Path) -> dict[str, Any]:
             raise AssertionError("formal single-worker DNN/PU fit was accepted")
 
         case = root / f"candidate-{algorithm}"
-        result = _run_cli(_configuration(algorithm, source, case), case)
+        result = _run_normal(_configuration(algorithm, source, case), case, algorithm)
         receipt = _validate_receipt(result, algorithm)
         candidate_predictions = _predict(result["outputs"], fixed, case / "predictions")
         old = release["algorithms"][algorithm]

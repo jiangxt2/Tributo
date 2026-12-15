@@ -341,10 +341,7 @@ class PortableTuneRunner:
         distribution = descriptor.registration.distribution_spec
         if distribution is None:
             raise JobConfigurationError("portable Tune descriptor is not distributed")
-        if (
-            request.worker_count != 1
-            and not distribution.supported_worker_range.contains(request.worker_count)
-        ):
+        if not distribution.supports_fit_only(request.profile, request.worker_count):
             raise JobConfigurationError(
                 "portable Tune worker count is outside the descriptor range"
             )

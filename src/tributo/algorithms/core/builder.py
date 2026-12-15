@@ -104,6 +104,7 @@ class AlgorithmBuilder:
         contract_bindings: ContractBindingSet | None = None,
         descriptor_api_version: int = 1,
         tune_config_sections: tuple[str, ...] | None = None,
+        allow_single_worker_fit_only: bool = False,
     ) -> DistributedAlgorithmDescriptor:
         """Lower one formal distributed implementation to its public descriptor.
 
@@ -197,6 +198,7 @@ class AlgorithmBuilder:
                 policy=policy,
                 distributed_min_workers=distributed_min_workers,
                 result_policy=result_policy,
+                allow_single_worker_fit_only=allow_single_worker_fit_only,
             ),
             contract_bindings=contract_bindings,
             is_default=is_default,
@@ -243,6 +245,7 @@ class AlgorithmBuilder:
         descriptor_api_version: int = 2,
         delegate_config: bool = False,
         tune_config_sections: tuple[str, ...] | None = None,
+        allow_single_worker_fit_only: bool = False,
     ) -> DistributedAlgorithmDescriptor:
         """Build a registration for the unified Core-owned Torch Runtime."""
         if code_digest is None:
@@ -342,6 +345,7 @@ class AlgorithmBuilder:
             code_digest=code_digest,
             contract_bindings=contract_bindings,
             descriptor_api_version=descriptor_api_version,
+            allow_single_worker_fit_only=allow_single_worker_fit_only,
         )
 
     @staticmethod

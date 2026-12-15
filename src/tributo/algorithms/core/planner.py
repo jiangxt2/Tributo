@@ -269,15 +269,10 @@ class AlgorithmPlanner:
             raise AlgorithmConfigurationError(
                 "registration requires a DistributionSpec"
             )
-        worker_supported = distribution.supported_worker_range.contains(
-            request.worker_count
-        ) or (
-            fit_only
-            and request.worker_count == 1
-            and (
-                distribution.supported_worker_range.maximum is None
-                or distribution.supported_worker_range.maximum >= 1
-            )
+        worker_supported = (
+            distribution.supports_fit_only(request.profile, request.worker_count)
+            if fit_only
+            else distribution.supports(request.profile, request.worker_count)
         )
         if (
             request.profile not in distribution.supported_execution_profiles

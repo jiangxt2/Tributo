@@ -34,6 +34,7 @@ from tributo.algorithms.api import (
     ExecutionRequest,
     FrameworkNativePolicy,
     InputBindingSet,
+    WorkerRange,
     WorkerResources,
 )
 from tributo.algorithms.builtin.lightgbm.lightgbm_descriptor import LIGHTGBM_DESCRIPTOR
@@ -940,6 +941,45 @@ def test_single_worker_fit_only_tune_is_accepted(
         AlgorithmPlanner._resolve_runtime(
             descriptor.registration,
             request,
+            available_resources=None,
+        )
+
+
+def test_single_worker_fit_only_requires_an_explicit_declaration() -> None:
+    registration = map_reduce_registration()
+    registration = replace(
+        registration,
+        spec=replace(registration.spec, capabilities=(Capability.TUNABLE,)),
+        distribution_spec=replace(
+            registration.distribution_spec,
+            supported_worker_range=WorkerRange(2, 8),
+        ),
+    )
+    descriptor = DistributedAlgorithmDescriptor(
+        registration=registration,
+        package_name="tests-portable-tune",
+        package_version="1.0.0",
+        tributo_version_spec=">=1,<2",
+    )
+    request = ExecutionRequest(
+        algorithm_request=request_for("external_map_reduce", AlgorithmOperation.FIT),
+        profile=ExecutionProfile.CLUSTER,
+        worker_count=1,
+    )
+    with pytest.raises(JobConfigurationError, match="worker count"):
+        PortableTuneRunner(
+            descriptor,
+            request,
+            tune.TuneConfig(metric="loss", mode="min"),
+            {},
+            InputExecutionContext({}),
+            InputResolutionContext({}),
+        )
+    with pytest.raises(AlgorithmConfigurationError, match="1 worker"):
+        AlgorithmPlanner._resolve_runtime(
+            registration,
+            request,
+            fit_only=True,
             available_resources=None,
         )
 
