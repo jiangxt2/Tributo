@@ -609,7 +609,14 @@ class RayIterativeOptimizationRuntime:
                 )
                 state_digest = last_summary.state_digest
                 if progress_reporter is not None:
-                    progress_reporter.after_round(last_summary.metrics, round_index)
+                    progress_reporter.after_round(
+                        last_summary.metrics,
+                        round_index,
+                        intermediate=(
+                            not last_summary.stop
+                            and round_index + 1 < policy.max_rounds
+                        ),
+                    )
                 if last_summary.stop:
                     break
             if last_update is None or last_summary is None:

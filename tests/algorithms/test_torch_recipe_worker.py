@@ -24,10 +24,16 @@ from tributo.algorithms import (
     TorchStageRunIdentity,
     TorchStepResult,
 )
-from tributo.algorithms.api import AlgorithmExecutionError
+from tributo.algorithms.api import (
+    AlgorithmExecutionError,
+    DistributionStrategy,
+    ResultPolicy,
+)
 from tributo.integrations.algorithm_runtimes.ray_train_torch import (
+    _tune_reporter_for_stage,
     torch_recipe_train_loop_per_worker,
 )
+from tributo.training.portable_tune import _trial_reporter
 
 torch = pytest.importorskip("torch")
 ray_train_torch = pytest.importorskip("ray.train.torch")
@@ -140,6 +146,25 @@ class _RuntimeContext:
         return {"CPU": 1.0}
 
 
+def test_tune_reporter_is_limited_to_the_final_stage() -> None:
+    plan = SimpleNamespace(
+        distribution_spec=SimpleNamespace(
+            strategy=DistributionStrategy.RAY_TRAIN_TORCH,
+            result_policy=ResultPolicy.FIT_ONLY,
+            policy=SimpleNamespace(
+                execution_plan=SimpleNamespace(final_stage_id="final")
+            ),
+        )
+    )
+    reporter = object()
+    token = _trial_reporter.set(reporter)
+    try:
+        assert _tune_reporter_for_stage(plan, "early") is None
+        assert _tune_reporter_for_stage(plan, "final") is reporter
+    finally:
+        _trial_reporter.reset(token)
+
+
 @pytest.mark.parametrize("progress_attr", [None, "epoch"])
 @pytest.mark.parametrize("epochs", [1, 3])
 @pytest.mark.parametrize(
@@ -243,12 +268,12 @@ def test_recipe_worker_reports_typed_checkpoint_and_exact_coverage(
         }
     )
     assert result is None
-    assert len(reports) == (epochs + 1 if progress_attr is not None else 1)
+    assert len(reports) == (epochs if progress_attr is not None else 1)
     final_metrics, final_files = reports[-1]
     assert final_metrics["checkpoint_descriptor"]["completed_step"] == 2 * epochs
     if progress_attr is not None:
         assert [metrics[progress_attr] for metrics, _ in reports[:-1]] == list(
-            range(1, epochs + 1)
+            range(1, epochs)
         )
         assert all(not files for _, files in reports[:-1])
         assert final_metrics[progress_attr] == epochs

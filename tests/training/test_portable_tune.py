@@ -610,6 +610,7 @@ def test_trainable_reports_iterative_rounds_and_final_progress(
             reporter = portable_tune._trial_round_reporter.get()
             assert reporter is not None
             reporter.after_round({"loss": 0.4}, 0)
+            reporter.after_round({"loss": 0.3}, 1, intermediate=False)
             return SimpleNamespace(execution=SimpleNamespace(metrics={"loss": 0.3}))
 
     monkeypatch.setattr(tributo.algorithms, "build_algorithm_dispatcher", Dispatcher)
@@ -628,7 +629,7 @@ def test_trainable_reports_iterative_rounds_and_final_progress(
 
     assert reports == [
         {"loss": 0.4, "round": 1},
-        {"loss": 0.3, "round": 1},
+        {"loss": 0.3, "round": 2},
     ]
     assert portable_tune._trial_round_reporter.get() is None
 
@@ -641,8 +642,10 @@ def test_round_reporter_ignores_duplicate_progress() -> None:
     reporter.after_round({"loss": 0.3}, 0)
     reporter.after_round({"gradient_norm": 0.2}, 1)
     reporter.after_round({"loss": 0.2}, 2)
+    reporter.after_round({"loss": 0.1}, 3, intermediate=False)
 
     assert reports == [{"loss": 0.4, "round": 1}, {"loss": 0.2, "round": 3}]
+    assert reporter.last_progress == 4
 
 
 def _descriptor_and_request():
@@ -1138,6 +1141,16 @@ def test_torch_tune_accepts_validation_metric_with_val_binding(
         metric,
         mode,
     )
+    with pytest.raises(JobConfigurationError, match="require a training objective"):
+        PortableTuneRunner(
+            descriptor,
+            with_validation,
+            tune.TuneConfig(metric=metric, mode=mode),
+            {},
+            InputExecutionContext({}),
+            InputResolutionContext({}),
+            progress_attr="epoch",
+        )
 
 
 def test_searcher_cannot_add_undeclared_trial_parameters(tmp_path) -> None:

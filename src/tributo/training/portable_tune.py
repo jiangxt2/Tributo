@@ -125,7 +125,16 @@ class _RoundReportCallback:
         self._report = report
         self.last_progress: float | None = None
 
-    def after_round(self, metrics: Mapping[str, int | float], round_index: int) -> None:
+    def after_round(
+        self,
+        metrics: Mapping[str, int | float],
+        round_index: int,
+        *,
+        intermediate: bool = True,
+    ) -> None:
+        if not intermediate:
+            self.last_progress = round_index + 1
+            return
         selected = _intermediate_metrics(
             {**metrics, self._progress_attr: round_index + 1},
             self._metric,
@@ -409,6 +418,23 @@ class PortableTuneRunner:
             tune_config.mode,
             search_paths=search_space,
         )
+        if (
+            progress_attr
+            and distribution.strategy is DistributionStrategy.RAY_TRAIN_TORCH
+        ):
+            objective = next(
+                (
+                    item
+                    for item in descriptor.registration.spec.tune_objectives
+                    if item.name == metric
+                ),
+                None,
+            )
+            if objective is not None and objective.required_role is not None:
+                raise JobConfigurationError(
+                    "Torch intermediate metrics require a training objective; "
+                    "validation and test objectives are final-only"
+                )
         _validate_tune_config(
             replace(tune_config, metric=metric, mode=mode), progress_attr
         )

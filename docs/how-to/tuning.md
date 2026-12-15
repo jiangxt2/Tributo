@@ -55,9 +55,13 @@ unit. For example, use `progress_attr="epoch"`,
 intermediate reports without early stopping. HyperBand pause-and-resume and
 Population Based Training are not supported by portable Tune.
 
-The final report still contains the final objective. If the selected objective
-is absent from a particular periodic report, that report is skipped and later
-reports retain strictly increasing progress.
+The final report still contains the final objective and actual completed progress.
+The terminating epoch or round is omitted from intermediate reports so ASHA cannot
+stop a naturally completing trial before its final evaluation. Torch validation
+and test objectives are final-only; select a training objective when enabling
+intermediate reports. If the selected objective is absent from a particular
+periodic report, that report is skipped and later reports retain strictly
+increasing progress.
 
 ## Use the selected parameters
 

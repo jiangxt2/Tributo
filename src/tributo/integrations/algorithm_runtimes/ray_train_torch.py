@@ -163,6 +163,17 @@ def _policy(plan: Any) -> Any:
     return policy
 
 
+def _tune_reporter_for_stage(plan: Any, stage_id: str) -> Any:
+    if (
+        policy_result_policy(plan) is not ResultPolicy.FIT_ONLY
+        or stage_id != _policy(plan).execution_plan.final_stage_id
+    ):
+        return None
+    from tributo.training.portable_tune import _trial_reporter
+
+    return _trial_reporter.get()
+
+
 def _validate_runtime_policy(policy: Any) -> None:
     """Reject reserved Torch Policy features not implemented by Runtime v1."""
     if policy.checkpoint_owner_rank != 0:
@@ -1555,7 +1566,7 @@ def _recipe_worker(config: Mapping[str, Any]) -> bool | None:
                     "Torch scheduler must implement step()"
                 )
             scheduler_step()
-        if progress_attr is not None:
+        if progress_attr is not None and _epoch + 1 < epochs:
             epoch_totals = {
                 name: [
                     values[0] - epoch_metric_totals_start.get(name, [0.0, 0.0])[0],
@@ -2371,19 +2382,16 @@ class RayTrainTorchRuntime:
                 )
                 train_config["_core_rebalance_empty_train"] = rebalance_empty_train
                 callbacks: list[Any] = []
-                if policy_result_policy(base.plan) is ResultPolicy.FIT_ONLY:
-                    from tributo.training.portable_tune import _trial_reporter
-
-                    reporter = _trial_reporter.get()
-                    if reporter is not None:
-                        callbacks.append(reporter)
-                        if isinstance(implementation, TorchRecipe):
-                            progress_attr = getattr(reporter, "progress_attr", None)
-                            if not isinstance(progress_attr, str) or not progress_attr:
-                                raise AlgorithmConfigurationError(
-                                    "Tune reporter has no valid progress attribute"
-                                )
-                            train_config["_core_tune_progress_attr"] = progress_attr
+                reporter = _tune_reporter_for_stage(base.plan, stage.stage_id)
+                if reporter is not None:
+                    callbacks.append(reporter)
+                    if isinstance(implementation, TorchRecipe):
+                        progress_attr = getattr(reporter, "progress_attr", None)
+                        if not isinstance(progress_attr, str) or not progress_attr:
+                            raise AlgorithmConfigurationError(
+                                "Tune reporter has no valid progress attribute"
+                            )
+                        train_config["_core_tune_progress_attr"] = progress_attr
                 build_trainer = partial(
                     TorchTrainer,
                     loop,

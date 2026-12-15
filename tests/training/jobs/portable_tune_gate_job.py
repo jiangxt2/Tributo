@@ -106,23 +106,27 @@ def main() -> int:
             if frame is None:
                 raise AssertionError("portable Tune returned no metric history")
             epochs = [int(value) for value in frame["epoch"].dropna()]
-            if epochs != sorted(epochs) or set(epochs) != {1, 2, 3}:
-                raise AssertionError("Torch Tune did not report every training epoch")
+            if epochs != [1, 2, 3]:
+                raise AssertionError(
+                    "Torch Tune did not report each epoch exactly once"
+                )
             histories[str(result.config["training.seed"])] = epochs
         print(
             "RESULT: "
             + json.dumps(
-                {
-                    "num_trials": len(records),
-                    "num_errors": results.num_errors,
-                    "trial_seeds": sorted(
-                        result.config["training.seed"] for result in records
-                    ),
-                    "epoch_histories": histories,
-                    "bundle_manifests": len(
-                        list((root / "bundle").rglob("manifest.json"))
-                    ),
-                },
+                [
+                    {
+                        "num_trials": len(records),
+                        "num_errors": results.num_errors,
+                        "trial_seeds": sorted(
+                            result.config["training.seed"] for result in records
+                        ),
+                        "epoch_histories": histories,
+                        "bundle_manifests": len(
+                            list((root / "bundle").rglob("manifest.json"))
+                        ),
+                    }
+                ],
                 sort_keys=True,
             )
         )

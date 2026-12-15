@@ -358,7 +358,8 @@ def test_iterative_runtime_proves_round_coverage_and_checkpoint(tmp_path) -> Non
     finally:
         _trial_round_reporter.reset(token)
 
-    assert [report["round"] for report in reports] == [1, 2, 3, 4]
+    assert [report["round"] for report in reports] == [1, 2, 3]
+    assert reporter.last_progress == 4
     assert all(report["loss"] > 0 for report in reports)
     receipt = result.execution_receipt
     assert receipt is not None
