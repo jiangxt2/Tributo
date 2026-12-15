@@ -9,6 +9,9 @@ build:
   jobs:
     post_checkout:
       - |
+        if [ "$READTHEDOCS_VERSION_TYPE" = "external" ]; then
+          exit 0
+        fi
         if [ "$READTHEDOCS_VERSION_TYPE" = "branch" ]; then
           case "$READTHEDOCS_VERSION:$READTHEDOCS_GIT_IDENTIFIER" in
             latest:master|latest:origin/master) exit 0 ;;
