@@ -111,10 +111,10 @@ def test_repository_navigation_matches_ray_style_contract() -> None:
         ),
         pytest.param("branch", "latest", "feature/test", 183, id="wrong-latest"),
         pytest.param("tag", "tributo-2.0.0", "tributo-2.0.0", 183, id="tag"),
-        pytest.param("external", "123", "123", 183, id="preview"),
+        pytest.param("external", "123", "123", 0, id="preview"),
     ],
 )
-def test_read_the_docs_publishes_latest_and_release_branches(
+def test_read_the_docs_builds_latest_releases_and_pr_previews(
     kind: str, slug: str, identifier: str, expected: int
 ) -> None:
     configuration = yaml.safe_load(
