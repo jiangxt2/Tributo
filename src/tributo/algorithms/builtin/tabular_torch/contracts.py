@@ -186,7 +186,9 @@ class DNNTorchCoverageValidator:
 
     def validate(self, value: Mapping[str, Any]) -> Mapping[str, Any]:
         return validate_fit_coverage(
-            value, "tabular-torch distributed coverage is incomplete"
+            value,
+            "tabular-torch distributed coverage is incomplete",
+            allow_single_worker=False,
         )
 
 

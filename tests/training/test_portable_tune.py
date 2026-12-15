@@ -25,6 +25,7 @@ from ray.tune.utils.mock_trainable import MOCK_TRAINABLE_NAME, register_mock_tra
 
 from tests.algorithms.conftest import map_reduce_registration, request_for
 from tributo.algorithms.api import (
+    AlgorithmConfigurationError,
     AlgorithmOperation,
     AlgorithmRequest,
     DistributedAlgorithmDescriptor,
@@ -907,6 +908,40 @@ def test_builtin_tune_accepts_missing_training_section(
         InputExecutionContext({}),
         InputResolutionContext({}),
     )
+
+
+@pytest.mark.parametrize(
+    "descriptor", (DNN_DESCRIPTOR, PU_DESCRIPTOR), ids=("dnn", "pu")
+)
+def test_single_worker_fit_only_tune_is_accepted(
+    descriptor: DistributedAlgorithmDescriptor,
+) -> None:
+    request = ExecutionRequest(
+        algorithm_request=request_for(descriptor.name, AlgorithmOperation.FIT),
+        profile=ExecutionProfile.CLUSTER,
+        worker_count=1,
+    )
+    PortableTuneRunner(
+        descriptor,
+        request,
+        tune.TuneConfig(metric="train_loss", mode="min"),
+        {},
+        InputExecutionContext({}),
+        InputResolutionContext({}),
+    )
+    runtime = AlgorithmPlanner._resolve_runtime(
+        descriptor.registration,
+        request,
+        fit_only=True,
+        available_resources=None,
+    )
+    assert runtime.worker_count == 1
+    with pytest.raises(AlgorithmConfigurationError, match="1 worker"):
+        AlgorithmPlanner._resolve_runtime(
+            descriptor.registration,
+            request,
+            available_resources=None,
+        )
 
 
 @pytest.mark.parametrize(

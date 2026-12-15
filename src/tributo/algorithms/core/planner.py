@@ -60,6 +60,7 @@ class AlgorithmPlanner:
         self,
         request: ExecutionRequest,
         context: InputResolutionContext | None = None,
+        fit_only: bool = False,
         *,
         available_resources: Mapping[str, float] | None = None,
     ) -> ResolvedAlgorithmPlan:
@@ -80,6 +81,7 @@ class AlgorithmPlanner:
         runtime = self._resolve_runtime(
             registration,
             request,
+            fit_only=fit_only,
             available_resources=available_resources,
         )
         binding_set = algorithm_request.input_bindings
@@ -258,6 +260,7 @@ class AlgorithmPlanner:
         registration: AlgorithmRegistration,
         request: ExecutionRequest,
         *,
+        fit_only: bool = False,
         available_resources: Mapping[str, float] | None,
     ) -> RuntimeBinding:
         """Resolve a static declaration into one invocation-scoped binding."""
@@ -266,7 +269,20 @@ class AlgorithmPlanner:
             raise AlgorithmConfigurationError(
                 "registration requires a DistributionSpec"
             )
-        if not distribution.supports(request.profile, request.worker_count):
+        worker_supported = distribution.supported_worker_range.contains(
+            request.worker_count
+        ) or (
+            fit_only
+            and request.worker_count == 1
+            and (
+                distribution.supported_worker_range.maximum is None
+                or distribution.supported_worker_range.maximum >= 1
+            )
+        )
+        if (
+            request.profile not in distribution.supported_execution_profiles
+            or not worker_supported
+        ):
             raise AlgorithmConfigurationError(
                 f"{distribution.strategy.value} does not support profile "
                 f"{request.profile.value!r} with {request.worker_count} worker(s)"

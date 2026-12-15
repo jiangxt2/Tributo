@@ -971,6 +971,7 @@
         "tests/training/test_dnn_pu_training.py",
         "tests/training/jobs/torch_recipe_gate_job.py",
         "tests/training/jobs/portable_tune_gate_job.py",
+        "tests/training/jobs/tabular_torch_stable_gate_job.py",
         "tests/training/jobs/distributed_algorithm_gate_job.py",
         "tests/training/jobs/fitted_preprocessing_gate_job.py",
         "tests/integration/test_fitted_preprocessing_ray.py",
@@ -1003,6 +1004,7 @@
         "tests/training/test_dnn_pu_training.py",
         "tests/training/jobs/torch_recipe_gate_job.py",
         "tests/training/jobs/portable_tune_gate_job.py",
+        "tests/training/jobs/tabular_torch_stable_gate_job.py",
         "tests/training/jobs/distributed_algorithm_gate_job.py",
         "tests/training/jobs/fitted_preprocessing_gate_job.py",
         "tests/integration/test_fitted_preprocessing_ray.py",
@@ -1034,8 +1036,8 @@
       "budget_seconds": 14400,
       "ci_allowed": false,
       "forbid_skips": true,
-      "log_contract": "/tmp/tributo-algorithm-contract-it-*/tests.log, ray-jobs.log, services.log, and owned-resource cleanup evidence",
-      "rationale": "One lifecycle-owned Docker Ray Jobs run validates Core fixture-plugin, portable execution, graph partition, and offline Wheelhouse contracts without installing tributo-algorithms."
+      "log_contract": "/tmp/tributo-algorithm-contract-it-*/tests.log, *-ray-job.log, ray-jobs.log, services.log, and owned-resource cleanup evidence",
+      "rationale": "Lifecycle-owned Docker Ray Jobs runs validate Core fixture-plugin, portable execution, graph partition, offline Wheelhouse, and scoped built-in DNN/PU CPU stability with released Bundle compatibility."
     },
     {
       "id": "ray-runtime-environment",

@@ -199,6 +199,16 @@ def test_descriptor_cannot_self_grant_tested_or_supported() -> None:
     assert record.validated_execution_profiles == ()
 
 
+def test_core_builtin_support_declaration_is_projected() -> None:
+    from tributo.algorithms.builtin.tabular_torch.descriptor import DNN_DESCRIPTOR
+
+    (record,) = _training_registry(DNN_DESCRIPTOR).record_snapshot()
+
+    assert record.tested is True
+    assert record.supported is True
+    assert record.validated_execution_profiles == ("cluster",)
+
+
 def test_non_torch_evidence_id_keeps_the_pre_torch_payload() -> None:
     descriptor = _descriptor()
     issued_at = datetime(2026, 1, 1, tzinfo=timezone.utc)

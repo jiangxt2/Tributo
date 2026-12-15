@@ -1672,6 +1672,8 @@ def validate_compose_contract(
         expected_runtime_users.add("postgres-test")
     if hdfs_services:
         expected_runtime_users.add("hdfs-init")
+    if expected_minio_image == runtime.identity.local_tag:
+        expected_runtime_users.add("minio")
     root_initializers = {"source-init", "workspace-init"}
     for name in expected_runtime_users - root_initializers:
         configured_user = str(services[name].get("user") or "").split(":", 1)[0]
@@ -1923,7 +1925,12 @@ def _service_ids(env: dict[str, str]) -> dict[str, str]:
     return identities
 
 
-def _wait_for_services(env: dict[str, str], timeout_seconds: float = 180.0) -> None:
+def _wait_for_services(
+    env: dict[str, str],
+    timeout_seconds: float = 180.0,
+    *,
+    check_minio: bool = True,
+) -> None:
     deadline = time.monotonic() + timeout_seconds
     last_output = ""
     while time.monotonic() < deadline:
@@ -1939,20 +1946,22 @@ def _wait_for_services(env: dict[str, str], timeout_seconds: float = 180.0) -> N
             env=env,
             check=False,
         )
-        minio_result = _run(
-            _compose_args(
-                "exec",
-                "-T",
-                "ray-head",
-                "python",
-                "-c",
-                "import urllib.request; "
-                "urllib.request.urlopen('http://minio:9000/minio/health/live', "
-                "timeout=2).read()",
-            ),
-            env=env,
-            check=False,
-        )
+        minio_result = subprocess.CompletedProcess([], 0, stdout="", stderr="")
+        if check_minio:
+            minio_result = _run(
+                _compose_args(
+                    "exec",
+                    "-T",
+                    "ray-head",
+                    "python",
+                    "-c",
+                    "import urllib.request; "
+                    "urllib.request.urlopen('http://minio:9000/minio/health/live', "
+                    "timeout=2).read()",
+                ),
+                env=env,
+                check=False,
+            )
         postgres_result = subprocess.CompletedProcess([], 0)
         if "postgres-ingestion" in env.get("COMPOSE_PROFILES", "").split(","):
             postgres_result = _run(
@@ -2172,6 +2181,7 @@ def docker_ray_suite(
     *,
     project_prefix: str,
     project: str | None = None,
+    enable_minio: bool = True,
     enable_postgresql: bool = False,
     enable_clickhouse: bool = False,
     enable_hdfs: bool = False,
@@ -2240,8 +2250,11 @@ def docker_ray_suite(
             f"({prepared.image_id}, initial source={prepared.source})",
             flush=True,
         )
-        ensure_digest_image(profile.minio_image)
-        minio_image = _local_digest_reference(profile.minio_image)
+        if enable_minio:
+            ensure_digest_image(profile.minio_image)
+            minio_image = _local_digest_reference(profile.minio_image)
+        else:
+            minio_image = prepared.identity.local_tag
         postgres_image: str | None = None
         if enable_postgresql:
             if profile.postgres_image is None:
@@ -2306,7 +2319,10 @@ def docker_ray_suite(
         )
         if enable_hdfs:
             _wait_for_completed_service(env, "hdfs-init")
-        _wait_for_services(env)
+        if enable_minio:
+            _wait_for_services(env)
+        else:
+            _wait_for_services(env, check_minio=False)
         if enable_postgresql:
             _wait_for_completed_service(env, "postgres-test")
         head_digest = _snapshot_digest_in_service(env, "ray-head")
@@ -2680,7 +2696,9 @@ def _parser() -> argparse.ArgumentParser:
     subparsers.add_parser("run-tune")
     algorithm_parser = subparsers.add_parser("run-algorithm-contract")
     algorithm_parser.add_argument(
-        "--suite", choices=("all", "train-tune", "xgboost-quality"), default="all"
+        "--suite",
+        choices=("all", "train-tune", "stable-torch", "xgboost-quality"),
+        default="all",
     )
 
     hdfs_parser = subparsers.add_parser("run-hdfs-ingestion")

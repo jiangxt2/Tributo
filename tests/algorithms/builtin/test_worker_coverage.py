@@ -4,7 +4,7 @@ from importlib.metadata import EntryPoint, distribution
 
 import pytest
 
-from tributo.algorithms.api import ExecutionProfile
+from tributo.algorithms.api import AlgorithmConfigurationError, ExecutionProfile
 from tributo.algorithms.builtin.xgboost.contracts import XGBoostCoverageValidator
 from tributo.algorithms.core.contracts import validate_contract_value
 
@@ -14,11 +14,13 @@ from tributo.algorithms.core.contracts import validate_contract_value
     distribution("tributo").entry_points.select(group="tributo.algorithms"),
     ids=lambda entry: entry.name,
 )
-def test_builtin_accepts_single_worker_fit(entry: EntryPoint) -> None:
+def test_builtin_fit_worker_policy(entry: EntryPoint) -> None:
     registration = entry.load().registration
     spec = registration.distribution_spec
-    assert spec.supports(ExecutionProfile.LOCAL, 1)
-    assert spec.supports(ExecutionProfile.CLUSTER, 1)
+    requires_distributed_fit = registration.spec.name in {"dnn", "pu"}
+    assert spec.supports(ExecutionProfile.LOCAL, 1) is not requires_distributed_fit
+    assert spec.supports(ExecutionProfile.CLUSTER, 1) is not requires_distributed_fit
+    assert spec.supports(ExecutionProfile.CLUSTER, 2)
     assert spec.distributed_min_workers == 2
 
     receipt: dict[str, object] = {
@@ -34,7 +36,11 @@ def test_builtin_accepts_single_worker_fit(entry: EntryPoint) -> None:
             "details": {"component_stages": "mu0,mu1,tau0,tau1,propensity"}
         }
     coverage = registration.contract_bindings.coverage
-    assert validate_contract_value(coverage, receipt) == receipt
+    if requires_distributed_fit:
+        with pytest.raises(AlgorithmConfigurationError, match="contract validation"):
+            validate_contract_value(coverage, receipt)
+    else:
+        assert validate_contract_value(coverage, receipt) == receipt
 
 
 def test_complete_distributed_fit_is_accepted() -> None:

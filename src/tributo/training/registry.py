@@ -147,6 +147,21 @@ class TrainingAlgorithmRegistry:
                     ),
                 )
             )
+            core_supported = tuple(
+                descriptor
+                for descriptor in descriptors
+                if descriptor.package_name == "tributo"
+                and descriptor.registration.implementation.implementation_id.startswith(
+                    "tributo.official."
+                )
+                and descriptor.tested
+                and descriptor.supported
+            )
+            validated_profiles = {item.execution_profile.value for item in evidence} | {
+                profile.value
+                for descriptor in core_supported
+                for profile in descriptor.validated_execution_profiles
+            }
             entries.append(
                 AlgorithmRegistryEntry(
                     name=name,
@@ -155,11 +170,9 @@ class TrainingAlgorithmRegistry:
                     stability=first.stability,
                     available=True,
                     compatibility_only=False,
-                    tested=bool(evidence),
-                    supported=bool(evidence),
-                    validated_execution_profiles=tuple(
-                        sorted({item.execution_profile.value for item in evidence})
-                    ),
+                    tested=bool(evidence) or bool(core_supported),
+                    supported=bool(evidence) or bool(core_supported),
+                    validated_execution_profiles=tuple(sorted(validated_profiles)),
                     native_migration_complete=True,
                     limitations=first.limitations,
                 )

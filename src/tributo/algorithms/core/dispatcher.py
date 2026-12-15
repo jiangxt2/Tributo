@@ -530,9 +530,10 @@ class AlgorithmDispatcher:
         self,
         request: ExecutionRequest,
         context: InputResolutionContext | None = None,
+        fit_only: bool = False,
     ) -> ResolvedAlgorithmPlan:
         """Resolve a request without loading code or opening runtime input."""
-        return self._planner.plan(request, context)
+        return self._planner.plan(request, context, fit_only)
 
     def explain(
         self,
