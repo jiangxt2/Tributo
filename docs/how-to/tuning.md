@@ -38,6 +38,27 @@ Keep the Tune output directory on storage visible to the nodes executing trials.
 :pyobject: tune_model
 ```
 
+## Report intermediate metrics
+
+Pass `progress_attr` to `PortableTuneRunner` to forward metrics while a trial is
+running. XGBoost reports enabled periodic boosting rounds, Core-owned
+`TorchRecipe` implementations such as DNN and PU report each epoch, and
+iterative optimization reports each completed round. Other implementations
+keep their final-only behavior. Intermediate reports contain the selected
+objective and progress value, but no training checkpoint or model Bundle.
+
+Use the same progress name for ASHA's `time_attr`, and set `max_t` in the same
+unit. For example, use `progress_attr="epoch"`,
+`ASHAScheduler(time_attr="epoch", max_t=20)`, and `training.epochs=20` for a
+20-epoch Torch trial. XGBoost also requires
+`training.checkpoint_interval_rounds` to produce periodic reports. FIFO accepts
+intermediate reports without early stopping. HyperBand pause-and-resume and
+Population Based Training are not supported by portable Tune.
+
+The final report still contains the final objective. If the selected objective
+is absent from a particular periodic report, that report is skipped and later
+reports retain strictly increasing progress.
+
 ## Use the selected parameters
 
 ```bash

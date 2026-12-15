@@ -49,6 +49,7 @@ from tributo.training.portable_tune import (
     PortableTuneRunner,
     _fit_only_plan,
     _IntermediateReportCallback,
+    _RoundReportCallback,
     _trial_checkpoint_enabled,
     _trial_reporter,
     _trial_request,
@@ -499,6 +500,12 @@ def test_intermediate_report_uses_objective_and_actual_progress(
         {"loss": 0.8, "round": 2},
         {"loss": 0.7, "round": 5},
     ]
+    torch_training = {"_tributo_torch_training": {"phase": "training"}}
+    torch_callback = _IntermediateReportCallback("train_loss", "epoch")
+    torch_callback.after_report(
+        None, [{"train_loss": 0.2, "epoch": 1, **torch_training}], None
+    )
+    assert forwarded[-1] == {"train_loss": 0.2, "epoch": 1}
     with pytest.raises(JobExecutionError, match="must be finite"):
         callback.after_report(
             None, [{"loss": 0.6, "round": float("nan"), **training}], None
@@ -532,6 +539,11 @@ _REPORTER = object()
             map_reduce_registration().distribution_spec, None, id="non-framework"
         ),
         pytest.param(_framework_distribution("xgboost-rabit"), _REPORTER, id="xgboost"),
+        pytest.param(
+            SimpleNamespace(strategy=DistributionStrategy.RAY_TRAIN_TORCH),
+            _REPORTER,
+            id="torch",
+        ),
         pytest.param(
             _framework_distribution("other-framework"), None, id="other-framework"
         ),
@@ -575,6 +587,62 @@ def test_trainable_only_attaches_reporter_for_supported_framework(
     _runner_for_trainable()._trainable()({})
     assert reports == [{"loss": 0.3}]
     assert _trial_reporter.get() is None
+
+
+def test_trainable_reports_iterative_rounds_and_final_progress(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path,
+) -> None:
+    import tributo.algorithms
+    import tributo.training.portable_tune as portable_tune
+
+    plan = SimpleNamespace(
+        distribution_spec=SimpleNamespace(
+            strategy=DistributionStrategy.RAY_ITERATIVE_OPTIMIZATION
+        )
+    )
+
+    class Dispatcher:
+        def plan(self, *_args):
+            return plan
+
+        def execute_plan(self, *_args):
+            reporter = portable_tune._trial_round_reporter.get()
+            assert reporter is not None
+            reporter.after_round({"loss": 0.4}, 0)
+            return SimpleNamespace(execution=SimpleNamespace(metrics={"loss": 0.3}))
+
+    monkeypatch.setattr(tributo.algorithms, "build_algorithm_dispatcher", Dispatcher)
+    monkeypatch.setattr(portable_tune, "_fit_only_plan", lambda value: value)
+    monkeypatch.setattr(
+        tune,
+        "get_context",
+        lambda: SimpleNamespace(get_trial_dir=lambda: str(tmp_path)),
+    )
+    reports = []
+    monkeypatch.setattr(
+        tune, "report", lambda values, **_kwargs: reports.append(values)
+    )
+
+    _runner_for_trainable()._trainable()({})
+
+    assert reports == [
+        {"loss": 0.4, "round": 1},
+        {"loss": 0.3, "round": 1},
+    ]
+    assert portable_tune._trial_round_reporter.get() is None
+
+
+def test_round_reporter_ignores_duplicate_progress() -> None:
+    reports = []
+    reporter = _RoundReportCallback("loss", "round", reports.append)
+
+    reporter.after_round({"loss": 0.4}, 0)
+    reporter.after_round({"loss": 0.3}, 0)
+    reporter.after_round({"gradient_norm": 0.2}, 1)
+    reporter.after_round({"loss": 0.2}, 2)
+
+    assert reports == [{"loss": 0.4, "round": 1}, {"loss": 0.2, "round": 3}]
 
 
 def _descriptor_and_request():

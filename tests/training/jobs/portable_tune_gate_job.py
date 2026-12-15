@@ -66,7 +66,7 @@ def main() -> int:
                 "loss": {},
                 "optimizer": {"learning_rate": 0.1},
                 "metrics": {},
-                "training": {"epochs": 1, "batch_size": 8, "seed": 3},
+                "training": {"epochs": 3, "batch_size": 8, "seed": 3},
                 "ray": {"max_failures": 0, "storage_path": str(root / "ray")},
                 "output": {"bundle_uri": str(root / "bundle")},
             },
@@ -84,6 +84,7 @@ def main() -> int:
             {"training.seed": tune.grid_search([3, 7])},
             InputExecutionContext(values=values),
             InputResolutionContext(values=values),
+            progress_attr="epoch",
         )
         results = runner.run(
             run_config=tune.RunConfig(
@@ -99,21 +100,29 @@ def main() -> int:
             for result in records
         ):
             raise AssertionError("portable Tune did not report a finite target metric")
+        histories = {}
+        for result in records:
+            frame = result.metrics_dataframe
+            if frame is None:
+                raise AssertionError("portable Tune returned no metric history")
+            epochs = [int(value) for value in frame["epoch"].dropna()]
+            if epochs != sorted(epochs) or set(epochs) != {1, 2, 3}:
+                raise AssertionError("Torch Tune did not report every training epoch")
+            histories[str(result.config["training.seed"])] = epochs
         print(
             "RESULT: "
             + json.dumps(
-                [
-                    {
-                        "num_trials": len(records),
-                        "num_errors": results.num_errors,
-                        "trial_seeds": sorted(
-                            result.config["training.seed"] for result in records
-                        ),
-                        "bundle_manifests": len(
-                            list((root / "bundle").rglob("manifest.json"))
-                        ),
-                    }
-                ],
+                {
+                    "num_trials": len(records),
+                    "num_errors": results.num_errors,
+                    "trial_seeds": sorted(
+                        result.config["training.seed"] for result in records
+                    ),
+                    "epoch_histories": histories,
+                    "bundle_manifests": len(
+                        list((root / "bundle").rglob("manifest.json"))
+                    ),
+                },
                 sort_keys=True,
             )
         )
