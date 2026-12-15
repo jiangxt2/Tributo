@@ -132,6 +132,24 @@ def _configuration(
     }
 
 
+def _decode_cli_result(output: str) -> dict[str, Any]:
+    decoder = json.JSONDecoder()
+    for index, character in enumerate(output):
+        if character != "{":
+            continue
+        try:
+            result, _ = decoder.raw_decode(output[index:])
+        except json.JSONDecodeError:
+            continue
+        if (
+            isinstance(result, dict)
+            and "status" in result
+            and "execution_receipt" in result
+        ):
+            return result
+    raise ValueError("algo run returned no result JSON")
+
+
 def _run_cli(
     config: dict[str, Any], case: Path, *, trace_actor: str | None = None
 ) -> dict[str, Any]:
@@ -169,20 +187,12 @@ def _run_cli(
             f"algo run failed with {completed.returncode}:\n"
             f"{completed.stdout}\n{completed.stderr}"
         )
-    for line in reversed(completed.stdout.splitlines()):
-        try:
-            result = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        if (
-            isinstance(result, dict)
-            and "status" in result
-            and "execution_receipt" in result
-        ):
-            return result
-    raise AssertionError(
-        f"algo run returned no result JSON:\n{completed.stdout}\n{completed.stderr}"
-    )
+    try:
+        return _decode_cli_result(completed.stdout)
+    except ValueError as error:
+        raise AssertionError(
+            f"algo run returned no result JSON:\n{completed.stdout}\n{completed.stderr}"
+        ) from error
 
 
 def _validate_receipt(result: dict[str, Any], algorithm: str) -> dict[str, Any]:
