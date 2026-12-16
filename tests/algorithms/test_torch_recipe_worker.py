@@ -30,6 +30,7 @@ from tributo.algorithms.api import (
     ResultPolicy,
 )
 from tributo.integrations.algorithm_runtimes.ray_train_torch import (
+    _reduce_metric_totals,
     _tune_reporter_for_stage,
     torch_recipe_train_loop_per_worker,
 )
@@ -163,6 +164,32 @@ def test_tune_reporter_is_limited_to_the_final_stage() -> None:
         assert _tune_reporter_for_stage(plan, "final") is reporter
     finally:
         _trial_reporter.reset(token)
+
+
+@pytest.mark.parametrize(
+    ("reducer", "message"),
+    [
+        ("sum_count", "zero global normalizer"),
+        ("min", "no global contribution"),
+    ],
+)
+def test_periodic_metrics_omit_empty_totals(reducer: str, message: str) -> None:
+    totals = {"train_loss": [3.0, 2.0], "aux": [0.0, 0.0]}
+    reducers = {"train_loss": "sum_count", "aux": reducer}
+    device = torch.device("cpu")
+
+    assert _reduce_metric_totals(
+        totals,
+        reducers,
+        device=device,
+        dist=torch.distributed,
+        world_size=1,
+        allow_empty=True,
+    ) == {"train_loss": 1.5}
+    with pytest.raises(AlgorithmExecutionError, match=message):
+        _reduce_metric_totals(
+            totals, reducers, device=device, dist=torch.distributed, world_size=1
+        )
 
 
 @pytest.mark.parametrize("progress_attr", [None, "epoch"])

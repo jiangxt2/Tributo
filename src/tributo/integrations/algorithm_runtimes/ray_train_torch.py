@@ -373,6 +373,7 @@ def _reduce_metric_totals(
     device: torch.device,
     dist: Any,
     world_size: int,
+    allow_empty: bool = False,
 ) -> dict[str, float]:
     """Apply the reducer declared for each metric with aligned collectives."""
     import torch
@@ -401,6 +402,8 @@ def _reduce_metric_totals(
             if dist.is_available() and dist.is_initialized():
                 dist.all_reduce(state, op=dist.ReduceOp.SUM)
             if state[1].item() <= 0:
+                if allow_empty:
+                    continue
                 raise AlgorithmExecutionError(
                     f"Torch metric {name!r} has a zero global normalizer"
                 )
@@ -429,6 +432,8 @@ def _reduce_metric_totals(
                 else torch.distributed.ReduceOp.MAX,
             )
         if int(present_state.item()) == 0:
+            if allow_empty:
+                continue
             raise AlgorithmExecutionError(
                 f"Torch metric {name!r} has no global contribution"
             )
@@ -1580,6 +1585,7 @@ def _recipe_worker(config: Mapping[str, Any]) -> bool | None:
                 device=next(model.parameters()).device,
                 dist=dist,
                 world_size=world_size,
+                allow_empty=True,
             )
             if "train_loss" not in epoch_totals:
                 loss_state = torch.tensor(

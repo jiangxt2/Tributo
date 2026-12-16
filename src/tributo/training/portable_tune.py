@@ -11,6 +11,7 @@ from typing import Any
 import ray
 from ray.tune import ResultGrid, RunConfig, TuneConfig, Tuner
 from ray.tune.integration.ray_train import TuneReportCallback
+from ray.tune.result import DONE
 from ray.tune.schedulers import (
     ASHAScheduler,
     HyperBandScheduler,
@@ -302,6 +303,10 @@ def _validate_tune_config(tune_config: TuneConfig, progress_attr: str | None) ->
         raise JobConfigurationError(
             "progress_attr must be non-empty and differ from the metric"
         )
+    if progress_attr == DONE:
+        raise JobConfigurationError(
+            f"progress_attr {DONE!r} is reserved by Ray Tune for trial completion"
+        )
     scheduler = tune_config.scheduler
     if isinstance(scheduler, str):
         raise JobConfigurationError("portable Tune requires a scheduler object")
@@ -418,23 +423,6 @@ class PortableTuneRunner:
             tune_config.mode,
             search_paths=search_space,
         )
-        if (
-            progress_attr
-            and distribution.strategy is DistributionStrategy.RAY_TRAIN_TORCH
-        ):
-            objective = next(
-                (
-                    item
-                    for item in descriptor.registration.spec.tune_objectives
-                    if item.name == metric
-                ),
-                None,
-            )
-            if objective is not None and objective.required_role is not None:
-                raise JobConfigurationError(
-                    "Torch intermediate metrics require a training objective; "
-                    "validation and test objectives are final-only"
-                )
         _validate_tune_config(
             replace(tune_config, metric=metric, mode=mode), progress_attr
         )
@@ -528,16 +516,16 @@ class PortableTuneRunner:
                 _trial_reporter.reset(token)
             metric = _extract_target_metric(result.execution.metrics, metric_name)
             metrics = {metric_name: metric}
-            if progress_attr and progress_attr in result.execution.metrics:
-                metrics[progress_attr] = _extract_target_metric(
-                    result.execution.metrics, progress_attr
-                )
-            elif (
+            if (
                 progress_attr
                 and round_reporter is not None
                 and round_reporter.last_progress is not None
             ):
                 metrics[progress_attr] = round_reporter.last_progress
+            elif progress_attr and progress_attr in result.execution.metrics:
+                metrics[progress_attr] = _extract_target_metric(
+                    result.execution.metrics, progress_attr
+                )
             if not _trial_checkpoint_enabled(plan):
                 ray_tune.report(metrics)
                 return
