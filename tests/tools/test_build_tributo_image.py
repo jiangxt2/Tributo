@@ -18,7 +18,6 @@ from packaging.utils import canonicalize_name
 from tests.support.runtime_versions import RAY_VERSION
 from tools.build_tributo_image import (
     BASE_IMAGE,
-    BASE_IMAGE_MIRROR,
     DOCKERFILE,
     PLATFORM_AUTO,
     PYTHON_VERSION,
@@ -65,7 +64,7 @@ def test_full_runtime_config_is_pinned_and_complete() -> None:
     config = load_config(CONFIG, root=ROOT)
 
     assert config.base_image == BASE_IMAGE
-    assert config.base_image_mirror == BASE_IMAGE_MIRROR
+    assert config.base_image_mirror == BASE_IMAGE
     assert config.uv_version == UV_VERSION
     assert config.platform == detect_host_platform()
     assert config.runtime_extras == RUNTIME_EXTRAS
@@ -124,6 +123,7 @@ def test_locked_production_export_covers_required_distributions() -> None:
     ("field", "value"),
     [
         ("base_image", f"rayproject/ray:{RAY_VERSION}-py312"),
+        ("base_image_mirror", f"registry.example/{BASE_IMAGE}"),
         ("uv_version", "0.11.22"),
         ("platform", "linux/ppc64le"),
     ],
@@ -275,49 +275,50 @@ def test_runtime_image_dockerfile_seals_and_generates_its_inventory() -> None:
     assert "RUN python /opt/tributo-image/generate_distributions.py" in dockerfile
 
 
-def test_pinned_image_pull_is_platform_scoped_and_digest_checked(
+@pytest.mark.parametrize(
+    ("pulled_digest", "architecture", "error"),
+    [
+        ("a" * 64, "arm64", None),
+        ("b" * 64, "arm64", "digest mismatch"),
+        ("a" * 64, "amd64", "platform mismatch"),
+    ],
+)
+def test_official_pinned_image_pull_checks_digest_and_platform(
     monkeypatch: pytest.MonkeyPatch,
+    pulled_digest: str,
+    architecture: str,
+    error: str | None,
 ) -> None:
-    digest = "a" * 64
-    mirror = f"docker.m.daocloud.io/example/runtime:1@sha256:{digest}"
+    registry_tag = BASE_IMAGE.split("@", 1)[0]
+    image = f"{registry_tag}@sha256:{'a' * 64}"
     calls: list[list[str]] = []
 
     def fake_run(args: list[str], **kwargs: object) -> SimpleNamespace:
         calls.append(args)
         return SimpleNamespace(
             returncode=0,
-            stdout=f"Digest: sha256:{digest}\n",
+            stdout=f"Digest: sha256:{pulled_digest}\n",
             stderr="",
         )
 
     monkeypatch.setattr("tools.build_tributo_image._run", fake_run)
     monkeypatch.setattr(
         "tools.build_tributo_image._inspect_image",
-        lambda image, **kwargs: {"Os": "linux", "Architecture": "arm64"},
+        lambda image, **kwargs: {"Os": "linux", "Architecture": architecture},
     )
 
-    _prepare_pinned_image(
-        mirror=mirror,
-        canonical=f"example/runtime:1@sha256:{digest}",
-        local="tributo-example:arm64",
-        platform="linux/arm64",
-    )
-
-    assert calls == [
-        [
-            "docker",
-            "pull",
-            "--platform",
-            "linux/arm64",
-            "docker.m.daocloud.io/example/runtime:1",
-        ],
-        [
-            "docker",
-            "tag",
-            "docker.m.daocloud.io/example/runtime:1",
-            "tributo-example:arm64",
-        ],
-    ]
+    pull = ["docker", "pull", "--platform", "linux/arm64", image]
+    if error:
+        with pytest.raises(ImageBuildError, match=error):
+            _prepare_pinned_image(
+                canonical=image, local="tributo-example:arm64", platform="linux/arm64"
+            )
+        assert calls == [pull]
+    else:
+        _prepare_pinned_image(
+            canonical=image, local="tributo-example:arm64", platform="linux/arm64"
+        )
+        assert calls == [pull, ["docker", "tag", image, "tributo-example:arm64"]]
 
 
 def test_docker_environment_removes_all_proxy_spellings(
@@ -421,7 +422,7 @@ def test_manifest_core_contains_alpha_and_runtime_closure() -> None:
     assert {"dowhy", "econml"}.isdisjoint(core["required_distributions"])
     assert "bayesian-optimization" in core["required_distributions"]
     assert core["pip_check_baseline"] == list(pip_check_baseline(config.platform))
-    assert core["image_sources"]["base_image"]["mirror"] == BASE_IMAGE_MIRROR
+    assert core["image_sources"]["base_image"]["mirror"] == BASE_IMAGE
     assert core["dependency_mode"] == "host-uv-export"
     assert core["host_uv_version"] == "0.12.5"
     assert core["requirements_sha256"] == "a" * 64

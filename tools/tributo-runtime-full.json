@@ -2,7 +2,7 @@
   "schema_version": 1,
   "image": "tributo-runtime-full:local",
   "base_image": "rayproject/ray:2.59.0-py312@sha256:0ffca209fb4c984d648db550b8dbe7879bdba3bbb5d96ee5894843cf6ac12eb5",
-  "base_image_mirror": "docker.m.daocloud.io/rayproject/ray:2.59.0-py312@sha256:0ffca209fb4c984d648db550b8dbe7879bdba3bbb5d96ee5894843cf6ac12eb5",
+  "base_image_mirror": "rayproject/ray:2.59.0-py312@sha256:0ffca209fb4c984d648db550b8dbe7879bdba3bbb5d96ee5894843cf6ac12eb5",
   "dependency_mode": "host-uv-export",
   "uv_version": "0.11.23",
   "platform": "auto",
