@@ -42,6 +42,7 @@ from tools.host_uv_export import (  # noqa: E402
 )
 from tools.runtime_image_contract import (  # noqa: E402
     BASE_IMAGE,
+    BASE_IMAGE_MIRROR,
     LOCAL_BASE_IMAGE,
     PYTHON_VERSION,
     RAY_VERSION,
@@ -238,9 +239,9 @@ def _validate_config_payload(
     base_image_mirror = _validate_digest_reference(
         payload["base_image_mirror"], "base_image_mirror"
     )
-    if base_image_mirror != base_image:
+    if base_image_mirror not in {base_image, BASE_IMAGE_MIRROR}:
         raise ImageBuildError(
-            "base_image_mirror must match the pinned official Ray image"
+            "base_image_mirror must match the official image or the release configuration"
         )
     if payload["dependency_mode"] != "host-uv-export":
         raise ImageBuildError("dependency_mode must be 'host-uv-export'")
@@ -291,7 +292,8 @@ def _validate_config_payload(
     return RuntimeImageConfig(
         image=image,
         base_image=base_image,
-        base_image_mirror=base_image_mirror,
+        # Old release configs retain the mirror field for schema compatibility.
+        base_image_mirror=base_image,
         uv_version=uv_version,
         platform=platform,
         runtime_extras=RUNTIME_EXTRAS,

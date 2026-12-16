@@ -73,15 +73,6 @@ jobs:
           source_sha="$(git -C source rev-parse HEAD)"
           test "${source_sha}" = "${TRIBUTO_RELEASE_SHA}"
           cp tools/{build_tributo_image,publish_tributo_image}.py source/tools/
-          python3 - <<'PY'
-          import json
-          from pathlib import Path
-
-          path = Path("source/tools/tributo-runtime-full.json")
-          config = json.loads(path.read_text())
-          config["base_image_mirror"] = config["base_image"]
-          path.write_text(json.dumps(config, indent=2) + "\n")
-          PY
           printf 'Release source: %s\nImage tooling: %s\n' "$source_sha" "$(git rev-parse HEAD)"
 
       - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884

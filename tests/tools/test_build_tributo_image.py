@@ -71,6 +71,21 @@ def test_full_runtime_config_is_pinned_and_complete() -> None:
     assert config.external_wheelhouse is None
 
 
+def test_old_release_config_resolves_to_the_official_image(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    payload = json.loads(CONFIG.read_text(encoding="utf-8"))
+    previous_source = f"registry.example/{BASE_IMAGE}"
+    payload["base_image_mirror"] = previous_source
+    monkeypatch.setattr("tools.build_tributo_image.BASE_IMAGE_MIRROR", previous_source)
+    candidate = tmp_path / CONFIG.name
+    candidate.write_text(json.dumps(payload), encoding="utf-8")
+
+    config = load_config(candidate, root=ROOT)
+
+    assert config.base_image_mirror == config.base_image == BASE_IMAGE
+
+
 def test_locked_production_export_covers_required_distributions() -> None:
     config = load_config(CONFIG, root=ROOT)
     command = [
