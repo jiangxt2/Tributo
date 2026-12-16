@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 
@@ -57,6 +58,7 @@ class ThirdPartyMeanRegressor(
                 "ThirdPartyMeanRegressor requires InputBinding.label_name"
             )
         self._label_name = label_name
+        self._row_ids: Counter[int] = Counter()
 
     def map_partition(
         self,
@@ -102,6 +104,11 @@ class ThirdPartyMeanRegressor(
                 raise AlgorithmInputError(
                     "mean-regression input must contain only finite numbers"
                 )
+            if "row_id" in self._feature_names:
+                row_ids = np.asarray(batch["row_id"])
+                if row_ids.dtype.kind not in "iu":
+                    raise AlgorithmInputError("test row IDs must be integers")
+                self._row_ids.update(row_ids.tolist())
             state = self.merge_states(
                 state,
                 {
@@ -113,6 +120,11 @@ class ThirdPartyMeanRegressor(
                 },
             )
         return state
+
+    def coverage_counts(self, state: Mapping[str, object]) -> Mapping[str, int]:
+        """Report input IDs observed by this map worker when the gate binds them."""
+        del state
+        return {f"row_id.{row_id}": count for row_id, count in self._row_ids.items()}
 
     def merge_states(
         self,

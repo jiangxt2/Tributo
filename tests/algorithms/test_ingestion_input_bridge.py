@@ -30,6 +30,7 @@ from tributo.algorithms.spi import (
     InputResolutionContext,
     MaterializedTabularInputView,
     ResolvedInputLease,
+    TabularBatchInputView,
     WorkerInputPayload,
 )
 from tributo.data import (
@@ -544,7 +545,16 @@ def test_distributed_binding_checks_rows_before_dispatch(
         lease.close()
 
 
-def test_map_reduce_binding_allows_empty_shard_below_distributed_minimum() -> None:
+@pytest.mark.parametrize(
+    ("workers", "minimum"),
+    [
+        pytest.param(1, 2, id="single-worker"),
+        pytest.param(2, 3, id="empty-shard-allowed"),
+    ],
+)
+def test_map_reduce_binding_streams_below_distributed_minimum(
+    workers: int, minimum: int
+) -> None:
     dataset = StubRayDataset({name: [values[0]] for name, values in _COLUMNS.items()})
     lease = ResolvedInputLease(handle=RayDataHandle(dataset), provenance={})
     plan = cast(
@@ -552,23 +562,35 @@ def test_map_reduce_binding_allows_empty_shard_below_distributed_minimum() -> No
         SimpleNamespace(
             runtime=SimpleNamespace(
                 topology=RuntimeTopology.RAY_MAP_REDUCE,
-                worker_count=2,
+                worker_count=workers,
             ),
             primary_input_binding=_binding(),
-            distribution_spec=SimpleNamespace(distributed_min_workers=3),
+            distribution_spec=SimpleNamespace(distributed_min_workers=minimum),
         ),
     )
 
     try:
         binding = IngestionInputRuntimeAdapter().bind(lease, plan)
         try:
-            assert len(binding.payloads) == 2
-            shards = [
-                cast(RayDataHandle, payload.value).dataset
-                for payload in binding.payloads
-            ]
-            assert sorted(shard.count() for shard in shards) == [0, 1]
+            assert len(binding.payloads) == workers
+            assert dataset.count_calls == 1
+            assert dataset.materialize_calls == 0
+            assert dataset.streaming_split_calls == [(workers, False)]
+            assert dataset.split_calls == []
             assert dataset.index_split_calls == []
+            rows_per_worker = []
+            for payload in binding.payloads:
+                prepared = ingestion_bridge.prepare_ray_batch_input(
+                    cast(WorkerInputPayload, payload)
+                )
+                try:
+                    view = cast(TabularBatchInputView, prepared.views["train"])
+                    rows_per_worker.append(
+                        sum(len(batch["x0"]) for batch in view.iter_batches())
+                    )
+                finally:
+                    prepared.close()
+            assert sorted(rows_per_worker) == [0] * (workers - 1) + [1]
         finally:
             binding.close()
     finally:

@@ -54,7 +54,10 @@ class StubRayDataset:
         self.row_limit = count
         return self
 
-    def iter_batches(self, *, batch_format: str) -> Iterable[dict[str, list[object]]]:
+    def iter_batches(
+        self, *, batch_format: str, prefetch_batches: int = 1
+    ) -> Iterable[dict[str, list[object]]]:
+        del prefetch_batches
         if batch_format != "numpy":
             raise ValueError("test fixture requires numpy batches")
         yield {

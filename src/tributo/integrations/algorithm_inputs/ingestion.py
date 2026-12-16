@@ -409,29 +409,50 @@ class IngestionInputRuntimeAdapter:
 
             try:
                 workers = plan.runtime.worker_count
+                is_map_reduce = plan.runtime.topology is RuntimeTopology.RAY_MAP_REDUCE
                 requires_nonempty_shards = workers > 1
-                if plan.runtime.topology is RuntimeTopology.RAY_MAP_REDUCE:
+                if is_map_reduce:
                     distribution = plan.distribution_spec
                     requires_nonempty_shards = (
                         distribution is not None
                         and workers >= distribution.distributed_min_workers
                     )
-                # Map and update functions can run only once the input is ready.
-                # Count the snapshot rather than executing the source a second time.
-                snapshot = lease.handle.dataset.select_columns(
-                    list(_required_columns(binding))
-                ).materialize()
-                expected_total_rows = snapshot.count()
-                if type(expected_total_rows) is not int or expected_total_rows < 0:
-                    raise AlgorithmInputError("Ray Data returned an invalid row count")
-                if requires_nonempty_shards:
-                    require_shard_rows(binding.name, expected_total_rows, workers)
-                shards = snapshot.split(workers, equal=False)
-                if requires_nonempty_shards and any(
-                    shard.count() == 0 for shard in shards
-                ):
-                    shards = split_dataset_rows(snapshot, expected_total_rows, workers)
-                partitions = tuple(RayDataHandle(dataset=shard) for shard in shards)
+                partitions: tuple[RayDataHandle | _RayDataIteratorPayload, ...]
+                source = lease.handle.dataset
+                if is_map_reduce and not requires_nonempty_shards:
+                    # These requests can consume empty shards using MapReduce's
+                    # original streaming input and row-count contract.
+                    expected_total_rows = source.count()
+                    if expected_total_rows is not None and (
+                        type(expected_total_rows) is not int or expected_total_rows < 0
+                    ):
+                        raise AlgorithmInputError(
+                            "Ray Data returned an invalid row count"
+                        )
+                    partitions = tuple(
+                        _RayDataIteratorPayload(iterator)
+                        for iterator in source.streaming_split(workers, equal=False)
+                    )
+                else:
+                    # Count the snapshot rather than executing the source twice.
+                    snapshot = source.select_columns(
+                        list(_required_columns(binding))
+                    ).materialize()
+                    expected_total_rows = snapshot.count()
+                    if type(expected_total_rows) is not int or expected_total_rows < 0:
+                        raise AlgorithmInputError(
+                            "Ray Data returned an invalid row count"
+                        )
+                    if requires_nonempty_shards:
+                        require_shard_rows(binding.name, expected_total_rows, workers)
+                    shards = snapshot.split(workers, equal=False)
+                    if requires_nonempty_shards and any(
+                        shard.count() == 0 for shard in shards
+                    ):
+                        shards = split_dataset_rows(
+                            snapshot, expected_total_rows, workers
+                        )
+                    partitions = tuple(RayDataHandle(dataset=shard) for shard in shards)
             except AlgorithmConfigurationError:
                 raise
             except Exception as exc:
