@@ -24,10 +24,17 @@ from tributo.algorithms import (
     TorchStageRunIdentity,
     TorchStepResult,
 )
-from tributo.algorithms.api import AlgorithmExecutionError
+from tributo.algorithms.api import (
+    AlgorithmExecutionError,
+    DistributionStrategy,
+    ResultPolicy,
+)
 from tributo.integrations.algorithm_runtimes.ray_train_torch import (
+    _reduce_metric_totals,
+    _tune_reporter_for_stage,
     torch_recipe_train_loop_per_worker,
 )
+from tributo.training.portable_tune import _trial_reporter
 
 torch = pytest.importorskip("torch")
 ray_train_torch = pytest.importorskip("ray.train.torch")
@@ -140,6 +147,52 @@ class _RuntimeContext:
         return {"CPU": 1.0}
 
 
+def test_tune_reporter_is_limited_to_the_final_stage() -> None:
+    plan = SimpleNamespace(
+        distribution_spec=SimpleNamespace(
+            strategy=DistributionStrategy.RAY_TRAIN_TORCH,
+            result_policy=ResultPolicy.FIT_ONLY,
+            policy=SimpleNamespace(
+                execution_plan=SimpleNamespace(final_stage_id="final")
+            ),
+        )
+    )
+    reporter = object()
+    token = _trial_reporter.set(reporter)
+    try:
+        assert _tune_reporter_for_stage(plan, "early") is None
+        assert _tune_reporter_for_stage(plan, "final") is reporter
+    finally:
+        _trial_reporter.reset(token)
+
+
+@pytest.mark.parametrize(
+    ("reducer", "message"),
+    [
+        ("sum_count", "zero global normalizer"),
+        ("min", "no global contribution"),
+    ],
+)
+def test_periodic_metrics_omit_empty_totals(reducer: str, message: str) -> None:
+    totals = {"train_loss": [3.0, 2.0], "aux": [0.0, 0.0]}
+    reducers = {"train_loss": "sum_count", "aux": reducer}
+    device = torch.device("cpu")
+
+    assert _reduce_metric_totals(
+        totals,
+        reducers,
+        device=device,
+        dist=torch.distributed,
+        world_size=1,
+        allow_empty=True,
+    ) == {"train_loss": 1.5}
+    with pytest.raises(AlgorithmExecutionError, match=message):
+        _reduce_metric_totals(
+            totals, reducers, device=device, dist=torch.distributed, world_size=1
+        )
+
+
+@pytest.mark.parametrize("progress_attr", [None, "epoch"])
 @pytest.mark.parametrize("epochs", [1, 3])
 @pytest.mark.parametrize(
     "recipe_name", ["BinaryLinearRecipe", "CoverageCountingRecipe"]
@@ -149,6 +202,7 @@ def test_recipe_worker_reports_typed_checkpoint_and_exact_coverage(
     tmp_path: Path,
     epochs: int,
     recipe_name: str,
+    progress_attr: str | None,
 ) -> None:
     data = _Iterator(
         [
@@ -176,7 +230,9 @@ def test_recipe_worker_reports_typed_checkpoint_and_exact_coverage(
     reports: list[tuple[dict[str, Any], set[str]]] = []
 
     def report(metrics: dict[str, Any], checkpoint: Any | None = None) -> None:
-        assert checkpoint is not None
+        if checkpoint is None:
+            reports.append((dict(metrics), set()))
+            return
         with checkpoint.as_directory() as directory:
             reports.append(
                 (dict(metrics), {path.name for path in Path(directory).iterdir()})
@@ -230,6 +286,7 @@ def test_recipe_worker_reports_typed_checkpoint_and_exact_coverage(
     result = torch_recipe_train_loop_per_worker(
         {
             "training": {"epochs": epochs, "batch_size": 2},
+            "_core_tune_progress_attr": progress_attr,
             "_core_implementation_ref": f"tests.algorithms.test_torch_recipe_worker:{recipe_name}",
             "_core_implementation_code_digest": "0" * 64,
             "_core_input_binding_digest": "3" * 64,
@@ -238,17 +295,22 @@ def test_recipe_worker_reports_typed_checkpoint_and_exact_coverage(
         }
     )
     assert result is None
-    assert (
-        reports
-        and reports[0][0]["checkpoint_descriptor"]["completed_step"] == 2 * epochs
-    )
+    assert len(reports) == (epochs if progress_attr is not None else 1)
+    final_metrics, final_files = reports[-1]
+    assert final_metrics["checkpoint_descriptor"]["completed_step"] == 2 * epochs
+    if progress_attr is not None:
+        assert [metrics[progress_attr] for metrics, _ in reports[:-1]] == list(
+            range(1, epochs)
+        )
+        assert all(not files for _, files in reports[:-1])
+        assert final_metrics[progress_attr] == epochs
     expected_rows = {
         "train": 3,
         "val": 1,
     }
     if recipe_name == "CoverageCountingRecipe":
         expected_rows.update({"coverage.positive": 2, "coverage.unlabeled": 1})
-    worker = reports[0][0]["execution_workers"][0]
+    worker = final_metrics["execution_workers"][0]
     assert worker["input_rows"] == expected_rows
     assert worker["rows_processed"] == 3 * epochs
     assert worker["batch_count"] == 2 * epochs
@@ -257,7 +319,7 @@ def test_recipe_worker_reports_typed_checkpoint_and_exact_coverage(
         "model.pt",
         "torch_execution_evidence.json",
         "torch_checkpoint_descriptor.json",
-    } <= reports[0][1]
+    } <= final_files
 
 
 @pytest.mark.parametrize(
