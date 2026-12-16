@@ -45,6 +45,7 @@ _SENSITIVE_CONFIG_KEYS = frozenset(
     {
         "access_key",
         "access_key_id",
+        "access_token",
         "api_key",
         "apikey",
         "authorization",
@@ -128,23 +129,34 @@ def _normalize_preprocessing(value: Mapping[str, Any]) -> Mapping[str, Any]:
     from tributo.training.features.fitted import PreprocessingSpec
     from tributo.training.features.ray_preprocessing import RayPreprocessingSpec
 
+    if _credential_paths(value, "preprocessing"):
+        raise AlgorithmConfigurationError(
+            "preprocessing must use secret references instead of credential values"
+        )
     try:
         raw = deep_thaw(deep_freeze(value))
         _canonical_json(raw)
-        if raw.get("kind") == "ray_data":
-            return FrozenDict(
-                RayPreprocessingSpec.model_validate(raw).model_dump(mode="json")
-            )
-        legacy = PreprocessingSpec.model_validate(raw)
+        spec = (
+            RayPreprocessingSpec.model_validate(raw)
+            if raw.get("kind") == "ray_data"
+            else PreprocessingSpec.model_validate(raw)
+        )
     except (TypeError, ValueError) as exc:
         raise AlgorithmConfigurationError(
             "invalid preprocessing specification"
         ) from exc
-    if legacy.model_input_order != "fitted":
+    if isinstance(spec, RayPreprocessingSpec):
+        if spec.reference is not None and _reference_contains_credentials(
+            spec.reference
+        ):
+            raise AlgorithmConfigurationError(
+                "preprocessing reference must not contain credentials"
+            )
+    elif spec.model_input_order != "fitted":
         raise AlgorithmConfigurationError(
             "preprocessing requires an explicit fitted model input order"
         )
-    return FrozenDict(legacy.model_dump(mode="json"))
+    return FrozenDict(spec.model_dump(mode="json"))
 
 
 @PublicAPI(stability="alpha")

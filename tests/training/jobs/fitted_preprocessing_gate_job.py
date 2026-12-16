@@ -22,7 +22,7 @@ from tributo.algorithms.api import (
 from tributo.algorithms.spi import InputExecutionContext, InputResolutionContext
 from tributo.data import IngestionRequest, ParquetSourceConfig
 from tributo.exporting.bundle_reader import BundleReader
-from tributo.exporting.executor import RAY_PREPROCESSING_FILE
+from tributo.exporting.executor import FITTED_PREPROCESSING_FILE, RAY_PREPROCESSING_FILE
 from tributo.inference import (
     BundleModelReference,
     InferenceRequest,
@@ -40,12 +40,21 @@ from tributo.integrations.algorithm_inputs import (
     INGESTION_RESOLVER_ID,
     IngestionInputInvocation,
 )
+from tributo.training.features.fitted import FittedPreprocessing
 from tributo.training.features.ray_preprocessing import RayFittedPreprocessing
 
 
 def main() -> None:
     ray.init(address="auto")
     root = Path(os.environ["TRIBUTO_DISTRIBUTED_GATE_ROOT"])
+    try:
+        _run_fitted_case(root / "ray-data", legacy=False)
+        _run_fitted_case(root / "legacy", legacy=True)
+    finally:
+        ray.shutdown()
+
+
+def _run_fitted_case(root: Path, *, legacy: bool) -> None:
     root.mkdir(parents=True, exist_ok=True)
     frame = pd.DataFrame(
         {
@@ -83,6 +92,26 @@ def main() -> None:
                 "output": {"bundle_uri": str(root / "bundles")},
             },
             preprocessing={
+                "model_input_order": "fitted",
+                "features": [
+                    {
+                        "kind": "numeric",
+                        "name": "f0",
+                        "impute": "mean",
+                        "scale": "standard",
+                    },
+                    {
+                        "kind": "categorical",
+                        "name": "city",
+                        "impute": "constant",
+                        "fill_value": "missing",
+                        "encoding": "one_hot",
+                        "unknown": "ignore",
+                    },
+                ],
+            }
+            if legacy
+            else {
                 "kind": "ray_data",
                 "steps": [
                     {
@@ -115,11 +144,14 @@ def main() -> None:
     )
     assert trained.execution.status == "succeeded"
     bundle_uri = str(trained.execution.outputs["bundle_uri"])
+    state_file = FITTED_PREPROCESSING_FILE if legacy else RAY_PREPROCESSING_FILE
+    state_model = FittedPreprocessing if legacy else RayFittedPreprocessing
     with BundleReader().open_artifact(bundle_uri, role="inference") as artifact:
-        state = RayFittedPreprocessing.model_validate_json(
-            artifact.path_for(RAY_PREPROCESSING_FILE).read_bytes()
+        state = state_model.model_validate_json(
+            artifact.path_for(state_file).read_bytes()
         )
-    model_features = ("f0", "city_encoded__0", "city_encoded__1", "city_encoded__2")
+    encoded = "city__onehot_" if legacy else "city_encoded__"
+    model_features = ("f0", *(f"{encoded}{index}" for index in range(3)))
     assert state.output_columns == model_features
     inference_frame = frame[["f0", "city", "entity_id"]].copy()
     inference_frame.loc[0, "city"] = None
@@ -127,7 +159,9 @@ def main() -> None:
     inference_frame.to_parquet(raw_path, index=False)
     prepared_path = root / "prepared.parquet"
     prepared_frame = pd.DataFrame(
-        BundlePreprocessing(state, state.digest, unsafe=True).transform(inference_frame)
+        BundlePreprocessing(state, state.digest, unsafe=not legacy).transform(
+            inference_frame
+        )
     )
     prepared_frame["entity_id"] = inference_frame["entity_id"]
     prepared_frame.to_parquet(prepared_path, index=False)
@@ -140,7 +174,9 @@ def main() -> None:
         )
         result = run_inference(
             InferenceRequest(
-                model=BundleModelReference(uri=bundle_uri, unsafe=(mode == "raw")),
+                model=BundleModelReference(
+                    uri=bundle_uri, unsafe=(mode == "raw" and not legacy)
+                ),
                 input=IngestionRequest(
                     source=ParquetSourceConfig(path=str(path)), engine="ray"
                 ),
@@ -185,7 +221,6 @@ def main() -> None:
             {"result": "passed", "rows": len(outputs[0]), "state_sha256": state.digest}
         )
     )
-    ray.shutdown()
 
 
 def run_builtin_matrix(names: list[str]) -> None:

@@ -83,9 +83,17 @@ class AlgorithmRunCoordinator:
         """Open input, invoke the selected Runtime, and close in reverse order."""
         plan.validate_integrity()
         native = is_ray_preprocessing(plan)
-        if plan.preprocessing is not None and not native:
+        if (
+            plan.preprocessing is not None
+            and not native
+            and (
+                plan.distribution_spec is None
+                or plan.distribution_spec.strategy
+                is not DistributionStrategy.RAY_TRAIN_TORCH
+            )
+        ):
             raise AlgorithmConfigurationError(
-                "legacy preprocessing is retired; configure Ray Data preprocessing"
+                "fitted preprocessing is not yet connected to this algorithm runtime"
             )
         run_id = run_id or uuid.uuid4().hex
         try:
@@ -94,6 +102,14 @@ class AlgorithmRunCoordinator:
             raise AlgorithmConfigurationError(
                 f"missing execution component for {exc.args[0]!r}"
             ) from exc
+        if (
+            plan.preprocessing is not None
+            and not native
+            and not getattr(runtime, "supports_fitted_preprocessing", False)
+        ):
+            raise AlgorithmConfigurationError(
+                "selected runtime does not support fitted preprocessing"
+            )
 
         leases: list[tuple[str, ResolvedInputLease]] = []
         role_bindings: list[RuntimeInputBinding] = []
@@ -639,9 +655,14 @@ class AlgorithmDispatcher:
             raise AlgorithmConfigurationError(
                 "execution requires a portable DistributionSpec and profile"
             )
-        if plan.preprocessing is not None and not is_ray_preprocessing(plan):
+        if (
+            plan.preprocessing is not None
+            and not is_ray_preprocessing(plan)
+            and plan.distribution_spec.strategy
+            is not DistributionStrategy.RAY_TRAIN_TORCH
+        ):
             raise AlgorithmConfigurationError(
-                "legacy preprocessing is retired; configure Ray Data preprocessing"
+                "fitted preprocessing is not yet connected to this algorithm runtime"
             )
         is_torch = (
             plan.distribution_spec.strategy is DistributionStrategy.RAY_TRAIN_TORCH

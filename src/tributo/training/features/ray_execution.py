@@ -88,13 +88,66 @@ def export_with_ray_preprocessing(
     )
 
 
+def _requires_row_index_check(processor: Preprocessor) -> bool:
+    """Select an observable row identity for user-supplied batch transforms."""
+    from ray.data import Preprocessor, preprocessors
+    from ray.data.preprocessor import BatchFormat
+
+    cls = type(processor)
+    if cls is preprocessors.TorchVisionPreprocessor:
+        torchvision = cast(preprocessors.TorchVisionPreprocessor, processor)
+        if torchvision.batched:
+            raise ValueError("batched TorchVision transforms cannot verify row order")
+    if cls.__name__ in preprocessors.__all__ and (
+        getattr(preprocessors, cls.__name__) is cls
+    ):
+        return False
+    # Ray's Arrow bridge can restore the caller's index after a transform.
+    # Only a direct pandas transform returns its own observable row identity.
+    if (
+        cls.transform_batch is not Preprocessor.transform_batch
+        or cls._transform_batch is not Preprocessor._transform_batch
+        or processor._determine_transform_to_use() is not BatchFormat.PANDAS
+    ):
+        raise ValueError(
+            "custom Ray preprocessing must use a pandas transform that preserves row order"
+        )
+    return True
+
+
 def transform_ray_frame(processor: Preprocessor, frame: pd.DataFrame) -> pd.DataFrame:
     """Check Ray's public batch result at the tabular integration boundary."""
     import pandas as pd
+    from ray.data import preprocessors
 
-    result = processor.transform_batch(frame)
+    if type(processor) is preprocessors.Chain:
+        for step in processor.preprocessors:
+            frame = transform_ray_frame(step, frame)
+        return frame
+
+    check_index = _requires_row_index_check(processor)
+    expected_index = pd.RangeIndex(-len(frame) - 1, -1)
+    inputs = frame.set_axis(expected_index, axis="index") if check_index else frame
+    if type(processor) is preprocessors.TorchVisionPreprocessor:
+        # Ray drops the column name when converting a one-column DataFrame.
+        arrays = {name: inputs[name].to_numpy() for name in inputs.columns}
+        result = processor.transform_batch(arrays)
+        if isinstance(result, dict):
+            result = pd.DataFrame(
+                {
+                    name: values if values.ndim == 1 else list(values)
+                    for name, values in result.items()
+                },
+                index=inputs.index,
+            )
+    else:
+        result = processor.transform_batch(inputs)
     if not isinstance(result, pd.DataFrame) or len(result) != len(frame):
         raise ValueError("Ray preprocessing must preserve table rows")
+    if check_index and not result.index.equals(expected_index):
+        raise ValueError(
+            "custom Ray preprocessing must preserve row identity and order"
+        )
     return result
 
 
@@ -187,6 +240,10 @@ def prepare_ray_roles(
     elif spec.steps:
         features = build_ray_preprocessor(spec.steps)
     output_columns = spec.output_columns or raw_columns
+    if features is None and not set(output_columns).issubset(raw_columns):
+        raise ValueError(
+            "output_columns may only select raw feature columns when feature preprocessing is absent"
+        )
     state = None
     stateless: tuple[RayPreprocessorStep, ...] = ()
     if features is not None and replay is None:

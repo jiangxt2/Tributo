@@ -24,11 +24,12 @@ for examples.
 
 - Use [portable algorithm execution](../how-to/training.md) for training.
 - Use [`InferenceRequest`](../how-to/inference.md) for batch inference.
-- Replace legacy `PreprocessingSpec` and `FeatureTransformer` fitting with
-  [Ray Data preprocessing](../how-to/training.md#configure-ray-data-preprocessing).
-  Keep the recorded digest and column order when passing already-prepared
-  features to a legacy Bundle. Retrain and republish to serve raw features.
-  Ray inherits its own category, missing-value, and scaling semantics.
+- Use [Ray Data preprocessing](../how-to/training.md#configure-ray-data-preprocessing)
+  for new pipelines. Existing Torch jobs using `PreprocessingSpec` and
+  legacy fitted Bundles retain their original training and batch scoring
+  semantics. Keep the recorded digest and column order for prepared
+  features. When migrating a pipeline to Ray Data, compare the resulting
+  category, missing-value, and scaling behavior before republishing.
 - For Bundles with fitted preprocessing, use a standalone
   [`InferenceRequest`](../how-to/inference.md#supply-preprocessing-when-required)
   in place of `PostTrainingInferenceAction` for batch scoring. Use the

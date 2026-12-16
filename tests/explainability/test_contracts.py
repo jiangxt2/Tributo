@@ -21,6 +21,7 @@ from tributo.explainability.registry import ExplainerRegistry
 from tributo.explainability.shap import ShapAdapter
 from tributo.exporting.assembler import BundleAssembler
 from tributo.exporting.capabilities import ArtifactCapability, CapabilityRegistry
+from tributo.exporting.executor import RAY_PREPROCESSING_FILE
 from tributo.exporting.manifest import ManifestSourceInfo
 from tributo.exporting.models import (
     ArtifactFile,
@@ -34,6 +35,9 @@ from tributo.exporting.models import (
     ProducerInfo,
 )
 from tributo.exporting.service import BundleExportService
+from tributo.integrations.model_runtimes.explainability import (
+    validate_explainability_request,
+)
 
 
 def _request(**updates: object) -> ExplainabilityRequest:
@@ -467,6 +471,49 @@ def test_assembler_checks_tree_flavor_capability(
     assert staged.manifest.schema_version == 2
     assert staged.manifest.explainability is not None
     assert staged.manifest.explainability.model_roles == ("explainability_model",)
+    if flavor_id != "official-xgboost-native-v1":
+        return
+
+    files = (
+        artifact_file,
+        ArtifactFile(
+            relative_path=RAY_PREPROCESSING_FILE,
+            sha256="b" * 64,
+            size_bytes=1,
+            role="aux",
+        ),
+    )
+    digest = LogicalArtifact.compute_tree_digest(files)
+    node = execution.node_results[0]
+    kwargs["execution"] = execution.model_copy(
+        update={
+            "node_results": (
+                node.model_copy(
+                    update={
+                        "artifact_ref": node.artifact_ref.model_copy(
+                            update={"tree_digest": digest}
+                        )
+                    }
+                ),
+            ),
+            "staged_artifacts": {
+                "native": artifact.model_copy(
+                    update={"files": files, "tree_digest": digest}
+                )
+            },
+        }
+    )
+    for backend in ("auto", "tree"):
+        kwargs["explainability"] = ExplainabilityConfig(enabled=True, backend=backend)
+        with pytest.raises(ValueError, match='feature_view="model_input"'):
+            BundleAssembler().assemble(**kwargs)
+        kwargs["explainability"] = ExplainabilityConfig(
+            enabled=True, backend=backend, feature_view="model_input"
+        )
+        preprocessed = BundleAssembler().assemble(**kwargs)
+        validate_explainability_request(
+            preprocessed.manifest, _request(backend="tree", feature_view="model_input")
+        )
 
 
 def test_result_policy_is_explicit_and_serializable() -> None:

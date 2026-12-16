@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sys
 from dataclasses import replace
+from typing import Any
 
 import pytest
 
@@ -151,10 +152,44 @@ def test_preprocessing_is_pinned_in_the_algorithm_plan() -> None:
     assert configured.to_dict()["preprocessing"]["features"][0]["name"] == "x"
     configured.validate_integrity()
     coordinator = AlgorithmRunCoordinator(resolvers={}, input_adapters={}, runtimes={})
-    with pytest.raises(
-        AlgorithmConfigurationError, match="legacy preprocessing is retired"
-    ):
+    with pytest.raises(AlgorithmConfigurationError, match="not yet connected"):
         coordinator.execute(configured, InputExecutionContext(values={}))
+
+
+@pytest.mark.parametrize(
+    ("preprocessing", "error"),
+    [
+        (
+            {
+                "steps": [
+                    {
+                        "name": "MinMaxScaler",
+                        "kwargs": {"options": [{"token": "fixture-only"}]},
+                    }
+                ]
+            },
+            "credential values",
+        ),
+        (
+            {
+                "reference": "https://example.invalid/preprocessor?access_token=fixture-only",
+                "reference_sha256": "a" * 64,
+            },
+            "reference must not contain credentials",
+        ),
+    ],
+    ids=["nested-parameters", "sdk-reference"],
+)
+def test_preprocessing_config_rejects_credentials_before_planning(
+    preprocessing: dict[str, Any], error: str
+) -> None:
+    request = request_for("primary_algorithm", AlgorithmOperation.FIT)
+    with pytest.raises(AlgorithmConfigurationError, match=error) as info:
+        replace(
+            request.algorithm_request,
+            preprocessing={"kind": "ray_data", **preprocessing},
+        )
+    assert "fixture-only" not in str(info.value)
 
 
 def test_plan_records_backend_and_resolver_input_compatibility_facts() -> None:

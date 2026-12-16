@@ -1978,6 +1978,8 @@ def _adapter_worker(config: Mapping[str, Any]) -> None:
 class RayTrainTorchRuntime:
     """Unified Core-owned Runtime for Recipe and Adapter implementations."""
 
+    supports_fitted_preprocessing = True
+
     @property
     def runtime_id(self) -> str:
         return RAY_TRAIN_TORCH_RUNTIME_ID
@@ -2113,10 +2115,30 @@ class RayTrainTorchRuntime:
         fitted: FittedPreprocessing | None = None
         try:
             if base.plan.preprocessing is not None:
-                raise AlgorithmConfigurationError(
-                    "Torch input must be prepared before dispatch"
+                from tributo.training.features.fitted import (
+                    PreprocessingSpec,
+                    fit_and_apply_roles,
+                    model_input_binding,
                 )
-            if envelope.fitted_preprocessing is not None:
+
+                if policy.graph_input is not None:
+                    raise AlgorithmConfigurationError(
+                        "fitted preprocessing requires tabular input"
+                    )
+                spec = PreprocessingSpec.model_validate(base.plan.preprocessing)
+                raw_names = tuple(feature.name for feature in spec.features)
+                if any(
+                    binding.feature_names != raw_names
+                    for binding in base.plan.input_bindings.bindings
+                ):
+                    raise AlgorithmConfigurationError(
+                        "preprocessing features must match every raw input binding"
+                    )
+                fitted, prepared.views = fit_and_apply_roles(prepared.views, spec)
+                for binding in base.plan.input_bindings.bindings:
+                    model_input_binding(binding, fitted)
+                self.preflight(base.plan, base.run_id, fitted)
+            elif envelope.fitted_preprocessing is not None:
                 self.preflight(base.plan, base.run_id)
             if policy.graph_input is not None:
                 graph_lease = _open_graph_partition_lease(

@@ -98,6 +98,16 @@ class BundleAssembler:
                 None,
             )
             if explainability.backend in {"auto", "tree"} and native is not None:
+                from tributo.exporting.executor import FITTED_PREPROCESSING_FILES
+
+                if explainability.feature_view == "raw" and any(
+                    file.role == "aux"
+                    and file.relative_path in FITTED_PREPROCESSING_FILES
+                    for file in native.files
+                ):
+                    raise ValueError(
+                        'Native TreeSHAP with fitted preprocessing requires feature_view="model_input"'
+                    )
                 selected_backend = "tree"
                 selected_exactness = "exact"
             elif explainability.backend == "tree":

@@ -1,9 +1,25 @@
+import numpy as np
 import pandas as pd
 import pytest
 from pydantic import ValidationError
-from ray.data.preprocessors import Chain, MinMaxScaler, SimpleImputer, Tokenizer
+from ray.data import Preprocessor
+from ray.data.preprocessors import (
+    Chain,
+    MinMaxScaler,
+    SimpleImputer,
+    Tokenizer,
+    TorchVisionPreprocessor,
+)
 
+from tributo.inference.preprocessing import BundlePreprocessing
+from tributo.training.features.ray_execution import (
+    _transform_training_batch,
+    prepare_ray_roles,
+    transform_ray_frame,
+)
 from tributo.training.features.ray_preprocessing import (
+    RayFeatureColumn,
+    RayFittedPreprocessing,
     RayPreprocessingSpec,
     RayPreprocessorState,
     build_ray_preprocessor,
@@ -92,3 +108,121 @@ def test_native_sdk_callable_survives_serialization() -> None:
 
     assert recovered.digest == state.digest
     assert batch["text"].iloc[0] == ["one", "two words"]
+
+
+class _ReverseRows(Preprocessor):
+    _is_fittable = False
+
+    def __init__(self, reset_index: bool) -> None:
+        super().__init__()
+        self.reset_index = reset_index
+
+    def _transform_pandas(self, df: pd.DataFrame) -> pd.DataFrame:
+        reversed_df = df.iloc[::-1]
+        return reversed_df.reset_index(drop=True) if self.reset_index else reversed_df
+
+
+@pytest.mark.parametrize("target", ["feature", "label"])
+@pytest.mark.parametrize("reset_index", [False, True])
+def test_sdk_preprocessor_cannot_swap_rows_before_binding(target, reset_index) -> None:
+    state = RayPreprocessorState.capture(_ReverseRows(reset_index))
+    processor = state.restore(unsafe=True)
+    batch = pd.DataFrame({"x": [10, 20], "label": [0, 1], "id": ["a", "b"]})
+    with pytest.raises(ValueError, match="preserve row identity and order"):
+        _transform_training_batch(
+            batch,
+            features=processor if target == "feature" else None,
+            labels=processor if target == "label" else None,
+            raw_columns=("x",),
+            output_columns=("x",),
+            label="label",
+            label_output=None,
+        )
+
+
+def test_sdk_pandas_preprocessor_preserves_label_and_id_alignment() -> None:
+    class DoubleFeature(Preprocessor):
+        _is_fittable = False
+
+        def _transform_pandas(self, df: pd.DataFrame) -> pd.DataFrame:
+            return df.assign(x=df["x"] * 2)
+
+    result = _transform_training_batch(
+        pd.DataFrame({"x": [10, 20], "label": [0, 1], "id": ["a", "b"]}),
+        features=DoubleFeature(),
+        labels=None,
+        raw_columns=("x",),
+        output_columns=("x",),
+        label="label",
+        label_output=None,
+    )
+    assert result.to_dict(orient="records") == [
+        {"x": 20, "label": 0, "id": "a"},
+        {"x": 40, "label": 1, "id": "b"},
+    ]
+
+
+def test_row_wise_torchvision_preserves_label_and_id_alignment() -> None:
+    pipeline = Chain(
+        TorchVisionPreprocessor(
+            ["image"], transform=lambda value: value * 2, output_columns=["vector"]
+        )
+    )
+    state = RayFittedPreprocessing(
+        raw_columns=("image",),
+        columns=(RayFeatureColumn(name="vector", width=2),),
+        state=RayPreprocessorState.capture(pipeline),
+    )
+    images = np.array([[1, 2], [3, 4]], dtype=np.float32)
+    batch = pd.DataFrame(
+        {"image": list(images), "label": [0, 1], "id": ["a", "b"]}, index=[9, 4]
+    )
+    result = _transform_training_batch(
+        batch,
+        features=state.load(unsafe=True),
+        labels=None,
+        raw_columns=state.raw_columns,
+        output_columns=("vector",),
+        label="label",
+        label_output=None,
+    )
+
+    prepared = state.bind_batch(result)
+    assert prepared.index.tolist() == [9, 4]
+    assert prepared.to_dict(orient="records") == [
+        {"label": 0, "id": "a", "vector__0": 2.0, "vector__1": 4.0},
+        {"label": 1, "id": "b", "vector__0": 6.0, "vector__1": 8.0},
+    ]
+    replay = BundlePreprocessing(state, state.digest, unsafe=True).transform(
+        {"image": images}
+    )
+    for name in state.output_columns:
+        np.testing.assert_array_equal(replay[name], prepared[name])
+
+
+def test_batched_torchvision_still_requires_verifiable_row_order() -> None:
+    processor = TorchVisionPreprocessor(
+        ["image"], transform=lambda value: value, batched=True
+    )
+    with pytest.raises(
+        ValueError, match="batched TorchVision transforms cannot verify row order"
+    ):
+        transform_ray_frame(processor, pd.DataFrame({"image": [np.array([1, 2])]}))
+
+
+@pytest.mark.parametrize("non_feature", ["outcome", "treatment", "identity"])
+def test_label_only_preprocessing_rejects_non_feature_columns(non_feature) -> None:
+    spec = RayPreprocessingSpec.model_validate(
+        {
+            "label_steps": [{"name": "LabelEncoder", "args": ["outcome"]}],
+            "output_columns": ["x", non_feature],
+        }
+    )
+    with pytest.raises(ValueError, match="only select raw feature columns"):
+        prepare_ray_roles(
+            {"train": object()},
+            spec,
+            raw_columns=("x",),
+            label="outcome",
+            invocation={},
+        )

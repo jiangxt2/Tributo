@@ -10,6 +10,8 @@ from tests.support.ray_preprocessing import (
     train_with_ray_preprocessing,
 )
 from tests.training.jobs.tune_objectives_gate_job import write_input
+from tributo.inference.preprocessing import BundlePreprocessing
+from tributo.training.features.ray_execution import prepare_ray_roles
 from tributo.training.features.ray_preprocessing import (
     RayPreprocessingSpec,
     RayPreprocessorState,
@@ -124,3 +126,28 @@ def test_iterative_resume_replays_the_checkpoint_preprocessing(
         resume_from=checkpoint,
     )
     assert fitted.digest == resumed.digest
+
+
+@pytest.mark.parametrize("ray_local_runtime", [4], indirect=True, ids=["local_ray"])
+def test_label_only_pipeline_replays_the_bound_raw_features(
+    ray_local_runtime: None,
+) -> None:
+    spec = RayPreprocessingSpec.model_validate(
+        {
+            "label_steps": [{"name": "LabelEncoder", "args": ["outcome"]}],
+            "output_columns": ["x"],
+        }
+    )
+    train = ray.data.from_items(
+        [{"x": 1.0, "outcome": "no"}, {"x": 2.0, "outcome": "yes"}]
+    )
+    roles, state = prepare_ray_roles(
+        {"train": train}, spec, raw_columns=("x",), label="outcome", invocation={}
+    )
+    assert roles["train"].take_all() == [
+        {"x": 1.0, "outcome": 0},
+        {"x": 2.0, "outcome": 1},
+    ]
+    assert BundlePreprocessing(state, state.digest).transform({"x": [1.0]})[
+        "x"
+    ].tolist() == [1.0]

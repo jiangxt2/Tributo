@@ -214,7 +214,10 @@ def test_fitted_input_rejects_missing_mode_or_wrong_state() -> None:
 
 
 class TestBundleBatchPredictor:
-    def test_explicit_preprocessing_is_forwarded_to_bundle_kernel(self) -> None:
+    @pytest.mark.parametrize("mode", ["raw", "prepared"])
+    def test_legacy_preprocessing_is_forwarded_to_bundle_kernel(
+        self, mode: str
+    ) -> None:
         state = FittedPreprocessing(
             features=(
                 NumericState(name="feature_b", fill_value=0, mean=2, scale=2),
@@ -229,8 +232,10 @@ class TestBundleBatchPredictor:
             inputs,
             outputs,
             kernel_provider=_Provider(runtime),
-            preprocessing=PreprocessingInput(
-                mode="prepared", state_sha256=state.digest
+            preprocessing=(
+                PreprocessingInput(mode="raw", raw_columns=state.output_columns)
+                if mode == "raw"
+                else PreprocessingInput(mode="prepared", state_sha256=state.digest)
             ),
         )
         predictor(
@@ -240,7 +245,8 @@ class TestBundleBatchPredictor:
                 "entity_id": np.array([7]),
             }
         )
-        np.testing.assert_array_equal(runtime.inputs[0]["float_input"], [[6.0, 3.0]])
+        expected = [[2.0, 2.0]] if mode == "raw" else [[6.0, 3.0]]
+        np.testing.assert_array_equal(runtime.inputs[0]["float_input"], expected)
 
     def _predictor(
         self,
