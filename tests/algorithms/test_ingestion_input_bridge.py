@@ -496,6 +496,7 @@ def test_iterative_binding_counts_materialized_shards_without_counting_source() 
                 worker_count=len(shards),
             ),
             primary_input_binding=_binding(),
+            primary_input_descriptor=SimpleNamespace(resolver_payload={}),
         ),
     )
 
