@@ -25,6 +25,7 @@ from ray.tune.utils.mock_trainable import MOCK_TRAINABLE_NAME, register_mock_tra
 
 from tests.algorithms.conftest import map_reduce_registration, request_for
 from tributo.algorithms.api import (
+    AlgorithmConfigurationError,
     AlgorithmOperation,
     AlgorithmRequest,
     DistributedAlgorithmDescriptor,
@@ -32,7 +33,10 @@ from tributo.algorithms.api import (
     ExecutionProfile,
     ExecutionRequest,
     FrameworkNativePolicy,
+    InputBinding,
     InputBindingSet,
+    ResultPolicy,
+    WorkerRange,
     WorkerResources,
 )
 from tributo.algorithms.builtin.lightgbm.lightgbm_descriptor import LIGHTGBM_DESCRIPTOR
@@ -43,12 +47,17 @@ from tributo.algorithms.builtin.tabular_torch.descriptor import (
 from tributo.algorithms.core import AlgorithmPlanner, AlgorithmRegistrationRegistry
 from tributo.algorithms.input import FakeInputResolver
 from tributo.algorithms.spi import InputExecutionContext, InputResolutionContext
+from tributo.data import IngestionRequest
 from tributo.exceptions import JobConfigurationError, JobExecutionError
-from tributo.training.algorithm_spec import Capability
+from tributo.integrations.algorithm_inputs import (
+    IngestionInputInvocation,
+    IngestionInputResolver,
+)
+from tributo.training.algorithm_spec import Capability, TuneObjective
 from tributo.training.portable_tune import (
     PortableTuneRunner,
-    _fit_only_plan,
     _IntermediateReportCallback,
+    _RoundReportCallback,
     _trial_checkpoint_enabled,
     _trial_reporter,
     _trial_request,
@@ -178,7 +187,7 @@ def test_tune_cli_rejects_unsupported_execution_before_ray(
     manager.assert_not_called()
 
 
-def _resolved_plan():
+def _resolved_plan(*, fit_only: bool = False):
     registration = map_reduce_registration()
     registry = AlgorithmRegistrationRegistry()
     registry.register(registration)
@@ -191,7 +200,8 @@ def _resolved_plan():
             ),
             profile=ExecutionProfile.CLUSTER,
             worker_count=2,
-        )
+        ),
+        fit_only=fit_only,
     )
 
 
@@ -360,9 +370,9 @@ def test_torch_tune_rejects_unbounded_concurrency_before_start(
 
 
 def test_fit_only_plan_rebinds_runtime_digest_and_disables_output_contract() -> None:
-    plan = _fit_only_plan(_resolved_plan())
+    plan = _resolved_plan(fit_only=True)
     assert plan.distribution_spec is not None
-    assert plan.distribution_spec.result_policy.value == "fit_only"
+    assert plan.distribution_spec.result_policy is ResultPolicy.FIT_ONLY
     assert plan.runtime.distribution_digest == plan.distribution_spec.digest
     assert plan.contract_bindings is None
     plan.validate_integrity()
@@ -404,7 +414,6 @@ def test_trial_sampling_preserves_other_declared_defaults(
     monkeypatch, tmp_path
 ) -> None:
     import tributo.algorithms
-    import tributo.training.portable_tune as portable_tune
     from tributo.algorithms.api import DistributedAlgorithmDescriptor
 
     registration = map_reduce_registration()
@@ -433,7 +442,8 @@ def test_trial_sampling_preserves_other_declared_defaults(
     seen = []
 
     class Dispatcher:
-        def plan(self, trial_request, *_args):
+        def plan(self, trial_request, *_args, fit_only: bool):
+            assert fit_only
             seen.append(trial_request.algorithm_request.algorithm_config)
             return SimpleNamespace(distribution_spec=None)
 
@@ -441,7 +451,6 @@ def test_trial_sampling_preserves_other_declared_defaults(
             return SimpleNamespace(execution=SimpleNamespace(metrics={"loss": 0.5}))
 
     monkeypatch.setattr(tributo.algorithms, "build_algorithm_dispatcher", Dispatcher)
-    monkeypatch.setattr(portable_tune, "_fit_only_plan", lambda plan: plan)
     monkeypatch.setattr(
         tune,
         "get_context",
@@ -499,6 +508,17 @@ def test_intermediate_report_uses_objective_and_actual_progress(
         {"loss": 0.8, "round": 2},
         {"loss": 0.7, "round": 5},
     ]
+    torch_training = {"_tributo_torch_training": {"phase": "training"}}
+    torch_callback = _IntermediateReportCallback("train_loss", "epoch")
+    torch_callback.after_report(
+        None, [{"train_loss": 0.2, "epoch": 1, **torch_training}], None
+    )
+    assert forwarded[-1] == {"train_loss": 0.2, "epoch": 1}
+    validation_callback = _IntermediateReportCallback("val_loss", "epoch")
+    validation_callback.after_report(
+        None, [{"train_loss": 0.1, "epoch": 2, **torch_training}], None
+    )
+    assert forwarded[-1] == {"train_loss": 0.2, "epoch": 1}
     with pytest.raises(JobExecutionError, match="must be finite"):
         callback.after_report(
             None, [{"loss": 0.6, "round": float("nan"), **training}], None
@@ -533,6 +553,11 @@ _REPORTER = object()
         ),
         pytest.param(_framework_distribution("xgboost-rabit"), _REPORTER, id="xgboost"),
         pytest.param(
+            SimpleNamespace(strategy=DistributionStrategy.RAY_TRAIN_TORCH),
+            _REPORTER,
+            id="torch",
+        ),
+        pytest.param(
             _framework_distribution("other-framework"), None, id="other-framework"
         ),
     ],
@@ -551,7 +576,8 @@ def test_trainable_only_attaches_reporter_for_supported_framework(
     plan = SimpleNamespace(distribution_spec=distribution)
 
     class Dispatcher:
-        def plan(self, *_args):
+        def plan(self, *_args, fit_only: bool):
+            assert fit_only
             return plan
 
         def execute_plan(self, *_args):
@@ -559,7 +585,6 @@ def test_trainable_only_attaches_reporter_for_supported_framework(
             return SimpleNamespace(execution=SimpleNamespace(metrics={"loss": 0.3}))
 
     monkeypatch.setattr(tributo.algorithms, "build_algorithm_dispatcher", Dispatcher)
-    monkeypatch.setattr(portable_tune, "_fit_only_plan", lambda value: value)
     monkeypatch.setattr(
         portable_tune, "_IntermediateReportCallback", lambda *_args: _REPORTER
     )
@@ -575,6 +600,71 @@ def test_trainable_only_attaches_reporter_for_supported_framework(
     _runner_for_trainable()._trainable()({})
     assert reports == [{"loss": 0.3}]
     assert _trial_reporter.get() is None
+
+
+@pytest.mark.parametrize("progress_attr", ["round", "gradient_norm"])
+def test_trainable_reports_iterative_rounds_and_final_progress(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path,
+    progress_attr: str,
+) -> None:
+    import tributo.algorithms
+    import tributo.training.portable_tune as portable_tune
+
+    plan = SimpleNamespace(
+        distribution_spec=SimpleNamespace(
+            strategy=DistributionStrategy.RAY_ITERATIVE_OPTIMIZATION
+        )
+    )
+
+    class Dispatcher:
+        def plan(self, *_args, fit_only: bool):
+            assert fit_only
+            return plan
+
+        def execute_plan(self, *_args):
+            reporter = portable_tune._trial_round_reporter.get()
+            assert reporter is not None
+            reporter.after_round({"loss": 0.4}, 0)
+            reporter.after_round({"loss": 0.3}, 1, intermediate=False)
+            return SimpleNamespace(
+                execution=SimpleNamespace(metrics={"loss": 0.3, "gradient_norm": 0.1})
+            )
+
+    monkeypatch.setattr(tributo.algorithms, "build_algorithm_dispatcher", Dispatcher)
+    monkeypatch.setattr(
+        tune,
+        "get_context",
+        lambda: SimpleNamespace(get_trial_dir=lambda: str(tmp_path)),
+    )
+    reports = []
+    monkeypatch.setattr(
+        tune, "report", lambda values, **_kwargs: reports.append(values)
+    )
+
+    runner = _runner_for_trainable()
+    runner._progress_attr = progress_attr
+    runner._trainable()({})
+
+    assert reports == [
+        {"loss": 0.4, progress_attr: 1},
+        {"loss": 0.3, progress_attr: 2},
+    ]
+    assert portable_tune._trial_round_reporter.get() is None
+
+
+def test_round_reporter_ignores_duplicate_progress() -> None:
+    reports = []
+    reporter = _RoundReportCallback("loss", "round", reports.append)
+
+    reporter.after_round({"loss": 0.4}, 0)
+    reporter.after_round({"loss": 0.3}, 0)
+    reporter.after_round({"gradient_norm": 0.2}, 1)
+    reporter.after_round({"loss": 0.2}, 2)
+    reporter.after_round({"loss": 0.1}, 3, intermediate=False)
+
+    assert reports == [{"loss": 0.4, "round": 1}, {"loss": 0.2, "round": 3}]
+    assert reporter.last_progress == 4
 
 
 def _descriptor_and_request():
@@ -629,7 +719,8 @@ def test_native_tune_passes_ray_configuration_through(
     result = object()
 
     class Dispatcher:
-        def plan(self, *_args):
+        def plan(self, *_args, fit_only: bool):
+            assert fit_only
             return SimpleNamespace(distribution_spec=None)
 
         def execute_plan(self, *_args):
@@ -647,7 +738,6 @@ def test_native_tune_passes_ray_configuration_through(
     monkeypatch.setattr(portable_tune.ray, "is_initialized", lambda: True)
     monkeypatch.setattr(portable_tune, "Tuner", Tuner)
     monkeypatch.setattr(tributo.algorithms, "build_algorithm_dispatcher", Dispatcher)
-    monkeypatch.setattr(portable_tune, "_fit_only_plan", lambda value: value)
     monkeypatch.setattr(
         tune,
         "get_context",
@@ -701,6 +791,8 @@ def test_native_tune_rejects_invalid_parameters_and_scheduler(
             make_runner(tune.TuneConfig(metric="loss"), {path: tune.choice([1])})
     with pytest.raises(JobConfigurationError, match="flat dot-path"):
         make_runner(tune.TuneConfig(metric="loss"), {"model": {"depth": 1}})
+    with pytest.raises(JobConfigurationError, match="progress_attr 'done' is reserved"):
+        make_runner(tune.TuneConfig(metric="loss"), progress_attr="done")
     with pytest.raises(JobConfigurationError, match="do not support HyperBand"):
         make_runner(
             tune.TuneConfig(metric="loss", scheduler=HyperBandScheduler()),
@@ -910,6 +1002,109 @@ def test_builtin_tune_accepts_missing_training_section(
 
 
 @pytest.mark.parametrize(
+    "descriptor", (DNN_DESCRIPTOR, PU_DESCRIPTOR), ids=("dnn", "pu")
+)
+def test_single_worker_fit_only_tune_is_accepted(
+    descriptor: DistributedAlgorithmDescriptor,
+    tmp_path: Path,
+) -> None:
+    resolver = IngestionInputResolver()
+    values = {
+        "training": IngestionInputInvocation(
+            request=IngestionRequest.model_validate(
+                {
+                    "source": {
+                        "type": "parquet",
+                        "path": str(tmp_path / "train.parquet"),
+                    },
+                    "engine": "ray",
+                }
+            )
+        )
+    }
+    config: dict[str, object] = {"output": {"bundle_uri": str(tmp_path / "bundle")}}
+    if descriptor.name == "pu":
+        config["loss"] = {"type": "nnpu", "class_prior": 0.25}
+    request = ExecutionRequest(
+        algorithm_request=AlgorithmRequest(
+            algorithm=descriptor.name,
+            operation=AlgorithmOperation.FIT,
+            input_binding=InputBinding(
+                name="train",
+                resolver_id=resolver.resolver_id,
+                reference="training",
+                feature_names=("x0", "x1"),
+                label_name="label",
+            ),
+            algorithm_config=config,
+        ),
+        profile=ExecutionProfile.CLUSTER,
+        worker_count=1,
+    )
+    resolution_context = InputResolutionContext(values=values)
+    PortableTuneRunner(
+        descriptor,
+        request,
+        tune.TuneConfig(metric="train_loss", mode="min"),
+        {},
+        InputExecutionContext(values),
+        resolution_context,
+    )
+    registry = AlgorithmRegistrationRegistry()
+    registry.register(descriptor.registration)
+    planner = AlgorithmPlanner(registry, {resolver.resolver_id: resolver})
+
+    plan = planner.plan(request, resolution_context, fit_only=True)
+    assert plan.runtime.worker_count == 1
+    assert plan.distribution_spec is not None
+    assert plan.distribution_spec.result_policy is ResultPolicy.FIT_ONLY
+    assert plan.runtime.distribution_digest == plan.distribution_spec.digest
+    assert plan.contract_bindings is None
+    plan.validate_integrity()
+
+    with pytest.raises(AlgorithmConfigurationError, match="1 worker"):
+        planner.plan(request, resolution_context)
+
+
+def test_single_worker_fit_only_requires_an_explicit_declaration() -> None:
+    registration = map_reduce_registration()
+    registration = replace(
+        registration,
+        spec=replace(registration.spec, capabilities=(Capability.TUNABLE,)),
+        distribution_spec=replace(
+            registration.distribution_spec,
+            supported_worker_range=WorkerRange(2, 8),
+        ),
+    )
+    descriptor = DistributedAlgorithmDescriptor(
+        registration=registration,
+        package_name="tests-portable-tune",
+        package_version="1.0.0",
+        tributo_version_spec=">=1,<2",
+    )
+    request = ExecutionRequest(
+        algorithm_request=request_for("external_map_reduce", AlgorithmOperation.FIT),
+        profile=ExecutionProfile.CLUSTER,
+        worker_count=1,
+    )
+    with pytest.raises(JobConfigurationError, match="worker count"):
+        PortableTuneRunner(
+            descriptor,
+            request,
+            tune.TuneConfig(metric="loss", mode="min"),
+            {},
+            InputExecutionContext({}),
+            InputResolutionContext({}),
+        )
+    registry = AlgorithmRegistrationRegistry()
+    registry.register(registration)
+    resolver = FakeInputResolver()
+    planner = AlgorithmPlanner(registry, {resolver.resolver_id: resolver})
+    with pytest.raises(AlgorithmConfigurationError, match="1 worker"):
+        planner.plan(request, fit_only=True)
+
+
+@pytest.mark.parametrize(
     ("model", "search_paths", "expected"),
     [
         ({"objective": "binary:logistic"}, (), ("train-logloss", "min")),
@@ -1069,6 +1264,43 @@ def test_torch_tune_accepts_validation_metric_with_val_binding(
     assert resolve_tune_objective(descriptor, with_validation, metric, None) == (
         metric,
         mode,
+    )
+    PortableTuneRunner(
+        descriptor,
+        with_validation,
+        tune.TuneConfig(metric=metric, mode=mode),
+        {},
+        InputExecutionContext({}),
+        InputResolutionContext({}),
+        progress_attr="epoch",
+    )
+
+
+def test_torch_tune_accepts_training_objective_with_required_role() -> None:
+    registration = DNN_DESCRIPTOR.registration
+    descriptor = replace(
+        DNN_DESCRIPTOR,
+        registration=replace(
+            registration,
+            spec=replace(
+                registration.spec,
+                tune_objectives=(TuneObjective("train_loss", "min", "train"),),
+            ),
+        ),
+    )
+    request = ExecutionRequest(
+        algorithm_request=request_for(descriptor.name, AlgorithmOperation.FIT),
+        profile=ExecutionProfile.CLUSTER,
+        worker_count=1,
+    )
+    PortableTuneRunner(
+        descriptor,
+        request,
+        tune.TuneConfig(metric="train_loss", mode="min"),
+        {},
+        InputExecutionContext({}),
+        InputResolutionContext({}),
+        progress_attr="epoch",
     )
 
 

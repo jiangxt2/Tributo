@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import replace
 from typing import Any, cast
 
 from tributo.algorithms.api import (
@@ -16,6 +17,7 @@ from tributo.algorithms.api import (
     ResolvedAlgorithmPlan,
     ResolvedInputDescriptor,
     ResolvedInputDescriptorSet,
+    ResultPolicy,
     RuntimeBinding,
     RuntimeTopology,
     TorchPolicy,
@@ -60,6 +62,7 @@ class AlgorithmPlanner:
         self,
         request: ExecutionRequest,
         context: InputResolutionContext | None = None,
+        fit_only: bool = False,
         *,
         available_resources: Mapping[str, float] | None = None,
     ) -> ResolvedAlgorithmPlan:
@@ -80,6 +83,7 @@ class AlgorithmPlanner:
         runtime = self._resolve_runtime(
             registration,
             request,
+            fit_only=fit_only,
             available_resources=available_resources,
         )
         binding_set = algorithm_request.input_bindings
@@ -134,6 +138,14 @@ class AlgorithmPlanner:
             runtime_id=runtime.runtime_id,
             requested_algorithm=algorithm_request.algorithm,
         )
+        distribution = registration.distribution_spec
+        if fit_only and distribution is not None:
+            distribution = replace(distribution, result_policy=ResultPolicy.FIT_ONLY)
+            runtime = replace(
+                runtime,
+                distribution_digest=distribution.digest,
+                resume_from=None,
+            )
         provisional = ResolvedAlgorithmPlan(
             format_version=3
             if isinstance(selected_input_binding, InputBindingSet)
@@ -148,8 +160,8 @@ class AlgorithmPlanner:
             input_descriptor=selected_input_descriptor,
             algorithm_config=config,
             config_digest=canonical_digest(config),
-            distribution_spec=registration.distribution_spec,
-            contract_bindings=registration.contract_bindings,
+            distribution_spec=distribution,
+            contract_bindings=None if fit_only else registration.contract_bindings,
             preprocessing=algorithm_request.preprocessing,
         )
         plan_id = canonical_digest(provisional.to_dict(include_plan_id=False))
@@ -258,6 +270,7 @@ class AlgorithmPlanner:
         registration: AlgorithmRegistration,
         request: ExecutionRequest,
         *,
+        fit_only: bool = False,
         available_resources: Mapping[str, float] | None,
     ) -> RuntimeBinding:
         """Resolve a static declaration into one invocation-scoped binding."""
@@ -266,7 +279,15 @@ class AlgorithmPlanner:
             raise AlgorithmConfigurationError(
                 "registration requires a DistributionSpec"
             )
-        if not distribution.supports(request.profile, request.worker_count):
+        worker_supported = (
+            distribution.supports_fit_only(request.profile, request.worker_count)
+            if fit_only
+            else distribution.supports(request.profile, request.worker_count)
+        )
+        if (
+            request.profile not in distribution.supported_execution_profiles
+            or not worker_supported
+        ):
             raise AlgorithmConfigurationError(
                 f"{distribution.strategy.value} does not support profile "
                 f"{request.profile.value!r} with {request.worker_count} worker(s)"

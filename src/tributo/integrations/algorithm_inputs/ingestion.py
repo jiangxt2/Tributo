@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal, cast
 
 from tributo.algorithms.api import (
+    AlgorithmConfigurationError,
     AlgorithmInputError,
     InputBinding,
     ResolvedAlgorithmPlan,
@@ -401,54 +402,59 @@ class IngestionInputRuntimeAdapter:
             RuntimeTopology.RAY_MAP_REDUCE,
             RuntimeTopology.RAY_ITERATIVE_OPTIMIZATION,
         }:
+            from tributo.integrations.algorithm_runtimes.ray_data_config import (
+                require_shard_rows,
+                split_dataset_rows,
+            )
+
             try:
-                partitions: tuple[RayDataHandle | _RayDataIteratorPayload, ...]
-                if plan.runtime.topology is RuntimeTopology.RAY_ITERATIVE_OPTIMIZATION:
-                    from tributo.training.features.ray_execution import (
-                        fitted_preprocessing_digest,
+                workers = plan.runtime.worker_count
+                is_map_reduce = plan.runtime.topology is RuntimeTopology.RAY_MAP_REDUCE
+                requires_nonempty_shards = workers > 1
+                if is_map_reduce:
+                    distribution = plan.distribution_spec
+                    requires_nonempty_shards = (
+                        distribution is not None
+                        and workers >= distribution.distributed_min_workers
                     )
-
-                    if fitted_preprocessing_digest(plan) is not None:
-                        from tributo.integrations.algorithm_runtimes.ray_data_config import (
-                            split_dataset_rows,
-                        )
-
-                        # Ray may fuse a row-preserving transform into a single
-                        # block. Split by rows so each worker still has work.
-                        data = lease.handle.dataset.materialize()
-                        shards = split_dataset_rows(
-                            data, data.count(), plan.runtime.worker_count
-                        )
-                    else:
-                        shards = tuple(
-                            lease.handle.dataset.split(
-                                plan.runtime.worker_count, equal=False
-                            )
-                        )
-                    shard_rows = [shard.count() for shard in shards]
-                    if any(type(rows) is not int or rows < 0 for rows in shard_rows):
-                        raise AlgorithmInputError(
-                            "Ray Data shard count returned an invalid row count"
-                        )
-                    expected_total_rows = sum(shard_rows)
-                    partitions = tuple(RayDataHandle(dataset=shard) for shard in shards)
-                else:
-                    expected_total_rows = lease.handle.dataset.count()
+                partitions: tuple[RayDataHandle | _RayDataIteratorPayload, ...]
+                source = lease.handle.dataset
+                if is_map_reduce and not requires_nonempty_shards:
+                    # These requests can consume empty shards using MapReduce's
+                    # original streaming input and row-count contract.
+                    expected_total_rows = source.count()
                     if expected_total_rows is not None and (
-                        not isinstance(expected_total_rows, int)
-                        or isinstance(expected_total_rows, bool)
-                        or expected_total_rows < 0
+                        type(expected_total_rows) is not int or expected_total_rows < 0
                     ):
                         raise AlgorithmInputError(
-                            "Ray Data count returned an invalid expected row count"
+                            "Ray Data returned an invalid row count"
                         )
                     partitions = tuple(
                         _RayDataIteratorPayload(iterator)
-                        for iterator in lease.handle.dataset.streaming_split(
-                            plan.runtime.worker_count,
-                            equal=False,
-                        )
+                        for iterator in source.streaming_split(workers, equal=False)
                     )
+                else:
+                    # Count the snapshot rather than executing the source twice.
+                    snapshot = source.select_columns(
+                        list(_required_columns(binding))
+                    ).materialize()
+                    expected_total_rows = snapshot.count()
+                    if type(expected_total_rows) is not int or expected_total_rows < 0:
+                        raise AlgorithmInputError(
+                            "Ray Data returned an invalid row count"
+                        )
+                    if requires_nonempty_shards:
+                        require_shard_rows(binding.name, expected_total_rows, workers)
+                    shards = snapshot.split(workers, equal=False)
+                    if requires_nonempty_shards and any(
+                        shard.count() == 0 for shard in shards
+                    ):
+                        shards = split_dataset_rows(
+                            snapshot, expected_total_rows, workers
+                        )
+                    partitions = tuple(RayDataHandle(dataset=shard) for shard in shards)
+            except AlgorithmConfigurationError:
+                raise
             except Exception as exc:
                 raise _input_failure(
                     "Ray Data input sharding failed", "shard_input", exc

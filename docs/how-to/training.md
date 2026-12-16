@@ -152,6 +152,80 @@ configuration, metrics, and worker receipt in `dnn/training-result.json`. The pr
 step reads the ONNX Bundle, binds the `features` tensor, and writes 128 scores
 to `dnn/predictions/`.
 
+## Stable DNN and PU CPU training
+
+The Stable profile covers `tributo algo run` with `dnn` and `pu`, operation
+`fit`, profile `cluster`, and `worker_count=2`. Formal DNN and PU fits reject a
+single worker during planning because distributed result validation requires
+two workers. Existing single-worker `fit_only` Tune trials remain supported.
+
+The validated environment is Linux arm64 with Python 3.12, Ray 2.59.0,
+PyTorch `2.13.0+cpu`, and PyArrow 19.0.1. Use the exact release Wheel and the
+locked dependency set selected for that release. Mount one shared filesystem
+at the same path on the driver and both training nodes. All nodes need read
+access to the Parquet input and write access to `ray.storage_path` and the
+Bundle output.
+
+```json
+{
+  "algorithm": "dnn",
+  "operation": "fit",
+  "profile": "cluster",
+  "worker_count": 2,
+  "input": {
+    "ingestion": {
+      "source": {"type": "parquet", "path": "/shared/tributo/input.parquet"},
+      "engine": "ray"
+    },
+    "features": ["usage", "tenure"],
+    "label": "label"
+  },
+  "algorithm_config": {
+    "model": {"input_features": 2, "hidden_units": [8, 4]},
+    "optimizer": {"learning_rate": 0.01},
+    "training": {"epochs": 2, "batch_size": 32, "seed": 7},
+    "ray": {
+      "storage_path": "/shared/tributo/ray",
+      "max_failures": 0
+    },
+    "output": {"bundle_uri": "/shared/tributo/dnn-bundle"}
+  }
+}
+```
+
+For PU, set `algorithm` to `pu`, use the confirmed-positive label, and add
+`"loss": {"type": "nnpu", "class_prior": 0.5}` under `algorithm_config`.
+The Stable configuration surface consists of the fields shown above, including
+the Parquet source `type` and `path`, `input.ingestion.engine`, `input.features`,
+and `input.label`. Other native options and execution profiles retain their
+existing stability levels.
+
+The default `ray.max_failures=0` fails the job after a retryable worker error.
+Set it to `1` to restart the current training stage once from its beginning in
+the same run. This does not resume individual epochs or publish a partial
+Bundle.
+
+Use standard batch inference with numeric feature columns for the published
+ONNX Bundles. Omit `preprocessing` when the Bundle has no fitted preprocessing
+state. The candidate runtime loads compatible DNN and PU Bundles produced by
+the Tributo 2.0.0 Wheel under the existing manifest policy. The compatibility
+Gate compares fixed-input predictions with an absolute and relative tolerance
+of `1e-6`.
+
+Run the owned two-node CPU Gate on a Docker host with native Linux arm64
+container support:
+
+```bash
+./scripts/run_algorithm_contract_ray_jobs_it.sh --suite stable-torch
+```
+
+The Gate builds the candidate Wheel, downloads and hashes the released Tributo
+2.0.0 Wheel from PyPI, verifies each installation on its driver, and records
+the candidate installation loaded by both training workers. It checks input
+coverage, model digests, retry behavior,
+batch inference, and prediction compatibility. The local Parquet-only profile
+does not start or require an S3 service.
+
 ## Choose another training task
 
 - [Train with confirmed positives and unlabeled data](pu-learning.md).

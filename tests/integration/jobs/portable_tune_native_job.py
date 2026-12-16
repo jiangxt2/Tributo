@@ -41,12 +41,13 @@ def trainable(sampled_values: dict, inner_runner: PortableTuneRunner) -> None:
     plan = dispatcher.plan
     execute_plan = dispatcher.execute_plan
 
-    def checked_plan(request, context):
+    def checked_plan(request, context, *, fit_only: bool):
+        assert fit_only
         assert (
             request.algorithm_request.algorithm_config["search"]["value"]
             == (sampled_values["search.value"])
         )
-        return plan(request, context)
+        return plan(request, context, fit_only=fit_only)
 
     def checked_execute(plan, context):
         result = execute_plan(plan, context)

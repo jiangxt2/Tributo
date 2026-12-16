@@ -4,11 +4,14 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from ray.train import DataConfig
 
-from tributo.algorithms.api.errors import AlgorithmExecutionError
+from tributo.algorithms.api.errors import (
+    AlgorithmConfigurationError,
+    AlgorithmExecutionError,
+)
 from tributo.util.annotations import DeveloperAPI
 
 if TYPE_CHECKING:
@@ -24,7 +27,11 @@ class EmptyWorkerShards:
 
 
 def split_dataset_rows(
-    dataset: Dataset, row_count: int, worker_count: int
+    dataset: Dataset,
+    row_count: int,
+    worker_count: int,
+    *,
+    remainder_first: bool = False,
 ) -> tuple[Dataset, ...]:
     """Split known rows into disjoint, non-empty shards through Ray Data."""
     if worker_count < 1 or row_count < worker_count:
@@ -33,8 +40,56 @@ def split_dataset_rows(
         )
     if worker_count == 1:
         return (dataset,)
-    boundaries = [row_count * rank // worker_count for rank in range(1, worker_count)]
+    if remainder_first:
+        base, remainder = divmod(row_count, worker_count)
+        boundaries = [
+            base * rank + min(rank, remainder) for rank in range(1, worker_count)
+        ]
+    else:
+        boundaries = [
+            row_count * rank // worker_count for rank in range(1, worker_count)
+        ]
     return tuple(dataset.split_at_indices(boundaries))
+
+
+def require_shard_rows(
+    role: str, row_count: int, worker_count: int, *, min_rows_per_worker: int = 1
+) -> None:
+    """Validate a model's minimum rows per worker against an exact input count."""
+    if row_count < worker_count * min_rows_per_worker:
+        message = f"{role} input has {row_count} rows for {worker_count} workers"
+        if min_rows_per_worker != 1:
+            message += f" (minimum {min_rows_per_worker} rows per worker)"
+        raise AlgorithmConfigurationError(message)
+
+
+def dataset_for_row_count(dataset: Dataset) -> Dataset:
+    """Reuse one Ray snapshot when an exact count needs to execute the source."""
+    from ray.data import Dataset
+
+    if not isinstance(dataset, Dataset):
+        return dataset
+    # Ray 2.59 uses this same metadata probe in count(). The public count
+    # API cannot tell us whether it will execute the input pipeline.
+    metadata_count = getattr(dataset, "_meta_count", None)
+    if callable(metadata_count) and metadata_count() is not None:
+        return dataset
+    return cast("Dataset", dataset.materialize())
+
+
+def repartition_dataset_role(
+    dataset: Dataset, role: str, expected_rows: int, worker_count: int
+) -> tuple[Dataset, ...]:
+    """Prepare replacement shards after the original worker group exits."""
+    materialized = dataset.materialize()
+    rows = materialized.count()
+    if rows != expected_rows:
+        raise AlgorithmExecutionError(
+            f"{role} row count changed before repartitioning "
+            f"(expected {expected_rows}, found {rows})"
+        )
+    require_shard_rows(role, rows, worker_count)
+    return split_dataset_rows(materialized, rows, worker_count)
 
 
 @DeveloperAPI

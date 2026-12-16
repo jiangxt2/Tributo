@@ -946,6 +946,7 @@
       "args": [
         "tests/algorithms/test_decomposition_runtimes.py",
         "tests/algorithms/builtin/test_xgboost_stage_sharding.py",
+        "tests/algorithms/test_ray_worker_shard_recovery.py",
         "-o",
         "addopts=",
         "-m",
@@ -953,10 +954,11 @@
         "-vv",
         "--tb=short"
       ],
-      "extras": ["dev", "xgboost"],
+      "extras": ["dev", "xgboost", "lightgbm", "dnn", "linear-regression"],
       "test_paths": [
         "tests/algorithms/test_decomposition_runtimes.py",
-        "tests/algorithms/builtin/test_xgboost_stage_sharding.py"
+        "tests/algorithms/builtin/test_xgboost_stage_sharding.py",
+        "tests/algorithms/test_ray_worker_shard_recovery.py"
       ],
       "trigger_domains": [],
       "trigger_paths": [],
@@ -965,7 +967,7 @@
       "ci_allowed": false,
       "forbid_skips": true,
       "log_contract": "pytest output from an isolated local Ray runtime",
-      "rationale": "These tests validate Core-owned local Ray mechanics and built-in XGBoost stage sharding in an isolated Linux container."
+      "rationale": "These tests validate Core-owned local Ray mechanics, worker shard recovery, and XGBoost stage sharding in an isolated Linux container."
     },
     {
       "id": "distributed-algorithm-local",
@@ -1019,6 +1021,7 @@
         "tests/training/test_dnn_pu_training.py",
         "tests/training/jobs/torch_recipe_gate_job.py",
         "tests/training/jobs/portable_tune_gate_job.py",
+        "tests/training/jobs/tabular_torch_stable_gate_job.py",
         "tests/training/jobs/distributed_algorithm_gate_job.py",
         "tests/training/jobs/fitted_preprocessing_gate_job.py",
         "tests/integration/test_fitted_preprocessing_ray.py",
@@ -1051,6 +1054,7 @@
         "tests/training/test_dnn_pu_training.py",
         "tests/training/jobs/torch_recipe_gate_job.py",
         "tests/training/jobs/portable_tune_gate_job.py",
+        "tests/training/jobs/tabular_torch_stable_gate_job.py",
         "tests/training/jobs/distributed_algorithm_gate_job.py",
         "tests/training/jobs/fitted_preprocessing_gate_job.py",
         "tests/integration/test_fitted_preprocessing_ray.py",
@@ -1082,8 +1086,8 @@
       "budget_seconds": 14400,
       "ci_allowed": false,
       "forbid_skips": true,
-      "log_contract": "/tmp/tributo-algorithm-contract-it-*/tests.log, ray-jobs.log, services.log, and owned-resource cleanup evidence",
-      "rationale": "One lifecycle-owned Docker Ray Jobs run validates Core fixture-plugin, portable execution, graph partition, and offline Wheelhouse contracts without installing tributo-algorithms."
+      "log_contract": "/tmp/tributo-algorithm-contract-it-*/tests.log, *-ray-job.log, ray-jobs.log, services.log, and owned-resource cleanup evidence",
+      "rationale": "Lifecycle-owned Docker Ray Jobs runs validate Core fixture-plugin, portable execution, graph partition, offline Wheelhouse, and scoped built-in DNN/PU CPU stability with released Bundle compatibility."
     },
     {
       "id": "ray-runtime-environment",

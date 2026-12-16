@@ -7,6 +7,7 @@ import json
 import os
 import sys
 import time
+import urllib.request
 import zipfile
 from pathlib import Path
 
@@ -395,7 +396,170 @@ finally:
     )
 
 
+def _url_bytes(url: str, timeout: int) -> bytes:
+    for attempt in range(3):
+        try:
+            with urllib.request.urlopen(url, timeout=timeout) as response:
+                return response.read()
+        except OSError:
+            if attempt == 2:
+                raise
+            time.sleep(2**attempt)
+    raise AssertionError("unreachable")
+
+
+def _download_release_wheel(directory: Path) -> tuple[Path, str]:
+    output = directory / "release-dist"
+    output.mkdir()
+    metadata = json.loads(_url_bytes("https://pypi.org/pypi/tributo/2.0.0/json", 30))
+    artifact = next(
+        item
+        for item in metadata["urls"]
+        if item["packagetype"] == "bdist_wheel"
+        and item["filename"].endswith("py3-none-any.whl")
+    )
+    wheel = output / artifact["filename"]
+    digest = artifact["digests"]["sha256"]
+    payload = _url_bytes(artifact["url"], 60)
+    if hashlib.sha256(payload).hexdigest() != digest:
+        raise it.TributoITError("released Tributo 2.0.0 Wheel digest mismatch")
+    wheel.write_bytes(payload)
+    (directory / "release-wheel.json").write_text(
+        json.dumps(
+            {
+                "filename": wheel.name,
+                "url": artifact["url"],
+                "sha256": digest,
+            },
+            indent=2,
+            sort_keys=True,
+        ),
+        encoding="utf-8",
+    )
+    return wheel, digest
+
+
+def _submit_stable_gate(
+    suite: it.DockerRaySuite,
+    *,
+    mode: str,
+    site: str,
+    wheel_sha256: str,
+    version: str,
+    root: str,
+) -> None:
+    runtime_env = {
+        "working_dir": "/workspace/tributo-src",
+        "excludes": ["/src/", "/*.dist-info/"],
+        "env_vars": {
+            "PYTHONPATH": site,
+            "RAY_ENABLE_UV_RUN_RUNTIME_ENV": "0",
+            "RAY_TRAIN_V2_ENABLED": "1",
+            "OMP_NUM_THREADS": "1",
+            "TRIBUTO_CORE_WHEEL_SITE": site,
+            "TRIBUTO_CORE_WHEEL_SHA256": wheel_sha256,
+            "TRIBUTO_GATE_EXPECTED_VERSION": version,
+            "TRIBUTO_STABLE_GATE_ROOT": f"{root}/gate",
+            "TRIBUTO_STABLE_GATE_MODE": mode,
+        },
+    }
+    it._run_streamed(
+        suite.command(
+            "exec",
+            "-T",
+            "ray-head",
+            "ray",
+            "job",
+            "submit",
+            "--address=http://127.0.0.1:8265",
+            f"--submission-id=tabular-torch-stable-{mode}",
+            f"--runtime-env-json={json.dumps(runtime_env, sort_keys=True)}",
+            "--",
+            "python",
+            "tests/training/jobs/tabular_torch_stable_gate_job.py",
+        ),
+        suite.env,
+        suite.log_dir / f"{mode}-ray-job.log",
+    )
+
+
+def run_tabular_torch_stable() -> None:
+    project, directory = _suite_directory("tributo-algorithm-contract-it")
+    core_wheel = _build_wheel(
+        it.ROOT, directory / "core-dist", directory / "core-wheel.log"
+    )
+    release_wheel, _ = _download_release_wheel(directory)
+    override = directory / "without-s3.yml"
+    override.write_text(
+        """services:
+  minio:
+    image: ${TRIBUTO_IT_RUNTIME_IMAGE}
+    entrypoint: [/bin/bash, -lc]
+    command: ['exec sleep infinity']
+  ray-head:
+    healthcheck:
+      test: [CMD-SHELL, 'ray status --address=127.0.0.1:6379 >/dev/null 2>&1']
+""",
+        encoding="utf-8",
+    )
+    with it.docker_ray_suite(
+        it.load_profile("data-ingestion"),
+        project_prefix="tributo-algorithm-contract-it",
+        project=project,
+        log_dir=directory,
+        enable_minio=False,
+        extra_files=(override,),
+        environment={"TRIBUTO_IT_RAY_HEAD_CPUS": "2"},
+        start_args=("--wait", "--wait-timeout", "120"),
+    ) as suite:
+        _wait_for_nodes(suite, 2, 120)
+        root = "/workspace/tributo-work/tabular-torch-stable"
+        it._run(
+            suite.command("exec", "-T", "ray-head", "mkdir", "-p", root),
+            env=suite.env,
+        )
+        for mode, wheel in (("candidate", core_wheel), ("release", release_wheel)):
+            target = f"{root}/{wheel.name}"
+            it._run(
+                suite.command("cp", str(wheel), f"ray-head:{target}"), env=suite.env
+            )
+            site = _prepare_core_wheel_jobs(suite, target, f"{root}/{mode}")
+            digest = hashlib.sha256(wheel.read_bytes()).hexdigest()
+            version = "2.0.0" if mode == "release" else wheel.name.split("-")[1]
+            if mode == "release":
+                release_site, release_digest, release_version = (
+                    site,
+                    digest,
+                    version,
+                )
+            else:
+                candidate_site, candidate_digest, candidate_version = (
+                    site,
+                    digest,
+                    version,
+                )
+        _submit_stable_gate(
+            suite,
+            mode="release",
+            site=release_site,
+            wheel_sha256=release_digest,
+            version=release_version,
+            root=root,
+        )
+        _submit_stable_gate(
+            suite,
+            mode="candidate",
+            site=candidate_site,
+            wheel_sha256=candidate_digest,
+            version=candidate_version,
+            root=root,
+        )
+
+
 def run_algorithm_contract(selection: str) -> None:
+    if selection == "stable-torch":
+        run_tabular_torch_stable()
+        return
     project, directory = _suite_directory("tributo-algorithm-contract-it")
     core_wheel = _build_wheel(
         it.ROOT, directory / "core-dist", directory / "core-wheel.log"

@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
+import logging
 import tempfile
 from collections.abc import Callable, Mapping
 from dataclasses import replace
@@ -23,22 +25,45 @@ from tributo.algorithms.api import (
     ResolvedAlgorithmPlan,
     ResultPolicy,
 )
+from tributo.algorithms.api.errors import EmptyTrainingInputError
 from tributo.algorithms.builtin.lightgbm.lightgbm_contracts import (
     validate_lightgbm_model_options,
 )
 from tributo.algorithms.spi import FrameworkNativeAlgorithm
+from tributo.integrations.algorithm_runtimes.ray_data_config import (
+    EmptyWorkerShards,
+    ExactCoverageDataConfig,
+    dataset_for_row_count,
+    repartition_dataset_role,
+    require_shard_rows,
+)
 from tributo.integrations.algorithm_runtimes.ray_train import enable_ray_train_v2
 from tributo.training.checkpoint_io import report_checkpoint
 
 if TYPE_CHECKING:
     from lightgbm import Dataset
     from pandas import DataFrame
+    from ray.data import Dataset as RayDataset
+
+logger = logging.getLogger(__name__)
 
 
 class _EvidenceCollector:
     def __init__(self) -> None:
         self.records: dict[int, dict[str, object]] = {}
         self.losses: dict[int, tuple[float, int]] = {}
+        self.shard_rows: dict[int, int] = {}
+        self.shards_ready = asyncio.Event()
+
+    async def any_shard_empty(self, rank: int, rows: int, world_size: int) -> bool:
+        """Wait for every worker to reach the check before native training."""
+        if not 0 <= rank < world_size or rank in self.shard_rows:
+            raise AlgorithmExecutionError(f"invalid LightGBM shard rank: {rank}")
+        self.shard_rows[rank] = rows
+        if len(self.shard_rows) == world_size:
+            self.shards_ready.set()
+        await self.shards_ready.wait()
+        return 0 in self.shard_rows.values()
 
     def record(
         self, value: dict[str, object], loss: tuple[float, int] | None = None
@@ -172,12 +197,12 @@ def _loss_contribution(
     return loss, len(labels)
 
 
-def _train_loop(config: dict[str, Any]) -> None:
+def _train_loop(config: dict[str, Any]) -> EmptyWorkerShards | None:
     with cpu_io_scope(config.get("cpu_io")):
-        _fit_worker(config)
+        return _fit_worker(config)
 
 
-def _fit_worker(config: dict[str, Any]) -> None:
+def _fit_worker(config: dict[str, Any]) -> EmptyWorkerShards | None:
     from tributo.algorithms import validate_worker_environment
 
     actual = validate_worker_environment(config["expected_environment_spec"])
@@ -192,11 +217,19 @@ def _fit_worker(config: dict[str, Any]) -> None:
     shard = train.get_dataset_shard("train")
     # The native LightGBM API consumes pandas, so this materializes one
     # complete Ray shard per worker; external-memory training is out of scope.
-    frame = shard.materialize().to_pandas()
+    materialized = shard.materialize()
+    context = train.get_context()
+    rank = context.get_world_rank()
+    world_size = context.get_world_size()
+    if ray.get(
+        config["evidence_actor"].any_shard_empty.remote(
+            rank, materialized.count(), world_size
+        )
+    ):
+        return EmptyWorkerShards(("train",))
+    frame = materialized.to_pandas()
     feature_names = list(config["feature_names"])
     label_name = str(config["label_name"])
-    if frame.empty:
-        raise AlgorithmExecutionError("LightGBM worker shard is empty")
     train_set = _training_dataset(frame, feature_names, label_name)
     params = dict(config["params"])
     params.update(
@@ -213,9 +246,6 @@ def _fit_worker(config: dict[str, Any]) -> None:
         valid_sets=[train_set],
         valid_names=["train"],
     )
-    context = train.get_context()
-    rank = context.get_world_rank()
-    world_size = context.get_world_size()
     probe = np.linspace(
         -1.0,
         1.0,
@@ -279,6 +309,7 @@ def _fit_worker(config: dict[str, Any]) -> None:
             report_checkpoint({"model_state_digest": digest}, root)
     else:
         report_checkpoint({"model_state_digest": digest}, None)
+    return None
 
 
 class DistributedLightGBM(FrameworkNativeAlgorithm):
@@ -306,6 +337,12 @@ class DistributedLightGBM(FrameworkNativeAlgorithm):
         if not lightgbm.__version__ or LightGBMTrainer is None:
             raise AlgorithmConfigurationError("LightGBM environment is invalid")
 
+    def _empty_training_input_error(self) -> AlgorithmConfigurationError:
+        workers = self.plan.runtime.worker_count
+        return EmptyTrainingInputError(
+            f"LightGBM train input has 0 rows for {workers} workers"
+        )
+
     def bind_datasets(self, datasets: Mapping[str, object]) -> Mapping[str, object]:
         if len(datasets) != 1:
             raise AlgorithmConfigurationError("LightGBM requires one train Dataset")
@@ -323,8 +360,10 @@ class DistributedLightGBM(FrameworkNativeAlgorithm):
                 "LightGBM data.label_col must match InputBinding label"
             )
         return {
-            "train": cast(Any, dataset).select_columns(
-                [*features, cast(str, binding.label_name)]
+            "train": dataset_for_row_count(
+                cast(Any, dataset).select_columns(
+                    [*features, cast(str, binding.label_name)]
+                )
             )
         }
 
@@ -332,6 +371,8 @@ class DistributedLightGBM(FrameworkNativeAlgorithm):
         self,
         config: Mapping[str, Any],
         datasets: Mapping[str, object],
+        *,
+        assigned_shards: Mapping[str, tuple[RayDataset, ...]] | None = None,
     ) -> object:
         import ray
 
@@ -350,7 +391,9 @@ class DistributedLightGBM(FrameworkNativeAlgorithm):
         training = cast(Mapping[str, Any], config.get("training", {}))
         ray_config = cast(Mapping[str, Any], config.get("ray", {}))
         binding = self.plan.primary_input_binding
-        collector_type = ray.remote(_EvidenceCollector).options(num_cpus=0)
+        collector_type = ray.remote(_EvidenceCollector).options(
+            num_cpus=0, max_concurrency=self.plan.runtime.worker_count
+        )
         self.collector = collector_type.remote()
         return LightGBMTrainer(
             train_loop_per_worker=_train_loop,
@@ -383,6 +426,7 @@ class DistributedLightGBM(FrameworkNativeAlgorithm):
                 },
             ),
             datasets=cast(dict[str, Any], dict(datasets)),
+            dataset_config=ExactCoverageDataConfig(assigned_shards=assigned_shards),
             run_config=RunConfig(
                 name="tributo-official-lightgbm",
                 storage_path=str(ray_config["storage_path"]),
@@ -398,7 +442,34 @@ class DistributedLightGBM(FrameworkNativeAlgorithm):
     ) -> object:
         from ray.train.v2.api.result import Result
 
-        result = super()._fit(config, datasets, expected_role_rows, fit_trainer)
+        workers = self.plan.runtime.worker_count
+        rows = expected_role_rows["train"]
+        require_shard_rows("LightGBM train", rows, workers)
+        try:
+            result = fit_trainer(self.build_trainer(config, datasets))
+            if isinstance(getattr(result, "return_value", None), EmptyWorkerShards):
+                self._release_collector()
+                logger.warning(
+                    "Repartitioning LightGBM train rows after an empty shard"
+                )
+                shards = repartition_dataset_role(
+                    cast("RayDataset", datasets["train"]),
+                    "LightGBM train",
+                    rows,
+                    workers,
+                )
+                result = fit_trainer(
+                    self.build_trainer(
+                        config, datasets, assigned_shards={"train": shards}
+                    )
+                )
+                if isinstance(getattr(result, "return_value", None), EmptyWorkerShards):
+                    raise AlgorithmExecutionError(
+                        "LightGBM train shards are still empty after repartitioning"
+                    )
+        except BaseException:
+            self._release_collector()
+            raise
         distribution = self.plan.distribution_spec
         if (
             distribution is not None
@@ -414,6 +485,13 @@ class DistributedLightGBM(FrameworkNativeAlgorithm):
             )
         return result
 
+    def _release_collector(self) -> None:
+        if self.collector is not None:
+            import ray
+
+            ray.kill(self.collector, no_restart=True)
+            self.collector = None
+
     def collect_evidence(self, result: object) -> Mapping[str, Any]:
         import ray
 
@@ -421,8 +499,7 @@ class DistributedLightGBM(FrameworkNativeAlgorithm):
         if self.collector is None:
             raise AlgorithmExecutionError("LightGBM evidence collector is missing")
         workers = ray.get(self.collector.snapshot.remote())
-        ray.kill(self.collector, no_restart=True)
-        self.collector = None
+        self._release_collector()
         if len(workers) != self.plan.runtime.worker_count:
             raise AlgorithmExecutionError("LightGBM did not report every worker")
         digests = {str(item.get("model_state_digest")) for item in workers}

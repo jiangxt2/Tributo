@@ -95,6 +95,11 @@ from tributo.integrations.algorithm_runtimes.graph_partition import (
 from tributo.integrations.algorithm_runtimes.portable_metrics import (
     portable_fit_only_metrics,
 )
+from tributo.integrations.algorithm_runtimes.ray_data_config import (
+    dataset_for_row_count,
+    repartition_dataset_role,
+    require_shard_rows,
+)
 from tributo.integrations.algorithm_runtimes.ray_train import enable_ray_train_v2
 from tributo.util.annotations import DeveloperAPI
 
@@ -102,22 +107,6 @@ RAY_TRAIN_TORCH_RUNTIME_ID = FORMAL_DISTRIBUTED_STRATEGY_CONTRACTS[
     DistributionStrategy.RAY_TRAIN_TORCH
 ].runtime_id
 logger = logging.getLogger(__name__)
-
-
-def _split_torch_training_rows(
-    dataset: Dataset, expected_rows: int, worker_count: int
-) -> tuple[Dataset, ...]:
-    # Materialize after the initial Trainer releases its CPUs and before
-    # the retry reserves them. Ray Data performs the actual row splitting.
-    materialized = dataset.materialize()
-    rows = materialized.count()
-    if rows != expected_rows or rows < worker_count:
-        raise AlgorithmExecutionError(
-            "Torch train row count changed before repartitioning "
-            f"(expected {expected_rows}, found {rows}, workers {worker_count})"
-        )
-    boundaries = [rows * rank // worker_count for rank in range(1, worker_count)]
-    return tuple(materialized.split_at_indices(boundaries))
 
 
 def _load_torch_implementation(plan: Any) -> TorchRecipe | RayTorchAdapter:
@@ -161,6 +150,17 @@ def _policy(plan: Any) -> Any:
     if not hasattr(policy, "execution_plan"):
         raise AlgorithmConfigurationError("Torch runtime lost TorchPolicy")
     return policy
+
+
+def _tune_reporter_for_stage(plan: Any, stage_id: str) -> Any:
+    if (
+        policy_result_policy(plan) is not ResultPolicy.FIT_ONLY
+        or stage_id != _policy(plan).execution_plan.final_stage_id
+    ):
+        return None
+    from tributo.training.portable_tune import _trial_reporter
+
+    return _trial_reporter.get()
 
 
 def _validate_runtime_policy(policy: Any) -> None:
@@ -362,6 +362,7 @@ def _reduce_metric_totals(
     device: torch.device,
     dist: Any,
     world_size: int,
+    allow_empty: bool = False,
 ) -> dict[str, float]:
     """Apply the reducer declared for each metric with aligned collectives."""
     import torch
@@ -390,6 +391,8 @@ def _reduce_metric_totals(
             if dist.is_available() and dist.is_initialized():
                 dist.all_reduce(state, op=dist.ReduceOp.SUM)
             if state[1].item() <= 0:
+                if allow_empty:
+                    continue
                 raise AlgorithmExecutionError(
                     f"Torch metric {name!r} has a zero global normalizer"
                 )
@@ -418,6 +421,8 @@ def _reduce_metric_totals(
                 else torch.distributed.ReduceOp.MAX,
             )
         if int(present_state.item()) == 0:
+            if allow_empty:
+                continue
             raise AlgorithmExecutionError(
                 f"Torch metric {name!r} has no global contribution"
             )
@@ -635,21 +640,27 @@ def _validate_stage_routes(
                 raise AlgorithmConfigurationError(
                     f"Torch replicate role {role!r} materialization failed"
                 ) from exc
+        requires_nonempty = route.mode == "split_exact" and route.required
+        if requires_nonempty:
+            bounded_dataset = dataset_for_row_count(cast("Dataset", dataset))
+            datasets[role] = bounded_dataset
         count = _payload_rows(bounded_dataset)
         if count is None:
             raise AlgorithmConfigurationError(
                 f"Torch role {role!r} row count is not verifiable"
             )
         rows[role] = count
+        if requires_nonempty:
+            require_shard_rows(
+                f"Torch {role}",
+                count,
+                worker_count,
+                min_rows_per_worker=route.min_rows_per_worker,
+            )
         if count < route.min_total_rows_if_present:
-            raise AlgorithmConfigurationError(f"Torch role {role!r} has too few rows")
-        if (
-            route.mode == "split_exact"
-            and route.required
-            and count < worker_count * route.min_rows_per_worker
-        ):
             raise AlgorithmConfigurationError(
-                f"Torch role {role!r} cannot cover every worker"
+                f"Torch {role} input has {count} rows for {worker_count} workers "
+                f"(minimum {route.min_total_rows_if_present} total rows)"
             )
         if route.mode == "replicate":
             if route.max_rows is None or count > route.max_rows:
@@ -1311,13 +1322,28 @@ def _recipe_worker(config: Mapping[str, Any]) -> bool | None:
             )
         return dict(contributions)
 
-    raw_metric_reducers = config.get("_core_metric_reducers", {})
+    raw_metric_reducers = config.get(
+        "_core_metric_reducers", {"train_loss": "sum_count"}
+    )
     if not isinstance(raw_metric_reducers, Mapping):
         raise AlgorithmConfigurationError("Torch metric reducers must be a mapping")
     declared_metric_names = {str(name) for name in raw_metric_reducers} - {"train_loss"}
+    resolved_metric_reducers = {
+        str(name): str(reducer) for name, reducer in raw_metric_reducers.items()
+    }
+    progress_attr = config.get("_core_tune_progress_attr")
+    if progress_attr is not None and (
+        not isinstance(progress_attr, str) or not progress_attr
+    ):
+        raise AlgorithmConfigurationError("Tune progress attribute must be non-empty")
 
     epoch_micro_batch_cursor = 0
     for _epoch in range(epochs):
+        epoch_loss_numerator_start = loss_numerator_total
+        epoch_loss_normalizer_start = loss_normalizer_total
+        epoch_metric_totals_start = {
+            name: list(values) for name, values in metric_totals.items()
+        }
         epoch_micro_batch_cursor = 0
         next_payload: Any
         if multi_role:
@@ -1540,6 +1566,47 @@ def _recipe_worker(config: Mapping[str, Any]) -> bool | None:
                     "Torch scheduler must implement step()"
                 )
             scheduler_step()
+        if progress_attr is not None and _epoch + 1 < epochs:
+            epoch_totals = {
+                name: [
+                    values[0] - epoch_metric_totals_start.get(name, [0.0, 0.0])[0],
+                    values[1] - epoch_metric_totals_start.get(name, [0.0, 0.0])[1],
+                ]
+                for name, values in metric_totals.items()
+            }
+            epoch_metrics = _reduce_metric_totals(
+                epoch_totals,
+                resolved_metric_reducers,
+                device=next(model.parameters()).device,
+                dist=dist,
+                world_size=world_size,
+                allow_empty=True,
+            )
+            if "train_loss" not in epoch_totals:
+                loss_state = torch.tensor(
+                    [
+                        loss_numerator_total - epoch_loss_numerator_start,
+                        loss_normalizer_total - epoch_loss_normalizer_start,
+                    ],
+                    dtype=torch.float64,
+                    device=next(model.parameters()).device,
+                )
+                if dist.is_available() and dist.is_initialized():
+                    dist.all_reduce(loss_state, op=dist.ReduceOp.SUM)
+                if loss_state[1].item() <= 0:
+                    raise AlgorithmExecutionError(
+                        "Torch epoch produced no positive loss normalizer"
+                    )
+                epoch_metrics["train_loss"] = float(
+                    loss_state[0].item() / loss_state[1].item()
+                )
+            ray.train.report(
+                {
+                    **epoch_metrics,
+                    progress_attr: _epoch + 1,
+                    "_tributo_torch_training": {"phase": "training"},
+                }
+            )
     for split in ("val", "test"):
         try:
             evaluation_data = ray.train.get_dataset_shard(split)
@@ -1728,19 +1795,11 @@ def _recipe_worker(config: Mapping[str, Any]) -> bool | None:
             else 0.0
         )
         metric_values: dict[str, float] = {}
-        metric_reducers = config.get(
-            "_core_metric_reducers", {"train_loss": "sum_count"}
-        )
-        if not isinstance(metric_reducers, Mapping):
-            raise AlgorithmConfigurationError("Torch metric reducers must be a mapping")
-        resolved_metric_reducers = {
-            str(name): str(reducer) for name, reducer in metric_reducers.items()
-        }
         for split in ("val", "test"):
-            for name, reducer in metric_reducers.items():
+            for name, reducer in raw_metric_reducers.items():
                 resolved_metric_reducers[f"{split}_{name}"] = str(reducer)
             resolved_metric_reducers[f"{split}_loss"] = str(
-                metric_reducers["train_loss"]
+                raw_metric_reducers["train_loss"]
             )
         metric_values.update(
             _reduce_metric_totals(
@@ -1776,10 +1835,12 @@ def _recipe_worker(config: Mapping[str, Any]) -> bool | None:
         reducer_report = {
             key: value for key, value in reducer_report.items() if value is not None
         }
+        final_progress = {progress_attr: epochs} if progress_attr is not None else {}
         report_torch_checkpoint(
             {
                 "train_loss": train_loss,
                 **metric_values,
+                **final_progress,
                 "execution_workers": worker_records,
                 "model_state_digest": state_digest,
                 **reducer_report,
@@ -2301,6 +2362,17 @@ class RayTrainTorchRuntime:
                     and routes["train"].required
                 )
                 train_config["_core_rebalance_empty_train"] = rebalance_empty_train
+                callbacks: list[Any] = []
+                reporter = _tune_reporter_for_stage(base.plan, stage.stage_id)
+                if reporter is not None:
+                    callbacks.append(reporter)
+                    if isinstance(implementation, TorchRecipe):
+                        progress_attr = getattr(reporter, "progress_attr", None)
+                        if not isinstance(progress_attr, str) or not progress_attr:
+                            raise AlgorithmConfigurationError(
+                                "Tune reporter has no valid progress attribute"
+                            )
+                        train_config["_core_tune_progress_attr"] = progress_attr
                 build_trainer = partial(
                     TorchTrainer,
                     loop,
@@ -2318,6 +2390,7 @@ class RayTrainTorchRuntime:
                         if storage_path is not None
                         else None,
                         failure_config=FailureConfig(max_failures=max_failures),
+                        callbacks=callbacks,
                     ),
                     torch_config=TorchConfig(
                         backend=None if policy.backend == "auto" else policy.backend
@@ -2332,8 +2405,9 @@ class RayTrainTorchRuntime:
                     logger.warning(
                         "Repartitioning Torch training rows after a mixed empty shard"
                     )
-                    train_shards = _split_torch_training_rows(
+                    train_shards = repartition_dataset_role(
                         cast("Dataset", stage_datasets["train"]),
+                        "Torch train",
                         expected_rows["train"],
                         base.plan.runtime.worker_count,
                     )

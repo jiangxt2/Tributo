@@ -21,6 +21,7 @@ from tributo.algorithms.api import (
     DistributionStrategy,
     IterativeOptimizationPolicy,
     ResolvedAlgorithmPlan,
+    ResultPolicy,
     WorkerExecutionEvidence,
     WorkerExecutionResult,
 )
@@ -563,6 +564,15 @@ class RayIterativeOptimizationRuntime:
                 )
             payloads.append(payload)
         policy = _policy(envelope.plan)
+        progress_reporter = None
+        distribution = envelope.plan.distribution_spec
+        if (
+            distribution is not None
+            and distribution.result_policy is ResultPolicy.FIT_ONLY
+        ):
+            from tributo.training.portable_tune import _trial_round_reporter
+
+            progress_reporter = _trial_round_reporter.get()
         coordinator = cast(Any, _StateCoordinator).remote(
             envelope.plan,
             envelope.artifacts,
@@ -611,6 +621,15 @@ class RayIterativeOptimizationRuntime:
                     coordinator.apply.remote(merged_ref, round_index)
                 )
                 state_digest = last_summary.state_digest
+                if progress_reporter is not None:
+                    progress_reporter.after_round(
+                        last_summary.metrics,
+                        round_index,
+                        intermediate=(
+                            not last_summary.stop
+                            and round_index + 1 < policy.max_rounds
+                        ),
+                    )
                 if last_summary.stop:
                     break
             if last_update is None or last_summary is None:

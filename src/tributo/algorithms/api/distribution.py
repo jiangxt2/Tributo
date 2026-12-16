@@ -1147,6 +1147,7 @@ class DistributionSpec:
     distributed_min_workers: int = 2
     result_policy: ResultPolicy = ResultPolicy.BUNDLE_REQUIRED
     api_version: int = 1
+    allow_single_worker_fit_only: bool = False
 
     def __post_init__(self) -> None:
         if (
@@ -1193,6 +1194,10 @@ class DistributionSpec:
         if self.distributed_min_workers < 2:
             raise AlgorithmConfigurationError(
                 "distributed_min_workers must be at least two"
+            )
+        if not isinstance(self.allow_single_worker_fit_only, bool):
+            raise AlgorithmConfigurationError(
+                "allow_single_worker_fit_only must be a boolean"
             )
         maximum = self.supported_worker_range.maximum
         if maximum is not None and self.distributed_min_workers > maximum:
@@ -1280,6 +1285,14 @@ class DistributionSpec:
             worker_count
         )
 
+    def supports_fit_only(self, profile: ExecutionProfile, worker_count: int) -> bool:
+        """Return whether a fit-only trial supports the requested topology."""
+        return self.supports(profile, worker_count) or (
+            self.allow_single_worker_fit_only
+            and worker_count == 1
+            and ExecutionProfile(profile) in self.supported_execution_profiles
+        )
+
     def to_dict(self) -> dict[str, Any]:
         """Return canonical JSON-compatible metadata."""
         policy: dict[str, Any]
@@ -1360,7 +1373,7 @@ class DistributionSpec:
                 policy["input_routes"] = [
                     route.to_dict() for route in self.policy.input_routes
                 ]
-        return {
+        payload = {
             "api_version": self.api_version,
             "strategy": self.strategy.value,
             "supported_worker_range": {
@@ -1377,6 +1390,9 @@ class DistributionSpec:
             "result_policy": self.result_policy.value,
             "policy": policy,
         }
+        if self.allow_single_worker_fit_only:
+            payload["allow_single_worker_fit_only"] = True
+        return payload
 
     @classmethod
     def from_dict(cls, value: Mapping[str, Any]) -> DistributionSpec:
@@ -1583,6 +1599,10 @@ class DistributionSpec:
                 state_coordination=StateCoordination(value["state_coordination"]),
                 result_policy=ResultPolicy(value["result_policy"]),
                 policy=policy,
+                allow_single_worker_fit_only=_boolean(
+                    value.get("allow_single_worker_fit_only", False),
+                    "allow_single_worker_fit_only",
+                ),
             )
         except (KeyError, TypeError, ValueError) as exc:
             if isinstance(exc, AlgorithmConfigurationError):

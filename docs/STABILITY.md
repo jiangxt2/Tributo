@@ -99,7 +99,8 @@ from the legacy setup-only propagation rule.
 | `tributo.algorithms.api.support` | `alpha` | Trusted Wheel support evidence, execution semantics, expiry, and revocation |
 | `tributo.algorithms.api.torch_runtime` | `alpha` | Versioned Torch Runtime helpers, Stage identity, checkpoint and reducer contracts |
 | `tributo.algorithms.conformance` | `alpha` | Descriptor-only and installed algorithm Wheel Conformance Testkit |
-| `tributo.algorithms.builtin.*` | `alpha` | Official implementations are included in Tributo; select dependencies with algorithm extras |
+| `tributo.algorithms.builtin.*` | `alpha` | Official implementations are included in Tributo; select dependencies with algorithm extras. DNN and PU have the scoped Stable exception below |
+| `tributo.algorithms.builtin.tabular_torch.descriptor` — `dnn` and `pu` | `stable` within the documented profile | Stable only for `algo run` fit on the documented Linux CPU cluster with Parquet input, `worker_count=2`, and the [listed configuration fields](how-to/training.md#stable-dnn-and-pu-cpu-training). Other profiles, worker counts, and native options retain their existing levels |
 | `tributo.algorithms.builtin.classical.exporter` | `alpha` | Sklearn model export |
 | `tributo.algorithms.builtin.tabular_torch.priors` | `beta` | PU class-prior estimation |
 | `tributo.algorithms.core.builder` — `AlgorithmBuilder` | `alpha` | Provisional sklearn and Custom Ray Function registration builders |

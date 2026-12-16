@@ -31,6 +31,7 @@ from tributo.algorithms.builtin.xlearner.metrics import (
 )
 from tributo.algorithms.builtin.xlearner.model import STAGES, XLearnerModel
 from tributo.algorithms.spi import FrameworkNativeAlgorithm
+from tributo.integrations.algorithm_runtimes.ray_data_config import split_dataset_rows
 from tributo.training.features.ray_execution import prepare_ray_roles
 from tributo.training.features.ray_preprocessing import (
     RayFittedPreprocessing,
@@ -38,18 +39,6 @@ from tributo.training.features.ray_preprocessing import (
 )
 
 _STAGE_LABEL = "__tributo_xlearner_label"
-
-
-def _split_rows(materialized: object, fold_count: int) -> tuple[object, ...]:
-    """Split a materialized Dataset by row indices without dropping rows."""
-    rows = int(cast(Any, materialized).count())
-    base, remainder = divmod(rows, fold_count)
-    boundaries: list[int] = []
-    cursor = 0
-    for index in range(fold_count - 1):
-        cursor += base + (1 if index < remainder else 0)
-        boundaries.append(cursor)
-    return tuple(cast(Any, materialized).split_at_indices(boundaries))
 
 
 def _validate_treatment_batch(batch: object, *, treatment_name: str) -> object:
@@ -82,24 +71,32 @@ def _lossless_folds(
     seed: int,
 ) -> tuple[tuple[object, object], ...]:
     """Create stratified folds as separate treated/control datasets."""
+    from ray.data.expressions import col
+
     treated = (
         cast(Any, dataset)
-        .filter(lambda row: row[treatment_name] == 1)
+        .filter(expr=col(treatment_name) == 1)
         .random_shuffle(seed=seed)
         .materialize()
     )
     control = (
         cast(Any, dataset)
-        .filter(lambda row: row[treatment_name] == 0)
+        .filter(expr=col(treatment_name) == 0)
         .random_shuffle(seed=seed + 1)
         .materialize()
     )
-    if int(treated.count()) < fold_count or int(control.count()) < fold_count:
+    treated_rows = int(treated.count())
+    control_rows = int(control.count())
+    if treated_rows < fold_count or control_rows < fold_count:
         raise AlgorithmExecutionError(
             "X-Learner cross-fitting requires treated and control rows in every fold"
         )
-    treated_folds = _split_rows(treated, fold_count)
-    control_folds = _split_rows(control, fold_count)
+    treated_folds = split_dataset_rows(
+        treated, treated_rows, fold_count, remainder_first=True
+    )
+    control_folds = split_dataset_rows(
+        control, control_rows, fold_count, remainder_first=True
+    )
     return tuple(
         (treated_folds[index], control_folds[index]) for index in range(fold_count)
     )

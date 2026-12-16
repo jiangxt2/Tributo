@@ -242,7 +242,7 @@ def test_fitted_preprocessing_training_and_batch_inference(
 def test_portable_tune_trials_remain_fit_only_on_ray_jobs(
     job_client: JobSubmissionClient,
 ) -> None:
-    """Run two real Tune trials without publishing a production Bundle."""
+    """Keep the completed ASHA trial and prune the weaker fit-only trial."""
     if os.environ.get("TRIBUTO_DOCKER_ALGORITHM_CONTRACT_IT") != "1":
         pytest.fail("portable Tune IT must run in its owned Ray Jobs cluster")
     gate_root = Path(f"/workspace/tributo-work/tributo-tune-{uuid.uuid4().hex}")
@@ -261,6 +261,7 @@ def test_portable_tune_trials_remain_fit_only_on_ray_jobs(
         assert records[0]["num_trials"] == 2
         assert records[0]["num_errors"] == 0
         assert records[0]["trial_seeds"] == [3, 7]
+        assert records[0]["epoch_histories"] == {"3": [1], "7": [1, 2, 3]}
         assert records[0]["bundle_manifests"] == 0
     finally:
         shutil.rmtree(gate_root, ignore_errors=True)
