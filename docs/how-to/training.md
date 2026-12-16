@@ -60,8 +60,8 @@ and call `RayPreprocessorState.capture(instance)`. Pass that state in
 key and `reference_sha256` to its `digest`. The dispatcher creates a
 fresh instance from the supplied state before fitting.
 
-Custom SDK preprocessors use pandas batches and must preserve each row's
-index and order. For native TreeSHAP with fitted preprocessing, set
+A custom SDK preprocessor must preserve each row's index and order in pandas
+batches. For native TreeSHAP with fitted preprocessing, set
 `output.explainability.feature_view` to `model_input`.
 
 Iterative and ensemble checkpoints carry the fitted Ray preprocessing state.
