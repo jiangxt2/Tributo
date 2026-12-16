@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from contextvars import ContextVar
 from dataclasses import replace
 from pathlib import Path
@@ -11,6 +11,7 @@ from typing import Any
 import ray
 from ray.tune import ResultGrid, RunConfig, TuneConfig, Tuner
 from ray.tune.integration.ray_train import TuneReportCallback
+from ray.tune.result import DONE
 from ray.tune.schedulers import (
     ASHAScheduler,
     HyperBandScheduler,
@@ -52,11 +53,34 @@ from tributo.util.annotations import PublicAPI
 _trial_reporter: ContextVar[TuneReportCallback | None] = ContextVar(
     "portable_tune_reporter", default=None
 )
+_trial_round_reporter: ContextVar[_RoundReportCallback | None] = ContextVar(
+    "portable_tune_round_reporter", default=None
+)
 _XGBOOST_REPORT_KEY = "_tributo_xgboost_recovery"
+_TORCH_REPORT_KEY = "_tributo_torch_training"
+
+
+def _intermediate_metrics(
+    values: Mapping[str, Any],
+    metric: str,
+    progress_attr: str,
+    last_progress: float | None,
+) -> tuple[dict[str, int | float], float] | None:
+    if progress_attr not in values:
+        raise JobExecutionError(
+            f"training report is missing progress attribute {progress_attr!r}"
+        )
+    if metric not in values:
+        return None
+    progress = _extract_target_metric(values, progress_attr)
+    if last_progress is not None and progress <= last_progress:
+        return None
+    objective = _extract_target_metric(values, metric)
+    return {metric: objective, progress_attr: progress}, progress
 
 
 class _IntermediateReportCallback(TuneReportCallback):
-    """Forward XGBoost training reports without forwarding its final report."""
+    """Forward periodic Ray Train reports without forwarding final reports."""
 
     def __init__(self, metric: str, progress_attr: str) -> None:
         super().__init__()
@@ -64,30 +88,64 @@ class _IntermediateReportCallback(TuneReportCallback):
         self._progress_attr = progress_attr
         self._last_progress: float | None = None
 
+    @property
+    def progress_attr(self) -> str:
+        return self._progress_attr
+
     def after_report(
         self, run_context: Any, metrics: list[dict[str, Any]], checkpoint: Any
     ) -> None:
         values = metrics[0]
-        phase = values.get(_XGBOOST_REPORT_KEY)
-        if not isinstance(phase, Mapping) or phase.get("phase") != "training":
+        xgboost_phase = values.get(_XGBOOST_REPORT_KEY)
+        torch_phase = values.get(_TORCH_REPORT_KEY)
+        if not any(
+            isinstance(phase, Mapping) and phase.get("phase") == "training"
+            for phase in (xgboost_phase, torch_phase)
+        ):
             return
-        if self._progress_attr not in values:
-            raise JobExecutionError(
-                f"XGBoost training report is missing progress attribute "
-                f"{self._progress_attr!r}"
-            )
-        if self._metric not in values:
-            return
-        progress = _extract_target_metric(values, self._progress_attr)
-        if self._last_progress is not None and progress <= self._last_progress:
-            return
-        objective = _extract_target_metric(values, self._metric)
-        self._last_progress = progress
-        super().after_report(
-            run_context,
-            [{self._metric: objective, self._progress_attr: progress}],
-            None,
+        selected = _intermediate_metrics(
+            values, self._metric, self._progress_attr, self._last_progress
         )
+        if selected is None:
+            return
+        forwarded, self._last_progress = selected
+        super().after_report(run_context, [forwarded], None)
+
+
+class _RoundReportCallback:
+    """Forward iterative optimization rounds from the Tune trainable."""
+
+    def __init__(
+        self,
+        metric: str,
+        progress_attr: str,
+        report: Callable[[dict[str, int | float]], None],
+    ) -> None:
+        self._metric = metric
+        self._progress_attr = progress_attr
+        self._report = report
+        self.last_progress: float | None = None
+
+    def after_round(
+        self,
+        metrics: Mapping[str, int | float],
+        round_index: int,
+        *,
+        intermediate: bool = True,
+    ) -> None:
+        if not intermediate:
+            self.last_progress = round_index + 1
+            return
+        selected = _intermediate_metrics(
+            {**metrics, self._progress_attr: round_index + 1},
+            self._metric,
+            self._progress_attr,
+            self.last_progress,
+        )
+        if selected is None:
+            return
+        forwarded, self.last_progress = selected
+        self._report(forwarded)
 
 
 def _fit_only_plan(plan: ResolvedAlgorithmPlan) -> ResolvedAlgorithmPlan:
@@ -245,6 +303,10 @@ def _validate_tune_config(tune_config: TuneConfig, progress_attr: str | None) ->
         raise JobConfigurationError(
             "progress_attr must be non-empty and differ from the metric"
         )
+    if progress_attr == DONE:
+        raise JobConfigurationError(
+            f"progress_attr {DONE!r} is reserved by Ray Tune for trial completion"
+        )
     scheduler = tune_config.scheduler
     if isinstance(scheduler, str):
         raise JobConfigurationError("portable Tune requires a scheduler object")
@@ -274,8 +336,10 @@ class PortableTuneRunner:
 
     Pass Ray's ``TuneConfig`` and a flat dot-path ``param_space`` dictionary
     for native Tune configuration. Supply a Ray ``RunConfig`` to ``run``.
-    Pass scheduler objects rather than strings. For XGBoost intermediate
-    reports, set ``progress_attr`` and configure ASHA's ``time_attr`` to match.
+    Pass scheduler objects rather than strings. For intermediate reports, set
+    ``progress_attr`` and configure ASHA's ``time_attr`` to match. XGBoost
+    reports periodic boosting rounds, TorchRecipe reports epochs, and iterative
+    optimization reports rounds. Other algorithms retain final-only reporting.
     Torch trials reserve one CPU for the Tune driver. Ray Train reserves the
     workers separately. The Torch strategy runs one trial at a time and
     accepts the default search algorithm or a Ray ``Searcher`` with a limit of one.
@@ -403,7 +467,11 @@ class PortableTuneRunner:
             from ray.train import Checkpoint
 
             from tributo.algorithms import build_algorithm_dispatcher
-            from tributo.training.portable_tune import _trial_reporter
+            from tributo.training.portable_tune import (
+                _RoundReportCallback,
+                _trial_reporter,
+                _trial_round_reporter,
+            )
 
             context = ray_tune.get_context()
             trial_dir = Path(context.get_trial_dir())
@@ -416,24 +484,45 @@ class PortableTuneRunner:
             )
             dispatcher = build_algorithm_dispatcher()
             plan = dispatcher.plan(trial_request, resolution_context)
+            distribution = plan.distribution_spec
             reporter = (
                 _IntermediateReportCallback(metric_name, progress_attr)
                 if progress_attr
-                and plan.distribution_spec is not None
-                and plan.distribution_spec.strategy
-                is DistributionStrategy.FRAMEWORK_NATIVE
-                and isinstance(plan.distribution_spec.policy, FrameworkNativePolicy)
-                and plan.distribution_spec.policy.framework == "xgboost-rabit"
+                and distribution is not None
+                and (
+                    distribution.strategy is DistributionStrategy.RAY_TRAIN_TORCH
+                    or (
+                        distribution.strategy is DistributionStrategy.FRAMEWORK_NATIVE
+                        and isinstance(distribution.policy, FrameworkNativePolicy)
+                        and distribution.policy.framework == "xgboost-rabit"
+                    )
+                )
+                else None
+            )
+            round_reporter = (
+                _RoundReportCallback(metric_name, progress_attr, ray_tune.report)
+                if progress_attr
+                and distribution is not None
+                and distribution.strategy
+                is DistributionStrategy.RAY_ITERATIVE_OPTIMIZATION
                 else None
             )
             token = _trial_reporter.set(reporter)
+            round_token = _trial_round_reporter.set(round_reporter)
             try:
                 result = dispatcher.execute_plan(_fit_only_plan(plan), input_context)
             finally:
+                _trial_round_reporter.reset(round_token)
                 _trial_reporter.reset(token)
             metric = _extract_target_metric(result.execution.metrics, metric_name)
             metrics = {metric_name: metric}
-            if progress_attr and progress_attr in result.execution.metrics:
+            if (
+                progress_attr
+                and round_reporter is not None
+                and round_reporter.last_progress is not None
+            ):
+                metrics[progress_attr] = round_reporter.last_progress
+            elif progress_attr and progress_attr in result.execution.metrics:
                 metrics[progress_attr] = _extract_target_metric(
                     result.execution.metrics, progress_attr
                 )

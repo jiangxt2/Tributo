@@ -63,6 +63,10 @@ from tributo.integrations.algorithm_runtimes.joblib_estimator import (
 from tributo.integrations.algorithm_runtimes.parallel_ensemble import (
     RayParallelUnitRuntime,
 )
+from tributo.training.portable_tune import (
+    _RoundReportCallback,
+    _trial_round_reporter,
+)
 
 from .conftest import make_spec, request_for
 
@@ -339,15 +343,24 @@ def test_parallel_ensemble_checkpoint_resumes_and_rejects_corruption(
 @pytest.mark.slow
 def test_iterative_runtime_proves_round_coverage_and_checkpoint(tmp_path) -> None:
     checkpoint = tmp_path / "logistic-checkpoint"
-    result = _execute(
-        DistributionStrategy.RAY_ITERATIVE_OPTIMIZATION,
-        RayIterativeOptimizationRuntime(),
-        config={
-            "feature_count": 2,
-            "runtime": {"checkpoint_dir": str(checkpoint)},
-        },
-    )
+    reports = []
+    reporter = _RoundReportCallback("loss", "round", reports.append)
+    token = _trial_round_reporter.set(reporter)
+    try:
+        result = _execute(
+            DistributionStrategy.RAY_ITERATIVE_OPTIMIZATION,
+            RayIterativeOptimizationRuntime(),
+            config={
+                "feature_count": 2,
+                "runtime": {"checkpoint_dir": str(checkpoint)},
+            },
+        )
+    finally:
+        _trial_round_reporter.reset(token)
 
+    assert [report["round"] for report in reports] == [1, 2, 3]
+    assert reporter.last_progress == 4
+    assert all(report["loss"] > 0 for report in reports)
     receipt = result.execution_receipt
     assert receipt is not None
     assert receipt.distributed is True
