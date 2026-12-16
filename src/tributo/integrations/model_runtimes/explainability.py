@@ -149,6 +149,7 @@ class BundleExplainabilityModelProvider:
                 storage_profile=request.storage_profile,
                 expected_manifest_sha256=hashlib.sha256(manifest_bytes).hexdigest(),
                 use_case="batch",
+                _allow_fitted_preprocessing=True,
             )
             artifact = runtime.artifact
             capability = get_default_capability_registry().for_flavor(
@@ -171,6 +172,13 @@ class BundleExplainabilityModelProvider:
                     "booster/objective capability contract"
                 )
             if native:
+                if (
+                    runtime.fitted_preprocessing is not None
+                    and request.feature_view == "raw"
+                ):
+                    raise ValueError(
+                        "native TreeSHAP requires model_input columns for a preprocessed Bundle"
+                    )
                 context = _native_runtime_context(
                     runtime,
                     manifest=manifest,
@@ -214,18 +222,26 @@ def _prediction_runtime_context(
     input_dtypes = tuple(np.dtype(dtype) for dtype in runtime.model.input_dtypes)
     input_shapes = tuple(runtime.model.input_shapes)
     output_names = tuple(runtime.model.output_names)
-    preprocessor = load_onnx_preprocessor(runtime)
+    from tributo.inference.preprocessing import BundlePreprocessing
+
+    preprocessor = runtime.fitted_preprocessing or load_onnx_preprocessor(runtime)
     feature_map = load_onnx_feature_map(runtime)
     if preprocessor is not None and request.feature_view == "raw":
-        if feature_map is None:
-            raise ValueError(
-                "raw DNN/PU explainability requires a verified feature_map.json"
+        if isinstance(preprocessor, BundlePreprocessing):
+            if preprocessor.raw_columns != preprocessor.output_columns:
+                raise ValueError(
+                    "raw explanation requires a one-to-one feature binding"
+                )
+        else:
+            if feature_map is None:
+                raise ValueError(
+                    "raw DNN/PU explainability requires a verified feature_map.json"
+                )
+            validate_feature_map(
+                feature_map,
+                tuple(feature.name for feature in preprocessor.features),
+                input_names,
             )
-        validate_feature_map(
-            feature_map,
-            tuple(feature.name for feature in preprocessor.features),
-            input_names,
-        )
     feature_names = onnx_feature_names(request, input_names, preprocessor)
 
     def predict(values: np.ndarray) -> np.ndarray:
@@ -470,6 +486,19 @@ def onnx_feature_names(
     input_names: tuple[str, ...],
     preprocessor: Any | None,
 ) -> tuple[str, ...]:
+    from tributo.inference.preprocessing import BundlePreprocessing
+
+    if isinstance(preprocessor, BundlePreprocessing):
+        if request.feature_view == "raw":
+            return request.feature_columns or preprocessor.raw_columns
+        if (
+            request.feature_columns
+            and request.feature_columns != preprocessor.output_columns
+        ):
+            raise ValueError(
+                "model feature binding does not match fitted feature order"
+            )
+        return preprocessor.output_columns
     if request.feature_columns:
         return tuple(request.feature_columns)
     if preprocessor is not None:
@@ -487,6 +516,8 @@ def build_onnx_inputs(
     preprocessor: Any | None,
     feature_view: str,
 ) -> dict[str, np.ndarray]:
+    from tributo.inference.preprocessing import BundlePreprocessing
+
     values = np.asarray(values)
     if values.ndim != 2:
         raise ValueError(f"ONNX explainability input must be 2-D, got {values.shape}")
@@ -496,26 +527,37 @@ def build_onnx_inputs(
     transformed: dict[str, np.ndarray] | None = None
     if preprocessor is not None and feature_view == "raw":
         positions = {name: index for index, name in enumerate(feature_names)}
-        missing = [
-            feature.name
-            for feature in preprocessor.features
-            if feature.name not in positions
-        ]
+        raw_names = (
+            preprocessor.raw_columns
+            if isinstance(preprocessor, BundlePreprocessing)
+            else tuple(feature.name for feature in preprocessor.features)
+        )
+        missing = [name for name in raw_names if name not in positions]
         if missing:
             raise ValueError(
                 f"raw explainability input is missing preprocessor features {missing}"
             )
-        raw = {
-            feature.name: values[:, positions[feature.name]]
-            for feature in preprocessor.features
-        }
+        raw = {name: values[:, positions[name]] for name in raw_names}
         transformed = preprocessor.transform(raw)
 
     if transformed is not None:
-        missing = [name for name in input_names if name not in transformed]
-        if missing:
-            raise ValueError(f"preprocessor output is missing ONNX inputs {missing}")
-        arrays = [transformed[name] for name in input_names]
+        if (
+            isinstance(preprocessor, BundlePreprocessing)
+            and len(input_names) == 1
+            and len(input_shapes[0]) == 2
+        ):
+            arrays = [
+                np.column_stack(
+                    [transformed[name] for name in preprocessor.output_columns]
+                )
+            ]
+        else:
+            missing = [name for name in input_names if name not in transformed]
+            if missing:
+                raise ValueError(
+                    f"preprocessor output is missing ONNX inputs {missing}"
+                )
+            arrays = [transformed[name] for name in input_names]
     elif len(input_names) == 1:
         arrays = [values]
     else:

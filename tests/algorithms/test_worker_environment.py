@@ -194,7 +194,7 @@ def test_inactive_variant_still_conflicts_with_installed_active_variant(
     [
         ("iterative_optimization", "_compute_update", (None, None, "digest", 0, 0, ())),
         ("parallel_ensemble", "_fit_units", (None, (), 0, ())),
-        ("joblib_estimator", "_fit_estimator", (None, "run", ())),
+        ("joblib_estimator", "_fit_estimator", ()),
     ],
 )
 def test_decomposition_workers_check_alternatives_before_loading_algorithm(
@@ -213,7 +213,10 @@ def test_decomposition_workers_check_alternatives_before_loading_algorithm(
     monkeypatch.setattr(module, "actual_versions", fail)
     worker = getattr(module, worker_name)
     with pytest.raises(AlgorithmDependencyError, match="preflight failed"):
-        worker._function(plan, *args)
+        if module_name == "joblib_estimator":
+            worker._function(SimpleNamespace(plan=plan))
+        else:
+            worker._function(plan, *args)
 
 
 @pytest.mark.parametrize(

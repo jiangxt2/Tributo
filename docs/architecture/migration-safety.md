@@ -24,6 +24,16 @@ for examples.
 
 - Use [portable algorithm execution](../how-to/training.md) for training.
 - Use [`InferenceRequest`](../how-to/inference.md) for batch inference.
+- Replace legacy `PreprocessingSpec` and `FeatureTransformer` fitting with
+  [Ray Data preprocessing](../how-to/training.md#configure-ray-data-preprocessing).
+  Keep the recorded digest and column order when passing already-prepared
+  features to a legacy Bundle. Retrain and republish to serve raw features.
+  Ray inherits its own category, missing-value, and scaling semantics.
+- For Bundles with fitted preprocessing, use a standalone
+  [`InferenceRequest`](../how-to/inference.md#supply-preprocessing-when-required)
+  in place of `PostTrainingInferenceAction` for batch scoring. Use the
+  [Bundle-backed HTTP or gRPC deployment](../how-to/serving.md#serve-a-bundle-with-fitted-preprocessing)
+  in place of `IdentityPredictor` for online scoring.
 - See the [serving guide](../how-to/serving.md#migrate-the-legacy-llm-service)
   and [MLflow migration guide](../how-to/mlflow.md) for removed integration paths.
 

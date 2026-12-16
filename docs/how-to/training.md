@@ -24,6 +24,48 @@ to isolate compute nodes. The selector controls task placement. The network
 policy controls connectivity. Leave `cpu_io` out to use the default execution
 path.
 
+## Configure Ray Data preprocessing
+
+Set the optional `preprocessing` field on the algorithm execution JSON. The
+example retains `age` and supplies `spend_scaled` to the model after filling
+missing values in `spend` and scaling it with training statistics.
+
+```json
+{
+  "kind": "ray_data",
+  "steps": [
+    {"name": "SimpleImputer", "kwargs": {"columns": ["spend"], "strategy": "mean"}},
+    {"name": "MinMaxScaler", "kwargs": {"columns": ["spend"], "output_columns": ["spend_scaled"]}}
+  ],
+  "output_columns": ["age", "spend_scaled"]
+}
+```
+
+Put the raw columns in `input.features`. Step names come from the installed
+Ray Data public preprocessor exports. Use `args` and `kwargs` for Ray's
+constructor arguments. Steps run in order. Specify `output_columns` when
+steps create or rename columns. A fixed-length vector column expands into
+ordered `<column>__<index>` model columns. The model still determines which
+input dtypes and shapes it can consume.
+
+Use `label_steps` for a separate Ray pipeline over the training label. If a
+step creates a separate transformed label column, set `label_output_column`
+to that name. Prediction requests contain features only. X-Learner fits its
+preprocessing on each fold's training rows and uses the final fit for its
+published Bundle.
+
+For Ray constructors that take Python objects, create a native preprocessor
+and call `RayPreprocessorState.capture(instance)`. Pass that state in
+`InputExecutionContext.values` and set `preprocessing.reference` to its
+key and `reference_sha256` to its `digest`. The dispatcher creates a
+fresh instance from the supplied state before fitting.
+
+Iterative and ensemble checkpoints carry the fitted Ray preprocessing state.
+On resume, use the same feature and preprocessing configuration. Set
+`trusted_checkpoint` in the preprocessing configuration to load a
+checkpoint you produced or explicitly trust when it contains executable
+Ray state.
+
 ## Set native algorithm parameters
 
 Place native options in the selected implementation's `algorithm_config`.
@@ -66,6 +108,10 @@ The training request uses ordered numeric features `usage` and `tenure` and an
 integer binary label. It binds independent training and validation inputs. The
 binary classifier selects on validation log loss and uses two Ray Train workers.
 Allow enough Parquet blocks to give both workers input.
+
+For an XGBoost `output.checkpoint_evaluation` callback, supply model-ready
+features in the order given by the callback's `feature_names` argument.
+Use evaluation batches already transformed with the fitted state used for training.
 
 Empty-shard recovery applies to fresh XGBoost fits. Once a worker restores a
 checkpoint, an empty shard raises a training error handled by the configured Ray

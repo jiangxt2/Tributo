@@ -404,12 +404,27 @@ class IngestionInputRuntimeAdapter:
             try:
                 partitions: tuple[RayDataHandle | _RayDataIteratorPayload, ...]
                 if plan.runtime.topology is RuntimeTopology.RAY_ITERATIVE_OPTIMIZATION:
-                    # The split already materializes the data. Count those same
-                    # shards before dispatch to avoid executing the source twice.
-                    shards = lease.handle.dataset.split(
-                        plan.runtime.worker_count,
-                        equal=False,
+                    from tributo.training.features.ray_execution import (
+                        fitted_preprocessing_digest,
                     )
+
+                    if fitted_preprocessing_digest(plan) is not None:
+                        from tributo.integrations.algorithm_runtimes.ray_data_config import (
+                            split_dataset_rows,
+                        )
+
+                        # Ray may fuse a row-preserving transform into a single
+                        # block. Split by rows so each worker still has work.
+                        data = lease.handle.dataset.materialize()
+                        shards = split_dataset_rows(
+                            data, data.count(), plan.runtime.worker_count
+                        )
+                    else:
+                        shards = tuple(
+                            lease.handle.dataset.split(
+                                plan.runtime.worker_count, equal=False
+                            )
+                        )
                     shard_rows = [shard.count() for shard in shards]
                     if any(type(rows) is not int or rows < 0 for rows in shard_rows):
                         raise AlgorithmInputError(

@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib
 import logging
 import os
+import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -128,7 +129,7 @@ def sample_entrypoint():
 
 
 @contextmanager
-def _bounded_ray_local_runtime() -> Iterator[None]:
+def _bounded_ray_local_runtime(*, num_cpus: int = 1) -> Iterator[None]:
     """Own one bounded local Ray runtime for data contract tests."""
     import ray
     from ray._private import ray_constants
@@ -142,7 +143,7 @@ def _bounded_ray_local_runtime() -> Iterator[None]:
                 ray.init(
                     include_dashboard=False,
                     ignore_reinit_error=True,
-                    num_cpus=1,
+                    num_cpus=num_cpus,
                 )
             except (PermissionError, OSError) as exc:
                 pytest.skip(
@@ -165,14 +166,31 @@ def _bounded_ray_local_runtime() -> Iterator[None]:
         yield
     finally:
         if not already_initialized and ray.is_initialized():
-            ray.shutdown()
+            if sys.platform == "darwin":
+                from ray._private import worker
+
+                # The macOS reaper reads an owned pipe that Ray 2.59 leaves
+                # open in the parent. Keep it alive until shutdown kills it.
+                reapers = tuple(
+                    worker._global_node.all_processes.get(
+                        ray_constants.PROCESS_TYPE_REAPER, ()
+                    )
+                )
+                try:
+                    ray.shutdown()
+                finally:
+                    for reaper in reapers:
+                        if reaper.process.stdin is not None:
+                            reaper.process.stdin.close()
+            else:
+                ray.shutdown()
         ray_constants.RAY_ENABLE_UV_RUN_RUNTIME_ENV = previous_uv_runtime_env
 
 
 @pytest.fixture(scope="module")
-def ray_local_runtime() -> Iterator[None]:
+def ray_local_runtime(request: pytest.FixtureRequest) -> Iterator[None]:
     """Run Ray data contract tests in one bounded local runtime per module."""
-    with _bounded_ray_local_runtime():
+    with _bounded_ray_local_runtime(num_cpus=getattr(request, "param", 1)):
         yield
 
 

@@ -124,6 +124,29 @@ def canonical_digest(value: Mapping[str, Any]) -> str:
     return hashlib.sha256(_canonical_json(value).encode("utf-8")).hexdigest()
 
 
+def _normalize_preprocessing(value: Mapping[str, Any]) -> Mapping[str, Any]:
+    from tributo.training.features.fitted import PreprocessingSpec
+    from tributo.training.features.ray_preprocessing import RayPreprocessingSpec
+
+    try:
+        raw = deep_thaw(deep_freeze(value))
+        _canonical_json(raw)
+        if raw.get("kind") == "ray_data":
+            return FrozenDict(
+                RayPreprocessingSpec.model_validate(raw).model_dump(mode="json")
+            )
+        legacy = PreprocessingSpec.model_validate(raw)
+    except (TypeError, ValueError) as exc:
+        raise AlgorithmConfigurationError(
+            "invalid preprocessing specification"
+        ) from exc
+    if legacy.model_input_order != "fitted":
+        raise AlgorithmConfigurationError(
+            "preprocessing requires an explicit fitted model input order"
+        )
+    return FrozenDict(legacy.model_dump(mode="json"))
+
+
 @PublicAPI(stability="alpha")
 class AlgorithmOperation(str, Enum):
     """Bounded operations implemented by the first portable execution slice."""
@@ -1441,20 +1464,9 @@ class AlgorithmRequest:
         _canonical_json(deep_thaw(frozen))
         object.__setattr__(self, "algorithm_config", frozen)
         if self.preprocessing is not None:
-            from tributo.training.features.fitted import PreprocessingSpec
-
-            try:
-                spec = PreprocessingSpec.model_validate(self.preprocessing)
-                frozen_spec = deep_freeze(spec.model_dump(mode="json"))
-            except (TypeError, ValueError) as exc:
-                raise AlgorithmConfigurationError(
-                    "invalid preprocessing specification"
-                ) from exc
-            if spec.model_input_order != "fitted":
-                raise AlgorithmConfigurationError(
-                    "preprocessing requires an explicit fitted model input order"
-                )
-            object.__setattr__(self, "preprocessing", frozen_spec)
+            object.__setattr__(
+                self, "preprocessing", _normalize_preprocessing(self.preprocessing)
+            )
 
     @property
     def input_bindings(self) -> InputBindingSet:
@@ -1554,20 +1566,9 @@ class ResolvedAlgorithmPlan:
         object.__setattr__(self, "operation", operation)
         object.__setattr__(self, "algorithm_config", deep_freeze(self.algorithm_config))
         if self.preprocessing is not None:
-            from tributo.training.features.fitted import PreprocessingSpec
-
-            try:
-                spec = PreprocessingSpec.model_validate(self.preprocessing)
-                frozen_spec = deep_freeze(spec.model_dump(mode="json"))
-            except (TypeError, ValueError) as exc:
-                raise AlgorithmConfigurationError(
-                    "invalid resolved preprocessing specification"
-                ) from exc
-            if spec.model_input_order != "fitted":
-                raise AlgorithmConfigurationError(
-                    "preprocessing requires an explicit fitted model input order"
-                )
-            object.__setattr__(self, "preprocessing", frozen_spec)
+            object.__setattr__(
+                self, "preprocessing", _normalize_preprocessing(self.preprocessing)
+            )
         if (
             not isinstance(self.config_digest, str)
             or _DIGEST.fullmatch(self.config_digest) is None

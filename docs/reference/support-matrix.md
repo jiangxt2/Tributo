@@ -96,6 +96,7 @@ the corresponding extra before execution; see the
 | --- | --- | --- |
 | Ray Tune | Alpha | Portable, capability-gated algorithms only |
 | Ray Train runtime | V2 | Tributo selects V2 for the Ray Train-backed algorithms it launches |
+| Ray Data feature preprocessing | Alpha | Built-in tabular algorithms share the native Ray pipeline. X-Learner fits each fold independently. Model input contracts determine which Ray output types are usable. |
 | Portable distributed execution | Alpha | Explicit collective, framework-native, and bounded tree-MapReduce strategies; owned local and attached cluster profiles share one contract |
 | Constrained algorithm descriptor SPI | Alpha | Trusted packages from the selected image or a validated Job artifact; no arbitrary dependency resolution, isolation, hot reload, or PluginManager lifecycle |
 | Algorithm Wheel distribution | Alpha | Image Profiles plus code-only `py_modules` Wheels by default; opt-in offline Wheelhouse installs use `--no-index`, an attested manifest, and the existing entry-point registry. No online dependency resolution or untrusted-code sandbox is provided |
@@ -153,9 +154,10 @@ real-model tests. Transformers 5.x export requires PyTorch 2.11 or newer, while
 the shared PyTorch extra retains its lower minimum for 4.x compatibility. The
 general `hf` extra does not impose these exporter-specific bounds.
 
-For DNN/PU artifacts without fitted preprocessing state, bind
-already-preprocessed columns in batch requests. Artifacts with fitted state
-require an explicit `raw` or `prepared` mode and support batch inference only.
+For artifacts without fitted preprocessing state, bind model-ready columns.
+Artifacts with Ray preprocessing state require an explicit `raw` or
+`prepared` mode in batch inference and in online deployments supported by
+the model flavor. Legacy fitted states validate prepared inputs.
 See [batch inference](../how-to/inference.md#bundle-aware-request) for the input
 bindings and digest requirements.
 

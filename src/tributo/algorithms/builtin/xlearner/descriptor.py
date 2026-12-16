@@ -97,6 +97,7 @@ X_LEARNER_DESCRIPTOR = AlgorithmBuilder.from_distributed_algorithm(
             "DistributedXLearner.collect_evidence"
         ),
         component_stages=STAGES,
+        cross_fitted_preprocessing=True,
     ),
     package_name=_PACKAGE,
     package_version=_VERSION,

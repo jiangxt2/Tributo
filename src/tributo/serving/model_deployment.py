@@ -21,6 +21,7 @@ from tributo._common.model_input_contract import (
     validate_named_inputs,
 )
 from tributo._common.reporting.session import bootstrap_producer, reporting_context
+from tributo.inference.kernel import _build_input_tensor
 from tributo.serving.observability import InferenceContext, log_inference_audit
 from tributo.serving.schema import PredictRequest, PredictResponse, request_to_inputs
 
@@ -97,7 +98,11 @@ class ONNXModel:
 
         loader = BundleModelLoader()
         self._runtime = loader.open(
-            bundle_uri, role=role, unsafe=unsafe, storage_profile=storage_profile
+            bundle_uri,
+            role=role,
+            unsafe=unsafe,
+            storage_profile=storage_profile,
+            _allow_fitted_preprocessing=True,
         )
         self.input_name = self._runtime.model.input_names[0]
         self._input_names = tuple(self._runtime.model.input_names)
@@ -277,7 +282,7 @@ class ONNXModel:
         ``request_to_inputs`` — the versioned ``inputs`` protocol works
         on raw model paths too (it is never silently dropped).
         """
-        inputs = request_to_inputs(request, self.input_name)
+        inputs = self.prepare_request_inputs(request)
         validate_named_inputs(
             inputs,
             expected_names=self._input_names,
@@ -290,6 +295,48 @@ class ONNXModel:
                 np.asarray(result[name]) for name in self._runtime.model.output_names
             ]
         return [np.asarray(o) for o in self._session.run(None, inputs)]
+
+    def prepare_request_inputs(self, request: PredictRequest) -> dict[str, np.ndarray]:
+        """Share raw and prepared feature binding between HTTP and gRPC."""
+        fitted = getattr(self._runtime, "fitted_preprocessing", None)
+        config = request.preprocessing
+        if (fitted is None) != (config is None):
+            raise ValueError("prediction preprocessing mode must match the Bundle")
+        if config is None:
+            return request_to_inputs(request, self.input_name)
+        assert fitted is not None
+        if config.mode == "prepared":
+            fitted.validate_input(config, request.feature_columns)
+            return request_to_inputs(request, self.input_name)
+        assert request.raw is not None
+        fitted.validate_input(config, fitted.output_columns)
+        batch = fitted.transform(request.raw)
+        if len(self._input_names) == 1 and len(self._input_shapes[0] or ()) == 2:
+            return {
+                self._input_names[0]: _build_input_tensor(
+                    batch,
+                    columns=fitted.output_columns,
+                    dtype=self._input_dtypes[0],
+                    single_column_mode="vector",
+                    null_policy="error",
+                    nan_policy="allow",
+                )
+            }
+        if tuple(self._input_names) != fitted.output_columns:
+            raise ValueError(
+                "Bundle model signature does not match preprocessed columns"
+            )
+        return {
+            name: _build_input_tensor(
+                batch,
+                columns=(name,),
+                dtype=dtype,
+                single_column_mode="scalar",
+                null_policy="error",
+                nan_policy="allow",
+            )
+            for name, dtype in zip(self._input_names, self._input_dtypes, strict=True)
+        }
 
     def predict_numpy(
         self,

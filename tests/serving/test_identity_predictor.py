@@ -237,7 +237,9 @@ def test_first_party_torch_bundle_loads_matching_preprocessor(
 
     predictor = IdentityPredictor(bundle_uri=str(bundle))
     try:
-        result = predictor.predict({"float_input": [0.25, 0.75]})
+        with pytest.raises(ValueError, match="requires prepared inputs"):
+            predictor.predict({"float_input": [0.25, 0.75]})
+        result = predictor.predict({"float_input": [0.25, 0.75]}, prepared=True)
     finally:
         predictor.close()
 

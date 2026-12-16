@@ -26,8 +26,7 @@ logger = logging.getLogger(__name__)
 class IdentityPredictor:
     """Identity mining online predictor.
 
-    Loads ONNX model and preprocessing parameters, accepts raw feature dictionaries,
-    performs preprocessing then calls ONNXModel for inference, returns probabilities.
+    Loads an ONNX model and the feature layout of legacy model artifacts.
 
     Attributes:
         model: ONNX inference model.
@@ -282,6 +281,8 @@ class IdentityPredictor:
         self,
         features: dict[str, Any],
         threshold: float = 0.5,
+        *,
+        prepared: bool = False,
     ) -> dict[str, Any]:
         """Predict a single sample.
 
@@ -295,17 +296,7 @@ class IdentityPredictor:
             - prediction: Predicted class (0 or 1)
             - features: Preprocessed features (optional)
         """
-        # Preprocessing
-        if self.transformer is not None:
-            # Convert single sample to array format
-            input_data = {k: np.array([v]) for k, v in features.items()}
-            processed = self.transformer.transform(input_data)
-        else:
-            # No preprocessor, use raw features directly
-            processed = {
-                k: np.array([v], dtype=np.float32 if isinstance(v, float) else np.int64)
-                for k, v in features.items()
-            }
+        processed = self._prepare_inputs([features], prepared=prepared)
 
         # Inference - using ONNXModel public method
         ort_inputs = {}
@@ -335,6 +326,8 @@ class IdentityPredictor:
         self,
         features_list: list[dict[str, Any]],
         threshold: float = 0.5,
+        *,
+        prepared: bool = False,
     ) -> list[dict[str, Any]]:
         """Batch prediction.
 
@@ -348,22 +341,7 @@ class IdentityPredictor:
         if not features_list:
             return []
 
-        # Preprocessing
-        if self.transformer is not None:
-            # Convert multiple samples to array format
-            keys = features_list[0].keys()
-            input_data = {k: np.array([f[k] for f in features_list]) for k in keys}
-            processed = self.transformer.transform(input_data)
-        else:
-            keys = features_list[0].keys()
-            processed = {}
-            for k in keys:
-                values = [f[k] for f in features_list]
-                sample_val = values[0]
-                if isinstance(sample_val, float):
-                    processed[k] = np.array(values, dtype=np.float32)
-                else:
-                    processed[k] = np.array(values, dtype=np.int64)
+        processed = self._prepare_inputs(features_list, prepared=prepared)
 
         # Inference - using ONNXModel public method
         ort_inputs = {}
@@ -386,6 +364,31 @@ class IdentityPredictor:
             }
             for p in probs
         ]
+
+    def _prepare_inputs(
+        self, records: list[dict[str, Any]], *, prepared: bool
+    ) -> dict[str, np.ndarray]:
+        if self.transformer is not None and not prepared:
+            raise ValueError(
+                "legacy preprocessing requires prepared inputs or retraining with Ray Data"
+            )
+        types = {
+            feature.name: np.int64 if isinstance(feature, SparseFeat) else np.float32
+            for feature in getattr(self, "features", ())
+        }
+        if types and set(records[0]) != set(types):
+            raise ValueError(
+                "prepared input columns do not match the model feature configuration"
+            )
+        return {
+            name: np.asarray(
+                [row[name] for row in records],
+                dtype=types.get(
+                    name, np.float32 if isinstance(value, float) else np.int64
+                ),
+            )
+            for name, value in records[0].items()
+        }
 
     def _predict_probabilities(self, inputs: dict[str, np.ndarray]) -> np.ndarray:
         """Select probability outputs by name, or apply sigmoid to logits."""

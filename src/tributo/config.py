@@ -189,6 +189,7 @@ class AlgorithmExecutionConfig(StrictConfigModel):
     worker_count: int = Field(ge=1)
     input: AlgorithmInputConfig
     algorithm_config: dict[str, Any]
+    preprocessing: dict[str, Any] | None = None
     operation: AlgorithmOperation = AlgorithmOperation.FIT
     implementation_id: str | None = None
     resources_per_worker: AlgorithmWorkerResourcesConfig | None = None

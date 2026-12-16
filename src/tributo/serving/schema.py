@@ -11,8 +11,9 @@ import math
 from typing import Any
 
 import numpy as np
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, JsonValue, model_validator
 
+from tributo.inference.contracts import PreprocessingInput
 from tributo.util.annotations import PublicAPI
 
 #: Canonical dtype names → numpy dtype mapping for versioned inputs.
@@ -122,6 +123,9 @@ class PredictRequest(BaseModel):
     schema_version: int = Field(default=1, ge=1, le=1)
     inputs: list[PredictInput] | None = None
     features: list[list[float]] | None = None
+    preprocessing: PreprocessingInput | None = None
+    raw: dict[str, list[JsonValue]] | None = None
+    feature_columns: tuple[str, ...] = ()
     return_probs: bool = Field(
         default=True,
         description="Whether classification model returns probabilities; False returns only the label",
@@ -129,6 +133,28 @@ class PredictRequest(BaseModel):
 
     @model_validator(mode="after")
     def _check_input_mode(self) -> "PredictRequest":
+        if self.preprocessing is not None and self.preprocessing.mode == "raw":
+            if not self.raw or self.inputs is not None or self.features is not None:
+                raise ValueError("raw preprocessing requires only raw input columns")
+            if self.feature_columns or set(self.raw) != set(
+                self.preprocessing.raw_columns
+            ):
+                raise ValueError(
+                    "raw serving input does not match its declared columns"
+                )
+            lengths = {len(values) for values in self.raw.values()}
+            if len(lengths) != 1 or 0 in lengths:
+                raise ValueError("raw columns require an equal, nonempty batch length")
+            return self
+        if self.raw is not None:
+            raise ValueError("raw columns require raw preprocessing mode")
+        if self.preprocessing is not None:
+            if self.inputs is None or not self.feature_columns:
+                raise ValueError(
+                    "prepared mode requires named inputs and feature_columns"
+                )
+        elif self.feature_columns:
+            raise ValueError("feature_columns requires prepared preprocessing mode")
         if self.inputs is not None and self.features is not None:
             raise ValueError(
                 "inputs (versioned) and features (legacy) are mutually "

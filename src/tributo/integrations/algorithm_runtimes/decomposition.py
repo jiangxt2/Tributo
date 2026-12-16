@@ -10,7 +10,6 @@ from typing import Any, cast
 
 import ray
 
-from tributo._common.cpu_io import cpu_io_call
 from tributo.algorithms.api import (
     AlgorithmConfigurationError,
     AlgorithmExecutionError,
@@ -26,6 +25,7 @@ from tributo.algorithms.core.worker import (
     _validate_module_digest,
 )
 from tributo.algorithms.spi import FittedModelEvaluator, PreparedInput
+from tributo.training.features.ray_preprocessing import RayFittedPreprocessing
 
 
 def load_algorithm(
@@ -197,6 +197,7 @@ def execution_result(
     plan: ResolvedAlgorithmPlan,
     run_id: str,
     metrics: Mapping[str, int | float] | None = None,
+    fitted_preprocessing: RayFittedPreprocessing | None = None,
 ) -> AlgorithmExecutionResult:
     """Apply FIT_ONLY or the declared Bundle exporter to one final model."""
     distribution = plan.distribution_spec
@@ -219,8 +220,15 @@ def execution_result(
         raise AlgorithmConfigurationError(
             "decomposition exporter reference is not callable"
         )
-    result = cpu_io_call(
-        plan.runtime.cpu_io, exporter, model=model, plan=plan, run_id=run_id
+    from tributo.training.features.ray_execution import export_with_ray_preprocessing
+
+    result = export_with_ray_preprocessing(
+        plan.runtime.cpu_io,
+        exporter,
+        model=model,
+        plan=plan,
+        run_id=run_id,
+        fitted_preprocessing=fitted_preprocessing,
     )
     if not isinstance(result, AlgorithmExecutionResult):
         raise AlgorithmExecutionError(

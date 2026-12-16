@@ -151,7 +151,9 @@ def test_preprocessing_is_pinned_in_the_algorithm_plan() -> None:
     assert configured.to_dict()["preprocessing"]["features"][0]["name"] == "x"
     configured.validate_integrity()
     coordinator = AlgorithmRunCoordinator(resolvers={}, input_adapters={}, runtimes={})
-    with pytest.raises(AlgorithmConfigurationError, match="not yet connected"):
+    with pytest.raises(
+        AlgorithmConfigurationError, match="legacy preprocessing is retired"
+    ):
         coordinator.execute(configured, InputExecutionContext(values={}))
 
 

@@ -28,6 +28,32 @@ All serving replicas need read access to the Bundle. Use the
 [support matrix](../reference/support-matrix.md#serving-and-streaming) for
 transport and model compatibility.
 
+## Serve a Bundle with fitted preprocessing
+
+Send a preprocessing mode with each prediction request. An HTTP request for
+raw inputs can supply column arrays with strings and nulls.
+
+```json
+{
+  "preprocessing": {"mode": "raw", "raw_columns": ["age", "city"]},
+  "raw": {"age": [34, null], "city": ["Boston", "Seattle"]}
+}
+```
+
+Use the Bundle's raw column order. For prepared inputs, send named `inputs`,
+`feature_columns` in model order, and
+`preprocessing={"mode":"prepared","state_sha256":"<manifest-file-sha256>"}`.
+The server validates the digest and feature binding before predicting.
+
+On gRPC, use `PredictRequest.preprocessing` for both modes. Put the UTF-8
+JSON object of raw column arrays in `raw_columns_json` for raw requests.
+For prepared requests, supply `feature_columns` and `state_sha256` in the
+preprocessing message and send the existing typed tensor fields.
+
+Enable `unsafe` at deployment time when the Bundle comes from a trusted
+source and its raw preprocessing requires executable Ray state. Prepared
+requests verify the same state identity without loading the Ray object.
+
 ## Migrate the legacy LLM service
 
 Use the current Ray Serve deployment path for new workloads. For the legacy

@@ -358,6 +358,11 @@ def export_result(
         feature_schema={"feature_names": list(result.feature_names)},
         metadata={"causal_study": report, "framework": "xgboost"},
         source_fingerprint=result.composition_digest,
+        fitted_preprocessing=(
+            result.preprocessing.model_dump(mode="json")
+            if result.preprocessing is not None
+            else None
+        ),
         checkpoint_contract=ExportCheckpointV1(
             trainer_type="x_learner",
             architecture_id="x_learner",

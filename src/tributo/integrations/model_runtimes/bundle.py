@@ -11,11 +11,9 @@ import numpy as np
 
 from tributo._common.cpu_io import CpuIOConfig, cpu_io_call
 from tributo.exporting.bundle_reader import BundleReader
-from tributo.exporting.executor import FITTED_PREPROCESSING_FILE
-from tributo.exporting.runtime import BundleModelLoader, BundleModelRuntime
+from tributo.exporting.runtime import BundleModelLoader
 from tributo.inference.contracts import ResolvedModelSelection
 from tributo.inference.kernel import PredictionKernel, PredictionKernelFactory
-from tributo.training.features.fitted import FittedPreprocessing
 from tributo.util.annotations import PublicAPI
 
 
@@ -71,17 +69,11 @@ class BundlePredictionKernelFactory:
         if self.model.preprocessing_sha256 is not None:
             options["_allow_fitted_preprocessing"] = True
         runtime = BundleModelLoader().open(bundle_uri, **options)
-        if self.model.preprocessing_sha256 is None:
-            return runtime
-        try:
-            path = runtime.resolved_artifact.path_for(FITTED_PREPROCESSING_FILE)
-            state = FittedPreprocessing.model_validate_json(path.read_bytes())
-            if state.digest != self.model.preprocessing_sha256:
-                raise ValueError("fitted preprocessing state digest mismatch")
-            return _FittedBundleKernel(runtime, state)
-        except BaseException:
+        state = getattr(runtime, "fitted_preprocessing", None)
+        if getattr(state, "digest", None) != self.model.preprocessing_sha256:
             runtime.close()
-            raise
+            raise ValueError("fitted preprocessing state digest mismatch")
+        return runtime
 
 
 def _read_model_snapshot(
@@ -114,7 +106,7 @@ class _StagedBundleKernel:
     staging: TemporaryDirectory[str]
 
     @property
-    def fitted_preprocessing(self) -> FittedPreprocessing | None:
+    def fitted_preprocessing(self) -> Any:
         return getattr(self.kernel, "fitted_preprocessing", None)
 
     def predict(self, inputs: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
@@ -125,20 +117,6 @@ class _StagedBundleKernel:
             self.kernel.close()
         finally:
             self.staging.cleanup()
-
-
-@dataclass
-class _FittedBundleKernel:
-    """Expose verified fitted state without leaking Bundle files to inference."""
-
-    runtime: BundleModelRuntime
-    fitted_preprocessing: FittedPreprocessing
-
-    def predict(self, inputs: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
-        return self.runtime.predict(inputs)
-
-    def close(self) -> None:
-        self.runtime.close()
 
 
 @PublicAPI(stability="alpha")

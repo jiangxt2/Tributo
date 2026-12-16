@@ -1,19 +1,10 @@
-"""Ray Jobs checks for fitting and replaying portable preprocessing state."""
+"""External Ray Jobs coverage for native preprocessing fit boundaries."""
 
-import numpy as np
-import pandas as pd
 import pytest
 import ray
 
-from tributo.training.features.fitted import (
-    CategoricalFeature,
-    FittedPreprocessing,
-    NumericFeature,
-    PreprocessingSpec,
-    apply_preprocessing,
-    fit_and_apply_roles,
-    fit_preprocessing,
-)
+from tributo.training.features.ray_execution import prepare_ray_roles
+from tributo.training.features.ray_preprocessing import RayPreprocessingSpec
 
 
 @pytest.fixture
@@ -30,81 +21,33 @@ def ray_cluster():
 
 @pytest.mark.integration
 @pytest.mark.slow
-def test_fitted_state_reuses_training_statistics_for_new_data(ray_cluster) -> None:
+def test_fold_fits_only_on_training_rows_and_keeps_label_out_of_inference(ray_cluster):
     train = ray.data.from_items(
         [
-            {"city": "a", "amount": 1.0},
-            {"city": "b", "amount": 3.0},
-            {"city": "a", "amount": 5.0},
-            {"city": "b", "amount": 7.0},
-        ],
-        override_num_blocks=2,
+            {"x": 0.0, "city": "a", "label": "no"},
+            {"x": 2.0, "city": "b", "label": "yes"},
+        ]
     )
-    spec = PreprocessingSpec(
-        features=(
-            CategoricalFeature(
-                name="city", impute="mode", encoding="one_hot", unknown="ignore"
-            ),
-            NumericFeature(name="amount", impute="mean", scale="standard"),
-        )
-    )
-    validation = ray.data.from_items(
-        [{"city": "unknown", "amount": None}, {"city": None, "amount": 1000.0}],
-        override_num_blocks=2,
-    )
-    fitted, roles = fit_and_apply_roles(
-        {"train": train, "validation": validation}, spec
-    )
-    loaded = FittedPreprocessing.model_validate_json(fitted.canonical_bytes())
-    batch = pd.DataFrame({"city": ["unknown", None], "amount": [None, 1000.0]})
-    actual = loaded.transform_batch(batch)
-    assert actual.columns.tolist() == ["city__onehot_0", "city__onehot_1", "amount"]
-    np.testing.assert_array_equal(actual.iloc[0, :2], [0, 0])
-    np.testing.assert_array_equal(actual.iloc[1, :2], [1, 0])
-    assert actual.iloc[0]["amount"] == pytest.approx(0.0)
-    assert actual.iloc[1]["amount"] == pytest.approx((1000 - 4) / np.sqrt(5))
-    validation_rows = roles["validation"].take_all()
-    expected = actual.sort_values("amount").to_numpy()
-    assert pd.DataFrame(validation_rows).sort_values(
-        "amount"
-    ).to_numpy() == pytest.approx(expected)
-    replay = ray.data.from_items(
-        [
-            {"city": "unknown", "amount": None},
-            {"city": None, "amount": 1000.0},
-        ],
-        override_num_blocks=2,
-    )
-    rows = apply_preprocessing(replay, loaded).take_all()
-    assert pd.DataFrame(rows).sort_values("amount").to_numpy() == pytest.approx(
-        expected
-    )
-
-
-@pytest.mark.integration
-@pytest.mark.slow
-def test_constant_fill_is_in_vocabulary_without_training_nulls(ray_cluster) -> None:
-    train = ray.data.from_items([{"city": "a"}, {"city": "b"}])
-    feature = CategoricalFeature(
-        name="city",
-        impute="constant",
-        fill_value="missing",
-        encoding="one_hot",
-        unknown="error",
-    )
-    state = fit_preprocessing(train, PreprocessingSpec(features=(feature,)))
-    assert state.features[0].categories == ("a", "b", "missing")
-    result = state.transform_batch(pd.DataFrame({"city": [None]}))
-    np.testing.assert_array_equal(result.to_numpy(), [[0.0, 0.0, 1.0]])
-    ignored = state.model_copy(
-        update={
-            "features": (state.features[0].model_copy(update={"unknown": "ignore"}),)
+    heldout = ray.data.from_items([{"x": 10.0, "city": "unseen", "label": "yes"}])
+    spec = RayPreprocessingSpec.model_validate(
+        {
+            "steps": [
+                {"name": "MinMaxScaler", "args": [["x"]]},
+                {"name": "OneHotEncoder", "args": [["city"]]},
+            ],
+            "label_steps": [{"name": "LabelEncoder", "args": ["label"]}],
         }
     )
-    result_ignored = ignored.transform_batch(pd.DataFrame({"city": [None]}))
-    np.testing.assert_array_equal(result_ignored.to_numpy(), [[0.0, 0.0, 1.0]])
-
-    with pytest.raises(ValueError, match="exceeds max_categories"):
-        fit_preprocessing(
-            train, PreprocessingSpec(features=(feature,), max_categories=2)
-        )
+    roles, state = prepare_ray_roles(
+        {"train": train, "heldout": heldout},
+        spec,
+        raw_columns=("x", "city"),
+        label="label",
+        invocation={},
+    )
+    assert state.output_columns == ("x", "city__0", "city__1")
+    row = roles["heldout"].take(1)[0]
+    assert row["x"] == pytest.approx(5.0)
+    assert (row["city__0"], row["city__1"]) == (0, 0)
+    assert row["label"] == 1
+    assert state.raw_columns == ("x", "city")

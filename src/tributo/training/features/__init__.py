@@ -15,6 +15,11 @@ from tributo.training.features.fitted import (
     fit_and_apply_roles,
     fit_preprocessing,
 )
+from tributo.training.features.ray_preprocessing import (
+    RayPreprocessingSpec,
+    RayPreprocessorState,
+    RayPreprocessorStep,
+)
 
 __all__ = [
     "SparseFeat",
@@ -23,6 +28,9 @@ __all__ = [
     "FittedPreprocessing",
     "NumericFeature",
     "PreprocessingSpec",
+    "RayPreprocessingSpec",
+    "RayPreprocessorState",
+    "RayPreprocessorStep",
     "apply_preprocessing",
     "fit_and_apply_roles",
     "fit_preprocessing",

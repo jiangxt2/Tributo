@@ -9,7 +9,34 @@
     {
       "name": "dependency-closure",
       "patterns": ["pyproject.toml", "uv.lock"],
-      "domains": ["code", "docs", "storage", "dependencies"]
+      "domains": ["code", "docs", "storage", "dependencies", "ray-preprocessing"]
+    },
+    {
+      "name": "ray-preprocessing",
+      "patterns": [
+        "src/tributo/training/features/**",
+        "src/tributo/algorithms/core/dispatcher.py",
+        "src/tributo/algorithms/api/distribution.py",
+        "src/tributo/algorithms/api/models.py",
+        "src/tributo/integrations/algorithm_runtimes/**",
+        "src/tributo/integrations/model_runtimes/**",
+        "src/tributo/exporting/executor.py",
+        "src/tributo/exporting/runtime.py",
+        "src/tributo/exporting/service.py",
+        "src/tributo/inference/**",
+        "src/tributo/serving/**",
+        "src/tributo/config.py",
+        "src/tributo/cli.py",
+        "tests/support/ray_preprocessing.py",
+        "tests/integration/test_ray_preprocessing_ci.py",
+        "tests/training/features/test_ray_preprocessing.py"
+      ],
+      "domains": ["code", "docs", "storage", "ray-preprocessing"]
+    },
+    {
+      "name": "ray-preprocessing-fixture",
+      "patterns": ["tests/conftest.py"],
+      "domains": ["code", "storage", "ray-preprocessing"]
     },
     {
       "name": "causal-dependency-tests",
@@ -214,6 +241,27 @@
       "markers": ["ci_safe"],
       "log_contract": "pytest terminal output; skips and missing JUnit evidence fail the suite",
       "rationale": "Dedicated bounded shard for integration-named modules that exercise local contracts without external infrastructure."
+    },
+    {
+      "id": "ray-preprocessing-contract",
+      "owner": "training",
+      "domain": "training",
+      "tier": "ci_fast",
+      "workflow": "matrix",
+      "owns_tests": true,
+      "entrypoint": ["python", "-m", "pytest"],
+      "args": ["tests/integration/test_ray_preprocessing_ci.py", "-o", "addopts=", "-q", "--tb=short"],
+      "extras": ["dev", "kmeans", "xgboost", "grpc"],
+      "test_paths": ["tests/integration/test_ray_preprocessing_ci.py"],
+      "trigger_domains": ["ray-preprocessing"],
+      "trigger_paths": [],
+      "requires": ["local_ray_runtime"],
+      "budget_seconds": 240,
+      "ci_allowed": true,
+      "forbid_skips": true,
+      "markers": ["ci_safe"],
+      "log_contract": "pytest terminal output and JUnit evidence",
+      "rationale": "Verify native fitting and replay on a bounded local Ray Data runtime."
     },
     {
       "id": "causal-dependency-contract",

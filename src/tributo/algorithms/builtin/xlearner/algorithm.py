@@ -8,6 +8,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from typing import Any, cast
 
+from tributo._common.immutable import deep_thaw
 from tributo.algorithms.api import (
     AlgorithmConfigurationError,
     AlgorithmExecutionError,
@@ -30,6 +31,11 @@ from tributo.algorithms.builtin.xlearner.metrics import (
 )
 from tributo.algorithms.builtin.xlearner.model import STAGES, XLearnerModel
 from tributo.algorithms.spi import FrameworkNativeAlgorithm
+from tributo.training.features.ray_execution import prepare_ray_roles
+from tributo.training.features.ray_preprocessing import (
+    RayFittedPreprocessing,
+    RayPreprocessingSpec,
+)
 
 _STAGE_LABEL = "__tributo_xlearner_label"
 
@@ -204,6 +210,7 @@ class XLearnerResult:
     propensity_clip: tuple[float, float]
     metrics: Mapping[str, object]
     composition_digest: str
+    preprocessing: RayFittedPreprocessing | None = None
 
 
 class _XLearnerDriver:
@@ -212,9 +219,11 @@ class _XLearnerDriver:
         *,
         plan: ResolvedAlgorithmPlan,
         dataset: object,
+        preprocessing_input: object | None = None,
     ) -> None:
         self.plan = plan
         self.dataset = dataset
+        self.preprocessing_input = preprocessing_input
 
     def fit(self) -> XLearnerResult:
         from tributo.algorithms import validate_worker_environment
@@ -231,6 +240,28 @@ class _XLearnerDriver:
         treatment_name = str(data["treatment_col"])
         outcome_name = str(data["outcome_col"])
         identity_name = str(data["identity_col"])
+        raw_features = features
+        preprocess = self.plan.preprocessing
+        spec = (
+            RayPreprocessingSpec.model_validate(deep_thaw(preprocess))
+            if preprocess is not None and preprocess.get("kind") == "ray_data"
+            else None
+        )
+
+        def preprocess_scope(
+            roles: Mapping[str, Any],
+        ) -> tuple[dict[str, Any], RayFittedPreprocessing]:
+            assert spec is not None
+            return prepare_ray_roles(
+                roles,
+                spec,
+                raw_columns=raw_features,
+                label=outcome_name,
+                invocation={spec.reference: self.preprocessing_input}
+                if spec.reference
+                else {},
+            )
+
         dataset = cast(Any, self.dataset)
         dataset = dataset.map_batches(
             _validate_treatment_batch,
@@ -322,6 +353,20 @@ class _XLearnerDriver:
                 raise AlgorithmExecutionError(
                     "X-Learner cross-fitting fold lacks treatment/control overlap"
                 )
+            if spec is not None:
+                transformed, fold_state = preprocess_scope(
+                    {
+                        "train": train_data,
+                        "treated": train_treated,
+                        "control": train_control,
+                        "heldout": heldout_data,
+                    }
+                )
+                train_data = transformed["train"]
+                train_treated = transformed["treated"]
+                train_control = transformed["control"]
+                heldout_data = transformed["heldout"]
+                features = fold_state.output_columns
             stages = {}
             stages["mu0"] = runner.fit(
                 f"fold-{fold_index}-mu0",
@@ -430,6 +475,17 @@ class _XLearnerDriver:
             fold_count=fold_count,
         )
 
+        final_state = None
+        if spec is not None:
+            transformed, final_state = preprocess_scope(
+                {"train": dataset, "treated": treated, "control": control}
+            )
+            dataset, treated, control = (
+                transformed["train"],
+                transformed["treated"],
+                transformed["control"],
+            )
+            features = final_state.output_columns
         final_stages = {}
         final_stages["mu0"] = runner.fit(
             "final-mu0",
@@ -538,6 +594,7 @@ class _XLearnerDriver:
             propensity_clip=propensity_clip,
             metrics=metrics,
             composition_digest=composition_digest,
+            preprocessing=final_state,
         )
 
 
@@ -546,6 +603,10 @@ class DistributedXLearner(FrameworkNativeAlgorithm):
 
     def __init__(self, plan: ResolvedAlgorithmPlan) -> None:
         self.plan = plan
+        self._preprocessing_input: object | None = None
+
+    def bind_cross_fitted_preprocessing(self, preprocessing_input: object) -> None:
+        self._preprocessing_input = preprocessing_input
 
     def validate_environment(self) -> None:
         try:
@@ -581,7 +642,11 @@ class DistributedXLearner(FrameworkNativeAlgorithm):
         self, config: Mapping[str, Any], datasets: Mapping[str, object]
     ) -> object:
         del config
-        return _XLearnerDriver(plan=self.plan, dataset=datasets["train"])
+        return _XLearnerDriver(
+            plan=self.plan,
+            dataset=datasets["train"],
+            preprocessing_input=self._preprocessing_input,
+        )
 
     def _fit(
         self,

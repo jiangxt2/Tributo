@@ -47,6 +47,11 @@ from tributo.training.checkpoint_io import (
     open_runtime_checkpoint,
     publish_runtime_checkpoint,
 )
+from tributo.training.features.ray_execution import (
+    check_ray_checkpoint_state,
+    write_ray_checkpoint_state,
+)
+from tributo.training.features.ray_preprocessing import RayFittedPreprocessing
 from tributo.util.annotations import DeveloperAPI
 
 RAY_ITERATIVE_OPTIMIZATION_RUNTIME_ID = FORMAL_DISTRIBUTED_STRATEGY_CONTRACTS[
@@ -300,8 +305,10 @@ class _StateCoordinator:
         self,
         plan: ResolvedAlgorithmPlan,
         artifacts: tuple[ArtifactDraft, ...],
+        fitted_preprocessing: RayFittedPreprocessing | None = None,
     ) -> None:
         self._plan = plan
+        self._fitted_preprocessing = fitted_preprocessing
         self._policy = _policy(plan)
         self._algorithm = load_algorithm(
             plan, IterativeOptimizationAlgorithm, artifacts
@@ -419,6 +426,7 @@ class _StateCoordinator:
                 plan=self._plan,
                 run_id=run_id,
                 metrics=self._metrics,
+                fitted_preprocessing=self._fitted_preprocessing,
             ),
             state_digest=self._state_digest,
             rounds_completed=self._rounds_completed,
@@ -447,6 +455,9 @@ class _StateCoordinator:
                         "round_index": round_index,
                         "state_sha256": digest,
                         "payload": "state.bin",
+                        **write_ray_checkpoint_state(
+                            directory, self._fitted_preprocessing
+                        ),
                     },
                     sort_keys=True,
                     separators=(",", ":"),
@@ -478,6 +489,7 @@ class _StateCoordinator:
                 raise AlgorithmExecutionError(
                     "iterative checkpoint is incompatible or corrupted"
                 )
+            check_ray_checkpoint_state(self._plan, manifest)
             codec = self._algorithm.checkpoint_codec()
             loads = getattr(codec, "loads", None)
             if not callable(loads):
@@ -554,6 +566,7 @@ class RayIterativeOptimizationRuntime:
         coordinator = cast(Any, _StateCoordinator).remote(
             envelope.plan,
             envelope.artifacts,
+            envelope.fitted_preprocessing,
         )
         try:
             state_digest, _, resumed, start_round = ray.get(
