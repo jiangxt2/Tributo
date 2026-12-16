@@ -11,7 +11,7 @@ from tributo.exporting.capabilities import (
     CapabilityRegistry,
     get_default_capability_registry,
 )
-from tributo.exporting.executor import FITTED_PREPROCESSING_FILE
+from tributo.exporting.executor import FITTED_PREPROCESSING_FILES
 from tributo.exporting.manifest import ExportManifest
 from tributo.exporting.models import BundleRef, LogicalArtifact
 from tributo.inference.contracts import (
@@ -73,7 +73,7 @@ class BundleModelReferenceResolver:
         fitted_files = tuple(
             file
             for file in artifact.files
-            if file.role == "aux" and file.relative_path == FITTED_PREPROCESSING_FILE
+            if file.role == "aux" and file.relative_path in FITTED_PREPROCESSING_FILES
         )
         if len(fitted_files) > 1:
             raise JobConfigurationError(

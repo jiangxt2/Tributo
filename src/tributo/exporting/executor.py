@@ -39,6 +39,8 @@ from tributo.util.annotations import PublicAPI
 logger = logging.getLogger(__name__)
 
 FITTED_PREPROCESSING_FILE = "tributo_fitted_preprocessing_v1.json"
+RAY_PREPROCESSING_FILE = "tributo_ray_preprocessing_v1.json"
+FITTED_PREPROCESSING_FILES = (FITTED_PREPROCESSING_FILE, RAY_PREPROCESSING_FILE)
 
 
 def _attach_fitted_preprocessing(
@@ -48,14 +50,23 @@ def _attach_fitted_preprocessing(
     if source.fitted_preprocessing is None or draft.artifact_kind != "model":
         return draft
     from tributo.training.features.fitted import CategoricalState, FittedPreprocessing
+    from tributo.training.features.ray_preprocessing import RayFittedPreprocessing
 
-    state = FittedPreprocessing.model_validate(source.fitted_preprocessing)
+    state: FittedPreprocessing | RayFittedPreprocessing
+    if source.fitted_preprocessing.get("kind") == "ray_data":
+        state = RayFittedPreprocessing.model_validate(source.fitted_preprocessing)
+        filename = RAY_PREPROCESSING_FILE
+    else:
+        state = FittedPreprocessing.model_validate(source.fitted_preprocessing)
+        filename = FITTED_PREPROCESSING_FILE
     names = source.feature_schema.get("fitted_feature_names")
     if names is None:
         names = source.feature_schema.get("feature_names")
-    if names is None:
+    if names is None and isinstance(state, FittedPreprocessing):
         names = source.feature_schema.get("input_names")
-    if not isinstance(names, (list, tuple)) or tuple(names) != state.output_columns:
+    if (names is not None or isinstance(state, FittedPreprocessing)) and (
+        not isinstance(names, (list, tuple)) or tuple(names) != state.output_columns
+    ):
         raise SessionFatalError(
             "fitted preprocessing output features do not match model feature order"
         )
@@ -68,25 +79,33 @@ def _attach_fitted_preprocessing(
         and fields[0].shape[1] == len(state.output_columns)
         and fields[0].dtype in {"float32", "float64"}
     )
-    output_dtypes = tuple(
-        dtype
-        for feature in state.features
-        for dtype in (
-            ("float32",) * len(feature.categories)
-            if isinstance(feature, CategoricalState) and feature.encoding == "one_hot"
-            else ("int64" if isinstance(feature, CategoricalState) else "float32",)
+    output_dtypes = (
+        None
+        if isinstance(state, RayFittedPreprocessing)
+        else tuple(
+            dtype
+            for feature in state.features
+            for dtype in (
+                ("float32",) * len(feature.categories)
+                if isinstance(feature, CategoricalState)
+                and feature.encoding == "one_hot"
+                else ("int64" if isinstance(feature, CategoricalState) else "float32",)
+            )
         )
     )
     named = (
         tuple(field.name for field in fields) == state.output_columns
         and all(len(field.shape) == 1 for field in fields)
-        and tuple(field.dtype for field in fields) == output_dtypes
+        and (
+            output_dtypes is None
+            or tuple(field.dtype for field in fields) == output_dtypes
+        )
     )
     if not packed and not named:
         raise SessionFatalError(
             "fitted preprocessing does not match model input signature"
         )
-    path = artifact_dir / FITTED_PREPROCESSING_FILE
+    path = artifact_dir / filename
     if path.exists() or path.is_symlink():
         raise SessionFatalError("exporter used the reserved preprocessing filename")
     path.write_bytes(state.canonical_bytes())
@@ -94,7 +113,7 @@ def _attach_fitted_preprocessing(
         update={
             "files": (
                 *draft.files,
-                DraftFile(relative_path=FITTED_PREPROCESSING_FILE, role="aux"),
+                DraftFile(relative_path=filename, role="aux"),
             )
         }
     )

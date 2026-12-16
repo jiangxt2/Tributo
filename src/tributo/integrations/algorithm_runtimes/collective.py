@@ -8,7 +8,6 @@ from typing import Any, cast
 
 import ray
 
-from tributo._common.cpu_io import cpu_io_call
 from tributo.algorithms.api import (
     AlgorithmConfigurationError,
     AlgorithmExecutionError,
@@ -35,6 +34,8 @@ from tributo.integrations.algorithm_runtimes.portable_metrics import (
     portable_fit_only_metrics,
 )
 from tributo.integrations.algorithm_runtimes.ray_train import enable_ray_train_v2
+from tributo.training.features.ray_execution import export_with_ray_preprocessing
+from tributo.training.features.ray_preprocessing import RayFittedPreprocessing
 from tributo.util.annotations import DeveloperAPI
 
 RAY_TRAIN_COLLECTIVE_RUNTIME_ID = FORMAL_DISTRIBUTED_STRATEGY_CONTRACTS[
@@ -54,6 +55,7 @@ def _collective_execution_result(
     metrics: Mapping[str, Any],
     plan: ResolvedAlgorithmPlan,
     run_id: str,
+    fitted_preprocessing: RayFittedPreprocessing | None = None,
 ) -> AlgorithmExecutionResult:
     """Apply the declared result policy after collective semantics succeed."""
     distribution = plan.distribution_spec
@@ -74,8 +76,13 @@ def _collective_execution_result(
         raise AlgorithmConfigurationError(
             "collective exporter reference is not callable"
         )
-    execution = cpu_io_call(
-        plan.runtime.cpu_io, exporter, result=result, plan=plan, run_id=run_id
+    execution = export_with_ray_preprocessing(
+        plan.runtime.cpu_io,
+        exporter,
+        result=result,
+        plan=plan,
+        run_id=run_id,
+        fitted_preprocessing=fitted_preprocessing,
     )
     if not isinstance(execution, AlgorithmExecutionResult):
         raise AlgorithmExecutionError(
@@ -400,6 +407,7 @@ class RayTrainCollectiveRuntime:
                 metrics=metrics,
                 plan=plan,
                 run_id=envelope.run_id,
+                fitted_preprocessing=envelope.fitted_preprocessing,
             )
             versions = _actual_environment_versions(
                 plan.environment.python,

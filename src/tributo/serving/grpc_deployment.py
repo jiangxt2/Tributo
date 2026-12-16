@@ -10,6 +10,7 @@ remains as a compatibility adapter.
 
 from __future__ import annotations
 
+import json
 import logging
 import time
 from collections.abc import AsyncGenerator
@@ -30,7 +31,7 @@ from tributo._common.reporting.session import (
 from tributo.serving.model_deployment import ONNXModel
 from tributo.serving.observability import InferenceContext, log_inference_audit
 from tributo.serving.proto import inference_pb2
-from tributo.serving.schema import PredictInput
+from tributo.serving.schema import PredictInput, PredictRequest
 
 if TYPE_CHECKING:
     from ray.serve.grpc_util import RayServegRPCContext, gRPCInputStream
@@ -260,6 +261,58 @@ class gRPCInferenceService:
         request: inference_pb2.PredictRequest,
         grpc_context: RayServegRPCContext,
     ) -> dict[str, np.ndarray] | np.ndarray | None:
+        fitted = getattr(
+            getattr(getattr(self, "_model", None), "_runtime", None),
+            "fitted_preprocessing",
+            None,
+        )
+        if request.HasField("preprocessing") or fitted is not None:
+            try:
+                spec = request.preprocessing
+                if not request.HasField("preprocessing") or request.features:
+                    raise ValueError(
+                        "Bundle preprocessing requires an explicit input mode"
+                    )
+                config = {
+                    "mode": spec.mode,
+                    "raw_columns": list(spec.raw_columns),
+                    "state_sha256": spec.state_sha256 or None,
+                }
+                # Keep gRPC's typed tensor conversion, including int64_data.
+                if spec.mode == "prepared":
+                    if spec.raw_columns_json or fitted is None:
+                        raise ValueError(
+                            "prepared preprocessing requires a fitted Bundle and named inputs"
+                        )
+                    from tributo.inference.contracts import PreprocessingInput
+
+                    fitted.validate_input(
+                        PreprocessingInput.model_validate(config),
+                        tuple(spec.feature_columns),
+                    )
+                else:
+                    if request.inputs or not spec.raw_columns_json:
+                        raise ValueError(
+                            "raw preprocessing requires only raw input columns"
+                        )
+                    raw_request = PredictRequest.model_validate(
+                        {
+                            "preprocessing": config,
+                            "raw": json.loads(spec.raw_columns_json),
+                            "feature_columns": list(spec.feature_columns),
+                        }
+                    )
+                    inputs = self._model.prepare_request_inputs(raw_request)
+                    validate_named_inputs(
+                        inputs,
+                        expected_names=self._input_names,
+                        expected_dtypes=self._input_dtypes or None,
+                        expected_shapes=self._input_shapes or None,
+                    )
+                    return inputs
+            except (ValueError, TypeError, OverflowError) as exc:
+                _set_invalid_argument(grpc_context, str(exc))
+                return None
         if (
             self._bundle_id is not None
             and len(self._input_names) == 1

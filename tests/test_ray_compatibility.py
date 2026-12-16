@@ -20,6 +20,18 @@ def test_installed_ray_matches_matrix_selection() -> None:
         assert installed == expected
 
 
+def test_all_public_ray_data_preprocessors_are_available() -> None:
+    from ray.data import Preprocessor, preprocessors
+
+    from tributo.training.features.ray_preprocessing import resolve_ray_preprocessor
+
+    assert preprocessors.__all__
+    for name in preprocessors.__all__:
+        native = getattr(preprocessors, name)
+        if isinstance(native, type) and issubclass(native, Preprocessor):
+            assert resolve_ray_preprocessor(name) is native
+
+
 def test_ray_public_interfaces_and_tributo_bindings() -> None:
     from ray.data import Dataset
     from ray.train import DataConfig

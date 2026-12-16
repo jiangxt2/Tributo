@@ -36,6 +36,15 @@ message InputTensor {
 }
 
 // 预测请求
+message FeaturePreprocessing {
+  string mode = 1;
+  repeated string raw_columns = 2;
+  string state_sha256 = 3;
+  repeated string feature_columns = 4;
+  // UTF-8 JSON object of column arrays. Preserves nulls, strings, and integers.
+  bytes raw_columns_json = 5;
+}
+
 message PredictRequest {
   // 版本化输入张量列表（E3 新协议）
   repeated InputTensor inputs = 3;
@@ -45,6 +54,7 @@ message PredictRequest {
 
   // 模型名称（可选，用于多模型场景）
   string model_name = 2;
+  FeaturePreprocessing preprocessing = 4;
 }
 
 // 预测响应

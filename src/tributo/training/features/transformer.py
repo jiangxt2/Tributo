@@ -1,8 +1,4 @@
-"""Feature preprocessing pipeline.
-
-Provides Label Encoding, Hash Encoding, normalization and other preprocessing functions,
-with parameter serialization for consistency across training, batch inference and online inference.
-"""
+"""Read and replay fitted state from historical Tributo feature artifacts."""
 
 from __future__ import annotations
 
@@ -13,7 +9,6 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-import pandas as pd
 
 from tributo.training.features.column_types import (
     DenseFeat,
@@ -26,47 +21,18 @@ logger = logging.getLogger(__name__)
 
 
 class FeatureTransformer:
-    """Feature preprocessor.
-
-    Based on feature column configuration, preprocesses raw features:
-    - Sparse: Label Encoding / Hash Encoding -> Embedding index
-    - Dense: Missing value filling -> MinMax / Standard / Log transform
-
-    Attributes:
-        features: List of feature column configurations.
-        label_encoders: Label Encoding mapping dictionary.
-        norm_params: Dense feature normalization parameters.
-        fitted: Whether the transformer has been fitted.
-    """
+    """Replay the legacy preprocessing artifact format for existing models."""
 
     def __init__(self, features: list[SparseFeat | DenseFeat]) -> None:
-        """Initialize the preprocessor.
-
-        Args:
-            features: List of feature column configurations.
-        """
         self.features = features
         self.label_encoders: dict[str, dict[Any, int]] = {}
         self.norm_params: dict[str, dict[str, float]] = {}
         self.fitted = False
 
     def fit(self, data: dict[str, np.ndarray]) -> FeatureTransformer:
-        """Fit preprocessing parameters.
-
-        Args:
-            data: Raw feature data dictionary, key is feature name, value is feature value array.
-
-        Returns:
-            self, supporting chaining.
-        """
-        for feat in self.features:
-            if isinstance(feat, SparseFeat):
-                self._fit_sparse(feat, data[feat.name])
-            elif isinstance(feat, DenseFeat):
-                self._fit_dense(feat, data[feat.name])
-
-        self.fitted = True
-        return self
+        raise ValueError(
+            "legacy preprocessing is retired; configure Ray Data preprocessing"
+        )
 
     def transform(self, data: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
         """Transform feature data.
@@ -93,55 +59,7 @@ class FeatureTransformer:
         return result
 
     def fit_transform(self, data: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
-        """Fit and transform feature data.
-
-        Args:
-            data: Raw feature data dictionary.
-
-        Returns:
-            Preprocessed feature data dictionary.
-        """
         return self.fit(data).transform(data)
-
-    def _fit_sparse(self, feat: SparseFeat, values: np.ndarray) -> None:
-        """Fit Sparse feature parameters."""
-        if feat.use_hash:
-            # Hash Encoding does not require fitting
-            return
-
-        # Label Encoding: build value -> index mapping
-        # Use pd.isna for string types, np.isnan for numeric types
-        if values.dtype.kind in ("U", "S", "O"):  # string types
-            mask = pd.isna(values)
-        else:
-            mask = np.isnan(values.astype(float))
-        unique_values = np.unique(values[~mask])
-        encoder = {v: i for i, v in enumerate(unique_values)}
-        self.label_encoders[feat.name] = encoder
-        logger.debug(
-            "SparseFeat '%s': fitted with %d unique values", feat.name, len(encoder)
-        )
-
-    def _fit_dense(self, feat: DenseFeat, values: np.ndarray) -> None:
-        """Fit Dense feature normalization parameters."""
-        # Use np.isnan for numeric types
-        valid_values = values[~np.isnan(values.astype(float))].astype(np.float64)
-
-        if feat.norm == NormMethod.MINMAX:
-            min_val = float(np.min(valid_values))
-            max_val = float(np.max(valid_values))
-            self.norm_params[feat.name] = {"min": min_val, "max": max_val}
-        elif feat.norm == NormMethod.STANDARD:
-            mean_val = float(np.mean(valid_values))
-            std_val = float(np.std(valid_values))
-            self.norm_params[feat.name] = {"mean": mean_val, "std": std_val}
-        elif feat.norm == NormMethod.LOG:
-            # Log transform only needs the minimum value for offset
-            min_val = float(np.min(valid_values))
-            self.norm_params[feat.name] = {"min": min_val}
-        # NormMethod.NONE does not require parameters
-
-        logger.debug("DenseFeat '%s': fitted with norm=%s", feat.name, feat.norm)
 
     def _transform_sparse(self, feat: SparseFeat, values: np.ndarray) -> np.ndarray:
         """Transform Sparse features."""

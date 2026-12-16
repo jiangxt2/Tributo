@@ -534,6 +534,7 @@ class FrameworkNativePolicy:
     manages_checkpoints: bool = True
     component_stages: tuple[str, ...] = ()
     input_routes: tuple[FrameworkNativeInputRoute, ...] = ()
+    cross_fitted_preprocessing: bool = False
 
     def __post_init__(self) -> None:
         if not isinstance(self.framework, str) or not self.framework:
@@ -541,6 +542,7 @@ class FrameworkNativePolicy:
         _qualified_reference(self.evidence_collector_ref, "evidence_collector_ref")
         _boolean(self.manages_input_shards, "manages_input_shards")
         _boolean(self.manages_checkpoints, "manages_checkpoints")
+        _boolean(self.cross_fitted_preprocessing, "cross_fitted_preprocessing")
         stages = tuple(self.component_stages)
         if any(
             not isinstance(stage, str)
@@ -1365,6 +1367,8 @@ class DistributionSpec:
             }
             if self.policy.component_stages:
                 policy["component_stages"] = list(self.policy.component_stages)
+            if self.policy.cross_fitted_preprocessing:
+                policy["cross_fitted_preprocessing"] = True
             if self.policy.input_routes:
                 policy["input_routes"] = [
                     route.to_dict() for route in self.policy.input_routes
@@ -1531,6 +1535,10 @@ class DistributionSpec:
                             policy_value.get("component_stages", ()),
                             "component_stages",
                         )
+                    ),
+                    cross_fitted_preprocessing=_boolean(
+                        policy_value.get("cross_fitted_preprocessing", False),
+                        "cross_fitted_preprocessing",
                     ),
                     input_routes=tuple(
                         FrameworkNativeInputRoute.from_dict(

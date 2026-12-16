@@ -44,6 +44,13 @@ from tributo.algorithms.spi import (
     WorkerInputPayloadSet,
 )
 from tributo.exceptions import TributoError
+from tributo.training.features.ray_execution import (
+    is_ray_preprocessing,
+    load_ray_checkpoint_state,
+    model_execution_plan,
+    prepare_ray_roles,
+)
+from tributo.training.features.ray_preprocessing import RayPreprocessingSpec
 from tributo.util.annotations import DeveloperAPI
 
 logger = logging.getLogger(__name__)
@@ -75,10 +82,15 @@ class AlgorithmRunCoordinator:
     ) -> AlgorithmRunResult:
         """Open input, invoke the selected Runtime, and close in reverse order."""
         plan.validate_integrity()
-        if plan.preprocessing is not None and (
-            plan.distribution_spec is None
-            or plan.distribution_spec.strategy
-            is not DistributionStrategy.RAY_TRAIN_TORCH
+        native = is_ray_preprocessing(plan)
+        if (
+            plan.preprocessing is not None
+            and not native
+            and (
+                plan.distribution_spec is None
+                or plan.distribution_spec.strategy
+                is not DistributionStrategy.RAY_TRAIN_TORCH
+            )
         ):
             raise AlgorithmConfigurationError(
                 "fitted preprocessing is not yet connected to this algorithm runtime"
@@ -90,8 +102,10 @@ class AlgorithmRunCoordinator:
             raise AlgorithmConfigurationError(
                 f"missing execution component for {exc.args[0]!r}"
             ) from exc
-        if plan.preprocessing is not None and not getattr(
-            runtime, "supports_fitted_preprocessing", False
+        if (
+            plan.preprocessing is not None
+            and not native
+            and not getattr(runtime, "supports_fitted_preprocessing", False)
         ):
             raise AlgorithmConfigurationError(
                 "selected runtime does not support fitted preprocessing"
@@ -103,7 +117,11 @@ class AlgorithmRunCoordinator:
         worker_result = None
         primary_error: BaseException | None = None
         cleanup_errors: list[Exception] = []
+        effective_plan = plan
+        state = None
+        deferred_preprocessing: object | None = None
         try:
+            input_adapters: list[InputRuntimeAdapter] = []
             for binding, descriptor in zip(
                 plan.input_bindings.bindings,
                 plan.input_descriptors.descriptors,
@@ -119,14 +137,74 @@ class AlgorithmRunCoordinator:
                 lease = resolver.open(binding, descriptor, context)
                 lease.attach_binding(binding)
                 leases.append((binding.name, lease))
-                role_bindings.append(input_adapter.bind(lease, plan))
-            runtime_binding = self._combine_role_bindings(plan, role_bindings)
+                input_adapters.append(input_adapter)
+                if not native:
+                    role_bindings.append(input_adapter.bind(lease, plan))
+            if native:
+                from tributo.data.contracts.handles import RayDataHandle
+
+                spec = RayPreprocessingSpec.model_validate(
+                    deep_thaw(plan.preprocessing)
+                )
+                policy = (
+                    plan.distribution_spec.policy if plan.distribution_spec else None
+                )
+                if getattr(policy, "cross_fitted_preprocessing", False):
+                    deferred_preprocessing = (
+                        context.values.get(spec.reference) if spec.reference else None
+                    )
+                    model_leases = [lease for _, lease in leases]
+                else:
+                    raw = plan.primary_input_binding
+                    datasets = {}
+                    for role, lease in leases:
+                        if not isinstance(lease.handle, RayDataHandle):
+                            raise AlgorithmConfigurationError(
+                                "Ray preprocessing requires Ray Dataset inputs"
+                            )
+                        datasets[role] = lease.handle.dataset
+                    transformed, state = prepare_ray_roles(
+                        datasets,
+                        spec,
+                        raw_columns=raw.feature_names,
+                        label=raw.label_name,
+                        invocation=context.values,
+                        replay=(
+                            load_ray_checkpoint_state(plan)
+                            if plan.runtime.resume_from is not None
+                            and plan.distribution_spec is not None
+                            and plan.distribution_spec.strategy
+                            in {
+                                DistributionStrategy.RAY_ITERATIVE_OPTIMIZATION,
+                                DistributionStrategy.RAY_PARALLEL_ENSEMBLE,
+                            }
+                            else None
+                        ),
+                    )
+                    effective_plan = model_execution_plan(plan, state)
+                    model_leases = [
+                        ResolvedInputLease(
+                            handle=RayDataHandle(transformed[role]),
+                            provenance=lease.provenance,
+                            binding=effective_plan.input_bindings.get(role),
+                        )
+                        for role, lease in leases
+                    ]
+                for input_adapter, model_lease in zip(
+                    input_adapters, model_leases, strict=True
+                ):
+                    role_bindings.append(
+                        input_adapter.bind(model_lease, effective_plan)
+                    )
+            runtime_binding = self._combine_role_bindings(effective_plan, role_bindings)
             base_envelope = RuntimeExecutionEnvelope(
                 run_id=run_id,
-                plan=plan,
+                plan=effective_plan,
                 input_payloads=runtime_binding.payloads,
                 artifacts=artifacts,
                 cancelled=cancelled,
+                preprocessing_input=deferred_preprocessing,
+                fitted_preprocessing=state,
             )
             runtime_result = cast(Any, runtime).execute(base_envelope)
             if not isinstance(runtime_result, WorkerExecutionResult) or not isinstance(
@@ -579,6 +657,7 @@ class AlgorithmDispatcher:
             )
         if (
             plan.preprocessing is not None
+            and not is_ray_preprocessing(plan)
             and plan.distribution_spec.strategy
             is not DistributionStrategy.RAY_TRAIN_TORCH
         ):

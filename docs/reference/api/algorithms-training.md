@@ -884,6 +884,21 @@ documentation for every public stability tier.
 ```
 
 
+## `tributo.training.features.ray_preprocessing`
+
+```{autoclass} tributo.training.features.ray_preprocessing.RayPreprocessingSpec
+:no-members:
+```
+
+```{autoclass} tributo.training.features.ray_preprocessing.RayPreprocessorState
+:no-members:
+```
+
+```{autoclass} tributo.training.features.ray_preprocessing.RayPreprocessorStep
+:no-members:
+```
+
+
 ## `tributo.training.flavor`
 
 ```{autoclass} tributo.training.flavor.ModelFlavor

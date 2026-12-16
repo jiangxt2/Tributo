@@ -5,7 +5,15 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
-from typing import Any, Generic, Iterable, Protocol, TypeVar, runtime_checkable
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    Generic,
+    Iterable,
+    Protocol,
+    TypeVar,
+    runtime_checkable,
+)
 
 from tributo.algorithms.api import (
     AlgorithmConfigurationError,
@@ -18,6 +26,9 @@ from tributo.algorithms.api import (
 from tributo.algorithms.api.distribution import StateField
 from tributo.algorithms.spi.input import WorkerInputPayload, WorkerInputPayloadSet
 from tributo.util.annotations import PublicAPI
+
+if TYPE_CHECKING:
+    from tributo.training.features.ray_preprocessing import RayFittedPreprocessing
 
 
 @PublicAPI(stability="alpha")
@@ -41,6 +52,10 @@ class RuntimeExecutionEnvelope:
     input_payloads: tuple[WorkerInputPayload | WorkerInputPayloadSet, ...]
     artifacts: tuple[ArtifactDraft, ...] = field(default_factory=tuple)
     cancelled: bool = False
+    preprocessing_input: object | None = field(default=None, repr=False)
+    fitted_preprocessing: RayFittedPreprocessing | None = field(
+        default=None, repr=False
+    )
 
     def __post_init__(self) -> None:
         if not isinstance(self.run_id, str) or not self.run_id:

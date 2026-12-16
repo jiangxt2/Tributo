@@ -16,7 +16,6 @@ from tributo.algorithms.api import (
     AlgorithmExecutionError,
     AlgorithmExecutionResult,
     AlgorithmInputError,
-    ArtifactDraft,
     DistributionStrategy,
     JoblibEstimatorPolicy,
     ResolvedAlgorithmPlan,
@@ -31,8 +30,6 @@ from tributo.algorithms.spi import (
     JoblibEstimatorRecipe,
     MaterializedTabularInputView,
     RuntimeExecutionEnvelope,
-    WorkerInputPayload,
-    WorkerInputPayloadSet,
 )
 from tributo.integrations.algorithm_runtimes.decomposition import (
     actual_versions,
@@ -44,6 +41,7 @@ from tributo.integrations.algorithm_runtimes.decomposition import (
     prepare_input,
     runtime_identity,
 )
+from tributo.training.features.ray_preprocessing import RayFittedPreprocessing
 from tributo.util.annotations import DeveloperAPI
 
 RAY_JOBLIB_ESTIMATOR_RUNTIME_ID = FORMAL_DISTRIBUTED_STRATEGY_CONTRACTS[
@@ -143,6 +141,7 @@ def _fit_prepared_estimator(
     operations: tuple[str, ...],
     versions: Mapping[str, str] | None = None,
     inputs: Mapping[str, object] | None = None,
+    fitted_preprocessing: RayFittedPreprocessing | None = None,
 ) -> _JoblibFitResult:
     """Fit, bound the model and finish the result in the same process."""
     single_worker = plan.runtime.worker_count == 1
@@ -197,6 +196,7 @@ def _fit_prepared_estimator(
             model=model,
             plan=plan,
             run_id=run_id,
+            fitted_preprocessing=fitted_preprocessing,
             metrics={
                 "row_count": rows,
                 **fitted_model_metrics(plan, recipe, model, inputs or {}),
@@ -216,19 +216,15 @@ _fit_single_worker = ray.remote(max_retries=0)(_fit_prepared_estimator)
 
 
 @ray.remote(num_cpus=0, max_retries=0)
-def _fit_estimator(
-    plan: ResolvedAlgorithmPlan,
-    payload: WorkerInputPayload | WorkerInputPayloadSet,
-    run_id: str,
-    artifacts: tuple[ArtifactDraft, ...],
-) -> _JoblibFitResult:
+def _fit_estimator(envelope: RuntimeExecutionEnvelope) -> _JoblibFitResult:
+    plan = envelope.plan
     versions = (
         actual_versions(plan) if plan.environment.dependency_alternatives else None
     )
     policy = _policy(plan)
-    recipe = load_algorithm(plan, JoblibEstimatorRecipe, artifacts)
+    recipe = load_algorithm(plan, JoblibEstimatorRecipe, envelope.artifacts)
     operations = _validate_parallelism_contract(recipe, policy)
-    prepared = prepare_input(plan, payload)
+    prepared = prepare_input(plan, envelope.input_payloads[0])
     try:
         rows = _row_count(prepared.views, plan.input_bindings.primary_role)
         if rows > policy.max_materialized_rows:
@@ -275,10 +271,11 @@ def _fit_estimator(
                     recipe,
                     fit,
                     fit_arguments,
-                    run_id,
+                    envelope.run_id,
                     rows,
                     operations,
                     inputs=evaluation_inputs,
+                    fitted_preprocessing=envelope.fitted_preprocessing,
                 )
             )
             return result
@@ -287,11 +284,12 @@ def _fit_estimator(
             recipe,
             fit,
             fit_arguments,
-            run_id,
+            envelope.run_id,
             rows,
             operations,
             versions,
             evaluation_inputs,
+            envelope.fitted_preprocessing,
         )
     finally:
         prepared.close()
@@ -384,14 +382,7 @@ class RayJoblibEstimatorRuntime:
                 "Joblib estimator requires one unsplit full-dataset payload"
             )
         try:
-            result = ray.get(
-                _fit_estimator.remote(
-                    envelope.plan,
-                    envelope.input_payloads[0],
-                    envelope.run_id,
-                    envelope.artifacts,
-                )
-            )
+            result = ray.get(_fit_estimator.remote(envelope))
             workers, task_count = _joblib_workers(envelope.plan, result)
         except ray.exceptions.RayError as exc:
             raise AlgorithmExecutionError(

@@ -412,12 +412,16 @@ class BundleModelLoader:
             )
         artifact = _find_artifact(manifest, target_name)
 
-        from tributo.exporting.executor import FITTED_PREPROCESSING_FILE
+        from tributo.exporting.executor import FITTED_PREPROCESSING_FILES
 
-        if any(
-            file.role == "aux" and file.relative_path == FITTED_PREPROCESSING_FILE
+        fitted_files = tuple(
+            file
             for file in artifact.files
-        ) and not (use_case == "batch" and _allow_fitted_preprocessing):
+            if file.role == "aux" and file.relative_path in FITTED_PREPROCESSING_FILES
+        )
+        if len(fitted_files) > 1:
+            raise UnsupportedArtifactFormat("Bundle has multiple preprocessing states")
+        if fitted_files and not _allow_fitted_preprocessing:
             raise UnsupportedArtifactFormat(
                 "fitted preprocessing is not yet connected to Bundle execution"
             )
@@ -516,6 +520,14 @@ class BundleModelLoader:
             )
             # Model signature validation against the manifest.
             _validate_loaded_signature(manifest, model)
+            fitted = None
+            if fitted_files:
+                from tributo.inference.preprocessing import load_bundle_preprocessing
+
+                file = fitted_files[0]
+                fitted = load_bundle_preprocessing(
+                    resolved.path_for(file.relative_path), file.sha256, unsafe=unsafe
+                )
         except BaseException:
             stack.close()
             raise
@@ -530,6 +542,7 @@ class BundleModelLoader:
             exit_stack=stack,
             bundle_uri=bundle_uri,
             role=role,
+            fitted_preprocessing=fitted,
         )
 
 
@@ -559,6 +572,7 @@ class BundleModelRuntime:
         exit_stack: ExitStack,
         bundle_uri: str,
         role: str,
+        fitted_preprocessing: Any = None,
     ) -> None:
         self._reader = reader
         self._manifest = manifest
@@ -569,6 +583,7 @@ class BundleModelRuntime:
         self._exit_stack = exit_stack
         self.bundle_uri = bundle_uri
         self.role = role
+        self.fitted_preprocessing = fitted_preprocessing
         self._closed = False
 
     # -- context manager ----------------------------------------------------

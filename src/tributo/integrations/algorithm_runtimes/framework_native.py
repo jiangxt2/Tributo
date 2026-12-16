@@ -11,7 +11,7 @@ from typing import Any, cast
 
 import ray
 
-from tributo._common.cpu_io import CpuIOConfig, cpu_io_call
+from tributo._common.cpu_io import CpuIOConfig
 from tributo.algorithms.api import (
     AlgorithmConfigurationError,
     AlgorithmDependencyError,
@@ -48,6 +48,7 @@ from tributo.integrations.algorithm_runtimes.portable_metrics import (
     portable_fit_only_metrics,
 )
 from tributo.integrations.algorithm_runtimes.ray_train import enable_ray_train_v2
+from tributo.training.features.ray_preprocessing import RayFittedPreprocessing
 from tributo.util.annotations import DeveloperAPI
 
 FRAMEWORK_NATIVE_RUNTIME_ID = FORMAL_DISTRIBUTED_STRATEGY_CONTRACTS[
@@ -87,6 +88,7 @@ def _framework_execution_result(
     result: object,
     plan: ResolvedAlgorithmPlan,
     run_id: str,
+    fitted_preprocessing: RayFittedPreprocessing | None = None,
 ) -> AlgorithmExecutionResult:
     """Apply result delivery only after framework evidence has been validated."""
     distribution = plan.distribution_spec
@@ -109,13 +111,16 @@ def _framework_execution_result(
     exporter = _load_reference(exporter_ref)
     if not callable(exporter):
         raise AlgorithmConfigurationError("framework-native exporter is not callable")
-    execution = cpu_io_call(
+    from tributo.training.features.ray_execution import export_with_ray_preprocessing
+
+    execution = export_with_ray_preprocessing(
         plan.runtime.cpu_io,
         exporter,
         result=result,
         checkpoint=checkpoint,
         plan=plan,
         run_id=run_id,
+        fitted_preprocessing=fitted_preprocessing,
     )
     if not isinstance(execution, AlgorithmExecutionResult):
         raise AlgorithmExecutionError(
@@ -667,6 +672,14 @@ class FrameworkNativeRuntime:
                 ) from exc
         enable_ray_train_v2()
         algorithm = _algorithm(envelope)
+        preprocessing = getattr(envelope.plan, "preprocessing", None) or {}
+        if preprocessing.get("kind") == "ray_data":
+            configure = getattr(algorithm, "bind_cross_fitted_preprocessing", None)
+            if not callable(configure):
+                raise AlgorithmConfigurationError(
+                    "framework algorithm does not define its cross-fit preprocessing scope"
+                )
+            configure(envelope.preprocessing_input)
         if envelope.plan.runtime.cpu_io is not None and not getattr(
             algorithm, "supports_cpu_io", False
         ):
@@ -756,6 +769,9 @@ class FrameworkNativeRuntime:
                     result=result,
                     plan=envelope.plan,
                     run_id=envelope.run_id,
+                    fitted_preprocessing=getattr(
+                        envelope, "fitted_preprocessing", None
+                    ),
                 )
             except BundleExportError as exc:
                 raise AlgorithmExecutionError(

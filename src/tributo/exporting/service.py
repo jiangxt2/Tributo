@@ -180,6 +180,13 @@ class BundleExportService:
             raise JobConfigurationError(
                 "BundleExportService requires targets (bundle mode)"
             )
+        from tributo.training.features.ray_execution import current_ray_preprocessing
+
+        fitted = current_ray_preprocessing()
+        if fitted is not None:
+            source = source.model_copy(
+                update={"fitted_preprocessing": fitted.model_dump(mode="json")}
+            )
         config = self._prepare_explainability_config(config, source)
         self._last_operation_event = None
 

@@ -49,6 +49,11 @@ from tributo.training.checkpoint_io import (
     open_runtime_checkpoint,
     publish_runtime_checkpoint,
 )
+from tributo.training.features.ray_execution import (
+    check_ray_checkpoint_state,
+    write_ray_checkpoint_state,
+)
+from tributo.training.features.ray_preprocessing import RayFittedPreprocessing
 from tributo.util.annotations import DeveloperAPI
 
 RAY_PARALLEL_ENSEMBLE_RUNTIME_ID = FORMAL_DISTRIBUTED_STRATEGY_CONTRACTS[
@@ -166,6 +171,7 @@ def _write_checkpoint(
     plan: ResolvedAlgorithmPlan,
     expected_ids: tuple[str, ...],
     results: Mapping[int, _EnsembleWorkerResult],
+    fitted_preprocessing: RayFittedPreprocessing | None = None,
 ) -> str | None:
     target = _checkpoint_directory(plan)
     if target is None:
@@ -195,6 +201,7 @@ def _write_checkpoint(
             "worker_count": plan.runtime.worker_count,
             "expected_unit_ids": list(expected_ids),
             "workers": entries,
+            **write_ray_checkpoint_state(directory, fitted_preprocessing),
         }
         (directory / "manifest.json").write_text(
             json.dumps(manifest, sort_keys=True, separators=(",", ":")),
@@ -230,6 +237,7 @@ def _load_checkpoint(
             raise AlgorithmExecutionError(
                 "ensemble checkpoint is incompatible or corrupted"
             )
+        check_ray_checkpoint_state(plan, manifest)
         restored: dict[int, _EnsembleWorkerResult] = {}
         for entry in manifest["workers"]:
             if not isinstance(entry, Mapping):
@@ -389,7 +397,11 @@ def _finalize_ensemble(
             prepared.close()
     return _EnsembleFinalResult(
         execution=execution_result(
-            model=model, plan=plan, run_id=envelope.run_id, metrics=metrics
+            model=model,
+            plan=plan,
+            run_id=envelope.run_id,
+            metrics=metrics,
+            fitted_preprocessing=envelope.fitted_preprocessing,
         ),
         model_digest=model_digest,
     )
@@ -474,6 +486,7 @@ class RayParallelUnitRuntime:
                         envelope.plan,
                         expected_ids,
                         by_rank,
+                        envelope.fitted_preprocessing,
                     )
             worker_results = tuple(by_rank[rank] for rank in range(len(assignments)))
             versions = dict(worker_results[0].actual_versions)

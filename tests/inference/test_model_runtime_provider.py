@@ -105,7 +105,8 @@ def test_bundle_kernel_loads_verified_fitted_state(tmp_path: Path) -> None:
     )
     kernel = BundlePredictionKernelFactory(model=selection).create()
     try:
-        assert kernel.fitted_preprocessing == state
+        assert kernel.fitted_preprocessing.state == state
+        assert kernel.fitted_preprocessing.digest == state.digest
         result = kernel.predict({"float_input": np.array([[1, 2]], dtype=np.float32)})
         assert result["label"].shape == (1,)
     finally:

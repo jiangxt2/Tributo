@@ -42,6 +42,7 @@ from tributo.explainability.registry import ExplainerRegistry
 from tributo.explainability.shap import ShapAdapter
 from tributo.exporting.models import ArtifactFile, LogicalArtifact, ProducerInfo
 from tributo.exporting.records import InMemoryOperationStore
+from tributo.inference.preprocessing import BundlePreprocessing
 from tributo.integrations.model_runtimes.explainability import (
     _output_count_upper_bound as _explanation_output_count_upper_bound,
 )
@@ -51,6 +52,7 @@ from tributo.integrations.model_runtimes.explainability import (
 from tributo.integrations.model_runtimes.explainability import (
     manifest_role_digest as _manifest_role_digest,
 )
+from tributo.integrations.model_runtimes.explainability import onnx_feature_names
 from tributo.integrations.model_runtimes.explainability import (
     select_onnx_output as _select_onnx_output,
 )
@@ -64,8 +66,11 @@ from tributo.integrations.model_runtimes.explainability import (
     validate_explainability_request as _validate_request_against_descriptor,
 )
 from tributo.integrations.storage.json_operation_store import JsonFileOperationStore
-from tributo.training.features.column_types import DenseFeat, NormMethod
-from tributo.training.features.transformer import FeatureTransformer
+from tributo.training.features.ray_preprocessing import (
+    RayFeatureColumn,
+    RayFittedPreprocessing,
+    RayPreprocessorStep,
+)
 
 
 class _UnusedSessionFactory:
@@ -93,32 +98,61 @@ def test_explainability_worker_does_not_import_concrete_model_loaders() -> None:
     assert ".load_model(" not in source
 
 
-def test_build_onnx_inputs_applies_dnn_preprocessor_and_named_inputs() -> None:
-    transformer = FeatureTransformer(
-        [
-            DenseFeat("age", norm=NormMethod.STANDARD),
-            DenseFeat("income", norm=NormMethod.MINMAX),
-        ]
-    )
-    transformer.fit(
-        {
-            "age": np.asarray([10.0, 20.0], dtype=np.float32),
-            "income": np.asarray([100.0, 200.0], dtype=np.float32),
-        }
+def test_build_onnx_inputs_applies_ray_preprocessor_and_named_inputs() -> None:
+    state = RayFittedPreprocessing(
+        raw_columns=("age", "income"),
+        columns=(RayFeatureColumn(name="age"), RayFeatureColumn(name="income")),
+        stateless=(
+            RayPreprocessorStep(
+                name="PowerTransformer",
+                kwargs={"columns": ["age"], "power": 2.0},
+            ),
+        ),
     )
 
     inputs = _build_onnx_inputs(
-        np.asarray([[20.0, 150.0], [10.0, 200.0]], dtype=np.float32),
+        np.asarray([[1.0, 150.0], [2.0, 200.0]], dtype=np.float32),
         input_names=("age", "income"),
         input_dtypes=(np.dtype("float32"), np.dtype("float32")),
         input_shapes=((None,), (None,)),
         feature_names=("age", "income"),
-        preprocessor=transformer,
+        preprocessor=BundlePreprocessing(state, state.digest),
         feature_view="raw",
     )
 
-    np.testing.assert_allclose(inputs["age"], [1.0, -1.0])
-    np.testing.assert_allclose(inputs["income"], [0.5, 1.0])
+    np.testing.assert_allclose(inputs["age"], [1.5, 4.0])
+    np.testing.assert_allclose(inputs["income"], [150.0, 200.0])
+
+
+@pytest.mark.parametrize("feature_view", ["model_input", "transformed"])
+def test_prepared_onnx_explanation_validates_fitted_column_order(
+    feature_view: str,
+) -> None:
+    state = RayFittedPreprocessing(
+        raw_columns=("city",),
+        columns=(RayFeatureColumn(name="city_encoded", width=2),),
+    )
+    fitted = BundlePreprocessing(state, state.digest)
+    request = ExplainabilityRequest(
+        bundle_uri="/models/bundle",
+        input=IngestionRequest(
+            source=ParquetSourceConfig(path="/data/input.parquet"), engine="ray"
+        ),
+        feature_view=feature_view,
+        result_uri="/data/explanations",
+        request_id="request-fitted-onnx",
+    )
+    input_names = ("features",)
+
+    assert onnx_feature_names(request, input_names, fitted) == state.output_columns
+    ordered = request.model_copy(update={"feature_columns": state.output_columns})
+    assert onnx_feature_names(ordered, input_names, fitted) == state.output_columns
+    swapped = request.model_copy(
+        update={"feature_columns": tuple(reversed(state.output_columns))}
+    )
+
+    with pytest.raises(ValueError, match="fitted feature order"):
+        onnx_feature_names(swapped, input_names, fitted)
 
 
 def test_build_onnx_inputs_binds_generic_multi_input_by_declared_names() -> None:

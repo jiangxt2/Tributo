@@ -20,6 +20,7 @@ from tributo.inference.contracts import (
     OutputBindingSpec,
     PreprocessingInput,
 )
+from tributo.inference.preprocessing import BundlePreprocessing
 from tributo.util.annotations import PublicAPI
 
 
@@ -193,39 +194,24 @@ class KernelBatchPredictor:
         config = self._preprocessing
         assert config is not None
         state = getattr(self._kernel, "fitted_preprocessing", None)
-        if not isinstance(state, FittedPreprocessing):
+        if isinstance(state, FittedPreprocessing):
+            state = BundlePreprocessing(state, state.digest)
+        if not isinstance(state, BundlePreprocessing):
             raise ValueError("prediction kernel has no verified fitted preprocessing")
-        if config.state_sha256 is not None and config.state_sha256 != state.digest:
-            raise ValueError("preprocessing state digest does not match model")
         columns = tuple(
             column
             for binding in self._input_binding.tensors
             for column in binding.columns
         )
-        if columns != state.output_columns:
-            raise ValueError(
-                "model feature binding does not match fitted feature order"
-            )
+        state.validate_input(config, columns)
         if config.mode == "prepared":
             return batch
-        if config.raw_columns != tuple(feature.name for feature in state.features):
-            raise ValueError("raw feature binding does not match fitted feature order")
-        for name in config.raw_columns:
-            if name not in batch:
-                raise ValueError(f"missing raw feature {name!r}")
-            if np.asarray(batch[name]).ndim != 1:
-                raise ValueError(f"raw feature {name!r} must be one-dimensional")
         collisions = set(state.output_columns).intersection(
             set(self._input_binding.passthrough_columns) - set(config.raw_columns)
         )
         if collisions:
             raise ValueError("model features collide with passthrough columns")
-        import pandas as pd
-
-        transformed = state.transform_batch(
-            pd.DataFrame({name: batch[name] for name in config.raw_columns})
-        )
-        return {**batch, **{name: transformed[name].to_numpy() for name in columns}}
+        return {**batch, **state.transform(batch)}
 
     def close(self) -> None:
         """Release kernel resources; safe to call repeatedly."""

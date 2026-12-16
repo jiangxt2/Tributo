@@ -10,6 +10,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pytest
 
 from tributo.serving.identity_predictor import IdentityPredictor
@@ -202,11 +203,12 @@ def test_first_party_torch_bundle_requires_feature_config(
 @pytest.mark.parametrize("source_kind", ("dnn_result", "pu_result"))
 def test_first_party_torch_bundle_loads_matching_preprocessor(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
     source_kind: str,
 ):
     from tests.serving.bundle_fixtures import build_test_bundle, make_dummy_onnx
 
-    feature_config = [{"name": "float_input", "dimension": 2, "norm": "none"}]
+    feature_config = [{"name": "float_input", "dimension": 2, "norm": "minmax"}]
     onnx_path = make_dummy_onnx(tmp_path)
     bundle = build_test_bundle(
         tmp_path,
@@ -228,7 +230,7 @@ def test_first_party_torch_bundle_loads_matching_preprocessor(
                     {
                         "features": feature_config,
                         "label_encoders": {},
-                        "norm_params": {},
+                        "norm_params": {"float_input": {"min": 1.0, "max": 3.0}},
                     }
                 ).encode("utf-8"),
             ),
@@ -236,11 +238,25 @@ def test_first_party_torch_bundle_loads_matching_preprocessor(
     )
 
     predictor = IdentityPredictor(bundle_uri=str(bundle))
+    predict_numpy = predictor.model.predict_numpy
+    inputs_seen = []
+
+    def capture_inputs(inputs, output_index=0):
+        inputs_seen.append(inputs["float_input"])
+        return predict_numpy(inputs, output_index)
+
+    monkeypatch.setattr(predictor.model, "predict_numpy", capture_inputs)
+    records = [{"float_input": [1.5, 2.5]}, {"float_input": [2.5, 1.5]}]
     try:
-        result = predictor.predict({"float_input": [0.25, 0.75]})
+        result = predictor.predict(records[0])
+        batch = predictor.predict_batch(records)
     finally:
         predictor.close()
 
+    np.testing.assert_array_equal(inputs_seen[0], [[0.25, 0.75]])
+    np.testing.assert_array_equal(inputs_seen[1], [[0.25, 0.75], [0.75, 0.25]])
+    assert len(batch) == 2
+    assert batch[0]["probability"] == pytest.approx(result["probability"])
     assert 0.0 <= result["probability"] <= 1.0
 
 

@@ -16,10 +16,15 @@ from tributo.inference.contracts import (
     TensorOutputBinding,
 )
 from tributo.inference.kernel import KernelBatchPredictor
+from tributo.inference.preprocessing import BundlePreprocessing
 from tributo.training.features.fitted import (
-    CategoricalState,
     FittedPreprocessing,
     NumericState,
+)
+from tributo.training.features.ray_preprocessing import (
+    RayFeatureColumn,
+    RayFittedPreprocessing,
+    RayPreprocessorStep,
 )
 
 
@@ -111,19 +116,30 @@ def _bindings(
     )
 
 
-def test_raw_and_prepared_inputs_use_the_same_fitted_model_features() -> None:
-    state = FittedPreprocessing(
-        features=(
-            CategoricalState(
-                name="city",
-                fill_value="a",
-                categories=("a", "b"),
-                encoding="one_hot",
-                unknown="ignore",
-            ),
-            NumericState(name="amount", fill_value=4, mean=4, scale=2),
-        )
+def test_raw_preprocessing_preserves_large_integer_categories_with_nulls() -> None:
+    state = RayFittedPreprocessing(
+        raw_columns=("account_id",),
+        columns=(RayFeatureColumn(name="account_id"),),
     )
+    preprocessor = BundlePreprocessing(state, state.digest)
+    values = [2**53, 2**53 + 1, None]
+
+    transformed = preprocessor.transform({"account_id": values})
+
+    assert transformed["account_id"].tolist() == values
+
+
+def test_raw_and_prepared_inputs_use_the_same_fitted_model_features() -> None:
+    native = RayFittedPreprocessing(
+        raw_columns=("amount",),
+        columns=(RayFeatureColumn(name="amount"),),
+        stateless=(
+            RayPreprocessorStep(
+                name="PowerTransformer", kwargs={"columns": ["amount"], "power": 2.0}
+            ),
+        ),
+    )
+    state = BundlePreprocessing(native, native.digest)
     inputs = InputBindingSpec(
         tensors=(
             TensorInputBinding(
@@ -146,16 +162,12 @@ def test_raw_and_prepared_inputs_use_the_same_fitted_model_features() -> None:
         _Factory(raw_runtime),
         inputs,
         outputs,
-        preprocessing=PreprocessingInput(mode="raw", raw_columns=("city", "amount")),
+        preprocessing=PreprocessingInput(mode="raw", raw_columns=("amount",)),
     )
-    raw = raw_predictor(
-        {
-            "city": np.array([None, "b"], dtype=object),
-            "amount": np.array([None, 6.0], dtype=object),
-            "entity_id": np.array([7, 8]),
-        }
-    )
-    assert list(raw) == ["entity_id", "city", "amount", "prediction"]
+    original = {"amount": np.array([1.0, 3.0]), "entity_id": np.array([7, 8])}
+    raw = raw_predictor(original)
+    assert list(raw) == ["entity_id", "amount", "prediction"]
+    np.testing.assert_array_equal(raw["amount"], original["amount"])
     prepared_runtime = _Runtime()
     prepared_runtime.fitted_preprocessing = state
     prepared_predictor = KernelBatchPredictor(
@@ -165,12 +177,7 @@ def test_raw_and_prepared_inputs_use_the_same_fitted_model_features() -> None:
         preprocessing=PreprocessingInput(mode="prepared", state_sha256=state.digest),
     )
     prepared = prepared_predictor(
-        {
-            "city__onehot_0": np.array([1.0, 0.0]),
-            "city__onehot_1": np.array([0.0, 1.0]),
-            "amount": np.array([0.0, 1.0]),
-            "entity_id": np.array([7, 8]),
-        }
+        {"amount": np.array([1.5, 7.5]), "entity_id": np.array([7, 8])}
     )
     np.testing.assert_array_equal(
         raw_runtime.inputs[0]["float_input"], prepared_runtime.inputs[0]["float_input"]
@@ -207,7 +214,10 @@ def test_fitted_input_rejects_missing_mode_or_wrong_state() -> None:
 
 
 class TestBundleBatchPredictor:
-    def test_explicit_preprocessing_is_forwarded_to_bundle_kernel(self) -> None:
+    @pytest.mark.parametrize("mode", ["raw", "prepared"])
+    def test_legacy_preprocessing_is_forwarded_to_bundle_kernel(
+        self, mode: str
+    ) -> None:
         state = FittedPreprocessing(
             features=(
                 NumericState(name="feature_b", fill_value=0, mean=2, scale=2),
@@ -222,8 +232,10 @@ class TestBundleBatchPredictor:
             inputs,
             outputs,
             kernel_provider=_Provider(runtime),
-            preprocessing=PreprocessingInput(
-                mode="raw", raw_columns=("feature_b", "feature_a")
+            preprocessing=(
+                PreprocessingInput(mode="raw", raw_columns=state.output_columns)
+                if mode == "raw"
+                else PreprocessingInput(mode="prepared", state_sha256=state.digest)
             ),
         )
         predictor(
@@ -233,7 +245,8 @@ class TestBundleBatchPredictor:
                 "entity_id": np.array([7]),
             }
         )
-        np.testing.assert_array_equal(runtime.inputs[0]["float_input"], [[2.0, 2.0]])
+        expected = [[2.0, 2.0]] if mode == "raw" else [[6.0, 3.0]]
+        np.testing.assert_array_equal(runtime.inputs[0]["float_input"], expected)
 
     def _predictor(
         self,

@@ -1368,6 +1368,7 @@ def _algorithm_execution_inputs(
             input_binding=binding,
             algorithm_config=execution_config.algorithm_config,
             implementation_id=execution_config.implementation_id,
+            preprocessing=execution_config.preprocessing,
         ),
         profile=execution_config.profile,
         worker_count=execution_config.worker_count,

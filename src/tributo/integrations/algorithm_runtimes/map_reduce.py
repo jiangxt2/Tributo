@@ -10,7 +10,6 @@ from typing import Any, cast
 
 import ray
 
-from tributo._common.cpu_io import cpu_io_call
 from tributo.algorithms.api import (
     AlgorithmConfigurationError,
     AlgorithmExecutionError,
@@ -42,6 +41,8 @@ from tributo.algorithms.spi import (
     WorkerInputPayload,
 )
 from tributo.integrations.algorithm_runtimes.decomposition import assigned_resources
+from tributo.training.features.ray_execution import export_with_ray_preprocessing
+from tributo.training.features.ray_preprocessing import RayFittedPreprocessing
 from tributo.util.annotations import DeveloperAPI
 
 RAY_MAP_REDUCE_RUNTIME_ID = FORMAL_DISTRIBUTED_STRATEGY_CONTRACTS[
@@ -279,6 +280,7 @@ def _map_reduce_execution_result(
     state: object,
     plan: ResolvedAlgorithmPlan,
     run_id: str,
+    fitted_preprocessing: RayFittedPreprocessing | None = None,
 ) -> AlgorithmExecutionResult:
     """Finalize the global model, then apply the independent result policy."""
     model = algorithm.finalize_model(state)
@@ -297,8 +299,13 @@ def _map_reduce_execution_result(
         raise AlgorithmConfigurationError(
             "MapReduce exporter reference is not callable"
         )
-    execution = cpu_io_call(
-        plan.runtime.cpu_io, exporter, model=model, plan=plan, run_id=run_id
+    execution = export_with_ray_preprocessing(
+        plan.runtime.cpu_io,
+        exporter,
+        model=model,
+        plan=plan,
+        run_id=run_id,
+        fitted_preprocessing=fitted_preprocessing,
     )
     if not isinstance(execution, AlgorithmExecutionResult):
         raise AlgorithmExecutionError(
@@ -458,6 +465,7 @@ def _finalize_model(
     stage: _MapReduceStageResult,
     run_id: str,
     artifacts: tuple[ArtifactDraft, ...] = (),
+    fitted_preprocessing: RayFittedPreprocessing | None = None,
 ) -> WorkerExecutionResult:
     policy = _policy(plan)
     algorithm = _algorithm(plan, policy, artifacts)
@@ -467,6 +475,7 @@ def _finalize_model(
         state=stage.state,
         plan=plan,
         run_id=run_id,
+        fitted_preprocessing=fitted_preprocessing,
     )
     identity = _runtime_identity()
     worker_metadata: dict[str, Any] = {
@@ -596,6 +605,7 @@ class RayMapReduceRuntime:
                     final_state,
                     envelope.run_id,
                     envelope.artifacts,
+                    envelope.fitted_preprocessing,
                 )
             )
         except ray.exceptions.RayError as exc:

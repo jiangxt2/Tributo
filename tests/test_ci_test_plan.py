@@ -236,6 +236,25 @@ def test_dependency_change_selects_real_causal_ci_suite(
     assert plan["run_docs"] is (path != "tests/integration/test_dowhy_scipy_compat.py")
 
 
+@pytest.mark.parametrize(
+    "path",
+    (
+        "src/tributo/training/features/ray_preprocessing.py",
+        "tests/integration/test_ray_preprocessing_ci.py",
+        "tests/conftest.py",
+        "uv.lock",
+    ),
+)
+def test_native_ray_preprocessing_is_selected_in_pr_ci(
+    manifest: ci_test_plan.Manifest, path: str
+) -> None:
+    plan = ci_test_plan.build_plan(
+        manifest, event="pull_request", mode="pr", changed_paths=[path]
+    )
+
+    assert {"suite": "ray-preprocessing-contract"} in plan["matrix"]["include"]
+
+
 def test_storage_change_selects_bounded_ci_and_reports_external_validation(
     manifest: ci_test_plan.Manifest,
 ) -> None:

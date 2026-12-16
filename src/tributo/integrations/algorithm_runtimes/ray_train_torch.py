@@ -21,7 +21,7 @@ from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
-from tributo._common.cpu_io import cpu_io_call, cpu_io_scope
+from tributo._common.cpu_io import cpu_io_scope
 from tributo._common.reporting.session import current_policy, reporting_worker
 
 if TYPE_CHECKING:
@@ -2138,6 +2138,8 @@ class RayTrainTorchRuntime:
                 for binding in base.plan.input_bindings.bindings:
                     model_input_binding(binding, fitted)
                 self.preflight(base.plan, base.run_id, fitted)
+            elif envelope.fitted_preprocessing is not None:
+                self.preflight(base.plan, base.run_id)
             if policy.graph_input is not None:
                 graph_lease = _open_graph_partition_lease(
                     plan=base.plan,
@@ -2741,14 +2743,19 @@ class RayTrainTorchRuntime:
                         metrics=metrics,
                         core_evidence_attested=True,
                     )
+                from tributo.training.features.ray_execution import (
+                    export_with_ray_preprocessing,
+                )
+
                 with cpu_io_scope(base.plan.runtime.cpu_io):
-                    execution, details = cpu_io_call(
+                    execution, details = export_with_ray_preprocessing(
                         base.plan.runtime.cpu_io,
                         _export_torch_bundle,
                         export_result,
                         base.plan,
                         base.run_id,
                         fitted,
+                        fitted_preprocessing=envelope.fitted_preprocessing,
                     )
                 export_state_details.update(details)
             raw_worker_metadata = metrics.get("execution_workers", [])

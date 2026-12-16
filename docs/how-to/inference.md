@@ -116,6 +116,12 @@ or `PreprocessingInput(mode="prepared", state_sha256=...)`. For raw input,
 specify columns in fitted feature order. With already transformed input,
 supply the digest of the fitted state from the Bundle manifest.
 
+Set `unsafe=true` on the Bundle reference when scoring raw inputs with a
+trusted Bundle containing executable Ray preprocessing state. Prepared
+inputs can use the Bundle without loading that state. Bundles using the
+legacy Tributo transform format support raw and prepared batch inputs with
+their original fitted state.
+
 Choose the input tensor and output semantics for your model. DNN and PU
 examples bind `features` and write `output` as a score. X-Learner binds
 `float_input` and writes all seven manifest outputs, including `cate`.
