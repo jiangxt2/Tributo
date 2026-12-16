@@ -33,7 +33,9 @@ from tributo.algorithms.api import (
     ExecutionProfile,
     ExecutionRequest,
     FrameworkNativePolicy,
+    InputBinding,
     InputBindingSet,
+    ResultPolicy,
     WorkerRange,
     WorkerResources,
 )
@@ -45,11 +47,15 @@ from tributo.algorithms.builtin.tabular_torch.descriptor import (
 from tributo.algorithms.core import AlgorithmPlanner, AlgorithmRegistrationRegistry
 from tributo.algorithms.input import FakeInputResolver
 from tributo.algorithms.spi import InputExecutionContext, InputResolutionContext
+from tributo.data import IngestionRequest
 from tributo.exceptions import JobConfigurationError, JobExecutionError
+from tributo.integrations.algorithm_inputs import (
+    IngestionInputInvocation,
+    IngestionInputResolver,
+)
 from tributo.training.algorithm_spec import Capability
 from tributo.training.portable_tune import (
     PortableTuneRunner,
-    _fit_only_plan,
     _IntermediateReportCallback,
     _trial_checkpoint_enabled,
     _trial_reporter,
@@ -180,7 +186,7 @@ def test_tune_cli_rejects_unsupported_execution_before_ray(
     manager.assert_not_called()
 
 
-def _resolved_plan():
+def _resolved_plan(*, fit_only: bool = False):
     registration = map_reduce_registration()
     registry = AlgorithmRegistrationRegistry()
     registry.register(registration)
@@ -193,7 +199,8 @@ def _resolved_plan():
             ),
             profile=ExecutionProfile.CLUSTER,
             worker_count=2,
-        )
+        ),
+        fit_only=fit_only,
     )
 
 
@@ -362,9 +369,9 @@ def test_torch_tune_rejects_unbounded_concurrency_before_start(
 
 
 def test_fit_only_plan_rebinds_runtime_digest_and_disables_output_contract() -> None:
-    plan = _fit_only_plan(_resolved_plan())
+    plan = _resolved_plan(fit_only=True)
     assert plan.distribution_spec is not None
-    assert plan.distribution_spec.result_policy.value == "fit_only"
+    assert plan.distribution_spec.result_policy is ResultPolicy.FIT_ONLY
     assert plan.runtime.distribution_digest == plan.distribution_spec.digest
     assert plan.contract_bindings is None
     plan.validate_integrity()
@@ -406,7 +413,6 @@ def test_trial_sampling_preserves_other_declared_defaults(
     monkeypatch, tmp_path
 ) -> None:
     import tributo.algorithms
-    import tributo.training.portable_tune as portable_tune
     from tributo.algorithms.api import DistributedAlgorithmDescriptor
 
     registration = map_reduce_registration()
@@ -435,7 +441,8 @@ def test_trial_sampling_preserves_other_declared_defaults(
     seen = []
 
     class Dispatcher:
-        def plan(self, trial_request, *_args):
+        def plan(self, trial_request, *_args, fit_only: bool):
+            assert fit_only
             seen.append(trial_request.algorithm_request.algorithm_config)
             return SimpleNamespace(distribution_spec=None)
 
@@ -443,7 +450,6 @@ def test_trial_sampling_preserves_other_declared_defaults(
             return SimpleNamespace(execution=SimpleNamespace(metrics={"loss": 0.5}))
 
     monkeypatch.setattr(tributo.algorithms, "build_algorithm_dispatcher", Dispatcher)
-    monkeypatch.setattr(portable_tune, "_fit_only_plan", lambda plan: plan)
     monkeypatch.setattr(
         tune,
         "get_context",
@@ -553,7 +559,8 @@ def test_trainable_only_attaches_reporter_for_supported_framework(
     plan = SimpleNamespace(distribution_spec=distribution)
 
     class Dispatcher:
-        def plan(self, *_args):
+        def plan(self, *_args, fit_only: bool):
+            assert fit_only
             return plan
 
         def execute_plan(self, *_args):
@@ -561,7 +568,6 @@ def test_trainable_only_attaches_reporter_for_supported_framework(
             return SimpleNamespace(execution=SimpleNamespace(metrics={"loss": 0.3}))
 
     monkeypatch.setattr(tributo.algorithms, "build_algorithm_dispatcher", Dispatcher)
-    monkeypatch.setattr(portable_tune, "_fit_only_plan", lambda value: value)
     monkeypatch.setattr(
         portable_tune, "_IntermediateReportCallback", lambda *_args: _REPORTER
     )
@@ -631,7 +637,8 @@ def test_native_tune_passes_ray_configuration_through(
     result = object()
 
     class Dispatcher:
-        def plan(self, *_args):
+        def plan(self, *_args, fit_only: bool):
+            assert fit_only
             return SimpleNamespace(distribution_spec=None)
 
         def execute_plan(self, *_args):
@@ -649,7 +656,6 @@ def test_native_tune_passes_ray_configuration_through(
     monkeypatch.setattr(portable_tune.ray, "is_initialized", lambda: True)
     monkeypatch.setattr(portable_tune, "Tuner", Tuner)
     monkeypatch.setattr(tributo.algorithms, "build_algorithm_dispatcher", Dispatcher)
-    monkeypatch.setattr(portable_tune, "_fit_only_plan", lambda value: value)
     monkeypatch.setattr(
         tune,
         "get_context",
@@ -916,33 +922,64 @@ def test_builtin_tune_accepts_missing_training_section(
 )
 def test_single_worker_fit_only_tune_is_accepted(
     descriptor: DistributedAlgorithmDescriptor,
+    tmp_path: Path,
 ) -> None:
+    resolver = IngestionInputResolver()
+    values = {
+        "training": IngestionInputInvocation(
+            request=IngestionRequest.model_validate(
+                {
+                    "source": {
+                        "type": "parquet",
+                        "path": str(tmp_path / "train.parquet"),
+                    },
+                    "engine": "ray",
+                }
+            )
+        )
+    }
+    config: dict[str, object] = {"output": {"bundle_uri": str(tmp_path / "bundle")}}
+    if descriptor.name == "pu":
+        config["loss"] = {"type": "nnpu", "class_prior": 0.25}
     request = ExecutionRequest(
-        algorithm_request=request_for(descriptor.name, AlgorithmOperation.FIT),
+        algorithm_request=AlgorithmRequest(
+            algorithm=descriptor.name,
+            operation=AlgorithmOperation.FIT,
+            input_binding=InputBinding(
+                name="train",
+                resolver_id=resolver.resolver_id,
+                reference="training",
+                feature_names=("x0", "x1"),
+                label_name="label",
+            ),
+            algorithm_config=config,
+        ),
         profile=ExecutionProfile.CLUSTER,
         worker_count=1,
     )
+    resolution_context = InputResolutionContext(values=values)
     PortableTuneRunner(
         descriptor,
         request,
         tune.TuneConfig(metric="train_loss", mode="min"),
         {},
-        InputExecutionContext({}),
-        InputResolutionContext({}),
+        InputExecutionContext(values),
+        resolution_context,
     )
-    runtime = AlgorithmPlanner._resolve_runtime(
-        descriptor.registration,
-        request,
-        fit_only=True,
-        available_resources=None,
-    )
-    assert runtime.worker_count == 1
+    registry = AlgorithmRegistrationRegistry()
+    registry.register(descriptor.registration)
+    planner = AlgorithmPlanner(registry, {resolver.resolver_id: resolver})
+
+    plan = planner.plan(request, resolution_context, fit_only=True)
+    assert plan.runtime.worker_count == 1
+    assert plan.distribution_spec is not None
+    assert plan.distribution_spec.result_policy is ResultPolicy.FIT_ONLY
+    assert plan.runtime.distribution_digest == plan.distribution_spec.digest
+    assert plan.contract_bindings is None
+    plan.validate_integrity()
+
     with pytest.raises(AlgorithmConfigurationError, match="1 worker"):
-        AlgorithmPlanner._resolve_runtime(
-            descriptor.registration,
-            request,
-            available_resources=None,
-        )
+        planner.plan(request, resolution_context)
 
 
 def test_single_worker_fit_only_requires_an_explicit_declaration() -> None:
@@ -975,13 +1012,12 @@ def test_single_worker_fit_only_requires_an_explicit_declaration() -> None:
             InputExecutionContext({}),
             InputResolutionContext({}),
         )
+    registry = AlgorithmRegistrationRegistry()
+    registry.register(registration)
+    resolver = FakeInputResolver()
+    planner = AlgorithmPlanner(registry, {resolver.resolver_id: resolver})
     with pytest.raises(AlgorithmConfigurationError, match="1 worker"):
-        AlgorithmPlanner._resolve_runtime(
-            registration,
-            request,
-            fit_only=True,
-            available_resources=None,
-        )
+        planner.plan(request, fit_only=True)
 
 
 @pytest.mark.parametrize(

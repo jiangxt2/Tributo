@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import replace
 from typing import Any, cast
 
 from tributo.algorithms.api import (
@@ -16,6 +17,7 @@ from tributo.algorithms.api import (
     ResolvedAlgorithmPlan,
     ResolvedInputDescriptor,
     ResolvedInputDescriptorSet,
+    ResultPolicy,
     RuntimeBinding,
     RuntimeTopology,
     TorchPolicy,
@@ -136,6 +138,14 @@ class AlgorithmPlanner:
             runtime_id=runtime.runtime_id,
             requested_algorithm=algorithm_request.algorithm,
         )
+        distribution = registration.distribution_spec
+        if fit_only and distribution is not None:
+            distribution = replace(distribution, result_policy=ResultPolicy.FIT_ONLY)
+            runtime = replace(
+                runtime,
+                distribution_digest=distribution.digest,
+                resume_from=None,
+            )
         provisional = ResolvedAlgorithmPlan(
             format_version=3
             if isinstance(selected_input_binding, InputBindingSet)
@@ -150,8 +160,8 @@ class AlgorithmPlanner:
             input_descriptor=selected_input_descriptor,
             algorithm_config=config,
             config_digest=canonical_digest(config),
-            distribution_spec=registration.distribution_spec,
-            contract_bindings=registration.contract_bindings,
+            distribution_spec=distribution,
+            contract_bindings=None if fit_only else registration.contract_bindings,
             preprocessing=algorithm_request.preprocessing,
         )
         plan_id = canonical_digest(provisional.to_dict(include_plan_id=False))

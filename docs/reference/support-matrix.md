@@ -97,10 +97,10 @@ Built-in DNN and PU have a scoped Stable `algo run` fit contract on the
 The owned two-node Ray Jobs Gate verifies exact candidate and Tributo 2.0.0
 Wheel installations, two training workers on distinct nodes, complete input and
 PU group coverage, synchronized model digests, both retry settings, and standard
-ONNX Bundle batch inference. Fixed-input predictions from the candidate and
-released 2.0.0 Bundles agree within `1e-6`. Other algorithms, execution
-profiles, worker counts, and native options keep their existing stability
-levels.
+ONNX Bundle batch inference. On fixed inputs, the candidate runtime reproduces
+the 2.0.0 runtime's predictions for the same Bundles produced by Tributo 2.0.0
+within `1e-6` absolute and relative tolerance. Other algorithms, execution
+profiles, worker counts, and native options keep their existing stability levels.
 
 ### Training infrastructure and planned capabilities
 

@@ -302,10 +302,10 @@ def test_tune_trial_binds_captured_policy_and_restores(
     from ray import tune
 
     from tests.training.test_portable_tune import _runner_for_trainable
-    from tributo.training import portable_tune as module
 
     class Dispatcher:
-        def plan(self, *_args):
+        def plan(self, *_args, fit_only: bool):
+            assert fit_only
             return SimpleNamespace(distribution_spec=None)
 
         def execute_plan(self, *_args):
@@ -315,7 +315,6 @@ def test_tune_trial_binds_captured_policy_and_restores(
     monkeypatch.setattr(
         "tributo.algorithms.build_algorithm_dispatcher", lambda: Dispatcher()
     )
-    monkeypatch.setattr(module, "_fit_only_plan", lambda plan: plan)
     monkeypatch.setattr(
         tune,
         "get_context",
