@@ -193,9 +193,11 @@ to those references; historical recipes retain the versions actually tested.
   FileIO rejection, empty-table, and MinIO Iceberg tests. Tributo must not
   support a second FileIO by inheriting backend-specific string semantics;
   that requires a separately declared and tested Connector/Binding.
-- Connector extras declare minimum stable versions: `ray-doris>=2.0` and `ray-clickhouse>=1.2`. These minimums
-  apply to master and release branches and increase only when required APIs or
-  fixes justify a change. SDK bindings record installed versions and retain
+- The SDK requires `pyarrow>=23.0.1`. The ClickHouse extra requires `ray-clickhouse>=2.0`
+  because 1.2 requires PyArrow below 20. Both Doris extras require `ray-doris>=2.0`.
+  These minimums apply to master and release branches. Raise them only when
+  required APIs or fixes justify a change.
+  SDK bindings record installed versions and retain
   driver/worker consistency checks; exact versions and hashes belong to the
   locked test/image environment. A lower bound does not certify every future
   release. Known incompatible versions require an evidence-based exclusion or

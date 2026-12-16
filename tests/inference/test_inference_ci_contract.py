@@ -33,7 +33,7 @@ def test_inference_it_versions_are_explicit_and_immutable() -> None:
         f"TRIBUTO_EXPECTED_RAY_VERSION={RAY_VERSION}",
         "TRIBUTO_EXPECTED_ONNX_VERSION=1.22.0",
         "TRIBUTO_EXPECTED_ONNXRUNTIME_VERSION=1.28.0",
-        "TRIBUTO_EXPECTED_PYARROW_VERSION=19.0.1",
+        "TRIBUTO_EXPECTED_PYARROW_VERSION=23.0.1",
         "TRIBUTO_EXPECTED_XGBOOST_VERSION=3.3.0",
     ):
         assert expected in versions

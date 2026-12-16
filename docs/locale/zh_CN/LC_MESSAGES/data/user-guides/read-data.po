@@ -192,11 +192,11 @@ msgstr "使用 Ray Data 读取 ClickHouse 表"
 
 msgid ""
 "Run `uv sync --locked --no-dev --extra clickhouse` in the source checkout, then select Ray "
-"explicitly. The lock selects the stable version `ray-clickhouse==1.2`; see the installation "
+"explicitly. The lock selects the stable version `ray-clickhouse==2.0`; see the installation "
 "requirements in the [installation guide](../../getting-started/installation.md)."
 msgstr ""
 "在源码目录运行 `uv sync --locked --no-dev --extra clickhouse`，然后显式选择 Ray 引擎。锁定版本为 `ray-"
-"clickhouse==1.2`，详细依赖见[安装指南](../../getting-started/installation.md)。"
+"clickhouse==2.0`，详细依赖见[安装指南](../../getting-started/installation.md)。"
 
 msgid ""
 "`single` maps to one streaming ClickHouse query, `auto` requests physical partition splitting, "

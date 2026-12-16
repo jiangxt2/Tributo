@@ -849,7 +849,7 @@ def test_external_sql_descriptors_use_package_identity(
         builtin_bindings,
         "_distribution_version",
         lambda name: {
-            "ray-clickhouse": "1.1",
+            "ray-clickhouse": "2.0",
         }.get(name),
     )
 
@@ -857,7 +857,7 @@ def test_external_sql_descriptors_use_package_identity(
 
     assert ray_clickhouse.key.binding_id == "ray_clickhouse.ray.clickhouse"
     assert ray_clickhouse.distribution_name == "ray-clickhouse"
-    assert ray_clickhouse.distribution_version == "1.1"
+    assert ray_clickhouse.distribution_version == "2.0"
     assert ray_clickhouse.dependency_distributions == (
         "clickhouse-connect",
         "pyarrow",
@@ -868,10 +868,10 @@ def test_builtin_routes_preserve_source_capabilities_and_filesystems(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     versions = {
-        "ray-clickhouse": "1.1",
+        "ray-clickhouse": "2.0",
         "ray-doris": "2.0",
         "clickhouse-connect": "1.5.0",
-        "pyarrow": "19.0.1",
+        "pyarrow": "23.0.1",
         "PyMySQL": "1.2.0",
         "psycopg": "3.2.0",
         "psycopg-binary": "3.2.0",
@@ -973,9 +973,9 @@ def test_incompatible_connector_dependencies_do_not_import_binding(
     versions = {
         "ray": RAY_VERSION,
         "tributo": "1.0.0",
-        "ray-clickhouse": "1.1",
+        "ray-clickhouse": "2.0",
         "clickhouse-connect": "1.4.9",
-        "pyarrow": "20.0.0",
+        "pyarrow": "23.0.0",
     }
     monkeypatch.setattr(builtin_bindings, "_DEFAULT_BINDINGS", None)
     monkeypatch.setattr(builtin_bindings, "_distribution_version", versions.get)
@@ -998,7 +998,7 @@ def test_incompatible_connector_dependencies_do_not_import_binding(
     with pytest.raises(EngineNotAvailableError) as error:
         bindings.resolve(key)
     assert "installed clickhouse-connect 1.4.9; required >=1.5,<1.6" in str(error.value)
-    assert "installed pyarrow 20.0.0; required >=19,<20" in str(error.value)
+    assert "installed pyarrow 23.0.0; required >=23.0.1" in str(error.value)
 
 
 @pytest.mark.parametrize(
@@ -1008,7 +1008,7 @@ def test_incompatible_connector_dependencies_do_not_import_binding(
         ("ray-doris", "tributo.ray_data", "ray_doris.ray.doris"),
     ],
 )
-@pytest.mark.parametrize("version", ["1.0", "1.4", "1.4.dev0"])
+@pytest.mark.parametrize("version", ["2.0", "2.1", "2.1.dev0"])
 def test_external_connectors_register_and_record_installed_versions(
     monkeypatch: pytest.MonkeyPatch,
     package: str,
@@ -1019,7 +1019,7 @@ def test_external_connectors_register_and_record_installed_versions(
     monkeypatch.setattr(builtin_bindings, "_DEFAULT_BINDINGS", None)
     versions = {
         "clickhouse-connect": "1.5.0",
-        "pyarrow": "19.0.1",
+        "pyarrow": "23.0.1",
         "ray": RAY_VERSION,
         package: version,
         "PyMySQL": "1.2.0",
