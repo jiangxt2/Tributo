@@ -13,11 +13,13 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 import ray
+from ray.data.expressions import col
 
 from tests.training.jobs.tune_objectives_gate_job import Case, configuration
 from tests.training.jobs.xgboost_quality_job import (
     _TrainingFixtureGateway,
     _verify_empty_shard_recovery,
+    _verify_tune_empty_shard_recovery,
 )
 from tributo.algorithms.api import (
     AlgorithmConfigurationError,
@@ -25,12 +27,17 @@ from tributo.algorithms.api import (
     ResolvedAlgorithmPlan,
     RuntimeTopology,
 )
+from tributo.algorithms.builtin.xgboost.algorithm import DistributedXGBoost
 from tributo.algorithms.builtin.xlearner.algorithm import _lossless_folds
 from tributo.algorithms.composition import build_algorithm_dispatcher
 from tributo.algorithms.spi import ResolvedInputLease, WorkerInputPayload
 from tributo.cli import _algorithm_execution_inputs
+from tributo.config import AlgorithmExecutionConfig
 from tributo.data import RayDataHandle
 from tributo.integrations.algorithm_inputs import IngestionInputRuntimeAdapter
+from tributo.integrations.algorithm_runtimes.ray_data_config import (
+    dataset_for_row_count,
+)
 
 pytestmark = pytest.mark.distributed
 
@@ -191,3 +198,78 @@ def test_xgboost_standalone_and_tune_recover_shards(
     root.mkdir()
     monkeypatch.chdir(tmp_path)
     _verify_empty_shard_recovery(root)
+
+
+@pytest.mark.parametrize("role", ["train", "validation"])
+def test_xgboost_tune_recovers_only_the_empty_role(
+    role: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    _verify_tune_empty_shard_recovery(tmp_path, frozenset({role}))
+
+
+def test_filtered_lazy_input_is_rejected_before_building_trainer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = tmp_path / "train.parquet"
+    pq.write_table(
+        pa.table({"x": [1.0, 2.0, 3.0], "z": [0.0, 1.0, 1.0], "label": [1, 0, 1]}),
+        source,
+    )
+    config = configuration(
+        Case("xgboost", "", (1, 2), binary_objective=True), tmp_path, source
+    ).model_dump(mode="json")
+    config["worker_count"] = 2
+    config["input"]["ingestion"]["transforms"] = {
+        "steps": [{"type": "filter_eq", "column": "z", "value": 0.0}]
+    }
+    request, inputs, resolution = _algorithm_execution_inputs(
+        AlgorithmExecutionConfig.model_validate(config)
+    )
+
+    def unexpected_trainer(*args: object, **kwargs: object) -> None:
+        pytest.fail(
+            "insufficient filtered input must be rejected before building the trainer"
+        )
+
+    monkeypatch.setattr(DistributedXGBoost, "build_trainer", unexpected_trainer)
+    with pytest.raises(
+        AlgorithmConfigurationError,
+        match="XGBoost train input has 1 rows for 2 workers",
+    ):
+        build_algorithm_dispatcher().execute(
+            request, inputs, resolution_context=resolution
+        )
+
+
+def test_counting_lazy_input_reuses_source_execution() -> None:
+    @ray.remote(num_cpus=0)
+    class RowCounter:
+        def __init__(self) -> None:
+            self.rows = 0
+
+        def record(self, rows: int) -> None:
+            self.rows += rows
+
+        def count(self) -> int:
+            return self.rows
+
+    counter = RowCounter.remote()
+
+    def observe_source(batch: pa.Table) -> pa.Table:
+        ray.get(counter.record.remote(batch.num_rows))
+        return batch
+
+    try:
+        dataset = (
+            ray.data.range(65, override_num_blocks=1)
+            .map_batches(observe_source, batch_format="pyarrow")
+            .filter(expr=col("id") > 0)
+        )
+        assert ray.get(counter.count.remote()) == 0
+        prepared = dataset_for_row_count(dataset)
+        assert prepared.count() == 64
+        assert sorted(row["id"] for row in prepared.iter_rows()) == list(range(1, 65))
+        assert ray.get(counter.count.remote()) == 65
+    finally:
+        ray.kill(counter)
