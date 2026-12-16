@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal, cast
 
 from tributo.algorithms.api import (
+    AlgorithmConfigurationError,
     AlgorithmInputError,
     InputBinding,
     ResolvedAlgorithmPlan,
@@ -401,39 +402,38 @@ class IngestionInputRuntimeAdapter:
             RuntimeTopology.RAY_MAP_REDUCE,
             RuntimeTopology.RAY_ITERATIVE_OPTIMIZATION,
         }:
+            from tributo.integrations.algorithm_runtimes.ray_data_config import (
+                require_shard_rows,
+                split_dataset_rows,
+            )
+
             try:
-                partitions: tuple[RayDataHandle | _RayDataIteratorPayload, ...]
-                if plan.runtime.topology is RuntimeTopology.RAY_ITERATIVE_OPTIMIZATION:
-                    # The split already materializes the data. Count those same
-                    # shards before dispatch to avoid executing the source twice.
-                    shards = lease.handle.dataset.split(
-                        plan.runtime.worker_count,
-                        equal=False,
+                workers = plan.runtime.worker_count
+                requires_nonempty_shards = workers > 1
+                if plan.runtime.topology is RuntimeTopology.RAY_MAP_REDUCE:
+                    distribution = plan.distribution_spec
+                    requires_nonempty_shards = (
+                        distribution is not None
+                        and workers >= distribution.distributed_min_workers
                     )
-                    shard_rows = [shard.count() for shard in shards]
-                    if any(type(rows) is not int or rows < 0 for rows in shard_rows):
-                        raise AlgorithmInputError(
-                            "Ray Data shard count returned an invalid row count"
-                        )
-                    expected_total_rows = sum(shard_rows)
-                    partitions = tuple(RayDataHandle(dataset=shard) for shard in shards)
-                else:
-                    expected_total_rows = lease.handle.dataset.count()
-                    if expected_total_rows is not None and (
-                        not isinstance(expected_total_rows, int)
-                        or isinstance(expected_total_rows, bool)
-                        or expected_total_rows < 0
-                    ):
-                        raise AlgorithmInputError(
-                            "Ray Data count returned an invalid expected row count"
-                        )
-                    partitions = tuple(
-                        _RayDataIteratorPayload(iterator)
-                        for iterator in lease.handle.dataset.streaming_split(
-                            plan.runtime.worker_count,
-                            equal=False,
-                        )
-                    )
+                # Map and update functions can run only once the input is ready.
+                # Count the snapshot rather than executing the source a second time.
+                snapshot = lease.handle.dataset.select_columns(
+                    list(_required_columns(binding))
+                ).materialize()
+                expected_total_rows = snapshot.count()
+                if type(expected_total_rows) is not int or expected_total_rows < 0:
+                    raise AlgorithmInputError("Ray Data returned an invalid row count")
+                if requires_nonempty_shards:
+                    require_shard_rows(binding.name, expected_total_rows, workers)
+                shards = snapshot.split(workers, equal=False)
+                if requires_nonempty_shards and any(
+                    shard.count() == 0 for shard in shards
+                ):
+                    shards = split_dataset_rows(snapshot, expected_total_rows, workers)
+                partitions = tuple(RayDataHandle(dataset=shard) for shard in shards)
+            except AlgorithmConfigurationError:
+                raise
             except Exception as exc:
                 raise _input_failure(
                     "Ray Data input sharding failed", "shard_input", exc

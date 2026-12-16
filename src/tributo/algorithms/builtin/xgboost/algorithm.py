@@ -35,7 +35,9 @@ from tributo.algorithms.builtin.xgboost.data_config import CompleteCoverageDataC
 from tributo.algorithms.spi import FrameworkNativeAlgorithm
 from tributo.integrations.algorithm_runtimes.ray_data_config import (
     EmptyWorkerShards,
-    split_dataset_rows,
+    dataset_for_row_count,
+    repartition_dataset_role,
+    require_shard_rows,
 )
 from tributo.integrations.algorithm_runtimes.ray_train import enable_ray_train_v2
 from tributo.training.checkpoint_io import open_checkpoint, report_checkpoint
@@ -529,7 +531,7 @@ class DistributedXGBoost(FrameworkNativeAlgorithm):
                     raise AlgorithmConfigurationError(
                         f"XGBoost {role} column {column!r} must exist and be numeric"
                     )
-            output[role] = dataset.select_columns(columns)
+            output[role] = dataset_for_row_count(dataset.select_columns(columns))
         return output
 
     def _insufficient_role_rows(
@@ -549,8 +551,7 @@ class DistributedXGBoost(FrameworkNativeAlgorithm):
     ) -> object:
         worker_count = self.plan.runtime.worker_count
         for role, rows in expected_role_rows.items():
-            if rows < worker_count:
-                raise self._insufficient_role_rows(role, rows)
+            require_shard_rows(f"XGBoost {role}", rows, worker_count)
 
         assigned_shards: dict[str, tuple[Dataset, ...]] = {}
         while True:
@@ -580,14 +581,12 @@ class DistributedXGBoost(FrameworkNativeAlgorithm):
                 )
             # Ray Train has torn down the worker group, freeing CPUs for Ray Data.
             for role in sorted(empty_roles):
-                dataset = cast("Dataset", datasets[role]).materialize()
-                rows = dataset.count()
-                if rows != expected_role_rows[role]:
-                    raise AlgorithmExecutionError(
-                        f"XGBoost {role} row count changed before repartitioning "
-                        f"(expected {expected_role_rows[role]}, found {rows})"
-                    )
-                assigned_shards[role] = split_dataset_rows(dataset, rows, worker_count)
+                assigned_shards[role] = repartition_dataset_role(
+                    cast("Dataset", datasets[role]),
+                    f"XGBoost {role}",
+                    expected_role_rows[role],
+                    worker_count,
+                )
                 logger.warning(
                     "Repartitioning XGBoost %s rows after an empty worker shard", role
                 )

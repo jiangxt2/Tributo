@@ -31,6 +31,9 @@ class StubRayDataset:
     row_limit: int | None = None
     streaming_split_calls: list[tuple[int, bool]] = field(default_factory=list)
     count_calls: int = 0
+    materialize_calls: int = 0
+    split_calls: list[tuple[int, bool]] = field(default_factory=list)
+    index_split_calls: list[list[int]] = field(default_factory=list)
 
     def count(self) -> int:
         self.count_calls += 1
@@ -41,6 +44,10 @@ class StubRayDataset:
         if missing:
             raise ValueError(f"missing columns: {missing}")
         self.selected = tuple(columns)
+        return self
+
+    def materialize(self) -> StubRayDataset:
+        self.materialize_calls += 1
         return self
 
     def limit(self, count: int) -> StubRayDataset:
@@ -62,20 +69,30 @@ class StubRayDataset:
     ) -> tuple[StubRayDataset, ...]:
         """Mirror Ray Data's public contiguous streaming split for bridge tests."""
         self.streaming_split_calls.append((split_count, equal))
+        return self._default_split(split_count)
+
+    def split(self, split_count: int, *, equal: bool) -> tuple[StubRayDataset, ...]:
+        self.split_calls.append((split_count, equal))
+        return self._default_split(split_count)
+
+    def _default_split(self, split_count: int) -> tuple[StubRayDataset, ...]:
         row_count = len(next(iter(self.columns.values())))
+        return self._split_at(
+            [row_count * rank // split_count for rank in range(1, split_count)]
+        )
+
+    def split_at_indices(self, indices: list[int]) -> tuple[StubRayDataset, ...]:
+        self.index_split_calls.append(indices)
+        return self._split_at(indices)
+
+    def _split_at(self, indices: list[int]) -> tuple[StubRayDataset, ...]:
+        boundaries = [0, *indices, len(next(iter(self.columns.values())))]
         return tuple(
             StubRayDataset(
-                {
-                    name: values[
-                        row_count * rank // split_count : row_count
-                        * (rank + 1)
-                        // split_count
-                    ]
-                    for name, values in self.columns.items()
-                },
+                {name: values[start:stop] for name, values in self.columns.items()},
                 selected=tuple(self.columns),
             )
-            for rank in range(split_count)
+            for start, stop in zip(boundaries[:-1], boundaries[1:], strict=True)
         )
 
 
