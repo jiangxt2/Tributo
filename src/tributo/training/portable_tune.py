@@ -32,8 +32,6 @@ from tributo.algorithms.api import (
     ExecutionRequest,
     FrameworkNativePolicy,
     ResolvedAlgorithmPlan,
-    ResultPolicy,
-    canonical_digest,
 )
 from tributo.algorithms.spi import InputExecutionContext, InputResolutionContext
 from tributo.exceptions import JobConfigurationError, JobExecutionError
@@ -146,33 +144,6 @@ class _RoundReportCallback:
             return
         forwarded, self.last_progress = selected
         self._report(forwarded)
-
-
-def _fit_only_plan(plan: ResolvedAlgorithmPlan) -> ResolvedAlgorithmPlan:
-    """Derive an internal trial plan without publishing a formal Bundle."""
-    distribution = plan.distribution_spec
-    if distribution is None:
-        raise JobConfigurationError("portable Tune requires a DistributionSpec")
-    fit_only_distribution = replace(
-        distribution,
-        result_policy=ResultPolicy.FIT_ONLY,
-    )
-    runtime = replace(
-        plan.runtime,
-        distribution_digest=fit_only_distribution.digest,
-        resume_from=None,
-    )
-    provisional = replace(
-        plan,
-        plan_id="0" * 64,
-        runtime=runtime,
-        distribution_spec=fit_only_distribution,
-        contract_bindings=None,
-    )
-    return replace(
-        provisional,
-        plan_id=canonical_digest(provisional.to_dict(include_plan_id=False)),
-    )
 
 
 def _trial_request(
@@ -405,7 +376,7 @@ class PortableTuneRunner:
         distribution = descriptor.registration.distribution_spec
         if distribution is None:
             raise JobConfigurationError("portable Tune descriptor is not distributed")
-        if not distribution.supported_worker_range.contains(request.worker_count):
+        if not distribution.supports_fit_only(request.profile, request.worker_count):
             raise JobConfigurationError(
                 "portable Tune worker count is outside the descriptor range"
             )
@@ -483,7 +454,7 @@ class PortableTuneRunner:
                 trial_id=trial_dir.name,
             )
             dispatcher = build_algorithm_dispatcher()
-            plan = dispatcher.plan(trial_request, resolution_context)
+            plan = dispatcher.plan(trial_request, resolution_context, fit_only=True)
             distribution = plan.distribution_spec
             reporter = (
                 _IntermediateReportCallback(metric_name, progress_attr)
@@ -510,7 +481,7 @@ class PortableTuneRunner:
             token = _trial_reporter.set(reporter)
             round_token = _trial_round_reporter.set(round_reporter)
             try:
-                result = dispatcher.execute_plan(_fit_only_plan(plan), input_context)
+                result = dispatcher.execute_plan(plan, input_context)
             finally:
                 _trial_round_reporter.reset(round_token)
                 _trial_reporter.reset(token)

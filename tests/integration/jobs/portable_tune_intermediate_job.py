@@ -62,6 +62,10 @@ def trainable(config: dict, tracker: object, inner_runner: Any) -> None:
         ),
     )
 
+    def checked_plan(*_args: object, fit_only: bool) -> SimpleNamespace:
+        assert fit_only
+        return plan
+
     def execute_plan(*_args: object) -> object:
         trainer = DataParallelTrainer(
             train_worker,
@@ -75,15 +79,10 @@ def trainable(config: dict, tracker: object, inner_runner: Any) -> None:
         )
         return SimpleNamespace(execution=SimpleNamespace(metrics=trainer.fit().metrics))
 
-    with (
-        patch.object(
-            tributo.algorithms,
-            "build_algorithm_dispatcher",
-            return_value=SimpleNamespace(
-                plan=lambda *_: plan, execute_plan=execute_plan
-            ),
-        ),
-        patch.object(portable_tune, "_fit_only_plan", lambda value: value),
+    with patch.object(
+        tributo.algorithms,
+        "build_algorithm_dispatcher",
+        return_value=SimpleNamespace(plan=checked_plan, execute_plan=execute_plan),
     ):
         inner_runner._trainable()(config)
 
