@@ -4340,7 +4340,7 @@ wheels = [
 
 [[package]]
 name = "tributo"
-version = "2.3.0.dev0"
+version = "2.4.0.dev0"
 source = { editable = "." }
 dependencies = [
     { name = "aiohttp" },
