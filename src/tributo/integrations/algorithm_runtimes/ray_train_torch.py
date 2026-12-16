@@ -95,6 +95,11 @@ from tributo.integrations.algorithm_runtimes.graph_partition import (
 from tributo.integrations.algorithm_runtimes.portable_metrics import (
     portable_fit_only_metrics,
 )
+from tributo.integrations.algorithm_runtimes.ray_data_config import (
+    dataset_for_row_count,
+    repartition_dataset_role,
+    require_shard_rows,
+)
 from tributo.integrations.algorithm_runtimes.ray_train import enable_ray_train_v2
 from tributo.util.annotations import DeveloperAPI
 
@@ -102,22 +107,6 @@ RAY_TRAIN_TORCH_RUNTIME_ID = FORMAL_DISTRIBUTED_STRATEGY_CONTRACTS[
     DistributionStrategy.RAY_TRAIN_TORCH
 ].runtime_id
 logger = logging.getLogger(__name__)
-
-
-def _split_torch_training_rows(
-    dataset: Dataset, expected_rows: int, worker_count: int
-) -> tuple[Dataset, ...]:
-    # Materialize after the initial Trainer releases its CPUs and before
-    # the retry reserves them. Ray Data performs the actual row splitting.
-    materialized = dataset.materialize()
-    rows = materialized.count()
-    if rows != expected_rows or rows < worker_count:
-        raise AlgorithmExecutionError(
-            "Torch train row count changed before repartitioning "
-            f"(expected {expected_rows}, found {rows}, workers {worker_count})"
-        )
-    boundaries = [rows * rank // worker_count for rank in range(1, worker_count)]
-    return tuple(materialized.split_at_indices(boundaries))
 
 
 def _load_torch_implementation(plan: Any) -> TorchRecipe | RayTorchAdapter:
@@ -651,21 +640,27 @@ def _validate_stage_routes(
                 raise AlgorithmConfigurationError(
                     f"Torch replicate role {role!r} materialization failed"
                 ) from exc
+        requires_nonempty = route.mode == "split_exact" and route.required
+        if requires_nonempty:
+            bounded_dataset = dataset_for_row_count(cast("Dataset", dataset))
+            datasets[role] = bounded_dataset
         count = _payload_rows(bounded_dataset)
         if count is None:
             raise AlgorithmConfigurationError(
                 f"Torch role {role!r} row count is not verifiable"
             )
         rows[role] = count
+        if requires_nonempty:
+            require_shard_rows(
+                f"Torch {role}",
+                count,
+                worker_count,
+                min_rows_per_worker=route.min_rows_per_worker,
+            )
         if count < route.min_total_rows_if_present:
-            raise AlgorithmConfigurationError(f"Torch role {role!r} has too few rows")
-        if (
-            route.mode == "split_exact"
-            and route.required
-            and count < worker_count * route.min_rows_per_worker
-        ):
             raise AlgorithmConfigurationError(
-                f"Torch role {role!r} cannot cover every worker"
+                f"Torch {role} input has {count} rows for {worker_count} workers "
+                f"(minimum {route.min_total_rows_if_present} total rows)"
             )
         if route.mode == "replicate":
             if route.max_rows is None or count > route.max_rows:
@@ -2430,8 +2425,9 @@ class RayTrainTorchRuntime:
                     logger.warning(
                         "Repartitioning Torch training rows after a mixed empty shard"
                     )
-                    train_shards = _split_torch_training_rows(
+                    train_shards = repartition_dataset_role(
                         cast("Dataset", stage_datasets["train"]),
+                        "Torch train",
                         expected_rows["train"],
                         base.plan.runtime.worker_count,
                     )

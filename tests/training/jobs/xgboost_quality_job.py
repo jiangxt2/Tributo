@@ -5,10 +5,14 @@ from __future__ import annotations
 import hashlib
 import importlib.metadata
 import json
+import logging
 import math
 import os
 import platform
+import re
 import tempfile
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from typing import Any
 
@@ -241,17 +245,82 @@ def _verify_empty_shard_recovery(root: Path) -> None:
     os.chdir(root.parent)
     tune_root = root / "recover-tune"
     tune_root.mkdir()
-    paths, _ = _write_data(tune_root, frames, single_block_roles=frozenset(frames))
-    request, inputs = _training_request(
-        tune_root, paths, {"train": 1, "validation": 1}, {"num_rounds": 2}
+    _verify_tune_empty_shard_recovery(tune_root, frozenset(frames))
+
+
+@contextmanager
+def _small_parquet_read_blocks() -> Iterator[None]:
+    """Keep the tiny Parquet files in separate Ray Data blocks."""
+    context = ray.data.DataContext.get_current()
+    previous_min_size = context.target_min_block_size
+    context.target_min_block_size = 1
+    try:
+        yield
+    finally:
+        context.target_min_block_size = previous_min_size
+
+
+class _RecoveryLoggingTuneRunner(PortableTuneRunner):
+    def __init__(
+        self,
+        *args: Any,
+        recovery_log: Path,
+        separate_blocks: bool,
+        **kwargs: Any,
+    ) -> None:
+        super().__init__(*args, **kwargs)
+        self._recovery_log = recovery_log
+        self._separate_blocks = separate_blocks
+
+    def _trainable(self) -> Callable[[dict[str, Any]], None]:
+        trainable = super()._trainable()
+        recovery_log = self._recovery_log
+        data_context = (
+            _small_parquet_read_blocks if self._separate_blocks else nullcontext
+        )
+
+        def run_and_record_recovery(config: dict[str, Any]) -> None:
+            logger = logging.getLogger("tributo.algorithms.builtin.xgboost.algorithm")
+            handler = logging.FileHandler(recovery_log, mode="w", encoding="utf-8")
+            handler.setLevel(logging.WARNING)
+            logger.addHandler(handler)
+            try:
+                # The Tune actor has its own Ray Data context.
+                with data_context():
+                    trainable(config)
+            finally:
+                logger.removeHandler(handler)
+                handler.close()
+
+        return run_and_record_recovery
+
+
+def _verify_tune_empty_shard_recovery(
+    tune_root: Path, empty_roles: frozenset[str]
+) -> None:
+    frames = {
+        role: frame.iloc[:65]
+        for role, frame in quality_data().items()
+        if role in {"train", "validation"}
+    }
+    paths, _ = _write_data(tune_root, frames, single_block_roles=empty_roles)
+    blocks = {role: 1 if role in empty_roles else 4 for role in frames}
+    request, inputs = _training_request(tune_root, paths, blocks, {"num_rounds": 2})
+    # Tune uses the production dispatcher. Check the requested Parquet
+    # block layout without substituting a gateway in the trial.
+    with _small_parquet_read_blocks():
+        for role, path in paths.items():
+            ds = ray.data.read_parquet(
+                str(path), override_num_blocks=blocks[role]
+            ).materialize()
+            actual_blocks = ds.num_blocks()
+            assert actual_blocks == blocks[role], (role, blocks[role], actual_blocks)
+            assert ds.count() == 65
+    print(
+        f"XGBOOST_EMPTY_SHARD_PHASE: tune-{'+'.join(sorted(empty_roles))}", flush=True
     )
-    # Use the production dispatcher in the Tune actor. Verify the real Parquet
-    # inputs produce a single block without a test-specific ingestion gateway.
-    for path in paths.values():
-        ds = ray.data.read_parquet(str(path), override_num_blocks=1).materialize()
-        assert ds.num_blocks() == 1 and ds.count() == 65
-    print("XGBOOST_EMPTY_SHARD_PHASE: tune-both", flush=True)
-    runner = PortableTuneRunner(
+    recovery_log = tune_root / "empty-shard-recovery.log"
+    runner = _RecoveryLoggingTuneRunner(
         XGBOOST_DESCRIPTOR,
         request,
         tune.TuneConfig(
@@ -260,14 +329,25 @@ def _verify_empty_shard_recovery(root: Path) -> None:
         {"model.max_depth": tune.grid_search([2])},
         InputExecutionContext(inputs),
         InputResolutionContext(values=inputs),
+        recovery_log=recovery_log,
+        separate_blocks=len(empty_roles) == 1,
     )
     grid = runner.run(
         run_config=tune.RunConfig(
-            name="recover-tune", storage_path=str(tune_root / "trials")
+            name="recover-tune",
+            storage_path=str(tune_root / "trials"),
         )
     )
     assert len(grid) == 1 and grid[0].error is None, grid.errors
-    assert math.isfinite(grid[0].metrics["validation-logloss"])
+    trial = grid[0]
+    assert math.isfinite(trial.metrics["validation-logloss"])
+    logs = recovery_log.read_text(encoding="utf-8")
+    recovered_roles = set(
+        re.findall(
+            r"Repartitioning XGBoost (\w+) rows after an empty worker shard", logs
+        )
+    )
+    assert recovered_roles == empty_roles, logs
 
 
 def _infer(

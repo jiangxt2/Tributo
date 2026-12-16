@@ -11,6 +11,7 @@ from tributo.algorithms.api import (
     EnvironmentSpec,
     ExecutionMode,
     ExecutionProfile,
+    FrameworkNativeInputRoute,
     FrameworkNativePolicy,
     QualifiedReference,
     WorkerRange,
@@ -89,6 +90,7 @@ LIGHTGBM_DESCRIPTOR = AlgorithmBuilder.from_distributed_algorithm(
     resources_per_worker=WorkerResources(num_cpus=1),
     policy=FrameworkNativePolicy(
         framework="lightgbm-data-parallel",
+        input_routes=(FrameworkNativeInputRoute("train", "partitioned"),),
         evidence_collector_ref=(
             "tributo.algorithms.builtin.lightgbm.lightgbm:DistributedLightGBM.collect_evidence"
         ),

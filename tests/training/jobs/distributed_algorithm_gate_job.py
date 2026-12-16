@@ -6,6 +6,7 @@ import json
 import os
 import random
 import sys
+from collections import Counter
 from pathlib import Path
 from typing import Any, cast
 
@@ -63,6 +64,7 @@ def _execute(
     local_num_cpus: int | None = None,
     expected_rows: int = 64,
     target_parallelism: int | None = None,
+    verify_row_ids: bool = False,
 ) -> dict[str, object]:
     from tributo.algorithms import build_algorithm_dispatcher
     from tributo.algorithms.api import (
@@ -124,7 +126,9 @@ def _execute(
                 name="train",
                 resolver_id=INGESTION_RESOLVER_ID,
                 reference=key,
-                feature_names=("f0", "f1"),
+                feature_names=("f0", "f1", "row_id")
+                if verify_row_ids
+                else ("f0", "f1"),
                 label_name="label",
             ),
             algorithm_config=config,
@@ -155,6 +159,20 @@ def _execute(
         != expected_rows
     ):
         raise AssertionError("conformance execution did not cover every input row")
+    if verify_row_ids:
+        seen: Counter[str] = Counter()
+        for worker in receipt.workers:
+            seen.update(
+                {
+                    key: count
+                    for key, count in worker.input_rows.items()
+                    if key.startswith("coverage.row_id.")
+                }
+            )
+        expected = Counter(
+            f"coverage.row_id.{row_id}" for row_id in range(expected_rows)
+        )
+        assert seen == expected, (seen, expected)
     if algorithm == "third_party_binary_linear":
         from tributo.exporting.runtime import BundleModelLoader
 
@@ -187,6 +205,7 @@ def main() -> int:
         "f0": [rng.gauss(0.0, 1.0) for _ in range(64)],
         "f1": [rng.gauss(0.0, 1.0) for _ in range(64)],
         "label": [float(index % 3 == 0) for index in range(64)],
+        "row_id": list(range(64)),
     }
     data_path = str(root / "data.parquet")
     _stage_parquet(data_path, records)
@@ -203,6 +222,14 @@ def main() -> int:
                 profile="local",
                 worker_count=worker_count,
                 local_num_cpus=4,
+                target_parallelism=(
+                    1
+                    if algorithm == "third_party_mean_regressor" and worker_count == 2
+                    else None
+                ),
+                verify_row_ids=(
+                    algorithm == "third_party_mean_regressor" and worker_count == 2
+                ),
             )
             for algorithm in algorithms
             for worker_count in (1, 2)
@@ -217,6 +244,8 @@ def main() -> int:
                 profile="cluster",
                 worker_count=worker_count,
                 runtime_manager=manager,
+                target_parallelism=1 if worker_count == 2 else None,
+                verify_row_ids=worker_count == 2,
             )
             for worker_count in (1, 2)
         ]

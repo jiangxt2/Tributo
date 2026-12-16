@@ -30,6 +30,7 @@ from tributo.algorithms.spi import (
     InputResolutionContext,
     MaterializedTabularInputView,
     ResolvedInputLease,
+    TabularBatchInputView,
     WorkerInputPayload,
 )
 from tributo.data import (
@@ -353,7 +354,7 @@ def _map_reduce_plan(
     return resolver, request, plan, execution_context
 
 
-def test_map_reduce_ray_handle_uses_public_streaming_split() -> None:
+def test_map_reduce_ray_handle_shares_snapshot_with_map_workers() -> None:
     gateway = StubIngestionGateway(_COLUMNS)
     resolver, request, plan, execution_context = _map_reduce_plan(gateway, engine="ray")
     lease = resolver.open(
@@ -366,7 +367,8 @@ def test_map_reduce_ray_handle_uses_public_streaming_split() -> None:
     binding = IngestionInputRuntimeAdapter().bind(lease, plan)
     prepared_inputs = []
     try:
-        assert dataset.streaming_split_calls == [(2, False)]
+        assert dataset.split_calls == [(2, False)]
+        assert dataset.index_split_calls == []
         assert [payload.partition_index for payload in binding.payloads] == [0, 1]
         assert all(payload.partition_count == 2 for payload in binding.payloads)
         prepared_inputs = [
@@ -389,7 +391,7 @@ def test_map_reduce_ray_handle_uses_public_streaming_split() -> None:
         lease.close()
 
 
-def test_map_reduce_binding_counts_input_before_public_streaming_split() -> None:
+def test_map_reduce_binding_counts_one_snapshot_before_dispatch() -> None:
     dataset = StubRayDataset(_COLUMNS)
     lease = ResolvedInputLease(
         handle=RayDataHandle(dataset),
@@ -403,13 +405,15 @@ def test_map_reduce_binding_counts_input_before_public_streaming_split() -> None
                 worker_count=2,
             ),
             primary_input_binding=_binding(),
+            distribution_spec=SimpleNamespace(distributed_min_workers=2),
         ),
     )
 
     runtime_binding = IngestionInputRuntimeAdapter().bind(lease, plan)
     try:
         assert dataset.count_calls == 1
-        assert dataset.streaming_split_calls == [(2, False)]
+        assert dataset.materialize_calls == 1
+        assert dataset.split_calls == [(2, False)]
         assert [
             payload.expected_total_rows for payload in runtime_binding.payloads
         ] == [len(_COLUMNS["x0"]), len(_COLUMNS["x0"])]
@@ -469,50 +473,125 @@ def test_ensemble_tune_binding_shares_one_bounded_ray_snapshot(
         lease.close()
 
 
-def test_iterative_binding_counts_materialized_shards_without_counting_source() -> None:
-    shards = (
-        StubRayDataset({"x0": (0.0, 1.0, 2.0)}),
-        StubRayDataset({"x0": (3.0,)}),
-        StubRayDataset({"x0": ()}),
-    )
+@pytest.mark.parametrize(
+    "topology",
+    [RuntimeTopology.RAY_MAP_REDUCE, RuntimeTopology.RAY_ITERATIVE_OPTIMIZATION],
+)
+@pytest.mark.parametrize("rows", [1, 65], ids=["insufficient", "repartition"])
+def test_distributed_binding_checks_rows_before_dispatch(
+    topology: RuntimeTopology, rows: int
+) -> None:
+    columns = {name: list(range(rows)) for name in _COLUMNS}
 
-    class LazySource:
-        def count(self) -> int:
-            raise AssertionError("iterative binding must not execute a source count")
-
+    class Snapshot(StubRayDataset):
         def split(self, count: int, *, equal: bool) -> tuple[StubRayDataset, ...]:
-            assert (count, equal) == (len(shards), False)
-            return shards
+            assert (count, equal) == (2, False)
+            return self._split_at([rows])
 
+    snapshot = Snapshot(columns)
+
+    class LazySource(StubRayDataset):
+        def count(self) -> int:
+            pytest.fail("shard preparation must count only the snapshot")
+
+        def materialize(self) -> StubRayDataset:
+            self.materialize_calls += 1
+            return snapshot
+
+    source = LazySource(columns)
     lease = ResolvedInputLease(
-        handle=RayDataHandle(cast(Any, LazySource())),
+        handle=RayDataHandle(source),
         provenance={},
     )
     plan = cast(
         ResolvedAlgorithmPlan,
         SimpleNamespace(
             runtime=SimpleNamespace(
-                topology=RuntimeTopology.RAY_ITERATIVE_OPTIMIZATION,
-                worker_count=len(shards),
+                topology=topology,
+                worker_count=2,
             ),
             primary_input_binding=_binding(),
+            distribution_spec=SimpleNamespace(distributed_min_workers=2),
         ),
     )
 
-    binding = IngestionInputRuntimeAdapter().bind(lease, plan)
     try:
-        assert [payload.expected_total_rows for payload in binding.payloads] == [
-            4,
-            4,
-            4,
-        ]
-        assert all(
-            isinstance(payload, WorkerInputPayload)
-            and isinstance(payload.value, RayDataHandle)
-            and payload.value.dataset is shard
-            for payload, shard in zip(binding.payloads, shards, strict=True)
-        )
-        assert [shard.count_calls for shard in shards] == [1, 1, 1]
+        adapter = IngestionInputRuntimeAdapter()
+        if rows == 1:
+            with pytest.raises(
+                AlgorithmConfigurationError,
+                match="train input has 1 rows for 2 workers",
+            ):
+                adapter.bind(lease, plan)
+            assert snapshot.index_split_calls == []
+            return
+        binding = adapter.bind(lease, plan)
+        try:
+            assert source.materialize_calls == 1
+            assert snapshot.index_split_calls == [[32]]
+            assert [payload.expected_total_rows for payload in binding.payloads] == [
+                65,
+                65,
+            ]
+            handles = [
+                cast(RayDataHandle, payload.value) for payload in binding.payloads
+            ]
+            first, second = [handle.dataset.columns["x0"] for handle in handles]
+            assert (len(first), len(second)) == (32, 33)
+            assert [*first, *second] == list(range(rows))
+        finally:
+            binding.close()
     finally:
-        binding.close()
+        lease.close()
+
+
+@pytest.mark.parametrize(
+    ("workers", "minimum"),
+    [
+        pytest.param(1, 2, id="single-worker"),
+        pytest.param(2, 3, id="empty-shard-allowed"),
+    ],
+)
+def test_map_reduce_binding_streams_below_distributed_minimum(
+    workers: int, minimum: int
+) -> None:
+    dataset = StubRayDataset({name: [values[0]] for name, values in _COLUMNS.items()})
+    lease = ResolvedInputLease(handle=RayDataHandle(dataset), provenance={})
+    plan = cast(
+        ResolvedAlgorithmPlan,
+        SimpleNamespace(
+            runtime=SimpleNamespace(
+                topology=RuntimeTopology.RAY_MAP_REDUCE,
+                worker_count=workers,
+            ),
+            primary_input_binding=_binding(),
+            distribution_spec=SimpleNamespace(distributed_min_workers=minimum),
+        ),
+    )
+
+    try:
+        binding = IngestionInputRuntimeAdapter().bind(lease, plan)
+        try:
+            assert len(binding.payloads) == workers
+            assert dataset.count_calls == 1
+            assert dataset.materialize_calls == 0
+            assert dataset.streaming_split_calls == [(workers, False)]
+            assert dataset.split_calls == []
+            assert dataset.index_split_calls == []
+            rows_per_worker = []
+            for payload in binding.payloads:
+                prepared = ingestion_bridge.prepare_ray_batch_input(
+                    cast(WorkerInputPayload, payload)
+                )
+                try:
+                    view = cast(TabularBatchInputView, prepared.views["train"])
+                    rows_per_worker.append(
+                        sum(len(batch["x0"]) for batch in view.iter_batches())
+                    )
+                finally:
+                    prepared.close()
+            assert sorted(rows_per_worker) == [0] * (workers - 1) + [1]
+        finally:
+            binding.close()
+    finally:
         lease.close()
