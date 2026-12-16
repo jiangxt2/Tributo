@@ -41,9 +41,9 @@ specify it explicitly, for example `--platform linux/amd64`. A cross-platform
 build is not a native runtime validation; its Ray Jobs gate must run on a
 matching native host.
 
-The builder downloads the digest-pinned Ray base through the DaoCloud mirror
-recorded in the JSON configuration, verifies its digest, and gives the image a
-local tag before BuildKit starts. Dependency export uses the host `uv` executable.
+The builder pulls the digest-pinned Ray base from Docker Hub, verifies its
+digest and platform, and gives the image a local tag before BuildKit starts.
+Dependency export uses the host `uv` executable.
 Docker image operations explicitly
 remove both upper- and lower-case `HTTP_PROXY`, `HTTPS_PROXY`, and `ALL_PROXY`,
 so PandaFan is not used for registry traffic. The locked Python wheels keep
@@ -126,6 +126,11 @@ release tag and verifies its commit and package version. The
 workflow verifies the configured Docker Hub username is `tosche911` and that
 `tosche911/tributo-runtime` exists and is publicly readable before pushing.
 Each release uses its committed lockfile to resolve the exact image inputs.
+
+To retry publishing an image from an existing stable release, run
+`Publish Tributo Runtime Image` from `master` with the published tag and its full
+commit SHA. The workflow uses the SDK source and lockfile from the release tag
+and the image build tooling from the workflow checkout.
 
 The standard host-export builder rejects local dependency paths and exports
 PyPI connector versions with SHA-256 hashes from `uv.lock`. Exporting the

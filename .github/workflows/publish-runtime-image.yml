@@ -3,9 +3,19 @@ name: Publish Tributo Runtime Image
 on:
   release:
     types: [published]
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Published tributo-X.Y.Z release tag
+        required: true
+        type: string
+      release_sha:
+        description: Full commit SHA of the published release tag
+        required: true
+        type: string
 
 concurrency:
-  group: publish-runtime-image-${{ github.event.release.tag_name }}
+  group: publish-runtime-image-${{ github.event.release.tag_name || inputs.release_tag }}
   cancel-in-progress: false
 
 permissions:
@@ -15,38 +25,55 @@ jobs:
   publish-arm64-release:
     name: Validate and publish Tributo release arm64 image
     if: >-
-      github.event_name == 'release' && github.event.action == 'published' &&
-      github.event.release.prerelease == false &&
-      startsWith(github.event.release.tag_name, 'tributo-')
+      (github.event_name == 'release' && github.event.action == 'published' &&
+       github.event.release.prerelease == false &&
+       startsWith(github.event.release.tag_name, 'tributo-')) ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master')
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 60
     env:
-      TRIBUTO_RELEASE_TAG: ${{ github.event.release.tag_name }}
+      TRIBUTO_RELEASE_TAG: ${{ github.event.release.tag_name || inputs.release_tag }}
+      TRIBUTO_RELEASE_SHA: ${{ github.event_name == 'release' && github.sha || inputs.release_sha }}
     steps:
       - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a
+        with:
+          persist-credentials: false
 
       - name: Resolve and validate the Tributo release version
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           if [[ ! "${TRIBUTO_RELEASE_TAG}" =~ ^tributo-([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
             echo "Unsupported Tributo release tag: ${TRIBUTO_RELEASE_TAG}" >&2
             exit 1
           fi
           printf 'TRIBUTO_EXPECTED_VERSION=%s\n' "${BASH_REMATCH[1]}" >> "${GITHUB_ENV}"
+          if [[ ! "${TRIBUTO_RELEASE_SHA}" =~ ^[0-9a-f]{40}$ ]]; then
+            echo 'Expected a full release commit SHA' >&2
+            exit 1
+          fi
+          if [[ "${GITHUB_EVENT_NAME}" == workflow_dispatch ]]; then
+            gh release view "${TRIBUTO_RELEASE_TAG}" --repo "${GITHUB_REPOSITORY}" \
+              --json tagName,isDraft,isPrerelease |
+              jq -e --arg tag "${TRIBUTO_RELEASE_TAG}" \
+                '.tagName == $tag and (.isDraft | not) and (.isPrerelease | not)'
+          fi
 
       - name: Check out the Tributo release source
         uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a
         with:
-          ref: ${{ env.TRIBUTO_RELEASE_TAG }}
+          ref: refs/tags/${{ env.TRIBUTO_RELEASE_TAG }}
           path: source
           fetch-depth: 1
+          persist-credentials: false
 
-      - name: Verify the release commit and stage the publisher
-        env:
-          TRIBUTO_RELEASE_SHA: ${{ github.sha }}
+      - name: Verify the release commit and stage official-source tooling
         run: |
           source_sha="$(git -C source rev-parse HEAD)"
           test "${source_sha}" = "${TRIBUTO_RELEASE_SHA}"
-          cp tools/publish_tributo_image.py source/tools/publish_tributo_image.py
+          cp tools/{build_tributo_image,publish_tributo_image}.py source/tools/
+          printf 'Release source: %s\nImage tooling: %s\n' "$source_sha" "$(git rev-parse HEAD)"
 
       - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884
         with:

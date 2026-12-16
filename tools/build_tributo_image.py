@@ -239,10 +239,9 @@ def _validate_config_payload(
     base_image_mirror = _validate_digest_reference(
         payload["base_image_mirror"], "base_image_mirror"
     )
-    if base_image_mirror != BASE_IMAGE_MIRROR:
+    if base_image_mirror not in {base_image, BASE_IMAGE_MIRROR}:
         raise ImageBuildError(
-            "base_image_mirror must be the pinned DaoCloud Ray mirror "
-            f"{BASE_IMAGE_MIRROR!r}"
+            "base_image_mirror must match the official image or the release configuration"
         )
     if payload["dependency_mode"] != "host-uv-export":
         raise ImageBuildError("dependency_mode must be 'host-uv-export'")
@@ -293,7 +292,8 @@ def _validate_config_payload(
     return RuntimeImageConfig(
         image=image,
         base_image=base_image,
-        base_image_mirror=base_image_mirror,
+        # Old release configs retain the mirror field for schema compatibility.
+        base_image_mirror=base_image,
         uv_version=uv_version,
         platform=platform,
         runtime_extras=RUNTIME_EXTRAS,
@@ -577,16 +577,14 @@ def prepared_project_wheelhouse(*, root: Path, log: _CommandLog) -> Iterator[Pat
 
 def _prepare_pinned_image(
     *,
-    mirror: str,
     canonical: str,
     local: str,
     platform: str,
     log: _CommandLog | None = None,
 ) -> None:
-    """Pull a mirror image, verify its digest/platform, and create a local tag."""
-    mirror_tag = mirror.rsplit("@", 1)[0]
+    """Pull the official pinned image, verify digest/platform, and tag it locally."""
     pull_result = _run(
-        ["docker", "pull", "--platform", platform, mirror_tag],
+        ["docker", "pull", "--platform", platform, canonical],
         log=log,
     )
     expected_digest = canonical.rsplit("@", 1)[-1]
@@ -596,17 +594,17 @@ def _prepare_pinned_image(
     pull_matches = PULL_DIGEST.findall(pull_output)
     if pull_matches != [expected_digest]:
         raise ImageBuildError(
-            f"mirror image digest mismatch for {mirror}: "
+            f"base image digest mismatch for {canonical}: "
             f"expected={expected_digest}, pull_output={pull_output!r}"
         )
-    inspected = _inspect_image(mirror_tag, log=log)
+    inspected = _inspect_image(canonical, log=log)
     actual_platform = f"{inspected.get('Os', '')}/{inspected.get('Architecture', '')}"
     if actual_platform != platform:
         raise ImageBuildError(
-            f"mirror image platform mismatch for {mirror}: "
+            f"base image platform mismatch for {canonical}: "
             f"expected={platform}, actual={actual_platform}"
         )
-    _run(["docker", "tag", mirror_tag, local], log=log)
+    _run(["docker", "tag", canonical, local], log=log)
 
 
 def _prepare_pinned_images(
@@ -616,7 +614,6 @@ def _prepare_pinned_images(
 ) -> None:
     """Prepare the digest-pinned Ray base image without using the host proxy."""
     _prepare_pinned_image(
-        mirror=config.base_image_mirror,
         canonical=config.base_image,
         local=local_base_image(config.platform),
         platform=config.platform,
