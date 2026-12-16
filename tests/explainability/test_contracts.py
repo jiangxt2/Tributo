@@ -338,6 +338,75 @@ def test_tree_bundle_preserves_wheel_owned_validation_and_explicit_role() -> Non
     assert prepared.roles["explainability_model"] == "native"
 
 
+@pytest.mark.parametrize(
+    ("backend", "feature_view", "state_key", "model_column", "rejected"),
+    [
+        pytest.param("model_agnostic", "raw", "state", "x", True, id="explicit-raw"),
+        pytest.param("auto", "raw", "state", "x", True, id="auto-raw"),
+        pytest.param(
+            "model_agnostic", "model_input", "state", "x", False, id="model-input"
+        ),
+        pytest.param(
+            "model_agnostic", "raw", "label_state", "x", False, id="label-only"
+        ),
+        pytest.param("model_agnostic", "raw", "stateless", "x", False, id="stateless"),
+        pytest.param(
+            "model_agnostic", "raw", "stateless", "scaled_x", True, id="renamed-raw"
+        ),
+        pytest.param(
+            "model_agnostic",
+            "model_input",
+            "stateless",
+            "scaled_x",
+            False,
+            id="renamed-model-input",
+        ),
+    ],
+)
+def test_bundle_export_validates_raw_ray_shap(
+    backend, feature_view, state_key, model_column, rejected
+) -> None:
+    state = {
+        "ray_version": "2.59.0",
+        "payload_b64": "dGVzdA==",
+        "payload_type": "bytes",
+    }
+    fitted = {
+        "kind": "ray_data",
+        "raw_columns": ["x"],
+        "columns": [{"name": model_column}],
+        state_key: [
+            {
+                "name": "Normalizer",
+                "args": [["x"]],
+                "kwargs": {"output_columns": [model_column]},
+            }
+        ]
+        if state_key == "stateless"
+        else state,
+    }
+    config = BundleOutputConfig(
+        bundle_uri="/models/bundle",
+        targets=[ExportTarget(name="onnx-model", format="onnx")],
+        roles={"inference": "onnx-model"},
+        explainability=ExplainabilityConfig(
+            enabled=True,
+            backend=backend,
+            feature_view=feature_view,
+            allow_approximate=True,
+            reference=ReferenceBinding(uri="/data/reference.npy"),
+        ),
+    )
+    source = ExportSource(source_kind="dnn_result", fitted_preprocessing=fitted)
+    if rejected:
+        with pytest.raises(ValueError, match='feature_view="model_input"'):
+            BundleExportService().export_bundle(source, config)
+    else:
+        assert (
+            BundleExportService._prepare_explainability_config(config, source) == config
+        )
+
+
 def test_descriptor_can_bind_the_actual_companion_model_role() -> None:
     config = ExplainabilityConfig(enabled=True, backend="tree")
     descriptor = config.to_descriptor(

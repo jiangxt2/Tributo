@@ -34,7 +34,8 @@ for examples.
   [`InferenceRequest`](../how-to/inference.md#supply-preprocessing-when-required)
   in place of `PostTrainingInferenceAction` for batch scoring. Use the
   [Bundle-backed HTTP or gRPC deployment](../how-to/serving.md#serve-a-bundle-with-fitted-preprocessing)
-  in place of `IdentityPredictor` for online scoring.
+  for online scoring with Ray Data preprocessing. Existing `IdentityPredictor`
+  deployments can still score raw inputs with their saved feature state.
 - See the [serving guide](../how-to/serving.md#migrate-the-legacy-llm-service)
   and [MLflow migration guide](../how-to/mlflow.md) for removed integration paths.
 

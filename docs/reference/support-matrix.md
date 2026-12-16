@@ -169,7 +169,8 @@ general `hf` extra does not impose these exporter-specific bounds.
 For artifacts without fitted preprocessing state, bind model-ready columns.
 Artifacts with Ray preprocessing state require an explicit `raw` or
 `prepared` mode in batch inference and in online deployments supported by
-the model flavor. Legacy fitted states validate prepared inputs.
+the model flavor. Legacy fitted Bundles support both `raw` and `prepared`
+batch inputs.
 See [batch inference](../how-to/inference.md#bundle-aware-request) for the input
 bindings and digest requirements.
 

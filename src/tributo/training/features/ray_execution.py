@@ -117,6 +117,7 @@ def _requires_row_index_check(processor: Preprocessor) -> bool:
 
 def transform_ray_frame(processor: Preprocessor, frame: pd.DataFrame) -> pd.DataFrame:
     """Check Ray's public batch result at the tabular integration boundary."""
+    import numpy as np
     import pandas as pd
     from ray.data import preprocessors
 
@@ -126,11 +127,30 @@ def transform_ray_frame(processor: Preprocessor, frame: pd.DataFrame) -> pd.Data
         return frame
 
     check_index = _requires_row_index_check(processor)
-    expected_index = pd.RangeIndex(-len(frame) - 1, -1)
-    inputs = frame.set_axis(expected_index, axis="index") if check_index else frame
+    # Native Ray transforms can assign Series using a default positional index.
+    expected_index = (
+        pd.RangeIndex(-len(frame) - 1, -1) if check_index else pd.RangeIndex(len(frame))
+    )
+    inputs = (
+        frame
+        if frame.index.identical(expected_index)
+        else frame.set_axis(expected_index, axis="index")
+    )
     if type(processor) is preprocessors.TorchVisionPreprocessor:
         # Ray drops the column name when converting a one-column DataFrame.
         arrays = {name: inputs[name].to_numpy() for name in inputs.columns}
+        for name in processor.columns:
+            if arrays[name].dtype.kind == "O":
+                # Raw JSON batches carry vectors as lists rather than ndarrays.
+                arrays[name] = (
+                    inputs[name]
+                    .map(
+                        lambda value: (
+                            np.asarray(value) if isinstance(value, list) else value
+                        )
+                    )
+                    .to_numpy()
+                )
         result = processor.transform_batch(arrays)
         if isinstance(result, dict):
             result = pd.DataFrame(
@@ -148,6 +168,8 @@ def transform_ray_frame(processor: Preprocessor, frame: pd.DataFrame) -> pd.Data
         raise ValueError(
             "custom Ray preprocessing must preserve row identity and order"
         )
+    if not result.index.identical(frame.index):
+        result = result.set_axis(frame.index, axis="index")
     return result
 
 

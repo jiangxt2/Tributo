@@ -5,6 +5,7 @@ from pydantic import ValidationError
 from ray.data import Preprocessor
 from ray.data.preprocessors import (
     Chain,
+    Concatenator,
     MinMaxScaler,
     SimpleImputer,
     Tokenizer,
@@ -140,26 +141,46 @@ def test_sdk_preprocessor_cannot_swap_rows_before_binding(target, reset_index) -
         )
 
 
-def test_sdk_pandas_preprocessor_preserves_label_and_id_alignment() -> None:
+@pytest.mark.parametrize(
+    ("concatenate", "index"),
+    [
+        pytest.param(False, [0, 1], id="single-step"),
+        pytest.param(True, [0, 1], id="concatenator"),
+        pytest.param(True, [1, 0], id="reversed-index"),
+        pytest.param(True, [9, 4], id="nonconsecutive-index"),
+    ],
+)
+def test_sdk_pandas_preprocessor_preserves_label_and_id_alignment(
+    concatenate: bool, index: list[int]
+) -> None:
     class DoubleFeature(Preprocessor):
         _is_fittable = False
 
         def _transform_pandas(self, df: pd.DataFrame) -> pd.DataFrame:
             return df.assign(x=df["x"] * 2)
 
+    processor: Preprocessor = DoubleFeature()
+    output = "x"
+    if concatenate:
+        output = "vector"
+        processor = Chain(processor, Concatenator(["x"], output_column_name=output))
+
     result = _transform_training_batch(
-        pd.DataFrame({"x": [10, 20], "label": [0, 1], "id": ["a", "b"]}),
-        features=DoubleFeature(),
+        pd.DataFrame({"x": [10, 20], "label": [0, 1], "id": ["a", "b"]}, index=index),
+        features=processor,
         labels=None,
         raw_columns=("x",),
-        output_columns=("x",),
+        output_columns=(output,),
         label="label",
         label_output=None,
     )
-    assert result.to_dict(orient="records") == [
-        {"x": 20, "label": 0, "id": "a"},
-        {"x": 40, "label": 1, "id": "b"},
-    ]
+    assert result.index.tolist() == index
+    assert result["label"].tolist() == [0, 1]
+    assert result["id"].tolist() == ["a", "b"]
+    if concatenate:
+        np.testing.assert_array_equal(np.stack(result[output]), [[20], [40]])
+    else:
+        assert result[output].tolist() == [20, 40]
 
 
 def test_row_wise_torchvision_preserves_label_and_id_alignment() -> None:
@@ -193,11 +214,11 @@ def test_row_wise_torchvision_preserves_label_and_id_alignment() -> None:
         {"label": 0, "id": "a", "vector__0": 2.0, "vector__1": 4.0},
         {"label": 1, "id": "b", "vector__0": 6.0, "vector__1": 8.0},
     ]
-    replay = BundlePreprocessing(state, state.digest, unsafe=True).transform(
-        {"image": images}
-    )
-    for name in state.output_columns:
-        np.testing.assert_array_equal(replay[name], prepared[name])
+    preprocessor = BundlePreprocessing(state, state.digest, unsafe=True)
+    for inputs in (images, images.tolist()):
+        replay = preprocessor.transform({"image": inputs})
+        for name in state.output_columns:
+            np.testing.assert_array_equal(replay[name], prepared[name])
 
 
 def test_batched_torchvision_still_requires_verifiable_row_order() -> None:

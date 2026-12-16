@@ -1,4 +1,4 @@
-"""Legacy transformer metadata remains readable without executable transforms."""
+"""Legacy transformer state remains readable and supports inference replay."""
 
 import numpy as np
 import pytest
@@ -22,8 +22,11 @@ def test_legacy_feature_artifact_remains_readable(tmp_path) -> None:
     restored = FeatureTransformer.load(path)
     assert restored.features == transformer.features
     assert restored.to_state() == transformer.to_state()
-    with pytest.raises(ValueError, match="requires prepared inputs"):
-        restored.transform({"category": np.array([1]), "value": np.array([2.0])})
+    result = restored.transform(
+        {"category": np.array([1, 9]), "value": np.array([2.0, 3.0])}
+    )
+    np.testing.assert_array_equal(result["category"], [0, 2])
+    np.testing.assert_array_equal(result["value"], [0.5, 1.0])
 
 
 def test_legacy_fitting_requires_native_configuration() -> None:

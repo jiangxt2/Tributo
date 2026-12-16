@@ -1,7 +1,8 @@
-"""Read and write metadata from historical Tributo feature artifacts."""
+"""Read and replay fitted state from historical Tributo feature artifacts."""
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 from pathlib import Path
@@ -11,6 +12,7 @@ import numpy as np
 
 from tributo.training.features.column_types import (
     DenseFeat,
+    NormMethod,
     SparseFeat,
     features_from_dicts,
 )
@@ -19,7 +21,7 @@ logger = logging.getLogger(__name__)
 
 
 class FeatureTransformer:
-    """Compatibility reader for the legacy preprocessing artifact format."""
+    """Replay the legacy preprocessing artifact format for existing models."""
 
     def __init__(self, features: list[SparseFeat | DenseFeat]) -> None:
         self.features = features
@@ -33,12 +35,83 @@ class FeatureTransformer:
         )
 
     def transform(self, data: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
-        raise ValueError(
-            "legacy preprocessing requires prepared inputs or retraining with Ray Data"
-        )
+        """Transform feature data.
+
+        Args:
+            data: Raw feature data dictionary.
+
+        Returns:
+            Preprocessed feature data dictionary.
+
+        Raises:
+            RuntimeError: If the preprocessor has not been fitted.
+        """
+        if not self.fitted:
+            raise RuntimeError("FeatureTransformer not fitted. Call fit() first.")
+
+        result: dict[str, np.ndarray] = {}
+        for feat in self.features:
+            if isinstance(feat, SparseFeat):
+                result[feat.name] = self._transform_sparse(feat, data[feat.name])
+            elif isinstance(feat, DenseFeat):
+                result[feat.name] = self._transform_dense(feat, data[feat.name])
+
+        return result
 
     def fit_transform(self, data: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
         return self.fit(data).transform(data)
+
+    def _transform_sparse(self, feat: SparseFeat, values: np.ndarray) -> np.ndarray:
+        """Transform Sparse features."""
+        if feat.use_hash:
+            # Hash Encoding: use deterministic hashing (consistent across processes)
+            bucket_size = feat.hash_bucket_size
+            return np.array(
+                [
+                    int(hashlib.md5(str(v).encode()).hexdigest(), 16) % bucket_size
+                    for v in values
+                ],
+                dtype=np.int64,
+            )
+
+        # Label Encoding: use the fitted mapping
+        encoder = self.label_encoders.get(feat.name, {})
+        default_idx = len(encoder)  # unknown values map to the end
+        return np.array([encoder.get(v, default_idx) for v in values], dtype=np.int64)
+
+    def _transform_dense(self, feat: DenseFeat, values: np.ndarray) -> np.ndarray:
+        """Transform Dense features."""
+        result = values.astype(np.float64)
+
+        # Fill missing values (using 0 or mean)
+        nan_mask = np.isnan(result)
+        if nan_mask.any():
+            result[nan_mask] = 0.0
+
+        params = self.norm_params.get(feat.name, {})
+
+        if feat.norm == NormMethod.MINMAX:
+            min_val = params["min"]
+            max_val = params["max"]
+            range_val = max_val - min_val
+            if range_val > 0:
+                result = (result - min_val) / range_val
+            else:
+                result = np.zeros_like(result)
+        elif feat.norm == NormMethod.STANDARD:
+            mean_val = params["mean"]
+            std_val = params["std"]
+            if std_val > 0:
+                result = (result - mean_val) / std_val
+            else:
+                result = result - mean_val
+        elif feat.norm == NormMethod.LOG:
+            min_val = params["min"]
+            # Log(1 + x - min) ensures non-negative
+            result = np.log1p(np.maximum(result - min_val, 0))
+        # NormMethod.NONE: no transformation
+
+        return result.astype(np.float32)
 
     def save(self, path: str | Path) -> None:
         """Save preprocessing parameters to a JSON file.
