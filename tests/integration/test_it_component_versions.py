@@ -41,11 +41,16 @@ def test_hive_connector_is_absent_from_runtime_dependencies() -> None:
         assert "ray-hive" not in {item["name"] for item in lock["package"]}
 
 
+def test_pyarrow_minimum_supported_version() -> None:
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]
+    assert "pyarrow>=23.0.1" in project["dependencies"]
+
+
 def test_connector_extras_declare_minimum_supported_versions() -> None:
     project = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]
     connectors = {
         "ray-doris": ">=2.0",
-        "ray-clickhouse": ">=1.2",
+        "ray-clickhouse": ">=2.0",
     }
     seen = set()
     for requirements in project["optional-dependencies"].values():

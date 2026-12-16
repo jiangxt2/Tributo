@@ -129,7 +129,7 @@ _CLICKHOUSE = _BuiltinBinding(
     dependencies=(
         "ray-clickhouse",
         ("clickhouse-connect", ">=1.5,<1.6"),
-        ("pyarrow", ">=19,<20"),
+        ("pyarrow", ">=23.0.1"),
     ),
     hints=frozenset(
         {_PARALLEL, ReadHint.TARGET_SPLIT_SIZE_BYTES, _BATCH, _CONCURRENCY}
