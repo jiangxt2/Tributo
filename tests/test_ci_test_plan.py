@@ -723,8 +723,17 @@ def test_workflows_preserve_events_permissions_budgets_and_stable_gate() -> None
         encoding="utf-8"
     )
 
-    for event in ("pull_request:", "push:", "merge_group:"):
+    for event in ("pull_request:", "push:", "merge_group:", "workflow_dispatch:"):
         assert event in pr
+    workflow = yaml.load(pr, Loader=yaml.BaseLoader)
+    steps = workflow["jobs"]["test-plan"]["steps"]
+    manual = next(step for step in steps if step.get("id") == "manual")
+    plan = next(step for step in steps if "BASE_SHA" in step.get("env", {}))
+    assert manual["if"] == "github.event_name == 'workflow_dispatch'"
+    assert "github.event.repository.default_branch" in manual["env"]["DEFAULT_BRANCH"]
+    assert 'git merge-base "refs/remotes/origin/$DEFAULT_BRANCH"' in manual["run"]
+    assert "steps.manual.outputs.base" in plan["env"]["BASE_SHA"]
+    assert "workflow_dispatch" in workflow["concurrency"]["group"]
     assert "concurrency:" in pr
     assert "cancel-in-progress: true" in pr
     assert "permissions:\n  contents: read" in pr

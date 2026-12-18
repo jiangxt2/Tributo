@@ -1,6 +1,7 @@
 name: PR Test Suite
 
 on:
+  workflow_dispatch:
   pull_request:
     branches: [master, "release-*"]
   push:
@@ -9,7 +10,7 @@ on:
     types: [checks_requested]
 
 concurrency:
-  group: pr-tests-${{ github.event.pull_request.number || github.ref }}
+  group: pr-tests-${{ github.event_name == 'workflow_dispatch' && 'manual-' || '' }}${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -35,11 +36,20 @@ jobs:
       - name: Audit declarative test policy
         run: python3 scripts/ci_test_plan.py audit
 
+      - name: Find the branch point for manual runs
+        id: manual
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          base=$(git merge-base "refs/remotes/origin/$DEFAULT_BRANCH" "$GITHUB_SHA")
+          echo "base=$base" >> "$GITHUB_OUTPUT"
+
       - name: Build CI-safe matrix and external validation report
         id: plan
         env:
           EVENT_NAME: ${{ github.event_name }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+          BASE_SHA: ${{ steps.manual.outputs.base || github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
           PLAN_JSON: ${{ runner.temp }}/tributo-ci-test-plan.json
         run: >-
