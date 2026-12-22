@@ -21,6 +21,7 @@ from tributo._common.cpu_io import CpuIOConfig
 from tributo.algorithms.api import AlgorithmOperation, ExecutionProfile
 from tributo.algorithms.api.artifacts import AlgorithmArtifact, ImageProfile
 from tributo.data import IngestionRequest
+from tributo.training.tune_config import TrainingTuningConfig
 from tributo.util.annotations import PublicAPI
 
 
@@ -187,7 +188,7 @@ class AlgorithmExecutionConfig(StrictConfigModel):
     algorithm: str = Field(min_length=1)
     profile: ExecutionProfile
     worker_count: int = Field(ge=1)
-    input: AlgorithmInputConfig
+    input: AlgorithmInputConfig | None = None
     algorithm_config: dict[str, Any]
     preprocessing: dict[str, Any] | None = None
     operation: AlgorithmOperation = AlgorithmOperation.FIT
@@ -196,6 +197,8 @@ class AlgorithmExecutionConfig(StrictConfigModel):
     local_runtime: LocalRayRuntimeConfig | None = None
     resume_from: str | None = None
     cpu_io: CpuIOConfig | None = None
+    inputs: dict[str, AlgorithmInputConfig] | None = None
+    tuning: TrainingTuningConfig | None = None
 
     @model_validator(mode="after")
     def validate_profile_options(self) -> AlgorithmExecutionConfig:
@@ -204,4 +207,8 @@ class AlgorithmExecutionConfig(StrictConfigModel):
             raise ValueError("local_runtime is valid only when profile is 'local'")
         if self.resume_from is not None and not self.resume_from:
             raise ValueError("resume_from must be non-empty when configured")
+        if (self.input is None) == (self.inputs is None):
+            raise ValueError("configure exactly one of input or inputs")
+        if self.inputs is not None and "train" not in self.inputs:
+            raise ValueError("inputs must contain a train role")
         return self

@@ -118,7 +118,11 @@ def parse_search_space(config_path: str) -> SearchSpaceSpec:
         raw = json.load(f)
     if not isinstance(raw, dict) or "search_space" not in raw:
         raise JobConfigurationError("JSON must contain 'search_space' key.")
-    search_space = raw["search_space"]
+    return parse_search_space_mapping(raw["search_space"])
+
+
+def parse_search_space_mapping(search_space: object) -> SearchSpaceSpec:
+    """Parse the search-space object shared by both training entry points."""
     if not isinstance(search_space, dict):
         raise JobConfigurationError(
             f"'search_space' must be a mapping, got {type(search_space).__name__}"

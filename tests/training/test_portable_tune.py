@@ -53,6 +53,7 @@ from tributo.integrations.algorithm_inputs import (
     IngestionInputInvocation,
     IngestionInputResolver,
 )
+from tributo.training import TrainingTuningConfig
 from tributo.training.algorithm_spec import Capability, TuneObjective
 from tributo.training.portable_tune import (
     PortableTuneRunner,
@@ -271,6 +272,14 @@ def _runner_for_trainable() -> PortableTuneRunner:
             ConcurrencyLimiter(Searcher(), max_concurrent=1),
             id="torch-single-trial-limiter",
         ),
+        pytest.param(
+            DistributionStrategy.FRAMEWORK_NATIVE,
+            True,
+            None,
+            1,
+            None,
+            id="xgboost-leaves-requested-workers-to-ray-train",
+        ),
     ],
 )
 def test_tune_placement_and_concurrency_use_strategy(
@@ -287,7 +296,14 @@ def test_tune_placement_and_concurrency_use_strategy(
         registration=SimpleNamespace(
             spec=map_reduce_registration().spec,
             distribution_spec=SimpleNamespace(
-                strategy=strategy, resources_per_worker=declared
+                strategy=strategy,
+                resources_per_worker=declared,
+                policy=FrameworkNativePolicy(
+                    framework="xgboost-rabit",
+                    evidence_collector_ref="tests.example:collect",
+                )
+                if strategy is DistributionStrategy.FRAMEWORK_NATIVE
+                else None,
             ),
         )
     )
@@ -313,7 +329,11 @@ def test_tune_placement_and_concurrency_use_strategy(
     }
     expected_bundles = (
         [{"CPU": 1}]
-        if strategy is DistributionStrategy.RAY_TRAIN_TORCH
+        if strategy
+        in {
+            DistributionStrategy.RAY_TRAIN_TORCH,
+            DistributionStrategy.FRAMEWORK_NATIVE,
+        }
         else [{"CPU": 1}, bundle, bundle]
     )
     assert with_resources.call_args.args[1].bundles == expected_bundles
@@ -343,15 +363,21 @@ def test_tune_placement_and_concurrency_use_strategy(
         ),
     ],
 )
-def test_torch_tune_rejects_unbounded_concurrency_before_start(
-    limit: int | None, search_alg: Searcher | SearchGenerator | None, message: str
+@pytest.mark.parametrize("trainer", ["torch", "xgboost"])
+def test_ray_train_tune_rejects_unbounded_concurrency_before_start(
+    limit: int | None,
+    search_alg: Searcher | SearchGenerator | None,
+    message: str,
+    trainer: str,
 ) -> None:
     runner = _runner_for_trainable()
     runner._descriptor = SimpleNamespace(
         registration=SimpleNamespace(
             spec=map_reduce_registration().spec,
-            distribution_spec=SimpleNamespace(
-                strategy=DistributionStrategy.RAY_TRAIN_TORCH
+            distribution_spec=(
+                SimpleNamespace(strategy=DistributionStrategy.RAY_TRAIN_TORCH)
+                if trainer == "torch"
+                else _framework_distribution("xgboost-rabit")
             ),
         )
     )
@@ -393,6 +419,10 @@ def test_trial_request_applies_only_sampled_config_and_isolates_checkpoint() -> 
         profile=ExecutionProfile.CLUSTER,
         worker_count=2,
         resume_from="/resume",
+        tuning=TrainingTuningConfig(
+            enabled=True,
+            search_space={"learning_rate": {"type": "choice", "values": [0.2]}},
+        ),
     )
     trial = _trial_request(
         base,
@@ -404,6 +434,8 @@ def test_trial_request_applies_only_sampled_config_and_isolates_checkpoint() -> 
         "s3://bucket/train/tune-trial-1"
     )
     assert trial.resume_from is None
+    assert trial.tuning is None
+    assert base.tuning is not None and base.tuning.enabled
     assert trial.algorithm_request.algorithm_config["learning_rate"] == 0.2
     assert trial.algorithm_request.algorithm_config["runtime"] == {
         "checkpoint_dir": "/trial/checkpoint"

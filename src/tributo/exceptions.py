@@ -28,6 +28,10 @@ class JobExecutionError(TributoError):
     """Raised when job execution fails."""
 
 
+class TrainingTuningError(JobExecutionError):
+    """Raised when automatic tuning cannot provide a formal training request."""
+
+
 @PublicAPI(stability="stable")
 class SessionFatalError(JobExecutionError):
     """Raised when an error is fatal to the whole export session.

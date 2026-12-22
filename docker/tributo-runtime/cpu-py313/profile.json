@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "platform": "linux/arm64",
+  "python_version": "3.13",
+  "torch_version": "2.13.0+cpu",
+  "torch_url": "https://download-r2.pytorch.org/whl/cpu/torch-2.13.0%2Bcpu-cp313-cp313-manylinux_2_28_aarch64.whl",
+  "torch_sha256": "0b8f7d0423027ae8b90c7977c627f3379f325363a08224dffad9b4b2d684a83d",
+  "inputs": {
+    "pyproject.toml": "8cf9f50c0b366bf72a85d5547c691e45759e0d13129cfc1fb6a4568bd0743722",
+    "uv.lock": "a3b64d23846bf3231a5007e1ff4201d676014c12716c5be0da2b5212ecf5df8c"
+  },
+  "files": {
+    "pyproject.toml": "2d31319979f876cd198db9c8689314163a3fdae654f41134a797ae07b88812e9",
+    "uv.lock": "e05fdc619b8a542ab6ddb8a1cdb61cc164f484d38efffb69490f1c71e5bc6e6e",
+    "README.md": "23de59aac0f153fc56f3b5d974131e7a35e5f71870f4c09c1a341693a6948a9b"
+  }
+}

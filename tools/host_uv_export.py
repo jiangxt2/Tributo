@@ -35,7 +35,9 @@ class HostDependencyExport:
     sha256: str
 
 
-def _cpu_export_root(root: Path, profile: Path, platform: str | None) -> Path:
+def _cpu_export_root(
+    root: Path, profile: Path, platform: str | None, python_version: str = "3.12"
+) -> Path:
     """Validate the generated CPU profile against both original lock inputs."""
     profile = profile.resolve()
     if not profile.is_relative_to(root.resolve()):
@@ -46,9 +48,11 @@ def _cpu_export_root(root: Path, profile: Path, platform: str | None) -> Path:
             manifest["schema_version"] != 1
             or manifest["platform"] != "linux/arm64"
             or platform != manifest["platform"]
-            or manifest["python_version"] != "3.12"
+            or manifest["python_version"] != python_version
         ):
-            raise HostUVExportError("CPU profile does not match the target platform")
+            raise HostUVExportError(
+                "CPU profile does not match the target platform or Python version"
+            )
         for section, base, names in (
             ("inputs", root, {"pyproject.toml", "uv.lock"}),
             ("files", profile, {"pyproject.toml", "uv.lock", "README.md"}),
@@ -88,6 +92,7 @@ def export_locked_requirements(
     warning_prefix: str = "host uv baseline",
     cpu_profile: Path | None = None,
     platform: str | None = None,
+    python_version: str = "3.12",
     groups: Sequence[str] = (),
 ) -> HostDependencyExport:
     """Validate the lock and export requirements without host paths."""
@@ -112,7 +117,11 @@ def export_locked_requirements(
             flush=True,
         )
 
-    export_root = _cpu_export_root(root, cpu_profile, platform) if cpu_profile else root
+    export_root = (
+        _cpu_export_root(root, cpu_profile, platform, python_version)
+        if cpu_profile
+        else root
+    )
     lock_path = export_root / "uv.lock"
     try:
         original_lock = (root / "uv.lock").read_bytes()

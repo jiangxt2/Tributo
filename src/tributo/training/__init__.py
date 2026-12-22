@@ -25,7 +25,7 @@ from tributo.training.results import (
     TrainingResult,
     TrainingStatus,
 )
-from tributo.training.tune_config import TuneSearchConfig
+from tributo.training.tune_config import TrainingTuningConfig, TuneSearchConfig
 from tributo.training.tune_space import (
     SearchSpaceSpec,
     parse_search_space,
@@ -118,6 +118,7 @@ __all__ = [
     "submit_training_job_with_identity",
     "submit_training_job_with_retry",
     "wait_for_job",
+    "TrainingTuningConfig",
     "TuneSearchConfig",
     "PortableTuneRunner",
     "extract_best_params",

@@ -14,6 +14,7 @@ import sys
 import tempfile
 import time
 import uuid
+from contextlib import nullcontext, redirect_stdout
 from pathlib import Path
 from typing import IO, TYPE_CHECKING, Any, Optional
 
@@ -25,10 +26,12 @@ from tributo._common.logging import bootstrap_logging
 from tributo._common.reporting.config import ReportingError
 from tributo._common.reporting.session import session_scope
 from tributo.exceptions import (
+    BundleExportError,
     DataSourceError,
     JobConfigurationError,
     JobExecutionError,
     PostPublishCallbackError,
+    TrainingTuningError,
     TributoError,
 )
 from tributo.job import TributoClient
@@ -1340,6 +1343,7 @@ def _algorithm_execution_inputs(
         AlgorithmRequest,
         ExecutionRequest,
         InputBinding,
+        InputBindingSet,
         WorkerResources,
     )
     from tributo.algorithms.spi import InputExecutionContext, InputResolutionContext
@@ -1348,24 +1352,35 @@ def _algorithm_execution_inputs(
         IngestionInputInvocation,
     )
 
-    request_key = "tributo.cli-input"
-    values = {
-        request_key: IngestionInputInvocation(request=execution_config.input.ingestion)
-    }
-    binding = InputBinding(
-        name="train",
-        resolver_id=INGESTION_RESOLVER_ID,
-        reference=request_key,
-        feature_names=tuple(execution_config.input.features),
-        label_name=execution_config.input.label,
-        sample_weight_name=execution_config.input.sample_weight,
-    )
+    values: dict[str, object] = {}
+    bindings: list[InputBinding] = []
+    inputs = execution_config.inputs
+    if execution_config.input is not None:
+        inputs = {"train": execution_config.input}
+    assert inputs is not None
+    for name, input_config in sorted(inputs.items()):
+        request_key = (
+            "tributo.cli-input" if name == "train" else f"tributo.cli-input.{name}"
+        )
+        values[request_key] = IngestionInputInvocation(request=input_config.ingestion)
+        bindings.append(
+            InputBinding(
+                name=name,
+                resolver_id=INGESTION_RESOLVER_ID,
+                reference=request_key,
+                feature_names=tuple(input_config.features),
+                label_name=input_config.label,
+                sample_weight_name=input_config.sample_weight,
+            )
+        )
     resources = execution_config.resources_per_worker
     request = ExecutionRequest(
         algorithm_request=AlgorithmRequest(
             algorithm=execution_config.algorithm,
             operation=execution_config.operation,
-            input_binding=binding,
+            input_binding=bindings[0]
+            if len(bindings) == 1
+            else InputBindingSet(tuple(bindings)),
             algorithm_config=execution_config.algorithm_config,
             implementation_id=execution_config.implementation_id,
             preprocessing=execution_config.preprocessing,
@@ -1384,6 +1399,7 @@ def _algorithm_execution_inputs(
         ),
         resume_from=execution_config.resume_from,
         cpu_io=execution_config.cpu_io,
+        tuning=execution_config.tuning,
     )
     return (
         request,
@@ -1411,7 +1427,7 @@ def _algorithm_execution_inputs(
     help="Wait for a remote Ray Job to finish before returning",
 )
 def algo_run(config_path: str, master: str | None, wait: bool) -> None:
-    """Run one formal algorithm through a local or attached Ray runtime."""
+    """Run formal training with optional tuning declared in the JSON config."""
     from pydantic import ValidationError
     from ray.exceptions import RayError
 
@@ -1422,6 +1438,7 @@ def algo_run(config_path: str, master: str | None, wait: bool) -> None:
     from tributo.data.ingestion import (
         _diagnose_failure,
         _diagnostic_error_type,
+        _explicit_failure_chain,
         _FailureDiagnostic,
     )
 
@@ -1487,11 +1504,18 @@ def algo_run(config_path: str, master: str | None, wait: bool) -> None:
         )
         try:
             dispatcher = build_algorithm_dispatcher(runtime_manager=manager)
-            result = dispatcher.execute(
-                request,
-                input_context,
-                resolution_context=resolution_context,
+            # Tune can emit a console summary even at its silent verbosity.
+            workload_output = (
+                redirect_stdout(sys.stderr)
+                if request.tuning is not None and request.tuning.enabled
+                else nullcontext()
             )
+            with workload_output:
+                result = dispatcher.execute(
+                    request,
+                    input_context,
+                    resolution_context=resolution_context,
+                )
         except Exception as exc:
             # Let the training runtime select Ray Train before its first import.
             from ray.train.v2.api.exceptions import TrainingFailedError
@@ -1499,10 +1523,18 @@ def algo_run(config_path: str, master: str | None, wait: bool) -> None:
             if not isinstance(exc, (TributoError, RayError, TrainingFailedError)):
                 raise
             category = "execution"
+            stage = "execute"
             if isinstance(exc, JobConfigurationError):
                 category = "configuration"
             elif isinstance(exc, DataSourceError):
                 category = "input"
+            elif isinstance(exc, TrainingTuningError):
+                stage = "tuning"
+            elif any(
+                isinstance(error, (BundleExportError, PostPublishCallbackError))
+                for error in _explicit_failure_chain(exc)
+            ):
+                stage = "publication"
             detail = (
                 "Ray execution error"
                 if isinstance(exc, (RayError, TrainingFailedError))
@@ -1511,7 +1543,7 @@ def algo_run(config_path: str, master: str | None, wait: bool) -> None:
             diagnostic = (
                 _diagnose_train_failure(exc)
                 if isinstance(exc, TrainingFailedError)
-                else _diagnose_failure(exc, stage="execute", category=category)
+                else _diagnose_failure(exc, stage=stage, category=category)
             )
             raise _AlgorithmRunFailure(
                 f"Distributed algorithm execution failed: {detail}",
@@ -1547,6 +1579,11 @@ def algo_run(config_path: str, master: str | None, wait: bool) -> None:
                     "metrics": deep_thaw(result.execution.metrics),
                     "outputs": deep_thaw(result.execution.outputs),
                     "execution_receipt": receipt.to_dict(),
+                    **(
+                        {"tuning": deep_thaw(result.tuning)}
+                        if result.tuning is not None
+                        else {}
+                    ),
                 },
                 indent=2,
                 sort_keys=True,

@@ -41,7 +41,6 @@ from tools.host_uv_export import (  # noqa: E402
     export_locked_requirements,
 )
 from tools.runtime_image_contract import (  # noqa: E402
-    LOCAL_BASE_IMAGE,
     load_image_inputs,
     locked_versions,
 )
@@ -98,7 +97,6 @@ PROJECT_PREFIXES = frozenset(
     }
 )
 DIGEST_REFERENCE_PATTERN = re.compile(r"^.+:[^/@]+@sha256:[0-9a-f]{64}$")
-LOCAL_RUNTIME_BASE_IMAGE = LOCAL_BASE_IMAGE
 LOCAL_RUNTIME_UV_IMAGE = "tributo-uv:0.11.23"
 HOST_UV_EXPORT_MODE = "host-uv-export"
 UV_IMAGE_MODE = "uv-image"
@@ -504,6 +502,15 @@ def _host_dependency_export(
         raise TributoITError(
             f"runtime profile {profile.name!r} does not define uv_version"
         )
+    python_version = str(profile.definition["python_version"])
+    cpu_profile = None
+    if profile.definition.get("torch_cpu") and platform == "linux/arm64":
+        cpu_directory = (
+            "cpu"
+            if python_version == "3.12"
+            else f"cpu-py{python_version.replace('.', '')}"
+        )
+        cpu_profile = profile.root / "docker" / "tributo-runtime" / cpu_directory
     try:
         return export_locked_requirements(
             root=profile.root,
@@ -511,12 +518,9 @@ def _host_dependency_export(
             baseline_uv_version=baseline_version,
             run=lambda args, cwd: _run(args, cwd=cwd),
             warning_prefix="Tributo IT was validated with uv",
-            cpu_profile=(
-                profile.root / "docker/tributo-runtime/cpu"
-                if profile.definition.get("torch_cpu") and platform == "linux/arm64"
-                else None
-            ),
+            cpu_profile=cpu_profile,
             platform=platform,
+            python_version=python_version,
         )
     except HostUVExportError as exc:
         raise TributoITError(str(exc)) from exc
@@ -952,9 +956,11 @@ def _prepare_mirrored_image(
     local: str,
     platform: str,
 ) -> None:
-    """Pull, verify, and locally tag one digest-pinned domestic mirror image."""
-    _run(["docker", "pull", "--platform", platform, mirror], capture_output=False)
+    """Reuse or pull a pinned image, verify it, and set the local build tag."""
     inspected = _image_inspect(mirror)
+    if inspected is None:
+        _run(["docker", "pull", "--platform", platform, mirror], capture_output=False)
+        inspected = _image_inspect(mirror)
     if inspected is None:
         raise TributoITError(f"mirror image is unavailable after pull: {mirror}")
     actual_platform = f"{inspected.get('Os', '')}/{inspected.get('Architecture', '')}"
@@ -992,14 +998,16 @@ def _prepare_runtime_build_inputs(
         raise TributoITError(
             f"runtime profile {profile.name!r} is missing base_image_mirror"
         )
+    python_tag = str(profile.definition["python_version"]).replace(".", "")
+    local_base = f"tributo-ray-base:{profile.version_contract['ray']}-py{python_tag}"
     _prepare_mirrored_image(
         mirror=profile.base_image_mirror,
         canonical=profile.base_image,
-        local=LOCAL_RUNTIME_BASE_IMAGE,
+        local=local_base,
         platform=identity.platform,
     )
     if profile.uses_host_uv:
-        return LOCAL_RUNTIME_BASE_IMAGE, None
+        return local_base, None
     if profile.uv_image_mirror is None or profile.uv_image is None:
         raise TributoITError(
             f"runtime profile {profile.name!r} must define a uv image and mirror"
@@ -1010,7 +1018,7 @@ def _prepare_runtime_build_inputs(
         local=LOCAL_RUNTIME_UV_IMAGE,
         platform=identity.platform,
     )
-    return LOCAL_RUNTIME_BASE_IMAGE, LOCAL_RUNTIME_UV_IMAGE
+    return local_base, LOCAL_RUNTIME_UV_IMAGE
 
 
 def _build_runtime(
@@ -1516,6 +1524,10 @@ def _compose_environment(
             "TRIBUTO_IT_SOURCE_ROOT": str(ROOT),
             "TRIBUTO_IT_MINIO_IMAGE": minio_image,
             "TRIBUTO_IT_RAY_HEAD_CPUS": "0",
+            "PYTHON_VERSION": str(
+                runtime.identity.profile.definition["python_version"]
+            ),
+            "RAY_IMAGE": runtime.identity.profile.base_image,
         }
     )
     profiles: list[str] = []

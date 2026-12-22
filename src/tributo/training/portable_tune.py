@@ -51,6 +51,7 @@ from tributo.util.annotations import PublicAPI
 _trial_reporter: ContextVar[TuneReportCallback | None] = ContextVar(
     "portable_tune_reporter", default=None
 )
+_TRAINING_COMPLETED = "_tributo_training_completed"
 _trial_round_reporter: ContextVar[_RoundReportCallback | None] = ContextVar(
     "portable_tune_round_reporter", default=None
 )
@@ -177,6 +178,7 @@ def _trial_request(
             algorithm_config=config,
         ),
         resume_from=None,
+        tuning=None,
     )
 
 
@@ -316,6 +318,8 @@ class PortableTuneRunner:
     accepts the default search algorithm or a Ray ``Searcher`` with a limit of one.
     """
 
+    _report_completion: bool = False
+
     def __init__(
         self,
         descriptor: DistributedAlgorithmDescriptor,
@@ -326,6 +330,7 @@ class PortableTuneRunner:
         resolution_context: InputResolutionContext,
         *,
         progress_attr: str | None = None,
+        report_completion: bool = False,
     ) -> None:
         if descriptor.name != request.algorithm_request.algorithm:
             raise JobConfigurationError(
@@ -397,6 +402,8 @@ class PortableTuneRunner:
         _validate_tune_config(
             replace(tune_config, metric=metric, mode=mode), progress_attr
         )
+        if report_completion and _TRAINING_COMPLETED in {metric, progress_attr}:
+            raise JobConfigurationError("Tune metric collides with completion evidence")
         self._descriptor = descriptor
         self._request = request
         self._input_context = input_context
@@ -406,6 +413,7 @@ class PortableTuneRunner:
         self._ray_tune_config = tune_config
         self._ray_param_space = search_space
         self._search_keys = frozenset(search_space)
+        self._report_completion = report_completion
 
     def _trainable(self) -> Any:
         request = self._request
@@ -413,6 +421,7 @@ class PortableTuneRunner:
         resolution_context = self._resolution_context
         metric_name = self._metric_name
         progress_attr = self._progress_attr
+        report_completion = self._report_completion
         search_keys = self._search_keys
         reporting_policy = current_policy()
 
@@ -485,8 +494,14 @@ class PortableTuneRunner:
             finally:
                 _trial_round_reporter.reset(round_token)
                 _trial_reporter.reset(token)
+            if report_completion and result.execution.status != "succeeded":
+                raise JobExecutionError(
+                    "portable Tune trial did not finish successfully"
+                )
             metric = _extract_target_metric(result.execution.metrics, metric_name)
             metrics = {metric_name: metric}
+            if report_completion:
+                metrics[_TRAINING_COMPLETED] = True
             if (
                 progress_attr
                 and round_reporter is not None
@@ -536,24 +551,34 @@ class PortableTuneRunner:
         distribution = self._descriptor.registration.distribution_spec
         assert distribution is not None
         bundles: list[dict[str, float]] = [{"CPU": 1}]
+        trainer = None
         if distribution.strategy is DistributionStrategy.RAY_TRAIN_TORCH:
+            trainer = "Torch"
+        elif (
+            distribution.strategy is DistributionStrategy.FRAMEWORK_NATIVE
+            and isinstance(distribution.policy, FrameworkNativePolicy)
+            and distribution.policy.framework == "xgboost-rabit"
+        ):
+            trainer = "XGBoost"
+        if trainer is not None:
+            # Ray Train owns the worker placement group. Only reserve the Tune driver.
             # Multiple Tune drivers could starve Ray Train's worker groups.
             if tune_config.max_concurrent_trials not in (None, 1):
                 raise JobConfigurationError(
-                    "portable Torch Tune requires max_concurrent_trials=1 or None"
+                    f"portable {trainer} Tune requires max_concurrent_trials=1 or None"
                 )
             search_alg = tune_config.search_alg
             if isinstance(search_alg, ConcurrencyLimiter):
                 if search_alg.max_concurrent != 1:
                     raise JobConfigurationError(
-                        "portable Torch Tune requires ConcurrencyLimiter(max_concurrent=1)"
+                        f"portable {trainer} Tune requires ConcurrencyLimiter(max_concurrent=1)"
                     )
                 tune_config.max_concurrent_trials = None
             elif search_alg is None or isinstance(search_alg, Searcher):
                 tune_config.max_concurrent_trials = 1
             else:
                 raise JobConfigurationError(
-                    "portable Torch Tune requires the default search algorithm or a Ray Searcher"
+                    f"portable {trainer} Tune requires the default search algorithm or a Ray Searcher"
                 )
         else:
             resources = (

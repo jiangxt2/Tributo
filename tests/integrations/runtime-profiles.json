@@ -22,6 +22,9 @@
       "locked_version_contract": ["ray", "pyarrow", "opentelemetry-sdk", "opentelemetry-exporter-otlp-proto-http"]
     },
     "data-ingestion": {
+      "base_image": "rayproject/ray:2.59.0-py313@sha256:9aabab70b4db9b4b15d0f38b986bcb177ce1c265f4706e33613bb6b988d329fe",
+      "base_image_mirror": "rayproject/ray:2.59.0-py313@sha256:9aabab70b4db9b4b15d0f38b986bcb177ce1c265f4706e33613bb6b988d329fe",
+      "python_version": "3.13",
       "dependency_mode": "host-uv-export",
       "torch_cpu": true,
       "dockerfile": "tests/integrations/Dockerfile.data-ingestion",

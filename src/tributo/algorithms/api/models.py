@@ -1987,6 +1987,7 @@ class AlgorithmRunResult:
     input_provenance: Mapping[str, Any]
     worker_metadata: Mapping[str, Any] = field(default_factory=dict)
     execution_receipt: ExecutionReceipt | None = None
+    tuning: Mapping[str, Any] | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.run_id, str) or not self.run_id:
@@ -2000,6 +2001,8 @@ class AlgorithmRunResult:
         object.__setattr__(self, "actual_versions", FrozenDict(self.actual_versions))
         object.__setattr__(self, "input_provenance", deep_freeze(self.input_provenance))
         object.__setattr__(self, "worker_metadata", deep_freeze(self.worker_metadata))
+        if self.tuning is not None:
+            object.__setattr__(self, "tuning", deep_freeze(self.tuning))
         if self.execution_receipt is not None:
             from tributo.algorithms.api.execution import ExecutionReceipt
 
