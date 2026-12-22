@@ -661,7 +661,10 @@ def explain(
 
 def _explain_locally(config: Path, *, as_json: bool) -> None:
     from tributo.explainability import ExplainabilityRequest
-    from tributo.explainability.executor import run_batch_explainability
+    from tributo.explainability.executor import (
+        ExplainabilityExecutionError,
+        run_batch_explainability,
+    )
 
     request = _read_batch_request(
         config, ExplainabilityRequest, operation="explainability"
@@ -673,10 +676,27 @@ def _explain_locally(config: Path, *, as_json: bool) -> None:
     try:
         with redirect_stdout(sys.stderr), _open_local_batch_runtime():
             receipt = run_batch_explainability(request)
+    except ExplainabilityExecutionError as exc:
+        if exc.partial_receipt is None:
+            _batch_result(
+                "Explainability",
+                {
+                    "status": "failed",
+                    "operation_id": exc.operation_id,
+                    "failure_code": exc.failure_code,
+                },
+                as_json=as_json,
+            )
+            return
+        receipt = exc.partial_receipt
     except Exception as exc:
         _batch_result(
             "Explainability",
-            {"status": "failed", "failure": _batch_error(exc)},
+            {
+                "status": "failed",
+                "operation_id": request.operation_id or request.request_id,
+                "failure": _batch_error(exc),
+            },
             as_json=as_json,
         )
         return
@@ -689,6 +709,11 @@ def _explain_locally(config: Path, *, as_json: bool) -> None:
             "bundle_id",
             "bundle_digest",
             "model_digest",
+            "backend",
+            "exactness",
+            "feature_view",
+            "output_target",
+            "output_selection",
             "input_rows",
             "explanation_rows",
             "failed_rows",
@@ -935,6 +960,7 @@ def inspect(uri: str, storage_profile: str | None, json_output: bool):
     """
     try:
         from tributo.exporting.bundle_reader import BundleReader
+        from tributo.exporting.manifest import ExportManifestV2
 
         reader = BundleReader()
         manifest = reader.read_manifest(uri, storage_profile=storage_profile)
@@ -955,6 +981,12 @@ def inspect(uri: str, storage_profile: str | None, json_output: bool):
             click.echo(
                 f"  {a.name}  [{a.format}/{a.flavor_id}]  digest {a.tree_digest[:12]}…"
             )
+        if isinstance(manifest, ExportManifestV2) and manifest.explainability:
+            descriptor = manifest.explainability
+            click.echo(f"Explainability: {descriptor.backend} ({descriptor.exactness})")
+            click.echo(f"  Feature view: {descriptor.feature_view}")
+            click.echo(f"  Output target: {descriptor.output_target}")
+            click.echo(f"  Model roles: {', '.join(descriptor.model_roles)}")
     except Exception as e:
         click.echo(f"Inspect failed: {e}", err=True)
         sys.exit(1)

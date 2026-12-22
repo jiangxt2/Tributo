@@ -14,10 +14,12 @@ import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
+from click.testing import CliRunner
 from pydantic import BaseModel, ConfigDict
 from ray.job_submission import JobStatus, JobSubmissionClient
 
 from tributo._common.submission_id import generate_submission_id
+from tributo.cli import main as cli
 from tributo.data import IngestionRequest
 from tributo.data.source_config import ParquetSourceConfig
 from tributo.explainability.contracts import (
@@ -27,7 +29,6 @@ from tributo.explainability.contracts import (
     ReferenceBinding,
     ResultPolicy,
 )
-from tributo.explainability.job_runner import submit_explainability_job
 from tributo.explainability.protocols import PreparedExplainer, SupportDecision
 from tributo.exporting.bundle_reader import BundleReader
 from tributo.exporting.manifest import (
@@ -478,9 +479,22 @@ def test_xgboost_ubj_tree_shap_ray_job_writes_attributions(
         )
 
         dashboard_url = "http://ray-head:8265"
-        job_id = submit_explainability_job(
-            str(config_path), dashboard_url=dashboard_url
+        submitted = CliRunner().invoke(
+            cli,
+            [
+                "explain",
+                "--config",
+                str(config_path),
+                "--master",
+                dashboard_url,
+                "--json",
+            ],
         )
+        assert submitted.exit_code == 0, submitted.output
+        submission = json.loads(submitted.stdout)
+        assert submission["status"] == "submitted"
+        assert set(submission) == {"status", "submission_id"}
+        job_id = submission["submission_id"]
         client = JobSubmissionClient(dashboard_url)
         deadline = time.monotonic() + 300
         while time.monotonic() < deadline:
@@ -496,6 +510,9 @@ def test_xgboost_ubj_tree_shap_ray_job_writes_attributions(
         receipt, result_path = _read_persisted_receipt(root, request.request_id)
         assert receipt["status"] == "succeeded"
         assert receipt["backend"] == "tree"
+        assert receipt["request_id"] == request.request_id
+        assert receipt["model_digest"] == artifact.tree_digest
+        assert receipt["input_rows"] == len(input_ids)
         assert receipt["exactness"] == exactness
         assert receipt["output_selection"] == output_selection
         assert receipt["explanation_rows"] == len(features) * len(feature_names)

@@ -729,6 +729,61 @@ class TestStopCommand:
             assert "forbidden" in result.output
 
 
+@pytest.mark.parametrize(
+    "schema", ["v1", "v2-without-explainability", "v2-with-explainability"]
+)
+def test_inspect_explainability_summary_preserves_manifest_json(runner, schema):
+    from tributo.explainability.contracts import ExplainabilityDescriptor
+    from tributo.exporting.manifest import (
+        ExportManifest,
+        ExportManifestV2,
+        ManifestExecution,
+        ManifestSourceInfo,
+    )
+
+    args = {
+        "bundle_id": "test-bundle",
+        "status": "succeeded",
+        "canonical_uri": "/models/test-bundle",
+        "tributo_version": "test",
+        "source_info": ManifestSourceInfo(source_kind="test"),
+        "execution": ManifestExecution(execution_id="inspect-test"),
+    }
+    if schema == "v1":
+        manifest = ExportManifest(**args)
+    else:
+        descriptor = (
+            ExplainabilityDescriptor(
+                adapter_id="shap-v1",
+                backend="tree",
+                exactness="exact",
+                model_roles=("explainability_model",),
+                feature_view="model_input",
+                output_target="raw_margin",
+                reference_policy="optional",
+            )
+            if schema == "v2-with-explainability"
+            else None
+        )
+        manifest = ExportManifestV2(**args, explainability=descriptor)
+    with patch(
+        "tributo.exporting.bundle_reader.BundleReader.read_manifest",
+        return_value=manifest,
+    ):
+        human = runner.invoke(main, ["inspect", manifest.canonical_uri])
+        machine = runner.invoke(main, ["inspect", manifest.canonical_uri, "--json"])
+
+    assert human.exit_code == machine.exit_code == 0
+    assert json.loads(machine.stdout) == manifest.model_dump(mode="json")
+    if schema == "v2-with-explainability":
+        assert "Explainability: tree (exact)" in human.stdout
+        assert "Feature view: model_input" in human.stdout
+        assert "Output target: raw_margin" in human.stdout
+        assert "Model roles: explainability_model" in human.stdout
+    else:
+        assert "Explainability:" not in human.stdout
+
+
 class TestExportCommand:
     @staticmethod
     def _provider(source: object):

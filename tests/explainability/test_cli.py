@@ -11,6 +11,7 @@ from click.testing import CliRunner
 
 from tributo.cli import main
 from tributo.explainability import ExplainabilityReceipt, ExplainabilityRequest
+from tributo.explainability.executor import ExplainabilityExecutionError
 
 
 @pytest.mark.parametrize("address", ["http://ray:8265", "auto"])
@@ -35,8 +36,17 @@ def test_explain_rejects_missing_config() -> None:
     assert result.exit_code != 0
 
 
-@pytest.mark.parametrize(("status", "exit_code"), [("succeeded", 0), ("partial", 1)])
-def test_explain_locally_reports_receipt(tmp_path: Path, status, exit_code) -> None:
+@pytest.mark.parametrize(
+    ("status", "first_attempt", "exit_code"),
+    [
+        pytest.param("succeeded", True, 0, id="success"),
+        pytest.param("partial", True, 1, id="initial-partial"),
+        pytest.param("partial", False, 1, id="cached-partial"),
+    ],
+)
+def test_explain_locally_reports_receipt(
+    tmp_path: Path, status, first_attempt: bool, exit_code: int
+) -> None:
     request = ExplainabilityRequest.model_validate(
         {
             "bundle_uri": "bundle",
@@ -73,6 +83,11 @@ def test_explain_locally_reports_receipt(tmp_path: Path, status, exit_code) -> N
         patch(
             "tributo.explainability.executor.run_batch_explainability",
             return_value=receipt,
+            side_effect=(
+                ExplainabilityExecutionError("request", "ResultWriteError", receipt)
+                if status == "partial" and first_attempt
+                else None
+            ),
         ) as execute,
         patch("tributo.explainability.job_runner.submit_explainability_job") as submit,
     ):
@@ -86,9 +101,12 @@ def test_explain_locally_reports_receipt(tmp_path: Path, status, exit_code) -> N
     assert body["result_uri"] == "s3://results/attempts/first"
     assert "synthetic-secret" not in result.output
     assert body["model_digest"] == receipt.model_digest
+    assert body["backend"] == "tree"
+    assert body["exactness"] == "exact"
+    assert body["operation_id"] == "request"
     execute.assert_called_once_with(request)
     submit.assert_not_called()
-    runtime.return_value.__exit__.assert_called_once_with(None, None, None)
+    runtime.return_value.__exit__.assert_called_once()
 
 
 def test_explain_rejects_conflicting_targets(tmp_path: Path) -> None:

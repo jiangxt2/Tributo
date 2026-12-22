@@ -12,6 +12,7 @@ import ray
 from tributo._common.logging import bootstrap_logging, emit_event
 from tributo._common.reporting.session import ray_options, reporting_operation
 from tributo.explainability.contracts import ExplainabilityRequest
+from tributo.explainability.executor import ExplainabilityExecutionError
 
 logger = logging.getLogger(__name__)
 
@@ -26,6 +27,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 def main(args: argparse.Namespace | None = None) -> int:
     args = args or _parse_args()
     bootstrap_logging()
+    request: ExplainabilityRequest | None = None
     try:
         with open(args.config, encoding="utf-8") as stream:
             request = ExplainabilityRequest.model_validate(json.load(stream))
@@ -50,15 +52,24 @@ def main(args: argparse.Namespace | None = None) -> int:
             request_id=receipt.request_id,
             bundle_id=receipt.bundle_id,
         )
-        return 0
+        return 0 if receipt.status == "succeeded" else 1
     except Exception as exc:
+        partial = (
+            isinstance(exc, ExplainabilityExecutionError)
+            and exc.partial_receipt is not None
+        )
         emit_event(
             logger,
             "tributo.stage.finished",
             level=logging.ERROR,
             phase="explainability_driver",
-            status="failed",
-            error_type=type(exc).__name__,
+            status="partial" if partial else "failed",
+            operation_id=(request.operation_id or request.request_id)
+            if request is not None
+            else None,
+            error_type=exc.failure_code
+            if isinstance(exc, ExplainabilityExecutionError)
+            else type(exc).__name__,
         )
         return 1
 
