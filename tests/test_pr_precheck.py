@@ -165,6 +165,27 @@ def test_stale_api_reference_fails_static_docs_checks(
     ]
 
 
+def test_api_stability_precheck_reuses_inventory_test(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    precheck = _load_precheck()
+    diagnostic = "TuneIntermediateReporting: source=@alpha vs STABILITY_MAP=@beta"
+
+    def fail_inventory(
+        command: list[str], **kwargs: object
+    ) -> subprocess.CompletedProcess[str]:
+        assert command[:3] == [sys.executable, "-m", "pytest"]
+        assert command[-1] == "tests/test_stability_inventory.py"
+        assert kwargs["cwd"] == str(tmp_path)
+        return subprocess.CompletedProcess(command, 1, stdout=diagnostic, stderr="")
+
+    monkeypatch.setattr(precheck.subprocess, "run", fail_inventory)
+
+    assert precheck.check_api_stability(str(tmp_path)) == [
+        f"FAIL: API stability inventory failed:\n{diagnostic}"
+    ]
+
+
 def test_spelling_reports_the_word_before_the_build_summary(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -217,6 +238,7 @@ def test_spelling_cannot_run_fails(
     [
         ("check_ci_test_policy", "src/example.py"),
         ("check_docs_contracts", "src/example.py"),
+        ("check_api_stability", "src/example.py"),
         ("check_docs_spelling", "src/tributo/cli.py"),
     ],
 )
@@ -234,6 +256,7 @@ def test_main_reports_static_checks_and_returns_failure(
         "check_dependency_resolution",
         "check_ci_test_policy",
         "check_docs_contracts",
+        "check_api_stability",
         "check_docs_spelling",
         "check_python_safety",
         "check_suppressions",
@@ -250,11 +273,12 @@ def test_main_reports_static_checks_and_returns_failure(
     output = capsys.readouterr().out
     assert "FAIL: injected failure" in output
     assert "Static documentation contracts:" in output
+    assert "API stability inventory:" in output
     if failing_check == "check_docs_spelling":
         assert "Documentation spelling: ISSUES" in output
     else:
         assert "Documentation spelling" not in output
-    assert "tests not run" in output
+    assert "Functional tests not run." in output
 
 
 @pytest.mark.parametrize(
@@ -278,6 +302,7 @@ def test_main_succeeds_when_static_checks_pass(
     for name in (
         "check_format_lint",
         "check_docs_contracts",
+        "check_api_stability",
         "check_docs_spelling",
         "check_dependency_resolution",
         "check_ci_test_policy",
@@ -290,6 +315,7 @@ def test_main_succeeds_when_static_checks_pass(
     precheck.main()
     output = capsys.readouterr().out
     assert "Static documentation contracts: PASS" in output
+    assert "API stability inventory: PASS" in output
     assert "Documentation spelling: PASS" in output
-    assert "RESULT: 0 error(s), 0 warning(s); tests not run" in output
+    assert "RESULT: 0 error(s), 0 warning(s). Functional tests not run." in output
     assert "Public API:" not in output
