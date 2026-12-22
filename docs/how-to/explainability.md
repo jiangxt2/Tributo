@@ -47,10 +47,19 @@ two-dimensional NPY or Parquet matrix. Credentials, query parameters, and
 fragments are rejected. The binding may include a SHA-256 digest, row count,
 privacy level, and TTL. NPY loading always uses `allow_pickle=False`.
 
-## Submit a request
+For XGBoost training through `tributo algo run`, set
+`output.explainability` inside the algorithm configuration in the training
+JSON. For example, set it to `{"enabled": true, "backend": "auto"}` in the
+same output object as `bundle_uri`. Verify the published Bundle with
+`tributo inspect <bundle-uri>`. Its text output shows the declared backend,
+exactness, feature view, output target, and model roles. Use `inspect --json`
+to read the full manifest.
 
-Use the `tributo explain` command or `submit_explainability_job()` with a JSON
-request. The request is batch-only and must use the Ray ingestion engine.
+## Run or submit a request
+
+Use the `tributo explain` command with an ExplainabilityRequest JSON file.
+The request is batch-only and must use the Ray ingestion engine.
+For cluster execution, the SDK equivalent is `submit_explainability_job()`.
 With a PyPI installation and Tributo installed on the cluster, submission
 uploads the local JSON request on its own. Use paths or URIs that the cluster
 can access for the inputs and outputs named in the request.
@@ -71,11 +80,31 @@ can access for the inputs and outputs named in the request.
 }
 ```
 
-Submit the JSON file through the CLI:
+For synchronous execution on a local Ray runtime, make the Bundle, input, and
+output paths accessible from the local machine and run:
+
+```bash
+tributo explain --config explain.json --master local --json
+```
+
+The result includes the operation ID, model digest, backend, exactness, row
+counts, and effective output location. A partial result with a persisted
+receipt reports its output location and returns a non-zero exit code. If no
+receipt is available after execution fails, the result reports the failure
+without an output location. A local request can omit `operation_store_uri`
+when it does not need a persisted operation record.
+
+To submit the request to an existing Ray Jobs cluster, run:
 
 ```bash
 tributo explain --config explain.json --address http://ray-head:8265
 ```
+
+Use either `--address` or `--master` to select the remote endpoint. Remote
+submission returns immediately with the job ID. Add `--json` to read it as JSON.
+The job ID confirms submission. Read the operation record using the explicit
+`operation_id` or the request ID when no operation ID was supplied. The record
+points to the execution receipt. A partial explanation makes the Ray Job fail.
 
 `model_role` is optional. When omitted, the executor resolves the role from
 the Bundle descriptor, so a tree Bundle selects `explainability_model` instead

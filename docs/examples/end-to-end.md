@@ -57,6 +57,15 @@ The final step deploys a temporary Ray Serve application, calls it over HTTP,
 and stops the application. It uses port 8000. Run all five steps together by
 passing `all` and a new workspace.
 
+To run the prediction step through the CLI, serialize the `InferenceRequest`
+constructed in `predict()` using `model_dump_json()`. Keep the trained Bundle
+digest and test input, and use a separate Parquet output path when comparing
+with SDK predictions.
+
+```bash
+tributo infer --master local --config inference.json --json
+```
+
 ## Submit the case to a Ray cluster
 
 Use a reachable Ray Jobs dashboard and an identical writable shared filesystem

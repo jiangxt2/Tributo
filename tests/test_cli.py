@@ -437,7 +437,7 @@ class TestInferCommand:
         submit.assert_not_called()
 
     @pytest.mark.parametrize(
-        "master", ["local", "ray://ray-head:10001", "managed://provider/cluster.json"]
+        "master", ["ray://ray-head:10001", "managed://provider/cluster.json"]
     )
     def test_rejects_targets_without_an_existing_jobs_endpoint(
         self, runner, config_file, master
@@ -450,6 +450,171 @@ class TestInferCommand:
         assert result.exit_code == 2, result.output
         assert "expected an HTTP(S) endpoint" in result.stderr
         submit.assert_not_called()
+
+    def test_local_runs_sdk_and_reports_receipt(self, runner, config_file):
+        from tributo.data.ingestion import IngestionPlanReceipt
+        from tributo.inference import InferenceResult
+        from tributo.inference.contracts import ResultSinkReceipt
+
+        expected = InferenceResult(
+            run_id="run",
+            attempt_id="attempt",
+            submission_id="local",
+            plan_digest="a" * 64,
+            bundle_id="bundle",
+            manifest_sha256="b" * 64,
+            role="inference",
+            flavor_id="onnx",
+            source_ref_id="source",
+            status="succeeded",
+            input_rows=2,
+            output_rows=2,
+            ingestion_receipt=IngestionPlanReceipt(
+                request_digest="d" * 64,
+                engine_id="tributo.ray_data",
+                engine_version="2.59.0",
+                provider_id="tributo.parquet",
+                connector_id="parquet",
+                binding_id="tributo.ray.parquet",
+                scan_kind="file",
+                logical_plan_version=1,
+                logical_plan_digest="e" * 64,
+                source_ref="f" * 64,
+                dataset_ref="a" * 64,
+                transform_ir_version=1,
+                transform_digest="b" * 64,
+                binding_distribution="tributo",
+                binding_distribution_version="2.4.0",
+                reader_api="ray.data.read_parquet",
+                transport_id="ray-data",
+            ),
+            sink_receipt=ResultSinkReceipt(
+                sink_id="parquet-v1",
+                result_id="c" * 64,
+                uri="s3://results/predictions",
+                rows_written=2,
+            ),
+        )
+        with (
+            patch("tributo.cli._open_local_batch_runtime") as runtime,
+            patch("tributo.inference.submit_inference_request") as submit,
+            patch("tributo.inference.run_inference", return_value=expected) as execute,
+        ):
+            result = runner.invoke(
+                main,
+                ["infer", "--config", str(config_file), "--master", "local", "--json"],
+            )
+        assert result.exit_code == 0, result.output
+        body = json.loads(result.stdout)
+        assert body["manifest_sha256"] == expected.manifest_sha256
+        assert body["input_rows"] == body["output_rows"] == 2
+        assert body["sink_receipt"]["uri"] == "s3://results/predictions"
+        execute.assert_called_once()
+        submit.assert_not_called()
+        runtime.return_value.__exit__.assert_called_once_with(None, None, None)
+
+    @pytest.mark.parametrize(
+        ("target", "options"),
+        [
+            ("local", ["--no-wait"]),
+            ("local", ["--wait", "--timeout", "2"]),
+            ("http://ray:8265", ["--timeout", "2"]),
+            ("http://ray:8265", ["--wait", "--timeout", "0"]),
+        ],
+    )
+    def test_rejects_invalid_wait_options(self, runner, config_file, target, options):
+        with (
+            patch("tributo.cli._open_local_batch_runtime") as runtime,
+            patch("tributo.inference.submit_inference_request") as submit,
+        ):
+            result = runner.invoke(
+                main,
+                ["infer", "--config", str(config_file), "--master", target, *options],
+            )
+        assert result.exit_code == 2, result.output
+        runtime.assert_not_called()
+        submit.assert_not_called()
+
+    @pytest.mark.parametrize(
+        ("ray_status", "expected", "exit_code"),
+        [
+            ("SUCCEEDED", "succeeded", 0),
+            ("FAILED", "failed", 1),
+            ("STOPPED", "cancelled", 1),
+            (None, "wait_timeout", 1),
+        ],
+    )
+    def test_wait_reports_attempt_without_resubmission(
+        self, runner, config_file, ray_status, expected, exit_code
+    ):
+        from tributo.inference.job_runner import _InferenceWaitTimeoutError
+
+        with (
+            patch(
+                "tributo.inference.submit_inference_request", return_value="job-1"
+            ) as submit,
+            patch("tributo.cli.open_job_submission_client") as open_client,
+            patch("tributo.inference.job_runner.wait_for_job") as wait,
+        ):
+            client = open_client.return_value.__enter__.return_value
+            if ray_status is None:
+                wait.side_effect = _InferenceWaitTimeoutError("untrusted logs")
+            else:
+                wait.return_value = {"status": ray_status, "logs": "untrusted logs"}
+            result = runner.invoke(
+                main,
+                [
+                    "infer",
+                    "--config",
+                    str(config_file),
+                    "--master",
+                    "http://ray:8265",
+                    "--wait",
+                    "--timeout",
+                    "9",
+                    "--json",
+                ],
+            )
+        assert result.exit_code == exit_code, result.output
+        assert json.loads(result.stdout) == {
+            "status": expected,
+            "submission_id": "job-1",
+        }
+        assert "untrusted logs" not in result.output
+        submit.assert_called_once()
+        wait.assert_called_once_with(client, "job-1", timeout=9)
+        client.stop_job.assert_not_called()
+
+    def test_wait_reports_transport_timeout_as_failure(self, runner, config_file):
+        with (
+            patch(
+                "tributo.inference.submit_inference_request", return_value="job-1"
+            ) as submit,
+            patch("tributo.cli.open_job_submission_client") as open_client,
+        ):
+            client = open_client.return_value.__enter__.return_value
+            client.get_job_status.side_effect = TimeoutError("untrusted diagnostic")
+            result = runner.invoke(
+                main,
+                [
+                    "infer",
+                    "--config",
+                    str(config_file),
+                    "--master",
+                    "http://ray:8265",
+                    "--wait",
+                    "--json",
+                ],
+            )
+        assert result.exit_code == 1, result.output
+        assert json.loads(result.stdout) == {
+            "status": "wait_failed",
+            "submission_id": "job-1",
+            "failure": {"category": "execution", "error_type": "TimeoutError"},
+        }
+        assert "untrusted diagnostic" not in result.output
+        submit.assert_called_once()
+        client.stop_job.assert_not_called()
 
     def test_submission_failure_redacts_credentials(self, runner, config_file):
         with patch(
@@ -595,6 +760,61 @@ class TestStopCommand:
             )
             assert result.exit_code == 1
             assert "forbidden" in result.output
+
+
+@pytest.mark.parametrize(
+    "schema", ["v1", "v2-without-explainability", "v2-with-explainability"]
+)
+def test_inspect_explainability_summary_preserves_manifest_json(runner, schema):
+    from tributo.explainability.contracts import ExplainabilityDescriptor
+    from tributo.exporting.manifest import (
+        ExportManifest,
+        ExportManifestV2,
+        ManifestExecution,
+        ManifestSourceInfo,
+    )
+
+    args = {
+        "bundle_id": "test-bundle",
+        "status": "succeeded",
+        "canonical_uri": "/models/test-bundle",
+        "tributo_version": "test",
+        "source_info": ManifestSourceInfo(source_kind="test"),
+        "execution": ManifestExecution(execution_id="inspect-test"),
+    }
+    if schema == "v1":
+        manifest = ExportManifest(**args)
+    else:
+        descriptor = (
+            ExplainabilityDescriptor(
+                adapter_id="shap-v1",
+                backend="tree",
+                exactness="exact",
+                model_roles=("explainability_model",),
+                feature_view="model_input",
+                output_target="raw_margin",
+                reference_policy="optional",
+            )
+            if schema == "v2-with-explainability"
+            else None
+        )
+        manifest = ExportManifestV2(**args, explainability=descriptor)
+    with patch(
+        "tributo.exporting.bundle_reader.BundleReader.read_manifest",
+        return_value=manifest,
+    ):
+        human = runner.invoke(main, ["inspect", manifest.canonical_uri])
+        machine = runner.invoke(main, ["inspect", manifest.canonical_uri, "--json"])
+
+    assert human.exit_code == machine.exit_code == 0
+    assert json.loads(machine.stdout) == manifest.model_dump(mode="json")
+    if schema == "v2-with-explainability":
+        assert "Explainability: tree (exact)" in human.stdout
+        assert "Feature view: model_input" in human.stdout
+        assert "Output target: raw_margin" in human.stdout
+        assert "Model roles: explainability_model" in human.stdout
+    else:
+        assert "Explainability:" not in human.stdout
 
 
 class TestExportCommand:

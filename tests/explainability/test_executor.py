@@ -500,8 +500,12 @@ def test_executor_writes_every_attempt_to_its_isolated_result_uri(
         assert store.get_explainability(request.operation_id) is None
         return
     if expected_status == "partial":
-        with pytest.raises(RuntimeError, match="failed: RuntimeError"):
+        with pytest.raises(
+            executor_module.ExplainabilityExecutionError, match="failed: RuntimeError"
+        ) as failure:
             run()
+        assert failure.value.operation_id == request.operation_id
+        assert failure.value.partial_receipt is not None
     else:
         run()
 

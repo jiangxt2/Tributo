@@ -52,6 +52,10 @@ _RESERVED_ENV_KEYS = frozenset(
 )
 
 
+class _InferenceWaitTimeoutError(TimeoutError):
+    """The polling deadline expired without observing a terminal job state."""
+
+
 @PublicAPI(stability="alpha")
 class InferenceJobAttempt(BaseModel):
     """Immutable record of one Ray Jobs inference attempt."""
@@ -525,7 +529,7 @@ def wait_for_job(
     status = client.get_job_status(job_id)
     if _ray_status_name(status) in _TERMINAL_RAY_STATUSES:
         return {"status": status, "logs": _get_job_logs(client, job_id)}
-    raise TimeoutError(f"Job {job_id} did not complete within {timeout}s")
+    raise _InferenceWaitTimeoutError(f"Job {job_id} did not complete within {timeout}s")
 
 
 def _get_job_logs(client: JobSubmissionClient, job_id: str) -> str:
