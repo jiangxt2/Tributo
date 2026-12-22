@@ -9,9 +9,17 @@ naming conflicts with Ray's ray.tune.TuneConfig.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from typing import TYPE_CHECKING, Any
+
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from tributo.util.annotations import PublicAPI
+
+if TYPE_CHECKING:
+    from ray.tune.schedulers import TrialScheduler
+
+    from tributo.algorithms.api import DistributedAlgorithmDescriptor
 
 
 @PublicAPI(stability="beta")
@@ -98,4 +106,56 @@ class TuneSearchConfig(BaseModel):
     fail_fast: bool = Field(
         default=False,
         description="Abort immediately on first trial failure",
+    )
+
+
+def build_portable_scheduler(
+    config: TuneSearchConfig,
+    descriptor: DistributedAlgorithmDescriptor,
+    effective_config: Mapping[str, Any],
+    search_paths: frozenset[str],
+) -> TrialScheduler:
+    """Build a scheduler only when the objective is available at its required cadence."""
+    from ray.tune.schedulers import ASHAScheduler
+
+    from tributo.exceptions import JobConfigurationError
+    from tributo.training._tune_common import _SCHEDULER_MAP
+
+    if config.scheduler != "asha":
+        if config.scheduler_max_t is not None:
+            raise JobConfigurationError("scheduler_max_t requires ASHA")
+        return _SCHEDULER_MAP[config.scheduler]()
+    progress_attr = config.progress_attr
+    if progress_attr is None:
+        raise JobConfigurationError("ASHA requires a progress attribute")
+
+    registration = descriptor.registration
+    resolve_reporting = registration.spec.tune_intermediate_reporting
+    distribution = registration.distribution_spec
+    reporting = (
+        resolve_reporting(effective_config, config.metric, progress_attr, distribution)
+        if resolve_reporting is not None and distribution is not None
+        else None
+    )
+    if (
+        reporting is None
+        or type(reporting.first_report) is not int
+        or type(reporting.max_steps) is not int
+        or not 0 < reporting.first_report < reporting.max_steps
+    ):
+        raise JobConfigurationError(
+            "ASHA requires the selected objective before training completes; use FIFO"
+        )
+    if any(
+        path == key or path.startswith(key + ".") or key.startswith(path + ".")
+        for path in search_paths
+        for key in reporting.fixed_config_paths
+    ):
+        raise JobConfigurationError(
+            "ASHA search cannot vary settings that control reporting"
+        )
+    return ASHAScheduler(
+        time_attr=progress_attr,
+        max_t=config.scheduler_max_t or reporting.max_steps,
+        stop_last_trials=False,
     )

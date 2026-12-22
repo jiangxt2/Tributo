@@ -737,6 +737,10 @@ documentation for every public stability tier.
 :no-members:
 ```
 
+```{autoclass} tributo.training.algorithm_spec.TuneIntermediateReporting
+:no-members:
+```
+
 ```{autoclass} tributo.training.algorithm_spec.TuneObjective
 :no-members:
 ```
@@ -940,6 +944,9 @@ documentation for every public stability tier.
 ```
 
 ```{autofunction} tributo.training.portable_tune.extract_best_params
+```
+
+```{autofunction} tributo.training.portable_tune.select_completed_trial
 ```
 
 

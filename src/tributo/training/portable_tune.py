@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Mapping
+import os
+import signal
+import threading
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 import ray
-from ray.tune import ResultGrid, RunConfig, TuneConfig, Tuner
+from ray.tune import Result, ResultGrid, RunConfig, TuneConfig, Tuner
 from ray.tune.integration.ray_train import TuneReportCallback
 from ray.tune.result import DONE
 from ray.tune.schedulers import (
@@ -56,6 +60,57 @@ _trial_round_reporter: ContextVar[_RoundReportCallback | None] = ContextVar(
 )
 _XGBOOST_REPORT_KEY = "_tributo_xgboost_recovery"
 _TORCH_REPORT_KEY = "_tributo_torch_training"
+_TRAINING_COMPLETED = "_tributo_training_completed"
+
+
+@contextmanager
+def _reject_partial_search_on_interrupt() -> Iterator[None]:
+    """Have Ray clean up the search and propagate Ctrl+C as a failure."""
+    if threading.current_thread() is not threading.main_thread():
+        yield
+        return
+
+    def abort(_signum: int, _frame: object) -> None:
+        raise JobExecutionError("Tune search was interrupted")
+
+    flag = "TUNE_DISABLE_SIGINT_HANDLER"
+    previous_flag = os.environ.get(flag)
+    previous_handler = signal.signal(signal.SIGINT, abort)
+    os.environ[flag] = "1"
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGINT, previous_handler)
+        if previous_flag is None:
+            os.environ.pop(flag, None)
+        else:
+            os.environ[flag] = previous_flag
+
+
+def validate_tuning_paths(
+    descriptor: DistributedAlgorithmDescriptor,
+    effective_config: dict[str, Any],
+    paths: Iterable[str],
+) -> None:
+    """Validate paths shared by the trial space and formal training overrides."""
+    seen: set[str] = set()
+    optional_sections = descriptor.registration.implementation.tune_config_sections
+    for path in paths:
+        _validate_search_param_path(path)
+        _check_search_prefix_conflict(path, seen)
+        seen.add(path)
+        if any(
+            path == restricted
+            or path.startswith(restricted + ".")
+            or restricted.startswith(path + ".")
+            for restricted in _DISTRIBUTION_SEARCH_PATHS
+        ):
+            raise JobConfigurationError(
+                f"execution settings are not Tune hyperparameters: {path}"
+            )
+        _validate_search_target(
+            effective_config, path, optional_sections=optional_sections
+        )
 
 
 def _intermediate_metrics(
@@ -316,6 +371,8 @@ class PortableTuneRunner:
     accepts the default search algorithm or a Ray ``Searcher`` with a limit of one.
     """
 
+    _report_completion = False
+
     def __init__(
         self,
         descriptor: DistributedAlgorithmDescriptor,
@@ -326,6 +383,7 @@ class PortableTuneRunner:
         resolution_context: InputResolutionContext,
         *,
         progress_attr: str | None = None,
+        report_completion: bool = False,
     ) -> None:
         if descriptor.name != request.algorithm_request.algorithm:
             raise JobConfigurationError(
@@ -349,30 +407,14 @@ class PortableTuneRunner:
             raise JobConfigurationError(
                 "portable Tune requires Ray TuneConfig and a dict param_space"
             )
-        seen: set[str] = set()
         effective_config = deep_thaw(descriptor.registration.spec.default_config)
         effective_config.update(deep_thaw(request.algorithm_request.algorithm_config))
-        optional_sections = descriptor.registration.implementation.tune_config_sections
-        for path, value in search_space.items():
-            _validate_search_param_path(path)
-            _check_search_prefix_conflict(path, seen)
-            seen.add(path)
-            if any(
-                path == restricted
-                or path.startswith(restricted + ".")
-                or restricted.startswith(path + ".")
-                for restricted in _DISTRIBUTION_SEARCH_PATHS
-            ):
-                raise JobConfigurationError(
-                    f"distributed topology is not a Tune hyperparameter: {path}"
-                )
+        validate_tuning_paths(descriptor, effective_config, search_space)
+        for value in search_space.values():
             if isinstance(value, Mapping) and set(value) != {"grid_search"}:
                 raise JobConfigurationError(
                     "portable Tune param_space must use flat dot-path keys"
                 )
-            _validate_search_target(
-                effective_config, path, optional_sections=optional_sections
-            )
         distribution = descriptor.registration.distribution_spec
         if distribution is None:
             raise JobConfigurationError("portable Tune descriptor is not distributed")
@@ -397,6 +439,14 @@ class PortableTuneRunner:
         _validate_tune_config(
             replace(tune_config, metric=metric, mode=mode), progress_attr
         )
+        if report_completion and {DONE, _TRAINING_COMPLETED, "trial_id"} & {
+            metric,
+            progress_attr,
+        }:
+            raise JobConfigurationError(
+                "Tune objective or progress uses a reserved name"
+            )
+        self._report_completion = report_completion
         self._descriptor = descriptor
         self._request = request
         self._input_context = input_context
@@ -413,6 +463,7 @@ class PortableTuneRunner:
         resolution_context = self._resolution_context
         metric_name = self._metric_name
         progress_attr = self._progress_attr
+        report_completion = self._report_completion
         search_keys = self._search_keys
         reporting_policy = current_policy()
 
@@ -485,8 +536,12 @@ class PortableTuneRunner:
             finally:
                 _trial_round_reporter.reset(round_token)
                 _trial_reporter.reset(token)
+            if report_completion and result.execution.status != "succeeded":
+                raise JobExecutionError("Tune trial training failed")
             metric = _extract_target_metric(result.execution.metrics, metric_name)
             metrics = {metric_name: metric}
+            if report_completion:
+                metrics[_TRAINING_COMPLETED] = True
             if (
                 progress_attr
                 and round_reporter is not None
@@ -577,6 +632,9 @@ class PortableTuneRunner:
             tune_config=tune_config,
             run_config=run_config,
         )
+        if self._report_completion:
+            with _reject_partial_search_on_interrupt():
+                return tuner.fit()
         return tuner.fit()
 
 
@@ -613,4 +671,49 @@ def extract_best_params(
     return best_result.config
 
 
-__all__ = ["PortableTuneRunner", "extract_best_params"]
+@PublicAPI(stability="alpha")
+def select_completed_trial(
+    results: Iterable[Result],
+    metric: str,
+    mode: str,
+    search_paths: frozenset[str],
+) -> dict[str, Any]:
+    """Select a finite terminal objective from trials with completion reporting."""
+    if mode not in {"min", "max"}:
+        raise JobConfigurationError("Tune mode must be min or max")
+    best: dict[str, Any] | None = None
+    for result in results:
+        metrics = result.metrics or {}
+        parameters = result.config
+        if (
+            result.error is not None
+            or metrics.get(DONE) is not True
+            or metrics.get(_TRAINING_COMPLETED) is not True
+            or parameters is None
+            or parameters.keys() != search_paths
+        ):
+            continue
+        try:
+            value = _extract_target_metric(metrics, metric)
+        except JobExecutionError:
+            continue
+        if best is not None and (
+            (mode == "min" and value >= best["objective_value"])
+            or (mode == "max" and value <= best["objective_value"])
+        ):
+            continue
+        best = {
+            "parameters": parameters,
+            "metric": metric,
+            "mode": mode,
+            "objective_value": value,
+        }
+        trial_id = metrics.get("trial_id")
+        if isinstance(trial_id, str) and trial_id:
+            best["trial_id"] = trial_id
+    if best is None:
+        raise JobExecutionError("Tune found no eligible completed trial")
+    return best
+
+
+__all__ = ["PortableTuneRunner", "extract_best_params", "select_completed_trial"]

@@ -143,6 +143,49 @@ def test_static_tool_unavailable_fails(monkeypatch: pytest.MonkeyPatch) -> None:
     assert all(issue.startswith("FAIL:") for issue in issues)
 
 
+def test_stale_api_reference_fails_static_docs_checks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    precheck = _load_precheck()
+    diagnostic = (
+        "ERROR: docs/reference/api/algorithms-training.md: generated API page is stale"
+    )
+
+    def fail_docs(
+        command: list[str], **kwargs: object
+    ) -> subprocess.CompletedProcess[str]:
+        assert command == [sys.executable, "tools/check_docs.py", "--static-only"]
+        assert kwargs["cwd"] == str(tmp_path)
+        return subprocess.CompletedProcess(command, 1, stdout="", stderr=diagnostic)
+
+    monkeypatch.setattr(precheck.subprocess, "run", fail_docs)
+
+    assert precheck.check_docs_contracts(str(tmp_path)) == [
+        f"FAIL: static documentation checks failed:\n{diagnostic}"
+    ]
+
+
+def test_api_stability_precheck_reuses_inventory_test(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    precheck = _load_precheck()
+    diagnostic = "TuneIntermediateReporting: source=@alpha vs STABILITY_MAP=@beta"
+
+    def fail_inventory(
+        command: list[str], **kwargs: object
+    ) -> subprocess.CompletedProcess[str]:
+        assert command[:3] == [sys.executable, "-m", "pytest"]
+        assert command[-1] == "tests/test_stability_inventory.py"
+        assert kwargs["cwd"] == str(tmp_path)
+        return subprocess.CompletedProcess(command, 1, stdout=diagnostic, stderr="")
+
+    monkeypatch.setattr(precheck.subprocess, "run", fail_inventory)
+
+    assert precheck.check_api_stability(str(tmp_path)) == [
+        f"FAIL: API stability inventory failed:\n{diagnostic}"
+    ]
+
+
 def test_spelling_reports_the_word_before_the_build_summary(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -190,35 +233,63 @@ def test_spelling_cannot_run_fails(
     assert issues == [f"FAIL: documentation spelling check could not run: {error}"]
 
 
+@pytest.mark.parametrize(
+    ("failing_check", "changed_path"),
+    [
+        ("check_ci_test_policy", "src/example.py"),
+        ("check_docs_contracts", "src/example.py"),
+        ("check_api_stability", "src/example.py"),
+        ("check_docs_spelling", "src/tributo/cli.py"),
+    ],
+)
 def test_main_reports_static_checks_and_returns_failure(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    failing_check: str,
+    changed_path: str,
 ) -> None:
     precheck = _load_precheck()
     monkeypatch.setattr(precheck.sys, "argv", ["precheck", "--worktree", str(ROOT)])
-    monkeypatch.setattr(precheck, "get_changed_files", lambda root: ["src/example.py"])
+    monkeypatch.setattr(precheck, "get_changed_files", lambda root: [changed_path])
     for name in (
         "check_format_lint",
         "check_dependency_resolution",
         "check_ci_test_policy",
+        "check_docs_contracts",
+        "check_api_stability",
+        "check_docs_spelling",
         "check_python_safety",
         "check_suppressions",
         "check_commit_messages",
         "check_hygiene",
     ):
         monkeypatch.setattr(precheck, name, lambda *args: [])
-    monkeypatch.setattr(precheck, "check_ci_test_policy", lambda root: ["FAIL: audit"])
+    monkeypatch.setattr(
+        precheck, failing_check, lambda root: ["FAIL: injected failure"]
+    )
     with pytest.raises(SystemExit) as exit_info:
         precheck.main()
     assert exit_info.value.code == 1
     output = capsys.readouterr().out
-    assert "FAIL: audit" in output
-    assert "Documentation spelling" not in output
-    assert "tests not run" in output
+    assert "FAIL: injected failure" in output
+    assert "Static documentation contracts:" in output
+    assert "API stability inventory:" in output
+    if failing_check == "check_docs_spelling":
+        assert "Documentation spelling: ISSUES" in output
+    else:
+        assert "Documentation spelling" not in output
+    assert "Functional tests not run." in output
 
 
 @pytest.mark.parametrize(
     "changed_path",
-    ["docs/example.md", "docs/spelling_wordlist.txt", "docs/conf.py", "Makefile"],
+    [
+        "docs/example.md",
+        "docs/spelling_wordlist.txt",
+        "docs/conf.py",
+        "Makefile",
+        "src/tributo/cli.py",
+    ],
 )
 def test_main_succeeds_when_static_checks_pass(
     monkeypatch: pytest.MonkeyPatch,
@@ -230,6 +301,8 @@ def test_main_succeeds_when_static_checks_pass(
     monkeypatch.setattr(precheck, "get_changed_files", lambda root: [changed_path])
     for name in (
         "check_format_lint",
+        "check_docs_contracts",
+        "check_api_stability",
         "check_docs_spelling",
         "check_dependency_resolution",
         "check_ci_test_policy",
@@ -241,6 +314,8 @@ def test_main_succeeds_when_static_checks_pass(
         monkeypatch.setattr(precheck, name, lambda *args: [])
     precheck.main()
     output = capsys.readouterr().out
+    assert "Static documentation contracts: PASS" in output
+    assert "API stability inventory: PASS" in output
     assert "Documentation spelling: PASS" in output
-    assert "RESULT: 0 error(s), 0 warning(s); tests not run" in output
+    assert "RESULT: 0 error(s), 0 warning(s). Functional tests not run." in output
     assert "Public API:" not in output
