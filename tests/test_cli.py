@@ -547,7 +547,7 @@ class TestInferCommand:
     def test_wait_reports_attempt_without_resubmission(
         self, runner, config_file, ray_status, expected, exit_code
     ):
-        from tributo.inference.job_runner import InferenceWaitTimeoutError
+        from tributo.inference.job_runner import _InferenceWaitTimeoutError
 
         with (
             patch(
@@ -558,7 +558,7 @@ class TestInferCommand:
         ):
             client = open_client.return_value.__enter__.return_value
             if ray_status is None:
-                wait.side_effect = InferenceWaitTimeoutError("untrusted logs")
+                wait.side_effect = _InferenceWaitTimeoutError("untrusted logs")
             else:
                 wait.return_value = {"status": ray_status, "logs": "untrusted logs"}
             result = runner.invoke(
