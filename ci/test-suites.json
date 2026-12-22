@@ -874,6 +874,38 @@
       "rationale": "Concurrent Tune and nested Ray Train scheduling require a multi-worker cluster."
     },
     {
+      "id": "training-tuning-local-ray",
+      "owner": "training",
+      "domain": "tune",
+      "tier": "manual_external",
+      "workflow": "external",
+      "owns_tests": true,
+      "entrypoint": ["python", "-m", "pytest"],
+      "args": [
+        "tests/integration/test_training_tuning_workflow.py",
+        "-o",
+        "addopts=",
+        "-m",
+        "integration",
+        "-q",
+        "--tb=short"
+      ],
+      "extras": ["dev", "xgboost"],
+      "test_paths": ["tests/integration/test_training_tuning_workflow.py"],
+      "trigger_domains": [],
+      "trigger_paths": [
+        "tests/integration/test_training_tuning_workflow.py",
+        "src/tributo/training/training_tuning.py",
+        "src/tributo/training/portable_tune.py"
+      ],
+      "requires": ["local_ray_runtime", "ray_tune"],
+      "budget_seconds": 600,
+      "ci_allowed": false,
+      "forbid_skips": true,
+      "log_contract": "pytest output from owned local and attached Ray runtimes",
+      "rationale": "Validate tuning and Bundle publication through the SDK and CLI on a bounded local Ray runtime."
+    },
+    {
       "id": "explainability-cluster",
       "owner": "explainability",
       "domain": "explainability",
