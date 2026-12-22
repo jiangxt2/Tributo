@@ -47,10 +47,11 @@ two-dimensional NPY or Parquet matrix. Credentials, query parameters, and
 fragments are rejected. The binding may include a SHA-256 digest, row count,
 privacy level, and TTL. NPY loading always uses `allow_pickle=False`.
 
-## Submit a request
+## Run or submit a request
 
-Use the `tributo explain` command or `submit_explainability_job()` with a JSON
-request. The request is batch-only and must use the Ray ingestion engine.
+Use the `tributo explain` command with an ExplainabilityRequest JSON file.
+The request is batch-only and must use the Ray ingestion engine.
+For cluster execution, the SDK equivalent is `submit_explainability_job()`.
 With a PyPI installation and Tributo installed on the cluster, submission
 uploads the local JSON request on its own. Use paths or URIs that the cluster
 can access for the inputs and outputs named in the request.
@@ -71,11 +72,26 @@ can access for the inputs and outputs named in the request.
 }
 ```
 
-Submit the JSON file through the CLI:
+For synchronous execution on a local Ray runtime, make the Bundle, input, and
+output paths accessible from the local machine and run:
+
+```bash
+tributo explain --config explain.json --master local --json
+```
+
+The result includes the operation ID, model digest, row counts, and effective
+output location. A partial result reports its output location and returns a
+non-zero exit code. A local request can omit `operation_store_uri` when it does
+not need a persisted operation record.
+
+To submit the request to an existing Ray Jobs cluster, run:
 
 ```bash
 tributo explain --config explain.json --address http://ray-head:8265
 ```
+
+Use either `--address` or `--master` to select the remote endpoint. Remote
+submission returns immediately with the job ID. Add `--json` to read it as JSON.
 
 `model_role` is optional. When omitted, the executor resolves the role from
 the Bundle descriptor, so a tree Bundle selects `explainability_model` instead
