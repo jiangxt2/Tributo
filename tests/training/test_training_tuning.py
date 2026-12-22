@@ -23,7 +23,7 @@ from tributo.algorithms.spi import InputExecutionContext, InputResolutionContext
 from tributo.exceptions import JobConfigurationError, TrainingTuningError
 from tributo.training import TrainingTuningConfig
 from tributo.training.features.ray_preprocessing import RayPreprocessorState
-from tributo.training.portable_tune import _TRAINING_COMPLETED
+from tributo.training.portable_tune import _TRAINING_COMPLETED, PortableTuneRunner
 from tributo.training.training_tuning import tune_training_request
 
 
@@ -31,6 +31,7 @@ def _trial(
     value: object,
     *,
     depth: int = 3,
+    metric: str = "loss",
     completed: bool = True,
     done: bool = True,
     error: Exception | None = None,
@@ -40,7 +41,7 @@ def _trial(
         path="/tmp/trial",
         metrics={
             "config": {"model.max_depth": depth},
-            "loss": value,
+            metric: value,
             "done": done,
             _TRAINING_COMPLETED: completed,
             "trial_id": f"trial-{depth}",
@@ -80,20 +81,41 @@ def test_disabled_tuning_reuses_formal_execution(
 def test_ineligible_search_never_enters_formal_training(
     request_spec: ExecutionRequest,
 ) -> None:
-    dispatcher = AlgorithmDispatcher(Mock(), Mock())
+    planner = Mock()
+    planner.plan.return_value.implementation = (
+        XGBOOST_DESCRIPTOR.registration.implementation
+    )
+    runtime = Mock(open=Mock(return_value=nullcontext()))
+    dispatcher = AlgorithmDispatcher(planner, Mock(), runtime_manager=runtime)
+    metric = "train-logloss"
     request = replace(
         request_spec,
-        tuning=TrainingTuningConfig(enabled=True, search_space={"depth": {}}),
+        profile=ExecutionProfile.CLUSTER,
+        algorithm_request=replace(
+            request_spec.algorithm_request,
+            algorithm_config={"model": {"max_depth": 6, "eval_metric": ["logloss"]}},
+        ),
+        tuning=TrainingTuningConfig(
+            enabled=True,
+            metric=metric,
+            search_space={"model.max_depth": {"type": "grid_search", "values": [3, 5]}},
+        ),
     )
+    ineligible = [
+        _trial(0.1, depth=3, metric=metric, completed=False),
+        _trial(float("nan"), depth=5, metric=metric),
+    ]
     with (
         patch.object(dispatcher, "execute_plan") as formal,
         patch(
-            "tributo.training.training_tuning.tune_training_request",
-            side_effect=TrainingTuningError("training tuning found no eligible trial"),
+            "tributo.training.training_tuning._registry.distributed_descriptor",
+            return_value=XGBOOST_DESCRIPTOR,
         ),
+        patch.object(PortableTuneRunner, "run", return_value=ineligible) as tune,
         pytest.raises(TrainingTuningError, match="no eligible trial"),
     ):
         dispatcher.execute(request, InputExecutionContext({}))
+    tune.assert_called_once()
     formal.assert_not_called()
 
 
