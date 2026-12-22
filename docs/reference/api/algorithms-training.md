@@ -964,6 +964,10 @@ documentation for every public stability tier.
 
 ## `tributo.training.tune_config`
 
+```{autoclass} tributo.training.tune_config.TrainingTuningConfig
+:no-members:
+```
+
 ```{autoclass} tributo.training.tune_config.TuneSearchConfig
 :no-members:
 ```
