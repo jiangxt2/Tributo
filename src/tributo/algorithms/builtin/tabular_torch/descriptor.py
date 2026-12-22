@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, cast
 
@@ -11,6 +12,7 @@ from tributo.algorithms import AlgorithmBuilder
 from tributo.algorithms.api import (
     ContractBinding,
     ContractBindingSet,
+    DistributionSpec,
     EnvironmentSpec,
     ExecutionMode,
     ExecutionProfile,
@@ -39,6 +41,7 @@ from tributo.training.algorithm_spec import (
     DataLoadingMode,
     ProblemType,
     ResourceHints,
+    TuneIntermediateReporting,
     TuneObjective,
 )
 
@@ -64,6 +67,28 @@ def _binding(
     )
 
 
+def _tune_intermediate_reporting(
+    config: Mapping[str, object],
+    metric: str,
+    _progress_attr: str,
+    distribution: DistributionSpec,
+) -> TuneIntermediateReporting | None:
+    policy = distribution.policy
+    if (
+        metric != "train_loss"
+        or not isinstance(policy, TorchPolicy)
+        or policy.loop_owner != "core_recipe"
+    ):
+        return None
+    training = config.get("training", {})
+    if not isinstance(training, Mapping):
+        return None
+    return TuneIntermediateReporting(
+        max_steps=training.get("epochs", 1),
+        fixed_config_paths=("training.epochs",),
+    )
+
+
 def _spec(name: str, *, pu: bool) -> AlgorithmSpec:
     quality_metric = "observed_positive_recall" if pu else "accuracy"
     return AlgorithmSpec(
@@ -74,6 +99,7 @@ def _spec(name: str, *, pu: bool) -> AlgorithmSpec:
             TuneObjective(quality_metric, "max"),
             TuneObjective(f"val_{quality_metric}", "max", "val"),
         ),
+        tune_intermediate_reporting=_tune_intermediate_reporting,
         trainer_cls=None,
         version="1.0.0",
         default_config={},

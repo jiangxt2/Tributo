@@ -41,11 +41,17 @@ from tributo.algorithms.api import (
     WorkerRange,
     WorkerResources,
 )
+from tributo.algorithms.builtin.classical import (
+    KMEANS_DESCRIPTOR,
+    LINEAR_REGRESSION_DESCRIPTOR,
+    LOGISTIC_REGRESSION_DESCRIPTOR,
+)
 from tributo.algorithms.builtin.lightgbm.lightgbm_descriptor import LIGHTGBM_DESCRIPTOR
 from tributo.algorithms.builtin.tabular_torch.descriptor import (
     DNN_DESCRIPTOR,
     PU_DESCRIPTOR,
 )
+from tributo.algorithms.builtin.xgboost.descriptor import XGBOOST_DESCRIPTOR
 from tributo.algorithms.core import AlgorithmPlanner, AlgorithmRegistrationRegistry
 from tributo.algorithms.input import FakeInputResolver
 from tributo.algorithms.spi import InputExecutionContext, InputResolutionContext
@@ -264,6 +270,107 @@ def test_interrupt_aborts_strict_search_and_restores_signal_handler() -> None:
             signal.raise_signal(signal.SIGINT)
     assert signal.getsignal(signal.SIGINT) == original_handler
     assert os.environ.get("TUNE_DISABLE_SIGINT_HANDLER") == previous_setting
+
+
+@pytest.mark.parametrize(
+    ("descriptor", "metric", "progress_attr", "effective_config", "max_steps"),
+    [
+        pytest.param(
+            DNN_DESCRIPTOR,
+            "train_loss",
+            "epoch",
+            {"training": {"epochs": 3}},
+            3,
+            id="dnn",
+        ),
+        pytest.param(
+            PU_DESCRIPTOR,
+            "train_loss",
+            "epoch",
+            {"training": {"epochs": 4}},
+            4,
+            id="pu",
+        ),
+        pytest.param(KMEANS_DESCRIPTOR, "inertia", "round", {}, 100, id="kmeans"),
+        pytest.param(
+            LINEAR_REGRESSION_DESCRIPTOR, "loss", "round", {}, 200, id="linear"
+        ),
+        pytest.param(
+            LOGISTIC_REGRESSION_DESCRIPTOR, "loss", "round", {}, 200, id="logistic"
+        ),
+        pytest.param(
+            XGBOOST_DESCRIPTOR,
+            "validation-logloss",
+            "training_rounds",
+            {
+                "model": {"objective": "binary:logistic"},
+                "training": {"num_rounds": 8, "checkpoint_interval_rounds": 2},
+            },
+            8,
+            id="xgboost",
+        ),
+    ],
+)
+def test_portable_asha_uses_reporting_declarations_without_algorithm_names(
+    descriptor, metric, progress_attr, effective_config, max_steps
+) -> None:
+    registration = descriptor.registration
+    renamed = replace(
+        descriptor,
+        registration=replace(
+            registration, spec=replace(registration.spec, name="external_reporter")
+        ),
+    )
+    config = TuneSearchConfig(
+        metric=metric, scheduler="asha", progress_attr=progress_attr
+    )
+    with patch("ray.tune.schedulers.ASHAScheduler") as scheduler:
+        result = build_portable_scheduler(
+            config, renamed, effective_config, frozenset()
+        )
+    assert result is scheduler.return_value
+    scheduler.assert_called_once_with(
+        time_attr=progress_attr, max_t=max_steps, stop_last_trials=False
+    )
+
+
+def test_portable_asha_requires_a_reporting_declaration() -> None:
+    registration = DNN_DESCRIPTOR.registration
+    descriptor = replace(
+        DNN_DESCRIPTOR,
+        registration=replace(
+            registration,
+            spec=replace(registration.spec, tune_intermediate_reporting=None),
+        ),
+    )
+    config = TuneSearchConfig(
+        metric="train_loss", scheduler="asha", progress_attr="epoch"
+    )
+    with pytest.raises(JobConfigurationError, match="before training completes"):
+        build_portable_scheduler(
+            config, descriptor, {"training": {"epochs": 3}}, frozenset()
+        )
+
+
+@pytest.mark.parametrize("first_report", [0, 4, 5])
+def test_portable_asha_requires_xgboost_to_report_before_early_stopping(
+    first_report,
+) -> None:
+    config = TuneSearchConfig(
+        metric="validation-logloss", scheduler="asha", progress_attr="training_rounds"
+    )
+    training = {
+        "num_rounds": 5,
+        "checkpoint_interval_rounds": first_report,
+        "early_stopping_rounds": 3,
+    }
+    with pytest.raises(JobConfigurationError, match="before training completes"):
+        build_portable_scheduler(
+            config,
+            XGBOOST_DESCRIPTOR,
+            {"model": {"objective": "binary:logistic"}, "training": training},
+            frozenset(),
+        )
 
 
 @pytest.mark.parametrize(

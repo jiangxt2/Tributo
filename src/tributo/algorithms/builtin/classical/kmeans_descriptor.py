@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from functools import partial
+
 from tributo import __version__ as _VERSION
 from tributo.algorithms import AlgorithmBuilder
 from tributo.algorithms.api import (
@@ -17,6 +19,7 @@ from tributo.algorithms.api import (
     WorkerRange,
     WorkerResources,
 )
+from tributo.algorithms.builtin.classical.descriptors import _iterative_tune_reporting
 from tributo.training.algorithm_spec import (
     AlgorithmSpec,
     Capability,
@@ -44,9 +47,13 @@ def _binding(contract_id: str, digest: str, validator: str) -> ContractBinding:
 
 
 def _spec(name: str) -> AlgorithmSpec:
+    objective = TuneObjective("inertia", "min")
     return AlgorithmSpec(
         name=name,
-        tune_objectives=(TuneObjective("inertia", "min"),),
+        tune_objectives=(objective,),
+        tune_intermediate_reporting=partial(
+            _iterative_tune_reporting, reported_metric=objective.name
+        ),
         trainer_cls=None,
         version="1.0.0",
         default_config={"n_clusters": 8},

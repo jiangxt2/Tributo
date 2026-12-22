@@ -737,6 +737,10 @@ documentation for every public stability tier.
 :no-members:
 ```
 
+```{autoclass} tributo.training.algorithm_spec.TuneIntermediateReporting
+:no-members:
+```
+
 ```{autoclass} tributo.training.algorithm_spec.TuneObjective
 :no-members:
 ```
