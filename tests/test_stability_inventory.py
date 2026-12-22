@@ -230,6 +230,7 @@ _SYMBOL_OVERRIDES: dict[str, str] = {
     "tributo.exporting.manifest.ExportManifest": "stable",
     "tributo.exporting.manifest.ManifestSchemaRegistry": "stable",
     "tributo.training.algorithm_spec.TuneObjective": "alpha",
+    "tributo.training.tune_config.TrainingTuningConfig": "alpha",
     "tributo.plugin.validate_distributed_algorithm_descriptor": "alpha",
     "tributo.config.AlgorithmExecutionConfig": "alpha",
     "tributo.config.AlgorithmInputConfig": "alpha",

@@ -84,8 +84,9 @@ def shared_profile_root(tmp_path: Path) -> Path:
 def test_shared_profile_resolves_pinned_inputs_and_selected_lock_versions(
     shared_profile_root: Path,
 ) -> None:
-    profile = tributo_it.load_profile("data-ingestion", root=shared_profile_root)
+    profile = tributo_it.load_profile("log-reporting", root=shared_profile_root)
     assert profile.base_image == runtime_image_contract.BASE_IMAGE
+    assert profile.base_image_mirror == runtime_image_contract.BASE_IMAGE_MIRROR
     assert profile.version_contract["ray"] == RAY_VERSION
     assert "locked_version_contract" not in profile.definition
     assert profile.definition["python_version"] == "3.12"
