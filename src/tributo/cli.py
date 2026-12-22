@@ -577,6 +577,7 @@ def _infer_on_jobs(
     from tributo.inference._credential_safety import safe_exception_summary
     from tributo.inference.job_runner import (
         DEFAULT_TIMEOUT,
+        InferenceWaitTimeoutError,
         map_ray_job_status,
         wait_for_job,
     )
@@ -605,7 +606,7 @@ def _infer_on_jobs(
                 client, submission_id, timeout=timeout or DEFAULT_TIMEOUT
             )
             summary["status"] = map_ray_job_status(terminal["status"])
-    except TimeoutError:
+    except InferenceWaitTimeoutError:
         summary["status"] = "wait_timeout"
     except Exception as exc:
         summary.update(status="wait_failed", failure=_batch_error(exc))

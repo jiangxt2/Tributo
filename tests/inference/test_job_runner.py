@@ -21,6 +21,7 @@ from tributo.inference.contracts import (
     ResolvedInference,
 )
 from tributo.inference.job_runner import (
+    InferenceWaitTimeoutError,
     map_ray_job_status,
     submit_inference_request,
     submit_inference_request_with_retry,
@@ -385,7 +386,7 @@ class TestJobStatusAndRetry:
         client = MagicMock()
         client.get_job_status.return_value = JobStatus.RUNNING
 
-        with pytest.raises(TimeoutError, match="did not complete"):
+        with pytest.raises(InferenceWaitTimeoutError, match="did not complete"):
             wait_for_job(client, "job-1", timeout=0, poll_interval=0)
 
         client.get_job_logs.assert_not_called()

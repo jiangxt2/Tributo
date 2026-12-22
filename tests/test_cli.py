@@ -547,6 +547,8 @@ class TestInferCommand:
     def test_wait_reports_attempt_without_resubmission(
         self, runner, config_file, ray_status, expected, exit_code
     ):
+        from tributo.inference.job_runner import InferenceWaitTimeoutError
+
         with (
             patch(
                 "tributo.inference.submit_inference_request", return_value="job-1"
@@ -556,7 +558,7 @@ class TestInferCommand:
         ):
             client = open_client.return_value.__enter__.return_value
             if ray_status is None:
-                wait.side_effect = TimeoutError("untrusted logs")
+                wait.side_effect = InferenceWaitTimeoutError("untrusted logs")
             else:
                 wait.return_value = {"status": ray_status, "logs": "untrusted logs"}
             result = runner.invoke(
@@ -581,6 +583,37 @@ class TestInferCommand:
         assert "untrusted logs" not in result.output
         submit.assert_called_once()
         wait.assert_called_once_with(client, "job-1", timeout=9)
+        client.stop_job.assert_not_called()
+
+    def test_wait_reports_transport_timeout_as_failure(self, runner, config_file):
+        with (
+            patch(
+                "tributo.inference.submit_inference_request", return_value="job-1"
+            ) as submit,
+            patch("tributo.cli.open_job_submission_client") as open_client,
+        ):
+            client = open_client.return_value.__enter__.return_value
+            client.get_job_status.side_effect = TimeoutError("untrusted diagnostic")
+            result = runner.invoke(
+                main,
+                [
+                    "infer",
+                    "--config",
+                    str(config_file),
+                    "--master",
+                    "http://ray:8265",
+                    "--wait",
+                    "--json",
+                ],
+            )
+        assert result.exit_code == 1, result.output
+        assert json.loads(result.stdout) == {
+            "status": "wait_failed",
+            "submission_id": "job-1",
+            "failure": {"category": "execution", "error_type": "TimeoutError"},
+        }
+        assert "untrusted diagnostic" not in result.output
+        submit.assert_called_once()
         client.stop_job.assert_not_called()
 
     def test_submission_failure_redacts_credentials(self, runner, config_file):
