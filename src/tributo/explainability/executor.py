@@ -54,6 +54,23 @@ class _ExplainabilityLimitExceeded(ValueError):
     """A policy rejection that must clean materialized output."""
 
 
+class ExplainabilityExecutionError(RuntimeError):
+    """An execution failure with any partial receipt that was persisted."""
+
+    def __init__(
+        self,
+        operation_id: str,
+        failure_code: str,
+        partial_receipt: ExplainabilityReceipt | None,
+    ) -> None:
+        super().__init__(
+            f"Explainability operation {operation_id!r} failed: {failure_code}"
+        )
+        self.operation_id = operation_id
+        self.failure_code = failure_code
+        self.partial_receipt = partial_receipt
+
+
 class _LeaseHeartbeat:
     """Renew one operation lease while the Ray Data job is active."""
 
@@ -317,30 +334,31 @@ def run_batch_explainability(
                 attempt_result_uri,
                 storage_profile=request.result_storage_profile,
             )
+        partial_receipt = None
         if partial:
             try:
-                selected_backend = model_binding.backend
-                exactness = model_binding.exactness
+                candidate = _make_receipt(
+                    model_binding=model_binding,
+                    request=request,
+                    operation_id=operation_id,
+                    bundle_digest=bundle_digest,
+                    selected_backend=model_binding.backend,
+                    exactness=model_binding.exactness,
+                    input_rows=input_rows,
+                    explanation_rows=explanation_rows,
+                    result_digest=result_digest,
+                    result_bytes=result_bytes,
+                    result_uri=attempt_result_uri,
+                    status="partial",
+                    failure_code=type(exc).__name__,
+                    reference_provider=references,
+                )
                 results.write_receipt(
                     attempt_result_uri,
-                    _make_receipt(
-                        model_binding=model_binding,
-                        request=request,
-                        operation_id=operation_id,
-                        bundle_digest=bundle_digest,
-                        selected_backend=selected_backend,
-                        exactness=exactness,
-                        input_rows=input_rows,
-                        explanation_rows=explanation_rows,
-                        result_digest=result_digest,
-                        result_bytes=result_bytes,
-                        result_uri=attempt_result_uri,
-                        status="partial",
-                        failure_code=type(exc).__name__,
-                        reference_provider=references,
-                    ),
+                    candidate,
                     storage_profile=request.result_storage_profile,
                 )
+                partial_receipt = candidate
             except Exception:
                 logger.warning(
                     "Failed to write partial explainability receipt",
@@ -369,8 +387,8 @@ def run_batch_explainability(
                 completed_at=datetime.now(timezone.utc),
             ),
         )
-        raise RuntimeError(
-            f"Explainability operation {operation_id!r} failed: {type(exc).__name__}"
+        raise ExplainabilityExecutionError(
+            operation_id, type(exc).__name__, partial_receipt
         ) from exc
     finally:
         heartbeat.stop()

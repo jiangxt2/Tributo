@@ -46,10 +46,32 @@ structured diagnostics. Check the returned result as well as handling
 exceptions. If a write may have taken effect, reconcile the target before
 retrying. Ray Jobs submissions use the default result behavior.
 
-## Submit a JSON request to Ray Jobs
+## Run a JSON request from the CLI
 
 `tributo infer` accepts an [InferenceRequest](../reference/api/inference-serving.md)
-JSON file and submits it to an existing Ray cluster. This example reads a Doris
+JSON file. Use `--master local` for synchronous execution on a local Ray
+runtime. Tributo releases the runtime when execution ends. With `--json`,
+the result includes the model identity, available row counts, and sink receipt.
+
+```bash
+tributo infer --master local --config inference.json --json
+```
+
+Pass an HTTP(S) Ray Jobs endpoint for cluster execution. By default, the command
+returns the submission ID immediately. Add `--wait` to report the job's terminal
+status. The `--timeout` option sets the status polling timeout in seconds
+(default 180). Requests already in progress can extend the elapsed wait.
+
+```bash
+tributo infer --master http://ray-head:8265 --config inference.json --wait --timeout 300 --json
+```
+
+A wait timeout returns a non-zero exit code and the submission ID. The job
+continues independently and can be checked with `tributo status` or stopped
+explicitly with `tributo stop`. The remote result reports job status and ID.
+Read predictions from the configured sink.
+
+The following request reads a Doris
 table, invokes a Bundle whose tensors are named `features` and `output`, and
 writes scores to Parquet. Save it as `inference.json` and set the URIs, table,
 column names, and tensor names for your workload.

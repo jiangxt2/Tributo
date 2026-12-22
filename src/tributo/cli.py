@@ -14,8 +14,10 @@ import sys
 import tempfile
 import time
 import uuid
+from contextlib import redirect_stdout
 from pathlib import Path
-from typing import IO, TYPE_CHECKING, Any, Optional
+from typing import IO, TYPE_CHECKING, Any, Optional, TypeVar
+from urllib.parse import urlsplit
 
 import click
 
@@ -42,10 +44,14 @@ from tributo.runtime_providers import open_job_submission_client, open_ray_clien
 logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
+    from pydantic import BaseModel
+
     from tributo.algorithms.api import ExecutionRequest
+    from tributo.algorithms.core.runtime import RayRuntimeSession
     from tributo.algorithms.spi import InputExecutionContext, InputResolutionContext
     from tributo.config import AlgorithmExecutionConfig
     from tributo.data.ingestion import _FailureDiagnostic
+    from tributo.inference import InferenceRequest
 
 _ALGORITHM_DIAGNOSTIC_ENV = "TRIBUTO_ALGO_JOB_DIAGNOSTIC_ID"
 _ALGORITHM_DIAGNOSTIC_PREFIX = "Tributo algorithm diagnostic "
@@ -385,6 +391,99 @@ def logs(address: str, job_id: str):
         sys.exit(1)
 
 
+def _batch_target(value: str, *, option: str) -> RuntimeTarget:
+    try:
+        target = RuntimeTarget.from_master(value)
+        if target.execution_mode != RuntimeExecutionMode.LOCAL:
+            target.require_jobs_address()
+    except JobConfigurationError:
+        hint = "an HTTP(S) endpoint for an existing Ray Jobs cluster or local"
+        raise click.BadParameter(f"expected {hint}", param_hint=option) from None
+    return target
+
+
+_BatchRequest = TypeVar("_BatchRequest", bound="BaseModel")
+
+
+def _read_batch_request(
+    config: Path, model: type[_BatchRequest], *, operation: str
+) -> _BatchRequest:
+    from pydantic import ValidationError
+
+    if config.suffix.lower() in {".yaml", ".yml"}:
+        raise click.ClickException(f"Use an {operation} request JSON file.")
+    try:
+        return model.model_validate_json(config.read_bytes())
+    except OSError as exc:
+        raise click.ClickException(
+            f"Unable to read {operation} request JSON ({type(exc).__name__})."
+        ) from None
+    except ValidationError as exc:
+        details = []
+        for error in exc.errors(
+            include_url=False, include_context=False, include_input=False
+        ):
+            location = error["loc"]
+            field = (
+                location[0]
+                if location and location[0] in model.model_fields
+                else "request"
+            )
+            details.append(f"{field} ({error['type']})")
+        report = "\n".join(details)
+        raise click.ClickException(
+            f"Invalid {operation} request JSON.\n{report}"
+        ) from None
+
+
+def _open_local_batch_runtime() -> RayRuntimeSession:
+    from tributo.algorithms.api import ExecutionProfile
+    from tributo.algorithms.core.runtime import RayRuntimeManager
+
+    return RayRuntimeManager().open(ExecutionProfile.LOCAL)
+
+
+def _batch_error(exc: Exception) -> dict[str, str]:
+    from tributo.exceptions import ResultMaterializationError, ResultWriteError
+
+    category = "execution"
+    if isinstance(exc, JobConfigurationError):
+        category = "configuration"
+    elif isinstance(exc, DataSourceError):
+        category = "input"
+    elif isinstance(exc, (ResultMaterializationError, ResultWriteError)):
+        category = "result"
+    return {"category": category, "error_type": type(exc).__name__}
+
+
+def _batch_result(
+    operation: str, result: dict[str, Any], *, as_json: bool, message: str = ""
+) -> None:
+    status = result["status"]
+    successful = status in {"submitted", "succeeded"}
+    if as_json:
+        click.echo(json.dumps(result))
+    elif message:
+        click.echo(message, err=not successful)
+    else:
+        click.echo(f"{operation} {status}: {json.dumps(result)}", err=not successful)
+    if not successful:
+        raise click.exceptions.Exit(1)
+
+
+def _batch_result_uri(uri: str) -> str | None:
+    """Expose the result location without URL authentication or query values."""
+    if "://" not in uri:
+        return uri
+    try:
+        parsed = urlsplit(uri)
+    except ValueError:
+        return None
+    return parsed._replace(
+        netloc=parsed.netloc.rsplit("@", 1)[-1], query="", fragment=""
+    ).geturl()
+
+
 @main.command()
 @click.option(
     "--config",
@@ -393,86 +492,238 @@ def logs(address: str, job_id: str):
     help="Path to a batch inference request JSON file",
 )
 @click.option(
-    "--master",
-    required=True,
-    help="HTTP(S) endpoint of an existing Ray Jobs cluster",
+    "--master", required=True, help="local or an existing HTTP(S) Ray Jobs endpoint"
 )
-def infer(config: Path, master: str) -> None:
-    """Submit a batch inference request to Ray Jobs and print its submission ID."""
-    from pydantic import ValidationError
+@click.option(
+    "--wait/--no-wait",
+    default=None,
+    help="Wait for completion (default for local execution only).",
+)
+@click.option(
+    "--timeout",
+    type=click.IntRange(min=1),
+    help="Polling timeout in seconds for a remote job. The job keeps running on timeout.",
+)
+@click.option("--json", "as_json", is_flag=True, help="Print a JSON result.")
+def infer(
+    config: Path, master: str, wait: bool | None, timeout: int | None, as_json: bool
+) -> None:
+    """Run local batch inference or submit to an existing Ray Jobs cluster."""
+    from tributo.inference import InferenceRequest
 
-    from tributo.inference import InferenceRequest, submit_inference_request
-    from tributo.inference._credential_safety import safe_exception_summary
+    target = _batch_target(master, option="--master")
+    local = target.execution_mode == RuntimeExecutionMode.LOCAL
+    if local and wait is False:
+        raise click.UsageError("Local inference requires synchronous execution.")
+    if timeout is not None and (local or not wait):
+        raise click.UsageError("--timeout requires --wait and a Ray Jobs endpoint.")
+    request = _read_batch_request(config, InferenceRequest, operation="inference")
+    if local:
+        _infer_locally(request, as_json=as_json)
+    else:
+        _infer_on_jobs(
+            target, request, wait=bool(wait), timeout=timeout, as_json=as_json
+        )
 
-    if config.suffix.lower() in {".yaml", ".yml"}:
-        raise click.ClickException("Use an inference request JSON file.")
-    try:
-        dashboard_url = RuntimeTarget.from_master(master).require_jobs_address()
-    except JobConfigurationError:
-        raise click.BadParameter(
-            "expected an HTTP(S) endpoint for an existing Ray Jobs cluster",
-            param_hint="--master",
-        ) from None
 
-    try:
-        request = InferenceRequest.model_validate_json(config.read_bytes())
-    except OSError as exc:
-        raise click.ClickException(
-            f"Unable to read inference request JSON ({type(exc).__name__})."
-        ) from None
-    except ValidationError as exc:
-        # Display only schema-defined names and codes. Errors may quote input.
-        details = []
-        for error in exc.errors(
-            include_url=False, include_context=False, include_input=False
-        ):
-            location = error["loc"]
-            field = (
-                location[0]
-                if location and location[0] in InferenceRequest.model_fields
-                else "request"
-            )
-            details.append(f"{field} ({error['type']})")
-        report = "\n".join(details)
-        raise click.ClickException(
-            f"Invalid inference request JSON.\n{report}"
-        ) from None
+def _infer_locally(request: InferenceRequest, *, as_json: bool) -> None:
+    from tributo.inference import run_inference
 
     try:
-        submission_id = submit_inference_request(request, dashboard_url=dashboard_url)
+        with redirect_stdout(sys.stderr), _open_local_batch_runtime():
+            result = run_inference(request)
     except Exception as exc:
-        raise click.ClickException(
-            f"Inference submission failed: {safe_exception_summary(exc)}"
-        ) from None
-    click.echo(submission_id)
+        _batch_result(
+            "Inference",
+            {"status": "failed", "failure": _batch_error(exc)},
+            as_json=as_json,
+        )
+        return
+    summary = result.model_dump(
+        mode="json",
+        include={
+            "status",
+            "run_id",
+            "attempt_id",
+            "bundle_id",
+            "manifest_sha256",
+            "predictor_ref",
+            "role",
+            "flavor_id",
+            "input_rows",
+            "output_rows",
+            "failure",
+        },
+    )
+    if receipt := result.sink_receipt:
+        summary["sink_receipt"] = {
+            "sink_id": receipt.sink_id,
+            "result_id": receipt.result_id,
+            "uri": receipt.uri,
+            "rows_written": receipt.rows_written,
+        }
+    _batch_result("Inference", summary, as_json=as_json)
+
+
+def _infer_on_jobs(
+    target: RuntimeTarget,
+    request: InferenceRequest,
+    *,
+    wait: bool,
+    timeout: int | None,
+    as_json: bool,
+) -> None:
+    from tributo.inference import submit_inference_request
+    from tributo.inference._credential_safety import safe_exception_summary
+    from tributo.inference.job_runner import (
+        DEFAULT_TIMEOUT,
+        _InferenceWaitTimeoutError,
+        map_ray_job_status,
+        wait_for_job,
+    )
+
+    try:
+        with redirect_stdout(sys.stderr):
+            submission_id = submit_inference_request(
+                request, dashboard_url=target.require_jobs_address()
+            )
+    except Exception as exc:
+        _batch_result(
+            "Inference submission",
+            {"status": "failed", "failure": _batch_error(exc)},
+            as_json=as_json,
+            message=f"Inference submission failed: {safe_exception_summary(exc)}",
+        )
+        return
+    summary: dict[str, Any] = {"status": "submitted", "submission_id": submission_id}
+    if not wait:
+        _batch_result("Inference", summary, as_json=as_json, message=submission_id)
+        return
+
+    try:
+        with redirect_stdout(sys.stderr), open_job_submission_client(target) as client:
+            terminal = wait_for_job(
+                client, submission_id, timeout=timeout or DEFAULT_TIMEOUT
+            )
+            summary["status"] = map_ray_job_status(terminal["status"])
+    except _InferenceWaitTimeoutError:
+        summary["status"] = "wait_timeout"
+    except Exception as exc:
+        summary.update(status="wait_failed", failure=_batch_error(exc))
+    _batch_result("Inference job", summary, as_json=as_json)
 
 
 @main.command("explain")
 @click.option(
     "--config",
     required=True,
-    type=click.Path(exists=True, dir_okay=False),
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
     help="Path to an explainability request JSON file",
 )
 @click.option(
     "--address",
-    default=DEFAULT_DASHBOARD_URL,
-    show_default=True,
-    help="Ray Dashboard address",
+    help=f"Ray Dashboard address (default: {DEFAULT_DASHBOARD_URL})",
 )
-def explain(config: str, address: str):
-    """Submit a distributed batch explainability operation."""
-    try:
-        from tributo.explainability.job_runner import submit_explainability_job
+@click.option("--master", help="local or an existing HTTP(S) Ray Jobs endpoint")
+@click.option("--json", "as_json", is_flag=True, help="Print a JSON result.")
+def explain(
+    config: Path, address: str | None, master: str | None, as_json: bool
+) -> None:
+    """Run local batch explainability or submit a Ray Job."""
+    if address is not None and master is not None:
+        raise click.UsageError("--address and --master are mutually exclusive.")
+    dashboard_url = DEFAULT_DASHBOARD_URL if address is None else address
+    if master is not None:
+        target = _batch_target(master, option="--master")
+        if target.execution_mode == RuntimeExecutionMode.LOCAL:
+            _explain_locally(config, as_json=as_json)
+            return
+        dashboard_url = target.require_jobs_address()
 
-        job_id = submit_explainability_job(config, dashboard_url=address)
-        click.echo(f"Explainability job submitted: {job_id}")
-    except TributoError as exc:
-        click.echo(f"Error: {exc}", err=True)
-        sys.exit(1)
+    from tributo.explainability.job_runner import submit_explainability_job
+
+    try:
+        with redirect_stdout(sys.stderr):
+            job_id = submit_explainability_job(str(config), dashboard_url=dashboard_url)
     except Exception as exc:
-        click.echo(f"Unexpected error: {exc}", err=True)
-        sys.exit(1)
+        _batch_result(
+            "Explainability submission",
+            {"status": "failed", "failure": _batch_error(exc)},
+            as_json=as_json,
+        )
+        return
+    _batch_result(
+        "Explainability",
+        {"status": "submitted", "submission_id": job_id},
+        as_json=as_json,
+        message=f"Explainability job submitted: {job_id}",
+    )
+
+
+def _explain_locally(config: Path, *, as_json: bool) -> None:
+    from tributo.explainability import ExplainabilityRequest
+    from tributo.explainability.executor import (
+        ExplainabilityExecutionError,
+        run_batch_explainability,
+    )
+
+    request = _read_batch_request(
+        config, ExplainabilityRequest, operation="explainability"
+    )
+    if request.input.engine != "tributo.ray_data":
+        raise click.ClickException(
+            "Batch explainability requires the Ray Data ingestion engine."
+        )
+    try:
+        with redirect_stdout(sys.stderr), _open_local_batch_runtime():
+            receipt = run_batch_explainability(request)
+    except ExplainabilityExecutionError as exc:
+        if exc.partial_receipt is None:
+            _batch_result(
+                "Explainability",
+                {
+                    "status": "failed",
+                    "operation_id": exc.operation_id,
+                    "failure_code": exc.failure_code,
+                },
+                as_json=as_json,
+            )
+            return
+        receipt = exc.partial_receipt
+    except Exception as exc:
+        _batch_result(
+            "Explainability",
+            {
+                "status": "failed",
+                "operation_id": request.operation_id or request.request_id,
+                "failure": _batch_error(exc),
+            },
+            as_json=as_json,
+        )
+        return
+    summary = receipt.model_dump(
+        mode="json",
+        include={
+            "status",
+            "request_id",
+            "operation_id",
+            "bundle_id",
+            "bundle_digest",
+            "model_digest",
+            "backend",
+            "exactness",
+            "feature_view",
+            "output_target",
+            "output_selection",
+            "input_rows",
+            "explanation_rows",
+            "failed_rows",
+            "result_digest",
+            "failure_code",
+        },
+    )
+    summary["result_uri"] = _batch_result_uri(receipt.result_uri)
+    _batch_result("Explainability", summary, as_json=as_json)
 
 
 @main.command()
@@ -710,6 +961,7 @@ def inspect(uri: str, storage_profile: str | None, json_output: bool):
     """
     try:
         from tributo.exporting.bundle_reader import BundleReader
+        from tributo.exporting.manifest import ExportManifestV2
 
         reader = BundleReader()
         manifest = reader.read_manifest(uri, storage_profile=storage_profile)
@@ -730,6 +982,12 @@ def inspect(uri: str, storage_profile: str | None, json_output: bool):
             click.echo(
                 f"  {a.name}  [{a.format}/{a.flavor_id}]  digest {a.tree_digest[:12]}…"
             )
+        if isinstance(manifest, ExportManifestV2) and manifest.explainability:
+            descriptor = manifest.explainability
+            click.echo(f"Explainability: {descriptor.backend} ({descriptor.exactness})")
+            click.echo(f"  Feature view: {descriptor.feature_view}")
+            click.echo(f"  Output target: {descriptor.output_target}")
+            click.echo(f"  Model roles: {', '.join(descriptor.model_roles)}")
     except Exception as e:
         click.echo(f"Inspect failed: {e}", err=True)
         sys.exit(1)
