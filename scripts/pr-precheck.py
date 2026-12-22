@@ -237,6 +237,8 @@ def _affects_docs_spelling(path: str) -> bool:
             "requirements-doc.lock",
             "docs/conf.py",
             "docs/spelling_wordlist.txt",
+            # docs/cli.md renders the Click command definitions from this module.
+            "src/tributo/cli.py",
         }
         or (path.startswith("docs/") and path.endswith(".md"))
         or (path.startswith("docs/_ext/") and path.endswith(".py"))

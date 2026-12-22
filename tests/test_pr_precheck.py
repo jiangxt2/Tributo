@@ -213,41 +213,59 @@ def test_spelling_cannot_run_fails(
 
 
 @pytest.mark.parametrize(
-    "failing_check", ["check_ci_test_policy", "check_docs_contracts"]
+    ("failing_check", "changed_path"),
+    [
+        ("check_ci_test_policy", "src/example.py"),
+        ("check_docs_contracts", "src/example.py"),
+        ("check_docs_spelling", "src/tributo/cli.py"),
+    ],
 )
 def test_main_reports_static_checks_and_returns_failure(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
     failing_check: str,
+    changed_path: str,
 ) -> None:
     precheck = _load_precheck()
     monkeypatch.setattr(precheck.sys, "argv", ["precheck", "--worktree", str(ROOT)])
-    monkeypatch.setattr(precheck, "get_changed_files", lambda root: ["src/example.py"])
+    monkeypatch.setattr(precheck, "get_changed_files", lambda root: [changed_path])
     for name in (
         "check_format_lint",
         "check_dependency_resolution",
         "check_ci_test_policy",
         "check_docs_contracts",
+        "check_docs_spelling",
         "check_python_safety",
         "check_suppressions",
         "check_commit_messages",
         "check_hygiene",
     ):
         monkeypatch.setattr(precheck, name, lambda *args: [])
-    monkeypatch.setattr(precheck, failing_check, lambda root: ["FAIL: audit"])
+    monkeypatch.setattr(
+        precheck, failing_check, lambda root: ["FAIL: injected failure"]
+    )
     with pytest.raises(SystemExit) as exit_info:
         precheck.main()
     assert exit_info.value.code == 1
     output = capsys.readouterr().out
-    assert "FAIL: audit" in output
+    assert "FAIL: injected failure" in output
     assert "Static documentation contracts:" in output
-    assert "Documentation spelling" not in output
+    if failing_check == "check_docs_spelling":
+        assert "Documentation spelling: ISSUES" in output
+    else:
+        assert "Documentation spelling" not in output
     assert "tests not run" in output
 
 
 @pytest.mark.parametrize(
     "changed_path",
-    ["docs/example.md", "docs/spelling_wordlist.txt", "docs/conf.py", "Makefile"],
+    [
+        "docs/example.md",
+        "docs/spelling_wordlist.txt",
+        "docs/conf.py",
+        "Makefile",
+        "src/tributo/cli.py",
+    ],
 )
 def test_main_succeeds_when_static_checks_pass(
     monkeypatch: pytest.MonkeyPatch,
