@@ -942,6 +942,9 @@ documentation for every public stability tier.
 ```{autofunction} tributo.training.portable_tune.extract_best_params
 ```
 
+```{autofunction} tributo.training.portable_tune.select_completed_trial
+```
+
 
 ## `tributo.training.results`
 

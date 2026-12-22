@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Run Tributo's local PR static checks.
 
-Check spelling when documentation inputs change. Run tests and other
-documentation checks separately using the repository test plan.
+Validate static documentation contracts and check spelling when documentation
+inputs change. Run tests and documentation builds through the repository
+test plan.
 """
 
 from __future__ import annotations
@@ -240,6 +241,25 @@ def _affects_docs_spelling(path: str) -> bool:
         or (path.startswith("docs/") and path.endswith(".md"))
         or (path.startswith("docs/_ext/") and path.endswith(".py"))
     )
+
+
+def check_docs_contracts(root: str) -> list[str]:
+    """Run CI's static docs checks without importing optional frameworks."""
+    try:
+        result = subprocess.run(
+            [sys.executable, "tools/check_docs.py", "--static-only"],
+            capture_output=True,
+            text=True,
+            cwd=root,
+            timeout=30,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return [f"FAIL: static documentation checks could not run: {exc}"]
+    if result.returncode:
+        return [
+            "FAIL: static documentation checks failed:\n" + _command_output_tail(result)
+        ]
+    return []
 
 
 def check_docs_spelling(root: str) -> list[str]:
@@ -547,7 +567,7 @@ def main() -> None:
         sys.exit(1)
 
     print(f"Worktree: {root}\nChanged: {len(changed_files)} files")
-    print("Run tests and other documentation checks separately.")
+    print("Run tests and documentation builds separately.")
     if not changed_files:
         print("No changed files detected.")
         return
@@ -555,6 +575,7 @@ def main() -> None:
         ("Format and lint", lambda: check_format_lint(root, changed_files)),
         ("Dependency lock", lambda: check_dependency_resolution(root)),
         ("CI test policy", lambda: check_ci_test_policy(root)),
+        ("Static documentation contracts", lambda: check_docs_contracts(root)),
         ("Python safety", lambda: check_python_safety(root, changed_files)),
         ("Suppressions", lambda: check_suppressions(root, changed_files)),
         ("Commit messages", lambda: check_commit_messages(root)),
