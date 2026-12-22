@@ -16,7 +16,8 @@ import time
 import uuid
 from contextlib import nullcontext, redirect_stdout
 from pathlib import Path
-from typing import IO, TYPE_CHECKING, Any, Optional
+from typing import IO, TYPE_CHECKING, Any, Optional, TypeVar
+from urllib.parse import urlsplit
 
 import click
 
@@ -45,10 +46,14 @@ from tributo.runtime_providers import open_job_submission_client, open_ray_clien
 logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
+    from pydantic import BaseModel
+
     from tributo.algorithms.api import ExecutionRequest
+    from tributo.algorithms.core.runtime import RayRuntimeSession
     from tributo.algorithms.spi import InputExecutionContext, InputResolutionContext
     from tributo.config import AlgorithmExecutionConfig
     from tributo.data.ingestion import _FailureDiagnostic
+    from tributo.inference import InferenceRequest
 
 _ALGORITHM_DIAGNOSTIC_ENV = "TRIBUTO_ALGO_JOB_DIAGNOSTIC_ID"
 _ALGORITHM_DIAGNOSTIC_PREFIX = "Tributo algorithm diagnostic "
@@ -388,6 +393,99 @@ def logs(address: str, job_id: str):
         sys.exit(1)
 
 
+def _batch_target(value: str, *, option: str) -> RuntimeTarget:
+    try:
+        target = RuntimeTarget.from_master(value)
+        if target.execution_mode != RuntimeExecutionMode.LOCAL:
+            target.require_jobs_address()
+    except JobConfigurationError:
+        hint = "an HTTP(S) endpoint for an existing Ray Jobs cluster or local"
+        raise click.BadParameter(f"expected {hint}", param_hint=option) from None
+    return target
+
+
+_BatchRequest = TypeVar("_BatchRequest", bound="BaseModel")
+
+
+def _read_batch_request(
+    config: Path, model: type[_BatchRequest], *, operation: str
+) -> _BatchRequest:
+    from pydantic import ValidationError
+
+    if config.suffix.lower() in {".yaml", ".yml"}:
+        raise click.ClickException(f"Use an {operation} request JSON file.")
+    try:
+        return model.model_validate_json(config.read_bytes())
+    except OSError as exc:
+        raise click.ClickException(
+            f"Unable to read {operation} request JSON ({type(exc).__name__})."
+        ) from None
+    except ValidationError as exc:
+        details = []
+        for error in exc.errors(
+            include_url=False, include_context=False, include_input=False
+        ):
+            location = error["loc"]
+            field = (
+                location[0]
+                if location and location[0] in model.model_fields
+                else "request"
+            )
+            details.append(f"{field} ({error['type']})")
+        report = "\n".join(details)
+        raise click.ClickException(
+            f"Invalid {operation} request JSON.\n{report}"
+        ) from None
+
+
+def _open_local_batch_runtime() -> RayRuntimeSession:
+    from tributo.algorithms.api import ExecutionProfile
+    from tributo.algorithms.core.runtime import RayRuntimeManager
+
+    return RayRuntimeManager().open(ExecutionProfile.LOCAL)
+
+
+def _batch_error(exc: Exception) -> dict[str, str]:
+    from tributo.exceptions import ResultMaterializationError, ResultWriteError
+
+    category = "execution"
+    if isinstance(exc, JobConfigurationError):
+        category = "configuration"
+    elif isinstance(exc, DataSourceError):
+        category = "input"
+    elif isinstance(exc, (ResultMaterializationError, ResultWriteError)):
+        category = "result"
+    return {"category": category, "error_type": type(exc).__name__}
+
+
+def _batch_result(
+    operation: str, result: dict[str, Any], *, as_json: bool, message: str = ""
+) -> None:
+    status = result["status"]
+    successful = status in {"submitted", "succeeded"}
+    if as_json:
+        click.echo(json.dumps(result))
+    elif message:
+        click.echo(message, err=not successful)
+    else:
+        click.echo(f"{operation} {status}: {json.dumps(result)}", err=not successful)
+    if not successful:
+        raise click.exceptions.Exit(1)
+
+
+def _batch_result_uri(uri: str) -> str | None:
+    """Expose the result location without URL authentication or query values."""
+    if "://" not in uri:
+        return uri
+    try:
+        parsed = urlsplit(uri)
+    except ValueError:
+        return None
+    return parsed._replace(
+        netloc=parsed.netloc.rsplit("@", 1)[-1], query="", fragment=""
+    ).geturl()
+
+
 @main.command()
 @click.option(
     "--config",
@@ -396,86 +494,238 @@ def logs(address: str, job_id: str):
     help="Path to a batch inference request JSON file",
 )
 @click.option(
-    "--master",
-    required=True,
-    help="HTTP(S) endpoint of an existing Ray Jobs cluster",
+    "--master", required=True, help="local or an existing HTTP(S) Ray Jobs endpoint"
 )
-def infer(config: Path, master: str) -> None:
-    """Submit a batch inference request to Ray Jobs and print its submission ID."""
-    from pydantic import ValidationError
+@click.option(
+    "--wait/--no-wait",
+    default=None,
+    help="Wait for completion (default for local execution only).",
+)
+@click.option(
+    "--timeout",
+    type=click.IntRange(min=1),
+    help="Polling timeout in seconds for a remote job. The job keeps running on timeout.",
+)
+@click.option("--json", "as_json", is_flag=True, help="Print a JSON result.")
+def infer(
+    config: Path, master: str, wait: bool | None, timeout: int | None, as_json: bool
+) -> None:
+    """Run local batch inference or submit to an existing Ray Jobs cluster."""
+    from tributo.inference import InferenceRequest
 
-    from tributo.inference import InferenceRequest, submit_inference_request
-    from tributo.inference._credential_safety import safe_exception_summary
+    target = _batch_target(master, option="--master")
+    local = target.execution_mode == RuntimeExecutionMode.LOCAL
+    if local and wait is False:
+        raise click.UsageError("Local inference requires synchronous execution.")
+    if timeout is not None and (local or not wait):
+        raise click.UsageError("--timeout requires --wait and a Ray Jobs endpoint.")
+    request = _read_batch_request(config, InferenceRequest, operation="inference")
+    if local:
+        _infer_locally(request, as_json=as_json)
+    else:
+        _infer_on_jobs(
+            target, request, wait=bool(wait), timeout=timeout, as_json=as_json
+        )
 
-    if config.suffix.lower() in {".yaml", ".yml"}:
-        raise click.ClickException("Use an inference request JSON file.")
-    try:
-        dashboard_url = RuntimeTarget.from_master(master).require_jobs_address()
-    except JobConfigurationError:
-        raise click.BadParameter(
-            "expected an HTTP(S) endpoint for an existing Ray Jobs cluster",
-            param_hint="--master",
-        ) from None
 
-    try:
-        request = InferenceRequest.model_validate_json(config.read_bytes())
-    except OSError as exc:
-        raise click.ClickException(
-            f"Unable to read inference request JSON ({type(exc).__name__})."
-        ) from None
-    except ValidationError as exc:
-        # Display only schema-defined names and codes. Errors may quote input.
-        details = []
-        for error in exc.errors(
-            include_url=False, include_context=False, include_input=False
-        ):
-            location = error["loc"]
-            field = (
-                location[0]
-                if location and location[0] in InferenceRequest.model_fields
-                else "request"
-            )
-            details.append(f"{field} ({error['type']})")
-        report = "\n".join(details)
-        raise click.ClickException(
-            f"Invalid inference request JSON.\n{report}"
-        ) from None
+def _infer_locally(request: InferenceRequest, *, as_json: bool) -> None:
+    from tributo.inference import run_inference
 
     try:
-        submission_id = submit_inference_request(request, dashboard_url=dashboard_url)
+        with redirect_stdout(sys.stderr), _open_local_batch_runtime():
+            result = run_inference(request)
     except Exception as exc:
-        raise click.ClickException(
-            f"Inference submission failed: {safe_exception_summary(exc)}"
-        ) from None
-    click.echo(submission_id)
+        _batch_result(
+            "Inference",
+            {"status": "failed", "failure": _batch_error(exc)},
+            as_json=as_json,
+        )
+        return
+    summary = result.model_dump(
+        mode="json",
+        include={
+            "status",
+            "run_id",
+            "attempt_id",
+            "bundle_id",
+            "manifest_sha256",
+            "predictor_ref",
+            "role",
+            "flavor_id",
+            "input_rows",
+            "output_rows",
+            "failure",
+        },
+    )
+    if receipt := result.sink_receipt:
+        summary["sink_receipt"] = {
+            "sink_id": receipt.sink_id,
+            "result_id": receipt.result_id,
+            "uri": receipt.uri,
+            "rows_written": receipt.rows_written,
+        }
+    _batch_result("Inference", summary, as_json=as_json)
+
+
+def _infer_on_jobs(
+    target: RuntimeTarget,
+    request: InferenceRequest,
+    *,
+    wait: bool,
+    timeout: int | None,
+    as_json: bool,
+) -> None:
+    from tributo.inference import submit_inference_request
+    from tributo.inference._credential_safety import safe_exception_summary
+    from tributo.inference.job_runner import (
+        DEFAULT_TIMEOUT,
+        _InferenceWaitTimeoutError,
+        map_ray_job_status,
+        wait_for_job,
+    )
+
+    try:
+        with redirect_stdout(sys.stderr):
+            submission_id = submit_inference_request(
+                request, dashboard_url=target.require_jobs_address()
+            )
+    except Exception as exc:
+        _batch_result(
+            "Inference submission",
+            {"status": "failed", "failure": _batch_error(exc)},
+            as_json=as_json,
+            message=f"Inference submission failed: {safe_exception_summary(exc)}",
+        )
+        return
+    summary: dict[str, Any] = {"status": "submitted", "submission_id": submission_id}
+    if not wait:
+        _batch_result("Inference", summary, as_json=as_json, message=submission_id)
+        return
+
+    try:
+        with redirect_stdout(sys.stderr), open_job_submission_client(target) as client:
+            terminal = wait_for_job(
+                client, submission_id, timeout=timeout or DEFAULT_TIMEOUT
+            )
+            summary["status"] = map_ray_job_status(terminal["status"])
+    except _InferenceWaitTimeoutError:
+        summary["status"] = "wait_timeout"
+    except Exception as exc:
+        summary.update(status="wait_failed", failure=_batch_error(exc))
+    _batch_result("Inference job", summary, as_json=as_json)
 
 
 @main.command("explain")
 @click.option(
     "--config",
     required=True,
-    type=click.Path(exists=True, dir_okay=False),
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
     help="Path to an explainability request JSON file",
 )
 @click.option(
     "--address",
-    default=DEFAULT_DASHBOARD_URL,
-    show_default=True,
-    help="Ray Dashboard address",
+    help=f"Ray Dashboard address (default: {DEFAULT_DASHBOARD_URL})",
 )
-def explain(config: str, address: str):
-    """Submit a distributed batch explainability operation."""
-    try:
-        from tributo.explainability.job_runner import submit_explainability_job
+@click.option("--master", help="local or an existing HTTP(S) Ray Jobs endpoint")
+@click.option("--json", "as_json", is_flag=True, help="Print a JSON result.")
+def explain(
+    config: Path, address: str | None, master: str | None, as_json: bool
+) -> None:
+    """Run local batch explainability or submit a Ray Job."""
+    if address is not None and master is not None:
+        raise click.UsageError("--address and --master are mutually exclusive.")
+    dashboard_url = DEFAULT_DASHBOARD_URL if address is None else address
+    if master is not None:
+        target = _batch_target(master, option="--master")
+        if target.execution_mode == RuntimeExecutionMode.LOCAL:
+            _explain_locally(config, as_json=as_json)
+            return
+        dashboard_url = target.require_jobs_address()
 
-        job_id = submit_explainability_job(config, dashboard_url=address)
-        click.echo(f"Explainability job submitted: {job_id}")
-    except TributoError as exc:
-        click.echo(f"Error: {exc}", err=True)
-        sys.exit(1)
+    from tributo.explainability.job_runner import submit_explainability_job
+
+    try:
+        with redirect_stdout(sys.stderr):
+            job_id = submit_explainability_job(str(config), dashboard_url=dashboard_url)
     except Exception as exc:
-        click.echo(f"Unexpected error: {exc}", err=True)
-        sys.exit(1)
+        _batch_result(
+            "Explainability submission",
+            {"status": "failed", "failure": _batch_error(exc)},
+            as_json=as_json,
+        )
+        return
+    _batch_result(
+        "Explainability",
+        {"status": "submitted", "submission_id": job_id},
+        as_json=as_json,
+        message=f"Explainability job submitted: {job_id}",
+    )
+
+
+def _explain_locally(config: Path, *, as_json: bool) -> None:
+    from tributo.explainability import ExplainabilityRequest
+    from tributo.explainability.executor import (
+        ExplainabilityExecutionError,
+        run_batch_explainability,
+    )
+
+    request = _read_batch_request(
+        config, ExplainabilityRequest, operation="explainability"
+    )
+    if request.input.engine != "tributo.ray_data":
+        raise click.ClickException(
+            "Batch explainability requires the Ray Data ingestion engine."
+        )
+    try:
+        with redirect_stdout(sys.stderr), _open_local_batch_runtime():
+            receipt = run_batch_explainability(request)
+    except ExplainabilityExecutionError as exc:
+        if exc.partial_receipt is None:
+            _batch_result(
+                "Explainability",
+                {
+                    "status": "failed",
+                    "operation_id": exc.operation_id,
+                    "failure_code": exc.failure_code,
+                },
+                as_json=as_json,
+            )
+            return
+        receipt = exc.partial_receipt
+    except Exception as exc:
+        _batch_result(
+            "Explainability",
+            {
+                "status": "failed",
+                "operation_id": request.operation_id or request.request_id,
+                "failure": _batch_error(exc),
+            },
+            as_json=as_json,
+        )
+        return
+    summary = receipt.model_dump(
+        mode="json",
+        include={
+            "status",
+            "request_id",
+            "operation_id",
+            "bundle_id",
+            "bundle_digest",
+            "model_digest",
+            "backend",
+            "exactness",
+            "feature_view",
+            "output_target",
+            "output_selection",
+            "input_rows",
+            "explanation_rows",
+            "failed_rows",
+            "result_digest",
+            "failure_code",
+        },
+    )
+    summary["result_uri"] = _batch_result_uri(receipt.result_uri)
+    _batch_result("Explainability", summary, as_json=as_json)
 
 
 @main.command()
@@ -713,6 +963,7 @@ def inspect(uri: str, storage_profile: str | None, json_output: bool):
     """
     try:
         from tributo.exporting.bundle_reader import BundleReader
+        from tributo.exporting.manifest import ExportManifestV2
 
         reader = BundleReader()
         manifest = reader.read_manifest(uri, storage_profile=storage_profile)
@@ -733,6 +984,12 @@ def inspect(uri: str, storage_profile: str | None, json_output: bool):
             click.echo(
                 f"  {a.name}  [{a.format}/{a.flavor_id}]  digest {a.tree_digest[:12]}…"
             )
+        if isinstance(manifest, ExportManifestV2) and manifest.explainability:
+            descriptor = manifest.explainability
+            click.echo(f"Explainability: {descriptor.backend} ({descriptor.exactness})")
+            click.echo(f"  Feature view: {descriptor.feature_view}")
+            click.echo(f"  Output target: {descriptor.output_target}")
+            click.echo(f"  Model roles: {', '.join(descriptor.model_roles)}")
     except Exception as e:
         click.echo(f"Inspect failed: {e}", err=True)
         sys.exit(1)
@@ -1335,6 +1592,19 @@ def algo_validate(algo_name: str, config_path: str):
     click.echo(f"Config is valid for algorithm '{algo_name}'.")
 
 
+def _validate_tuning_test_input(execution_config: AlgorithmExecutionConfig) -> None:
+    """Keep a configured test dataset separate from all inputs used to tune."""
+    inputs = execution_config.inputs
+    if inputs is None or "test" not in inputs:
+        return
+    test_ingestion = inputs["test"].ingestion
+    if any(
+        role != "test" and source.ingestion == test_ingestion
+        for role, source in inputs.items()
+    ):
+        raise JobConfigurationError("Tune requires a separate test input")
+
+
 def _algorithm_execution_inputs(
     execution_config: AlgorithmExecutionConfig,
 ) -> tuple[ExecutionRequest, InputExecutionContext, InputResolutionContext]:
@@ -1352,25 +1622,25 @@ def _algorithm_execution_inputs(
         IngestionInputInvocation,
     )
 
-    values: dict[str, object] = {}
-    bindings: list[InputBinding] = []
-    inputs = execution_config.inputs
+    configured = execution_config.inputs
     if execution_config.input is not None:
-        inputs = {"train": execution_config.input}
-    assert inputs is not None
-    for name, input_config in sorted(inputs.items()):
-        request_key = (
-            "tributo.cli-input" if name == "train" else f"tributo.cli-input.{name}"
+        configured = {"train": execution_config.input}
+    assert configured is not None
+    values = {}
+    bindings = []
+    for role, source in configured.items():
+        reference = (
+            "tributo.cli-input" if role == "train" else f"tributo.cli-input.{role}"
         )
-        values[request_key] = IngestionInputInvocation(request=input_config.ingestion)
+        values[reference] = IngestionInputInvocation(request=source.ingestion)
         bindings.append(
             InputBinding(
-                name=name,
+                name=role,
                 resolver_id=INGESTION_RESOLVER_ID,
-                reference=request_key,
-                feature_names=tuple(input_config.features),
-                label_name=input_config.label,
-                sample_weight_name=input_config.sample_weight,
+                reference=reference,
+                feature_names=tuple(source.features),
+                label_name=source.label,
+                sample_weight_name=source.sample_weight,
             )
         )
     resources = execution_config.resources_per_worker
@@ -1408,6 +1678,47 @@ def _algorithm_execution_inputs(
     )
 
 
+def _load_training_overrides(
+    config: AlgorithmExecutionConfig, path: Path
+) -> dict[str, Any]:
+    from tributo._common.immutable import deep_thaw
+    from tributo.algorithms.api import AlgorithmOperation
+    from tributo.algorithms.core.contracts import resolve_algorithm_config
+    from tributo.training.config import apply_dot_overrides
+    from tributo.training.portable_tune import validate_tuning_paths
+    from tributo.training.registry import _registry
+
+    def unique_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        mapping = dict(pairs)
+        if len(mapping) != len(pairs):
+            raise ValueError("duplicate parameter keys")
+        return mapping
+
+    def reject_constant(_value: str) -> None:
+        raise ValueError("non-finite parameter value")
+
+    if config.operation is not AlgorithmOperation.FIT:
+        raise JobConfigurationError("best parameters require the fit operation")
+    overrides = json.loads(
+        path.read_text(encoding="utf-8"),
+        object_pairs_hook=unique_keys,
+        parse_constant=reject_constant,
+    )
+    if not isinstance(overrides, dict) or not overrides:
+        raise JobConfigurationError("best parameters must be a non-empty JSON object")
+    # Reject non-finite values including overflow from JSON exponent notation.
+    json.dumps(overrides, allow_nan=False)
+    descriptor = _registry.distributed_descriptor(
+        config.algorithm, config.operation, config.implementation_id
+    )
+    effective = dict(deep_thaw(descriptor.registration.spec.default_config))
+    effective.update(deep_thaw(config.algorithm_config))
+    validate_tuning_paths(descriptor, effective, overrides)
+    merged = apply_dot_overrides(effective, overrides)
+    resolve_algorithm_config(descriptor.registration, merged)
+    return merged
+
+
 @algo.command("run")
 @click.option(
     "--config",
@@ -1426,8 +1737,15 @@ def _algorithm_execution_inputs(
     default=True,
     help="Wait for a remote Ray Job to finish before returning",
 )
-def algo_run(config_path: str, master: str | None, wait: bool) -> None:
-    """Run formal training with optional tuning declared in the JSON config."""
+@click.option(
+    "--best-params",
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    help="Apply a JSON object of winning Tune parameters before training",
+)
+def algo_run(
+    config_path: str, master: str | None, wait: bool, best_params: Path | None
+) -> None:
+    """Run one formal algorithm through a local or attached Ray runtime."""
     from pydantic import ValidationError
     from ray.exceptions import RayError
 
@@ -1473,6 +1791,10 @@ def algo_run(config_path: str, master: str | None, wait: bool) -> None:
             raw_config = dict(raw_config)
             raw_config["profile"] = expected_profile
         execution_config = AlgorithmExecutionConfig.model_validate(raw_config)
+        if execution_config.tuning is not None and execution_config.tuning.enabled:
+            _validate_tuning_test_input(execution_config)
+    except JobConfigurationError as exc:
+        raise click.ClickException(str(exc)) from exc
     except ValidationError as exc:
         diagnostics = "; ".join(
             f"{'.'.join(str(item) for item in error['loc'])}: {error['msg']}"
@@ -1485,6 +1807,17 @@ def algo_run(config_path: str, master: str | None, wait: bool) -> None:
         raise click.ClickException(
             f"Unable to read distributed algorithm JSON: {type(exc).__name__}"
         ) from exc
+
+    if best_params is not None:
+        try:
+            merged = _load_training_overrides(execution_config, best_params)
+            raw_config["algorithm_config"] = merged
+            execution_config = AlgorithmExecutionConfig.model_validate(raw_config)
+        except (OSError, ValueError, TributoError) as exc:
+            raise click.ClickException(
+                f"Unable to apply best parameters ({type(exc).__name__}); "
+                "use a finite, non-empty JSON object with valid training parameter paths"
+            ) from exc
 
     def execute_workload() -> None:
         """Execute the shared workload through the selected Ray context."""
@@ -1604,7 +1937,11 @@ def algo_run(config_path: str, master: str | None, wait: bool) -> None:
             "cluster remains alive until the workload exits"
         )
     config_directory: tempfile.TemporaryDirectory[str] | None = None
-    if raw_config.get("profile") == "cluster" and original_profile == "cluster":
+    if (
+        best_params is None
+        and raw_config.get("profile") == "cluster"
+        and original_profile == "cluster"
+    ):
         working_directory = path.parent
         remote_config_name = path.name
     else:
@@ -1659,7 +1996,32 @@ def tune():
     pass
 
 
+def _write_best_parameters(path: Path, parameters: dict[str, Any]) -> None:
+    payload = json.dumps(parameters, sort_keys=True, allow_nan=False) + "\n"
+    with tempfile.TemporaryDirectory(dir=path.parent) as directory:
+        pending = Path(directory) / "parameters.json"
+        pending.write_text(payload, encoding="utf-8")
+        pending.replace(path)
+
+
 @tune.command("run")
+@click.option(
+    "--master",
+    type=click.Choice(["local"]),
+    help="Create a local Ray runtime for the Tune driver",
+)
+@click.option(
+    "--best-params-out",
+    type=click.Path(dir_okay=False, path_type=Path),
+    help="Write the selected flat parameter JSON to a local file",
+)
+@click.option("--json", "json_output", is_flag=True, help="Print one JSON result")
+@click.option("--progress-attr", help="Progress attribute reported by the algorithm")
+@click.option(
+    "--scheduler-max-t",
+    type=click.IntRange(min=1),
+    help="Upper progress bound for ASHA rungs",
+)
 @click.option(
     "--space",
     required=True,
@@ -1742,27 +2104,32 @@ def tune_run(
     time_budget: float | None,
     fail_fast: bool,
     experiment_name: str,
+    master: str | None,
+    best_params_out: Path | None,
+    json_output: bool,
+    progress_attr: str | None,
+    scheduler_max_t: int | None,
 ) -> None:
-    """Run portable fit-only trials on an attached Ray cluster."""
+    """Run portable fit-only trials on owned local or attached Ray."""
+    import ray
     from pydantic import ValidationError
     from ray.tune import FailureConfig, RunConfig, TuneConfig
 
     from tributo._common.immutable import deep_thaw
     from tributo.algorithms.api import AlgorithmOperation, ExecutionProfile
-    from tributo.algorithms.core import RayRuntimeManager
+    from tributo.algorithms.core import LocalRuntimeOptions, RayRuntimeManager
     from tributo.config import AlgorithmExecutionConfig
     from tributo.training._tune_common import (
-        _SCHEDULER_MAP,
         _SEARCH_ALG_MAP,
         _join_storage_path,
     )
     from tributo.training.portable_tune import (
         PortableTuneRunner,
-        extract_best_params,
         resolve_tune_objective,
+        select_completed_trial,
     )
     from tributo.training.registry import _registry
-    from tributo.training.tune_config import TuneSearchConfig
+    from tributo.training.tune_config import TuneSearchConfig, build_portable_scheduler
     from tributo.training.tune_space import (
         parse_search_space,
         to_ray_param_space,
@@ -1773,15 +2140,39 @@ def tune_run(
     try:
         if Path(config).suffix.lower() in {".yaml", ".yml"}:
             raise JobConfigurationError("Tune execution requires JSON configuration")
-        execution_config = AlgorithmExecutionConfig.model_validate_json(
-            Path(config).read_text(encoding="utf-8")
-        )
+        raw_config = json.loads(Path(config).read_text(encoding="utf-8"))
+        if not isinstance(raw_config, dict):
+            raise JobConfigurationError(
+                "Tune execution configuration must be an object"
+            )
+        if best_params_out is not None and best_params_out.resolve() in {
+            Path(config).resolve(),
+            Path(space).resolve(),
+        }:
+            raise JobConfigurationError(
+                "best parameter output must differ from the input files"
+            )
+        if master == "local":
+            if raw_config.get("profile") not in (None, "local"):
+                raise JobConfigurationError(
+                    "--master conflicts with the JSON execution profile"
+                )
+            raw_config["profile"] = "local"
+        execution_config = AlgorithmExecutionConfig.model_validate(raw_config)
         if execution_config.operation is not AlgorithmOperation.FIT:
             raise JobConfigurationError("Tune requires the fit operation")
-        if execution_config.profile is not ExecutionProfile.CLUSTER:
-            raise JobConfigurationError("Portable Tune requires the cluster profile")
+        if execution_config.resume_from is not None:
+            raise JobConfigurationError("Portable Tune cannot resume training")
+        _validate_tuning_test_input(execution_config)
+        trial_inputs = execution_config.inputs
+        if trial_inputs is not None and "test" in trial_inputs:
+            trial_inputs = {
+                role: data for role, data in trial_inputs.items() if role != "test"
+            }
         request, input_context, resolution_context = _algorithm_execution_inputs(
-            execution_config
+            execution_config.model_copy(
+                update={"profile": ExecutionProfile.CLUSTER, "inputs": trial_inputs}
+            )
         )
         descriptor = _registry.distributed_descriptor(
             execution_config.algorithm,
@@ -1816,6 +2207,8 @@ def tune_run(
             search_alg=search_alg,
             scheduler=scheduler,
             fail_fast=fail_fast,
+            progress_attr=progress_attr,
+            scheduler_max_t=scheduler_max_t,
         )
         search_factory = _SEARCH_ALG_MAP[search_config.search_alg]
         tune_config = TuneConfig(
@@ -1829,7 +2222,9 @@ def tune_run(
                 if search_factory is not None
                 else None
             ),
-            scheduler=_SCHEDULER_MAP[search_config.scheduler](None, None),
+            scheduler=build_portable_scheduler(
+                search_config, descriptor, effective_config, frozenset(ray_param_space)
+            ),
         )
         runner = PortableTuneRunner(
             descriptor,
@@ -1838,17 +2233,57 @@ def tune_run(
             ray_param_space,
             input_context,
             resolution_context,
+            progress_attr=search_config.progress_attr,
+            report_completion=True,
         )
-        with RayRuntimeManager().open(ExecutionProfile.CLUSTER):
+        local = execution_config.local_runtime
+        manager = RayRuntimeManager(
+            default_local_options=LocalRuntimeOptions(
+                num_cpus=local.num_cpus, num_gpus=local.num_gpus
+            )
+            if local is not None
+            else None
+        )
+        output_context = redirect_stdout(sys.stderr) if json_output else nullcontext()
+        with output_context, manager.open(execution_config.profile) as session:
+            if execution_config.profile is ExecutionProfile.LOCAL:
+                distribution = descriptor.registration.distribution_spec
+                assert distribution is not None
+                workers = (
+                    request.resources_per_worker or distribution.resources_per_worker
+                )
+                available = dict(session.cluster_resources)
+                if available.get("CPU", 0) < 1:
+                    raise JobConfigurationError(
+                        "local Tune requires one Ray CPU for its driver"
+                    )
+                available["CPU"] -= 1
+                manager.validate_resources(
+                    workers,
+                    request.worker_count,
+                    cluster_resources=available,
+                    nodes=ray.nodes(),
+                )
             result_grid = runner.run(
                 run_config=RunConfig(
                     name=experiment_name,
                     storage_path=_join_storage_path(output, "trials"),
                     failure_config=FailureConfig(fail_fast=search_config.fail_fast),
+                    verbose=0 if json_output else None,
                 )
             )
-            best_params = extract_best_params(result_grid, metric, mode)
-        click.echo(f"Best parameters: {best_params}")
+            selection = select_completed_trial(
+                (result_grid[index] for index in range(len(result_grid))),
+                metric,
+                mode,
+                frozenset(ray_param_space),
+            )
+        if best_params_out is not None:
+            _write_best_parameters(best_params_out, selection["parameters"])
+        if json_output:
+            click.echo(json.dumps(selection, allow_nan=False, sort_keys=True))
+        else:
+            click.echo(f"Best parameters: {selection['parameters']}")
     except ValidationError as exc:
         diagnostics = "; ".join(
             f"{'.'.join(str(item) for item in error['loc'])}: {error['msg']}"
@@ -1857,8 +2292,12 @@ def tune_run(
         raise click.ClickException(
             f"Invalid Tune configuration: {diagnostics}"
         ) from exc
-    except (OSError, TributoError, ValueError) as exc:
-        raise click.ClickException(f"Tune failed: {type(exc).__name__}: {exc}") from exc
+    except JobConfigurationError as exc:
+        raise click.ClickException(f"Invalid Tune configuration: {exc}") from exc
+    except JobExecutionError as exc:
+        raise click.ClickException(str(exc)) from exc
+    except (OSError, TributoError, ValueError, RuntimeError, ImportError) as exc:
+        raise click.ClickException(f"Tune failed ({type(exc).__name__})") from exc
 
 
 if __name__ == "__main__":

@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Run Tributo's local PR static checks.
 
-Check spelling when documentation inputs change. Run tests and other
-documentation checks separately using the repository test plan.
+Validate static documentation contracts and API stability. Check spelling when
+documentation inputs change. Run functional tests and documentation builds
+through the repository test plan.
 """
 
 from __future__ import annotations
@@ -236,9 +237,53 @@ def _affects_docs_spelling(path: str) -> bool:
             "requirements-doc.lock",
             "docs/conf.py",
             "docs/spelling_wordlist.txt",
+            # docs/cli.md renders the Click command definitions from this module.
+            "src/tributo/cli.py",
         }
         or (path.startswith("docs/") and path.endswith(".md"))
         or (path.startswith("docs/_ext/") and path.endswith(".py"))
+    )
+
+
+def _check_static_command(root: str, label: str, args: list[str]) -> list[str]:
+    try:
+        result = subprocess.run(
+            [sys.executable, *args],
+            capture_output=True,
+            text=True,
+            cwd=root,
+            timeout=30,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return [f"FAIL: {label} could not run: {exc}"]
+    if result.returncode:
+        return [f"FAIL: {label} failed:\n{_command_output_tail(result)}"]
+    return []
+
+
+def check_docs_contracts(root: str) -> list[str]:
+    """Run CI's static docs checks without importing optional frameworks."""
+    return _check_static_command(
+        root, "static documentation checks", ["tools/check_docs.py", "--static-only"]
+    )
+
+
+def check_api_stability(root: str) -> list[str]:
+    """Reuse CI's static API stability inventory assertions."""
+    return _check_static_command(
+        root,
+        "API stability inventory",
+        [
+            "-m",
+            "pytest",
+            "-q",
+            "--tb=short",
+            "-p",
+            "no:cacheprovider",
+            "-o",
+            "addopts=",
+            "tests/test_stability_inventory.py",
+        ],
     )
 
 
@@ -547,7 +592,7 @@ def main() -> None:
         sys.exit(1)
 
     print(f"Worktree: {root}\nChanged: {len(changed_files)} files")
-    print("Run tests and other documentation checks separately.")
+    print("Run functional tests and documentation builds separately.")
     if not changed_files:
         print("No changed files detected.")
         return
@@ -555,6 +600,8 @@ def main() -> None:
         ("Format and lint", lambda: check_format_lint(root, changed_files)),
         ("Dependency lock", lambda: check_dependency_resolution(root)),
         ("CI test policy", lambda: check_ci_test_policy(root)),
+        ("Static documentation contracts", lambda: check_docs_contracts(root)),
+        ("API stability inventory", lambda: check_api_stability(root)),
         ("Python safety", lambda: check_python_safety(root, changed_files)),
         ("Suppressions", lambda: check_suppressions(root, changed_files)),
         ("Commit messages", lambda: check_commit_messages(root)),
@@ -575,7 +622,9 @@ def main() -> None:
         sys.exit(1)
     errors = sum(issue.startswith("FAIL") for issue in issues)
     warnings = sum(issue.startswith("WARN") for issue in issues)
-    print(f"RESULT: {errors} error(s), {warnings} warning(s); tests not run")
+    print(
+        f"RESULT: {errors} error(s), {warnings} warning(s). Functional tests not run."
+    )
     if errors:
         sys.exit(1)
 

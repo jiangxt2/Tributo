@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from numbers import Real
 from typing import Any
 
-from ray.tune.schedulers import ASHAScheduler, FIFOScheduler, HyperBandScheduler
+from ray.tune.schedulers import FIFOScheduler, HyperBandScheduler, TrialScheduler
 
 from tributo.exceptions import JobExecutionError
 
@@ -19,14 +19,15 @@ _DISTRIBUTION_SEARCH_PATHS = frozenset(
         "ray.use_gpu",
         "ray.resources_per_worker",
         "ray.backend",
+        "ray.storage_path",
+        "runtime",
     }
 )
 
 # Scheduler mapping (lazy instantiation to avoid unnecessary imports)
-_SCHEDULER_MAP: dict[str, Any] = {
-    "fifo": lambda metric, mode: FIFOScheduler(),
-    "asha": lambda metric, mode: ASHAScheduler(metric=metric, mode=mode),
-    "hyperband": lambda metric, mode: HyperBandScheduler(metric=metric, mode=mode),
+_SCHEDULER_MAP: dict[str, Callable[[], TrialScheduler]] = {
+    "fifo": FIFOScheduler,
+    "hyperband": HyperBandScheduler,
 }
 
 # Search algorithm mapping (lazy instantiation)

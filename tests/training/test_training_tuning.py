@@ -1,7 +1,5 @@
 """Contracts for tuning as part of formal training."""
 
-import os
-import signal
 from contextlib import nullcontext
 from dataclasses import replace
 from unittest.mock import Mock, patch
@@ -26,11 +24,7 @@ from tributo.exceptions import JobConfigurationError, TrainingTuningError
 from tributo.training import TrainingTuningConfig
 from tributo.training.features.ray_preprocessing import RayPreprocessorState
 from tributo.training.portable_tune import _TRAINING_COMPLETED
-from tributo.training.training_tuning import (
-    _interrupt_training_on_sigint,
-    _select_trial,
-    tune_training_request,
-)
+from tributo.training.training_tuning import tune_training_request
 
 
 def _trial(
@@ -53,46 +47,6 @@ def _trial(
         },
         error=error,
     )
-
-
-@pytest.mark.parametrize("mode, winner", [("min", 3), ("max", 5)])
-def test_selects_from_finite_completed_trials_only(mode: str, winner: int) -> None:
-    results = [
-        _trial(0.3),
-        _trial(0.6, depth=5),
-        _trial(0.0, completed=False),
-        _trial(1.0, done=False),
-        _trial(-1.0, error=RuntimeError("training failed")),
-    ]
-    result = _select_trial(results, "loss", mode, {"model.max_depth"})
-    assert result == {
-        "parameters": {"model.max_depth": winner},
-        "metric": "loss",
-        "mode": mode,
-        "objective_value": 0.3 if mode == "min" else 0.6,
-        "trial_id": f"trial-{winner}",
-    }
-
-
-@pytest.mark.parametrize(
-    "metric", [None, True, "0.1", float("nan"), float("inf"), -float("inf")]
-)
-def test_rejects_unusable_final_objective(metric: object) -> None:
-    with pytest.raises(TrainingTuningError, match="no eligible trial"):
-        _select_trial([_trial(metric)], "loss", "min", {"model.max_depth"})
-
-
-def test_sigint_interrupts_search_and_restores_process_settings() -> None:
-    previous_handler = signal.getsignal(signal.SIGINT)
-    previous_setting = os.environ.get("TUNE_DISABLE_SIGINT_HANDLER")
-    with (
-        pytest.raises(TrainingTuningError, match="interrupted"),
-        _interrupt_training_on_sigint(),
-    ):
-        assert os.environ["TUNE_DISABLE_SIGINT_HANDLER"] == "1"
-        signal.raise_signal(signal.SIGINT)
-    assert signal.getsignal(signal.SIGINT) == previous_handler
-    assert os.environ.get("TUNE_DISABLE_SIGINT_HANDLER") == previous_setting
 
 
 @pytest.fixture
@@ -207,6 +161,9 @@ def test_isolates_trial_inputs_and_preserves_formal_settings(
             InputResolutionContext(values=values),
             runtime,
         ) as (selected, summary):
+            assert (
+                runner.return_value.run.call_args.kwargs["trainer_owns_workers"] is True
+            )
             arguments = runner.call_args.args
             assert arguments[1].tuning is None
             assert set(arguments[4].values) == {
@@ -259,7 +216,7 @@ def test_rejects_lightgbm_before_starting_automatic_search(
         patch("tributo.training.training_tuning.PortableTuneRunner") as runner,
         pytest.raises(
             JobConfigurationError,
-            match="automatic training tuning is not supported for LightGBM",
+            match="automatic training tuning is not supported for lightgbm",
         ),
     ):
         with tune_training_request(

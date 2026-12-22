@@ -66,7 +66,7 @@ from the legacy setup-only propagation rule.
 | `tributo.training.results` — `TrainingResult` and status enums | `beta` | Closed training, Bundle, Hook, URI, and execution identity result contract |
 | `tributo.training.checkpoint` | `beta` | Resume checkpoint contract |
 | `tributo.training.causal_estimator` | `beta` | Causal domain value types |
-| `tributo.training.algorithm_spec` | `beta` | Algorithm capability declarations. `TuneObjective` is `alpha`. |
+| `tributo.training.algorithm_spec` | `beta` | Algorithm capability declarations. `TuneObjective` and `TuneIntermediateReporting` are `alpha`. |
 | `tributo.training.catalog` | `beta` | Algorithm registry |
 | `tributo.training.data_loader` | `beta` | Canonical source dictionary to Ray Dataset adapter over IngestionGateway |
 | `tributo.training.tune_config` | `beta` | Standalone Tune configuration. `TrainingTuningConfig` for automatic tuning is `alpha`. |

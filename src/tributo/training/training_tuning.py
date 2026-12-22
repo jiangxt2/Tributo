@@ -2,105 +2,40 @@
 
 from __future__ import annotations
 
-import math
-import os
-import signal
-import threading
 import uuid
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import replace
 from typing import Any
 
 import ray
-from ray.tune import Result, RunConfig, TuneConfig
-from ray.tune.result import DONE
+from ray.tune import RunConfig, TuneConfig
 
 from tributo._common.immutable import deep_thaw
 from tributo.algorithms.api import (
     AlgorithmOperation,
     ExecutionProfile,
     ExecutionRequest,
-    FrameworkNativePolicy,
     InputBindingSet,
     ResolvedAlgorithmPlan,
 )
 from tributo.algorithms.core.runtime import RayRuntimeManager
 from tributo.algorithms.spi import InputExecutionContext, InputResolutionContext
-from tributo.exceptions import JobConfigurationError, TrainingTuningError
+from tributo.exceptions import (
+    JobConfigurationError,
+    JobExecutionError,
+    TrainingTuningError,
+)
 from tributo.training._tune_common import _join_storage_path
 from tributo.training.config import apply_dot_overrides
 from tributo.training.features.ray_preprocessing import RayPreprocessorState
 from tributo.training.portable_tune import (
-    _TRAINING_COMPLETED,
     PortableTuneRunner,
     resolve_tune_objective,
+    select_completed_trial,
 )
 from tributo.training.registry import _registry
 from tributo.training.tune_space import parse_search_space_mapping, to_ray_param_space
-
-
-@contextmanager
-def _interrupt_training_on_sigint() -> Iterator[None]:
-    """Keep Tune from turning Ctrl+C into a partial successful search."""
-    if threading.current_thread() is not threading.main_thread():
-        yield
-        return
-
-    def cancel(_signal: int, _frame: object) -> None:
-        raise TrainingTuningError("training tuning was interrupted")
-
-    name = "TUNE_DISABLE_SIGINT_HANDLER"
-    previous_setting = os.environ.get(name)
-    previous_handler = signal.signal(signal.SIGINT, cancel)
-    os.environ[name] = "1"
-    try:
-        yield
-    finally:
-        signal.signal(signal.SIGINT, previous_handler)
-        if previous_setting is None:
-            os.environ.pop(name, None)
-        else:
-            os.environ[name] = previous_setting
-
-
-def _select_trial(
-    results: Iterable[Result], metric: str, mode: str, search_paths: set[str]
-) -> dict[str, Any]:
-    """Return data from one successful, finite terminal report."""
-    best: dict[str, Any] | None = None
-    for result in results:
-        metrics = result.metrics or {}
-        value = metrics.get(metric)
-        if (
-            result.error is not None
-            or metrics.get(DONE) is not True
-            or metrics.get(_TRAINING_COMPLETED) is not True
-            or isinstance(value, bool)
-            or not isinstance(value, (int, float))
-            or not math.isfinite(value)
-            or result.config is None
-            or set(result.config) != search_paths
-        ):
-            continue
-        if best is not None:
-            current = best["objective_value"]
-            if (mode == "min" and value >= current) or (
-                mode == "max" and value <= current
-            ):
-                continue
-        best = {
-            "parameters": result.config,
-            "metric": metric,
-            "mode": mode,
-            "objective_value": value,
-        }
-        trial_id = metrics.get("trial_id")
-        if isinstance(trial_id, str) and trial_id:
-            best["trial_id"] = trial_id
-    if best is None:
-        raise TrainingTuningError("training tuning found no eligible trial")
-    return best
 
 
 @contextmanager
@@ -127,20 +62,16 @@ def tune_training_request(
     )
     distribution = descriptor.registration.distribution_spec
     assert distribution is not None
-    if (
-        isinstance(distribution.policy, FrameworkNativePolicy)
-        and distribution.policy.framework == "lightgbm-data-parallel"
-    ):
+    automatic_tuning = descriptor.registration.spec.automatic_tuning
+    if automatic_tuning == "unsupported":
         raise JobConfigurationError(
-            "automatic training tuning is not supported for LightGBM"
+            f"automatic training tuning is not supported for {descriptor.name}"
         )
     bindings = algorithm.input_bindings
     if bindings.primary_role != "train":
         raise JobConfigurationError("training tuning requires the train input role")
     eligible_bindings = tuple(
-        binding
-        for binding in bindings.bindings
-        if binding.name in {"train", "validation"}
+        binding for binding in bindings.bindings if binding.name != "test"
     )
     references = {binding.reference for binding in eligible_bindings}
     execution_references = set(references)
@@ -236,17 +167,27 @@ def tune_training_request(
                 nodes=ray.nodes(),
             )
         try:
-            with _interrupt_training_on_sigint():
-                results = runner.run(run_config=run_config)
+            results = runner.run(
+                run_config=run_config,
+                trainer_owns_workers=automatic_tuning == "trainer",
+            )
         except (JobConfigurationError, TrainingTuningError):
             raise
         except Exception as exc:
             raise TrainingTuningError(
                 f"training tuning failed ({type(exc).__name__})"
             ) from exc
-        summary = _select_trial(
-            (results[index] for index in range(len(results))), metric, mode, set(space)
-        )
+        try:
+            summary = select_completed_trial(
+                (results[index] for index in range(len(results))),
+                metric,
+                mode,
+                frozenset(space),
+            )
+        except JobExecutionError as exc:
+            raise TrainingTuningError(
+                "training tuning found no eligible trial"
+            ) from exc
         selected = replace(
             request,
             tuning=None,

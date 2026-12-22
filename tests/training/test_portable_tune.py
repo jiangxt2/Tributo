@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import json
+import os
+import signal
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import pytest
 from click.testing import CliRunner
@@ -39,11 +41,17 @@ from tributo.algorithms.api import (
     WorkerRange,
     WorkerResources,
 )
+from tributo.algorithms.builtin.classical import (
+    KMEANS_DESCRIPTOR,
+    LINEAR_REGRESSION_DESCRIPTOR,
+    LOGISTIC_REGRESSION_DESCRIPTOR,
+)
 from tributo.algorithms.builtin.lightgbm.lightgbm_descriptor import LIGHTGBM_DESCRIPTOR
 from tributo.algorithms.builtin.tabular_torch.descriptor import (
     DNN_DESCRIPTOR,
     PU_DESCRIPTOR,
 )
+from tributo.algorithms.builtin.xgboost.descriptor import XGBOOST_DESCRIPTOR
 from tributo.algorithms.core import AlgorithmPlanner, AlgorithmRegistrationRegistry
 from tributo.algorithms.input import FakeInputResolver
 from tributo.algorithms.spi import InputExecutionContext, InputResolutionContext
@@ -56,16 +64,31 @@ from tributo.integrations.algorithm_inputs import (
 from tributo.training import TrainingTuningConfig
 from tributo.training.algorithm_spec import Capability, TuneObjective
 from tributo.training.portable_tune import (
+    _TRAINING_COMPLETED,
     PortableTuneRunner,
     _IntermediateReportCallback,
+    _reject_partial_search_on_interrupt,
     _RoundReportCallback,
     _trial_checkpoint_enabled,
     _trial_reporter,
     _trial_request,
+    select_completed_trial,
 )
+from tributo.training.tune_config import TuneSearchConfig, build_portable_scheduler
 
 
-def test_tune_cli_uses_portable_request_and_input_contexts(tmp_path) -> None:
+@pytest.mark.parametrize(
+    ("profile", "failure"),
+    [
+        pytest.param("cluster", None, id="attached-legacy-input"),
+        pytest.param("local", None, id="owned-named-inputs"),
+        pytest.param("cluster", "no eligible", id="no-winner"),
+        pytest.param("cluster", "FileNotFoundError", id="file-write-failed"),
+    ],
+)
+def test_tune_cli_uses_portable_request_and_input_contexts(
+    tmp_path, profile, failure
+) -> None:
     from tributo.cli import main
 
     config = tmp_path / "execution.json"
@@ -73,7 +96,7 @@ def test_tune_cli_uses_portable_request_and_input_contexts(tmp_path) -> None:
         json.dumps(
             {
                 "algorithm": "external_map_reduce",
-                "profile": "cluster",
+                "profile": profile,
                 "worker_count": 2,
                 "input": {
                     "ingestion": {
@@ -87,6 +110,28 @@ def test_tune_cli_uses_portable_request_and_input_contexts(tmp_path) -> None:
             }
         )
     )
+    expected_roles = {"train"}
+    master_args = []
+    if profile == "local":
+        payload = json.loads(config.read_text())
+        payload.pop("profile")
+        train = payload.pop("input")
+        payload["inputs"] = {
+            "train": train,
+            **{
+                role: {
+                    **train,
+                    "ingestion": {
+                        "source": {"type": "parquet", "path": f"/data/{role}"},
+                        "engine": "ray",
+                    },
+                }
+                for role in ("val", "test")
+            },
+        }
+        config.write_text(json.dumps(payload))
+        expected_roles.add("val")
+        master_args = ["--master", "local"]
     space = tmp_path / "space.json"
     space.write_text(
         json.dumps(
@@ -98,15 +143,37 @@ def test_tune_cli_uses_portable_request_and_input_contexts(tmp_path) -> None:
             "tributo.training.registry._registry.distributed_descriptor"
         ) as descriptor,
         patch("tributo.training.portable_tune.PortableTuneRunner") as runner,
-        patch("tributo.training.portable_tune.extract_best_params", return_value={}),
         patch("tributo.algorithms.core.RayRuntimeManager") as manager,
+        patch("ray.nodes", return_value=[]),
     ):
         descriptor.return_value.registration.spec.default_config = {
             "training": {"seed": 0}
         }
         descriptor.return_value.registration.implementation.tune_config_sections = None
         descriptor.return_value.registration.spec.tune_objectives = ()
-        manager.return_value.open.return_value = MagicMock()
+        manager.return_value.open.return_value.__enter__.return_value.cluster_resources = {
+            "CPU": 6
+        }
+        descriptor.return_value.registration.distribution_spec.resources_per_worker = (
+            WorkerResources(num_cpus=1)
+        )
+        runner.return_value.run.return_value = [
+            tune.Result(
+                metrics={
+                    "loss": 0.2,
+                    "done": True,
+                    _TRAINING_COMPLETED: True,
+                    "config": {"training.seed": 3},
+                },
+                error=None,
+                path=str(tmp_path),
+                checkpoint=None,
+            )
+        ]
+        if failure == "no eligible":
+            runner.return_value.run.return_value = []
+        directory = tmp_path / "missing" if failure == "FileNotFoundError" else tmp_path
+        best = directory / "best.json"
         result = CliRunner().invoke(
             main,
             [
@@ -118,10 +185,29 @@ def test_tune_cli_uses_portable_request_and_input_contexts(tmp_path) -> None:
                 str(space),
                 "--output",
                 "/tmp/out",
+                "--best-params-out",
+                str(best),
+                "--json",
+                *master_args,
             ],
         )
 
+    if failure is not None:
+        assert result.exit_code == 1
+        assert failure in result.stderr
+        assert not result.stdout
+        assert not best.exists()
+        return
     assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout) == {
+        "parameters": {"training.seed": 3},
+        "objective_value": 0.2,
+        "metric": "loss",
+        "mode": "min",
+    }
+    assert json.loads(best.read_text()) == {"training.seed": 3}
+    manager.return_value.open.assert_called_once_with(ExecutionProfile(profile))
+    assert runner.call_args.args[1].profile is ExecutionProfile.CLUSTER
     descriptor.assert_called_once_with(
         "external_map_reduce", AlgorithmOperation.FIT, None
     )
@@ -131,6 +217,10 @@ def test_tune_cli_uses_portable_request_and_input_contexts(tmp_path) -> None:
     assert args[2].metric == "loss"
     assert set(args[3]) == {"training.seed"}
     assert args[4].values == args[5].values
+    assert {
+        binding.name for binding in args[1].algorithm_request.input_bindings.bindings
+    } == (expected_roles)
+    assert len(args[4].values) == len(expected_roles)
     assert "tributo.cli-input" in args[4].values
     runner.return_value.run.assert_called_once()
     run_config = runner.return_value.run.call_args.kwargs["run_config"]
@@ -138,10 +228,180 @@ def test_tune_cli_uses_portable_request_and_input_contexts(tmp_path) -> None:
     assert run_config.storage_path == "/tmp/out/trials"
 
 
+def test_select_completed_trial_ignores_better_ineligible_reports(tmp_path) -> None:
+    def trial(value, seed, *, completed=True, done=True, error=None):
+        return tune.Result(
+            metrics={
+                "loss": value,
+                _TRAINING_COMPLETED: completed,
+                "done": done,
+                "trial_id": str(seed),
+                "config": {"training.seed": seed},
+            },
+            path=str(tmp_path),
+            checkpoint=None,
+            error=error,
+        )
+
+    ineligible = [
+        trial(0.0, 1, completed=False),
+        trial(0.0, 2, done=False),
+        trial(0.0, 3, error=RuntimeError("failed")),
+        trial(float("-inf"), 4),
+    ]
+    paths = frozenset({"training.seed"})
+    assert select_completed_trial(
+        [*ineligible, trial(0.3, 5), trial(0.2, 6)], "loss", "min", paths
+    ) == {
+        "parameters": {"training.seed": 6},
+        "metric": "loss",
+        "mode": "min",
+        "objective_value": 0.2,
+        "trial_id": "6",
+    }
+    with pytest.raises(JobExecutionError, match="no eligible"):
+        select_completed_trial(ineligible, "loss", "min", paths)
+
+
+def test_interrupt_aborts_strict_search_and_restores_signal_handler() -> None:
+    original_handler = signal.getsignal(signal.SIGINT)
+    previous_setting = os.environ.get("TUNE_DISABLE_SIGINT_HANDLER")
+    with pytest.raises(JobExecutionError, match="Tune search was interrupted"):
+        with _reject_partial_search_on_interrupt():
+            signal.raise_signal(signal.SIGINT)
+    assert signal.getsignal(signal.SIGINT) == original_handler
+    assert os.environ.get("TUNE_DISABLE_SIGINT_HANDLER") == previous_setting
+
+
+@pytest.mark.parametrize(
+    ("descriptor", "metric", "progress_attr", "effective_config", "max_steps"),
+    [
+        pytest.param(
+            DNN_DESCRIPTOR,
+            "train_loss",
+            "epoch",
+            {"training": {"epochs": 3}},
+            3,
+            id="dnn",
+        ),
+        pytest.param(
+            PU_DESCRIPTOR,
+            "train_loss",
+            "epoch",
+            {"training": {"epochs": 4}},
+            4,
+            id="pu",
+        ),
+        pytest.param(KMEANS_DESCRIPTOR, "inertia", "round", {}, 100, id="kmeans"),
+        pytest.param(
+            LINEAR_REGRESSION_DESCRIPTOR, "loss", "round", {}, 200, id="linear"
+        ),
+        pytest.param(
+            LOGISTIC_REGRESSION_DESCRIPTOR, "loss", "round", {}, 200, id="logistic"
+        ),
+        pytest.param(
+            XGBOOST_DESCRIPTOR,
+            "validation-logloss",
+            "training_rounds",
+            {
+                "model": {"objective": "binary:logistic"},
+                "training": {"num_rounds": 8, "checkpoint_interval_rounds": 2},
+            },
+            8,
+            id="xgboost",
+        ),
+    ],
+)
+def test_portable_asha_uses_reporting_declarations_without_algorithm_names(
+    descriptor, metric, progress_attr, effective_config, max_steps
+) -> None:
+    registration = descriptor.registration
+    renamed = replace(
+        descriptor,
+        registration=replace(
+            registration, spec=replace(registration.spec, name="external_reporter")
+        ),
+    )
+    config = TuneSearchConfig(
+        metric=metric, scheduler="asha", progress_attr=progress_attr
+    )
+    with patch("ray.tune.schedulers.ASHAScheduler") as scheduler:
+        result = build_portable_scheduler(
+            config, renamed, effective_config, frozenset()
+        )
+    assert result is scheduler.return_value
+    scheduler.assert_called_once_with(
+        time_attr=progress_attr, max_t=max_steps, stop_last_trials=False
+    )
+
+
+def test_portable_asha_requires_a_reporting_declaration() -> None:
+    registration = DNN_DESCRIPTOR.registration
+    descriptor = replace(
+        DNN_DESCRIPTOR,
+        registration=replace(
+            registration,
+            spec=replace(registration.spec, tune_intermediate_reporting=None),
+        ),
+    )
+    config = TuneSearchConfig(
+        metric="train_loss", scheduler="asha", progress_attr="epoch"
+    )
+    with pytest.raises(JobConfigurationError, match="before training completes"):
+        build_portable_scheduler(
+            config, descriptor, {"training": {"epochs": 3}}, frozenset()
+        )
+
+
+@pytest.mark.parametrize("first_report", [0, 4, 5])
+def test_portable_asha_requires_xgboost_to_report_before_early_stopping(
+    first_report,
+) -> None:
+    config = TuneSearchConfig(
+        metric="validation-logloss", scheduler="asha", progress_attr="training_rounds"
+    )
+    training = {
+        "num_rounds": 5,
+        "checkpoint_interval_rounds": first_report,
+        "early_stopping_rounds": 3,
+    }
+    with pytest.raises(JobConfigurationError, match="before training completes"):
+        build_portable_scheduler(
+            config,
+            XGBOOST_DESCRIPTOR,
+            {"model": {"objective": "binary:logistic"}, "training": training},
+            frozenset(),
+        )
+
+
+@pytest.mark.parametrize(
+    ("metric", "paths", "message"),
+    [
+        pytest.param(
+            "val_loss", frozenset(), "before training completes", id="final-only"
+        ),
+        pytest.param(
+            "train_loss",
+            frozenset({"training.epochs"}),
+            "control reporting",
+            id="varied-epochs",
+        ),
+    ],
+)
+def test_portable_asha_rejects_unproven_intermediate_objectives(
+    metric: str, paths: frozenset[str], message: str
+) -> None:
+    config = TuneSearchConfig(metric=metric, scheduler="asha", progress_attr="epoch")
+    with pytest.raises(JobConfigurationError, match=message):
+        build_portable_scheduler(
+            config, DNN_DESCRIPTOR, {"training": {"epochs": 3}}, paths
+        )
+
+
 @pytest.mark.parametrize(
     ("overrides", "message"),
     [
-        pytest.param({"profile": "local"}, "cluster profile", id="local-profile"),
+        pytest.param({"resume_from": "/checkpoint"}, "cannot resume", id="resume"),
         pytest.param({"operation": "predict"}, "fit operation", id="non-fit"),
     ],
 )
@@ -222,7 +482,7 @@ def _runner_for_trainable() -> PortableTuneRunner:
 
 
 @pytest.mark.parametrize(
-    "strategy,override,max_concurrent,expected_concurrent,search_alg",
+    "strategy,override,max_concurrent,expected_concurrent,search_alg,trainer_owns_workers",
     [
         pytest.param(
             DistributionStrategy.RAY_MAP_REDUCE,
@@ -230,6 +490,7 @@ def _runner_for_trainable() -> PortableTuneRunner:
             None,
             None,
             None,
+            False,
             id="core-declared",
         ),
         pytest.param(
@@ -238,6 +499,7 @@ def _runner_for_trainable() -> PortableTuneRunner:
             3,
             3,
             None,
+            False,
             id="core-requested-explicit-concurrency",
         ),
         pytest.param(
@@ -246,6 +508,7 @@ def _runner_for_trainable() -> PortableTuneRunner:
             None,
             1,
             None,
+            False,
             id="torch-default-concurrency",
         ),
         pytest.param(
@@ -254,6 +517,7 @@ def _runner_for_trainable() -> PortableTuneRunner:
             1,
             1,
             None,
+            False,
             id="torch-requested-single-trial",
         ),
         pytest.param(
@@ -262,6 +526,7 @@ def _runner_for_trainable() -> PortableTuneRunner:
             None,
             1,
             Searcher(),
+            False,
             id="torch-searcher-default-concurrency",
         ),
         pytest.param(
@@ -270,6 +535,7 @@ def _runner_for_trainable() -> PortableTuneRunner:
             1,
             None,
             ConcurrencyLimiter(Searcher(), max_concurrent=1),
+            False,
             id="torch-single-trial-limiter",
         ),
         pytest.param(
@@ -278,7 +544,17 @@ def _runner_for_trainable() -> PortableTuneRunner:
             None,
             1,
             None,
-            id="xgboost-leaves-requested-workers-to-ray-train",
+            True,
+            id="xgboost-automatic-leaves-workers-to-ray-train",
+        ),
+        pytest.param(
+            DistributionStrategy.FRAMEWORK_NATIVE,
+            True,
+            2,
+            2,
+            None,
+            False,
+            id="xgboost-standalone-preserves-parallel-trials",
         ),
     ],
 )
@@ -288,6 +564,7 @@ def test_tune_placement_and_concurrency_use_strategy(
     max_concurrent: int | None,
     expected_concurrent: int | None,
     search_alg: Searcher | SearchGenerator | None,
+    trainer_owns_workers: bool,
 ) -> None:
     declared = WorkerResources(num_cpus=1, memory_bytes=1024)
     requested = WorkerResources(num_cpus=2, memory_bytes=2048, custom={"worker": 1})
@@ -319,7 +596,10 @@ def test_tune_placement_and_concurrency_use_strategy(
         patch("ray.tune.with_resources") as with_resources,
         patch("tributo.training.portable_tune.Tuner") as tuner,
     ):
-        runner.run(run_config=tune.RunConfig(storage_path="/tmp/tune-test"))
+        runner.run(
+            run_config=tune.RunConfig(storage_path="/tmp/tune-test"),
+            trainer_owns_workers=trainer_owns_workers,
+        )
 
     selected = requested if override else declared
     bundle = {
@@ -329,11 +609,7 @@ def test_tune_placement_and_concurrency_use_strategy(
     }
     expected_bundles = (
         [{"CPU": 1}]
-        if strategy
-        in {
-            DistributionStrategy.RAY_TRAIN_TORCH,
-            DistributionStrategy.FRAMEWORK_NATIVE,
-        }
+        if strategy is DistributionStrategy.RAY_TRAIN_TORCH or trainer_owns_workers
         else [{"CPU": 1}, bundle, bundle]
     )
     assert with_resources.call_args.args[1].bundles == expected_bundles
@@ -390,7 +666,10 @@ def test_ray_train_tune_rejects_unbounded_concurrency_before_start(
         patch("tributo.training.portable_tune.Tuner") as tuner,
         pytest.raises(JobConfigurationError, match=message),
     ):
-        runner.run(run_config=tune.RunConfig(storage_path="/tmp/tune-test"))
+        runner.run(
+            run_config=tune.RunConfig(storage_path="/tmp/tune-test"),
+            trainer_owns_workers=trainer == "xgboost",
+        )
 
     tuner.assert_not_called()
 
@@ -952,19 +1231,23 @@ def test_xgboost_tune_search_paths_match_in_cli_and_sdk(
         encoding="utf-8",
     )
 
-    def plan_trial(runner: PortableTuneRunner, **kwargs: object) -> None:
+    def plan_trial(runner: PortableTuneRunner, **kwargs: object) -> list:
         trial = _trial_request(
             runner._request, {path: 3}, checkpoint_dir=str(tmp_path / "checkpoint")
         )
         plan = build_algorithm_dispatcher().plan(trial, runner._resolution_context)
         section, key = path.split(".")
         assert plan.algorithm_config[section][key] == 3
+        return []
 
     with (
         patch.object(
             PortableTuneRunner, "run", autospec=True, side_effect=plan_trial
         ) as run,
-        patch("tributo.training.portable_tune.extract_best_params", return_value={}),
+        patch(
+            "tributo.training.portable_tune.select_completed_trial",
+            return_value={"parameters": {}},
+        ),
         patch("tributo.algorithms.core.RayRuntimeManager") as manager,
     ):
         result = CliRunner().invoke(

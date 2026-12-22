@@ -9,6 +9,7 @@ from tributo.algorithms import AlgorithmBuilder
 from tributo.algorithms.api import (
     ContractBinding,
     ContractBindingSet,
+    DistributionSpec,
     DistributionStrategy,
     EnvironmentSpec,
     ExecutionMode,
@@ -26,6 +27,7 @@ from tributo.training.algorithm_spec import (
     DataLoadingMode,
     ProblemType,
     ResourceHints,
+    TuneIntermediateReporting,
     TuneObjective,
 )
 
@@ -96,7 +98,40 @@ def _available_tune_objectives(
     )
 
 
+def _tune_intermediate_reporting(
+    config: Mapping[str, object],
+    metric: str,
+    progress_attr: str,
+    _distribution: DistributionSpec,
+) -> TuneIntermediateReporting | None:
+    if progress_attr != "training_rounds" or metric not in _available_tune_objectives(
+        config, frozenset()
+    ):
+        return None
+    training = config.get("training", {})
+    if not isinstance(training, Mapping):
+        return None
+    rounds = training.get("num_rounds", 10)
+    interval = training.get("checkpoint_interval_rounds", 0)
+    patience = training.get("early_stopping_rounds")
+    if patience is not None and (
+        type(patience) is not int or type(interval) is not int or interval > patience
+    ):
+        return None
+    return TuneIntermediateReporting(
+        max_steps=rounds,
+        first_report=interval,
+        fixed_config_paths=(
+            "training.num_rounds",
+            "training.checkpoint_interval_rounds",
+            "training.early_stopping_rounds",
+            "model.eval_metric",
+        ),
+    )
+
+
 _SPEC = AlgorithmSpec(
+    automatic_tuning="trainer",
     name="xgboost",
     tune_objectives=(
         *_TRAIN_OBJECTIVES,
@@ -107,6 +142,7 @@ _SPEC = AlgorithmSpec(
     ),
     tune_native_metrics="model.eval_metric",
     tune_available_objectives=_available_tune_objectives,
+    tune_intermediate_reporting=_tune_intermediate_reporting,
     trainer_cls=None,
     version="1.0.0",
     default_config={},

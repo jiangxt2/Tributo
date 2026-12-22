@@ -8,6 +8,13 @@ submitted through Ray Jobs or KubeRay.
 Tributo configures Ray Train automatically for its training algorithms on both
 profiles.
 
+In execution JSON, use `inputs` to bind distinct datasets by role. XGBoost uses
+`train` and optionally `validation`. Tabular Torch uses `train` and optional
+`val` and `test` roles. Existing single-input configurations use `input`
+for the training dataset. To consume the winning parameters of an independent
+search, pass `--best-params` to `tributo algo run`.
+See [Tune hyperparameters](tuning.md#run-and-export-a-search-from-the-cli).
+
 ## Tune hyperparameters during training
 
 Add the optional `tuning` object to the same execution JSON used by
@@ -45,8 +52,8 @@ the default sample count therefore plan two trial fits and one formal fit.
 Use `num_samples`, `max_concurrent_trials`, and `time_budget_s` to manage the
 search budget. Concurrency limits peak trial allocation and the time budget
 applies to the search phase. Local Ray needs a CPU for the Tune driver in
-addition to the training workers. XGBoost and Torch run one trial at a time
-so Ray Train can reserve the workers. Run `tributo tune run` for standalone
+addition to the training workers. Automatic tuning with XGBoost or Torch runs
+one trial at a time so Ray Train can reserve the workers. Run `tributo tune run` for standalone
 experiments that end after parameter selection. LightGBM does not support the
 automatic tuning stage in `algo run`.
 

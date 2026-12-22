@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from functools import partial
+
 from tributo import __version__ as _VERSION
 from tributo.algorithms import AlgorithmBuilder
 from tributo.algorithms.api import (
     ContractBinding,
     ContractBindingSet,
     DistributedExactness,
+    DistributionSpec,
     EnvironmentSpec,
     ExecutionMode,
     ExecutionProfile,
@@ -22,6 +26,7 @@ from tributo.training.algorithm_spec import (
     AlgorithmSpec,
     Capability,
     ProblemType,
+    TuneIntermediateReporting,
     TuneObjective,
 )
 
@@ -68,18 +73,39 @@ def _contracts(
     )
 
 
+def _iterative_tune_reporting(
+    _config: Mapping[str, object],
+    metric: str,
+    _progress_attr: str,
+    distribution: DistributionSpec,
+    *,
+    reported_metric: str,
+) -> TuneIntermediateReporting | None:
+    policy = distribution.policy
+    if metric != reported_metric or not isinstance(policy, IterativeOptimizationPolicy):
+        return None
+    return TuneIntermediateReporting(max_steps=policy.max_rounds)
+
+
 def _spec(
     name: str,
     modes: tuple[ExecutionMode, ...],
     config_id: str,
     output_id: str,
 ) -> AlgorithmSpec:
+    iterative = ExecutionMode.ITERATIVE_OPTIMIZATION in modes
+    objective = (
+        TuneObjective("loss", "min")
+        if iterative
+        else TuneObjective("train-score", "max")
+    )
     return AlgorithmSpec(
         name=name,
-        tune_objectives=(
-            (TuneObjective("train-score", "max"),)
-            if name == "random_forest"
-            else (TuneObjective("loss", "min"),)
+        tune_objectives=(objective,),
+        tune_intermediate_reporting=(
+            partial(_iterative_tune_reporting, reported_metric=objective.name)
+            if iterative
+            else None
         ),
         trainer_cls=None,
         version="1.0.0",

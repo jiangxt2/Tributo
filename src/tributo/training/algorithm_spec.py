@@ -13,6 +13,8 @@ from tributo.util.annotations import PublicAPI
 if TYPE_CHECKING:
     from pydantic import BaseModel
 
+    from tributo.algorithms.api import DistributionSpec
+
 
 # ---------------------------------------------------------------------------
 # Problem type taxonomy
@@ -233,6 +235,22 @@ class TuneObjective:
     required_role: str | None = None
 
 
+@PublicAPI(stability="alpha")
+@dataclass(frozen=True)
+class TuneIntermediateReporting:
+    """Describe the training progress at which a Tune objective is reported.
+
+    Attributes:
+        max_steps: Training horizon in the requested progress unit.
+        first_report: First step at which the objective can be reported.
+        fixed_config_paths: Dot paths that must stay fixed across trials.
+    """
+
+    max_steps: int
+    first_report: int = 1
+    fixed_config_paths: tuple[str, ...] = ()
+
+
 @PublicAPI(stability="beta")
 @dataclass(frozen=True)
 class AlgorithmSpec:
@@ -282,9 +300,14 @@ class AlgorithmSpec:
             when no availability resolver is declared.
         tune_native_metrics: Config path containing explicitly selected native
             metric names, exposed as train and validation metrics.
+        automatic_tuning: Worker placement for automatic tuning, or unsupported.
         tune_available_objectives: Optional resolver called with the effective config
             and search paths. It returns emittable metrics in default preference order
             and rejects search paths that can change the metric set.
+        tune_intermediate_reporting: Optional resolver called with the effective
+            config, objective, progress attribute, and distribution declaration.
+            Return a reporting schedule or None when the objective cannot be
+            reported at the requested cadence.
     """
 
     # -- required fields -------------------------------------------------------
@@ -344,6 +367,14 @@ class AlgorithmSpec:
     tune_available_objectives: (
         Callable[[Mapping[str, Any], frozenset[str]], tuple[str, ...]] | None
     ) = None
+    tune_intermediate_reporting: (
+        Callable[
+            [Mapping[str, Any], str, str, DistributionSpec],
+            TuneIntermediateReporting | None,
+        ]
+        | None
+    ) = None
+    automatic_tuning: Literal["tune", "trainer", "unsupported"] = "tune"
 
     def __post_init__(self) -> None:
         # Runtime plugin entry points are not type-checked. Normalize valid
@@ -393,6 +424,12 @@ class AlgorithmSpec:
             raise ValueError(
                 "A Tune objective availability resolver requires declared objectives"
             )
+        if self.tune_intermediate_reporting is not None and not callable(
+            self.tune_intermediate_reporting
+        ):
+            raise ValueError("Tune intermediate reporting resolver must be callable")
+        if self.automatic_tuning not in ("tune", "trainer", "unsupported"):
+            raise ValueError("automatic_tuning must be tune, trainer, or unsupported")
         object.__setattr__(self, "tune_objectives", objectives)
         object.__setattr__(self, "operations", tuple(self.operations))
         object.__setattr__(self, "data_modalities", tuple(self.data_modalities))

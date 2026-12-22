@@ -43,6 +43,7 @@ def _binding(contract_id: str, digest: str, validator: str) -> ContractBinding:
 
 
 _SPEC = AlgorithmSpec(
+    automatic_tuning="unsupported",
     name="lightgbm",
     tune_objectives=(TuneObjective("train-loss", "min"),),
     trainer_cls=None,

@@ -14,6 +14,7 @@ associatively
 ArtifactModelImporter
 ArtifactModelReference
 atomicity
+attr
 auth
 autodoc
 backend
@@ -38,6 +39,7 @@ callbacks
 canonical
 checkpoint
 checkpoints
+CI
 classvars
 CLI
 ClickHouse
@@ -191,6 +193,7 @@ onnxmltools
 opset
 OutputBindingSpec
 Parquet
+params
 ParquetSourceConfig
 ParquetResultSinkRequest
 parsers

@@ -106,7 +106,7 @@ profiles, worker counts, and native options keep their existing stability levels
 
 | Capability | Status | Boundary |
 | --- | --- | --- |
-| Ray Tune | Alpha | Portable, capability-gated algorithms only |
+| Ray Tune | Alpha | Fit-only trials for capability-gated algorithms. CLI supports local and attached drivers and JSON parameter handoff to formal training. ASHA requires a supported intermediate objective. |
 | Ray Train runtime | V2 | Tributo selects V2 for the Ray Train-backed algorithms it launches |
 | Ray Data feature preprocessing | Alpha | Built-in tabular algorithms share the native Ray pipeline. X-Learner fits each fold independently. Model input contracts determine which Ray output types are usable. |
 | Portable distributed execution | Alpha | Explicit collective, framework-native, and bounded tree-MapReduce strategies; owned local and attached cluster profiles share one contract |
