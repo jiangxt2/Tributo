@@ -29,6 +29,7 @@ from tributo.algorithms.api.models import (
 from tributo.algorithms.api.torch_runtime import (
     TorchStageRunIdentity,
 )
+from tributo.training.tune_config import TrainingTuningConfig
 from tributo.util.annotations import PublicAPI
 
 _DIGEST = re.compile(r"^[0-9a-f]{64}$")
@@ -87,6 +88,7 @@ class ExecutionRequest:
     resources_per_worker: WorkerResources | None = None
     resume_from: str | None = None
     cpu_io: CpuIOConfig | None = None
+    tuning: TrainingTuningConfig | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.algorithm_request, AlgorithmRequest):
@@ -116,6 +118,10 @@ class ExecutionRequest:
             _non_empty(self.resume_from, "resume_from")
         if self.cpu_io is not None and not isinstance(self.cpu_io, CpuIOConfig):
             raise AlgorithmConfigurationError("cpu_io must be a CpuIOConfig")
+        if self.tuning is not None and not isinstance(
+            self.tuning, TrainingTuningConfig
+        ):
+            raise AlgorithmConfigurationError("tuning must be a TrainingTuningConfig")
 
 
 @PublicAPI(stability="alpha")

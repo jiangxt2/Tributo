@@ -94,7 +94,11 @@ def test_distributed_ingestion_image_uses_locked_project_dependencies() -> None:
     assert versions["RAY_IMAGE"].startswith(
         f"rayproject/ray:{versions['RAY_VERSION']}-py312@sha256:"
     )
-    assert profile["base_image"] == versions["RAY_IMAGE"]
+    assert profile["python_version"] == "3.13"
+    assert profile["base_image"].startswith(
+        f"rayproject/ray:{versions['RAY_VERSION']}-py313@sha256:"
+    )
+    assert profile["base_image_mirror"] == profile["base_image"]
     assert profile["dependency_mode"] == "host-uv-export"
     assert profile["uv_version"] == versions["UV_VERSION"]
     assert profile["minio_image"] == versions["MINIO_IMAGE"]

@@ -675,6 +675,7 @@ class TestAlgoRun:
                 outputs={"bundle_uri": "/tmp/bundles/bundle"},
             ),
             execution_receipt=receipt,
+            tuning=None,
         )
         fake_dispatcher = SimpleNamespace(execute=Mock(return_value=fake_result))
 
@@ -687,11 +688,105 @@ class TestAlgoRun:
         assert result.exit_code == 0, result.output
         payload = json.loads(result.stdout)
         assert payload["status"] == "succeeded"
+        assert "tuning" not in payload
         assert payload["execution_receipt"]["execution_profile"] == "local"
         request = fake_dispatcher.execute.call_args.args[0]
         assert request.algorithm_request.input_bindings.primary.label_name == label
         manager = build_dispatcher.call_args.kwargs["runtime_manager"]
         assert manager._default_local_options.num_cpus == 1.0
+
+    def test_run_passes_named_inputs_and_tuning_to_sdk(self, runner, run_config):
+        from tributo.algorithms.api import AlgorithmExecutionResult
+
+        path = run_config[-1]
+        with open(path, encoding="utf-8") as stream:
+            config = json.load(stream)
+        train = config.pop("input")
+        validation = {
+            **train,
+            "ingestion": {
+                "source": {"type": "parquet", "path": "validation.parquet"},
+                "engine": "ray",
+            },
+        }
+        config["inputs"] = {"train": train, "validation": validation}
+        config["tuning"] = {
+            "enabled": True,
+            "search_space": {
+                "model.max_depth": {"type": "grid_search", "values": [2, 3]}
+            },
+        }
+        with open(path, "w", encoding="utf-8") as stream:
+            json.dump(config, stream)
+
+        summary = {
+            "parameters": {"model.max_depth": 3},
+            "metric": "loss",
+            "objective_value": 0.1,
+        }
+        with patch(
+            "tributo.algorithms.composition.build_algorithm_dispatcher"
+        ) as build:
+            execute = build.return_value.execute
+            execute.return_value = SimpleNamespace(
+                run_id="run-1",
+                plan_id="a" * 64,
+                execution=AlgorithmExecutionResult(
+                    status="succeeded", metrics={"loss": 0.2}
+                ),
+                execution_receipt=Mock(to_dict=Mock(return_value={})),
+                tuning=summary,
+            )
+
+            def execute_with_progress(*args, **kwargs):
+                print("Ray Tune experiment configuration")
+                return execute.return_value
+
+            execute.side_effect = execute_with_progress
+            result = runner.invoke(main, run_config)
+        assert result.exit_code == 0, result.output
+        assert "Ray Tune experiment configuration" in result.stderr
+        payload = json.loads(result.stdout)
+        assert payload["tuning"] == summary
+        assert payload["metrics"] == {"loss": 0.2}
+        request, context = execute.call_args.args
+        assert request.tuning.enabled
+        bindings = request.algorithm_request.input_bindings
+        assert bindings.get("train").reference != bindings.get("validation").reference
+        assert set(context.values) == {
+            binding.reference for binding in bindings.bindings
+        }
+
+    def test_run_rejects_tuning_with_validation_and_test_from_same_source(
+        self, runner, run_config
+    ) -> None:
+        path = Path(run_config[-1])
+        config = json.loads(path.read_text(encoding="utf-8"))
+        train = config.pop("input")
+        validation = {
+            **train,
+            "ingestion": {
+                "source": {"type": "parquet", "path": "held-out.parquet"},
+                "engine": "ray",
+            },
+        }
+        config.update(
+            algorithm="dnn",
+            inputs={"train": train, "val": validation, "test": validation},
+            tuning={
+                "enabled": True,
+                "search_space": {"training.lr": {"type": "choice", "values": [0.01]}},
+            },
+        )
+        path.write_text(json.dumps(config), encoding="utf-8")
+
+        with patch(
+            "tributo.algorithms.composition.build_algorithm_dispatcher"
+        ) as build:
+            result = runner.invoke(main, run_config)
+        assert result.exit_code == 1
+        assert "Tune requires a separate test input" in result.output
+        build.assert_not_called()
 
     def test_run_rejects_local_runtime_for_cluster(self, runner, tmp_path) -> None:
         config_file = tmp_path / "execution.json"

@@ -611,6 +611,12 @@ class AlgorithmDispatcher:
         fit_only: bool = False,
     ) -> ResolvedAlgorithmPlan:
         """Resolve a request without loading code or opening runtime input."""
+        if (
+            isinstance(request, ExecutionRequest)
+            and request.tuning is not None
+            and request.tuning.enabled
+        ):
+            raise AlgorithmConfigurationError("enabled tuning requires execute()")
         return self._planner.plan(request, context, fit_only)
 
     def explain(
@@ -619,6 +625,12 @@ class AlgorithmDispatcher:
         context: InputResolutionContext | None = None,
     ) -> dict[str, object]:
         """Return a credential-free deterministic plan projection."""
+        if (
+            isinstance(request, ExecutionRequest)
+            and request.tuning is not None
+            and request.tuning.enabled
+        ):
+            raise AlgorithmConfigurationError("enabled tuning requires execute()")
         return self._planner.explain(request, context)
 
     @reporting_operation
@@ -632,6 +644,26 @@ class AlgorithmDispatcher:
         cancelled: bool = False,
     ) -> AlgorithmRunResult:
         """Plan and execute one bounded request."""
+        if (
+            isinstance(request, ExecutionRequest)
+            and request.tuning is not None
+            and request.tuning.enabled
+        ):
+            from tributo.training.training_tuning import tune_training_request
+
+            if cancelled:
+                raise AlgorithmExecutionError("training was cancelled before tuning")
+            base = replace(request, tuning=None)
+            base_plan = self.plan(base, resolution_context)
+            with tune_training_request(
+                request, base_plan, context, resolution_context, self._runtime_manager
+            ) as (selected, summary):
+                result = self.execute_plan(
+                    self.plan(selected, resolution_context),
+                    context,
+                    artifacts=artifacts,
+                )
+                return replace(result, tuning=summary)
         plan = self.plan(request, resolution_context)
         return self.execute_plan(
             plan,

@@ -232,6 +232,7 @@ def _trial_request(
             algorithm_config=config,
         ),
         resume_from=None,
+        tuning=None,
     )
 
 
@@ -571,8 +572,13 @@ class PortableTuneRunner:
         self,
         *,
         run_config: RunConfig,
+        trainer_owns_workers: bool = False,
     ) -> ResultGrid:
-        """Run fit-only trials and return Ray Tune's immutable ResultGrid."""
+        """Run fit-only trials and return Ray Tune's immutable ResultGrid.
+
+        Set trainer_owns_workers when the caller delegates worker placement to
+        the trainer. Tune reserves a driver and runs one trial at a time.
+        """
         if not ray.is_initialized():
             raise JobExecutionError(
                 "portable Tune requires an initialized Ray cluster connection"
@@ -591,24 +597,32 @@ class PortableTuneRunner:
         distribution = self._descriptor.registration.distribution_spec
         assert distribution is not None
         bundles: list[dict[str, float]] = [{"CPU": 1}]
-        if distribution.strategy is DistributionStrategy.RAY_TRAIN_TORCH:
+        if (
+            distribution.strategy is DistributionStrategy.RAY_TRAIN_TORCH
+            or trainer_owns_workers
+        ):
+            trainer = (
+                "Torch"
+                if distribution.strategy is DistributionStrategy.RAY_TRAIN_TORCH
+                else "trainer-owned"
+            )
             # Multiple Tune drivers could starve Ray Train's worker groups.
             if tune_config.max_concurrent_trials not in (None, 1):
                 raise JobConfigurationError(
-                    "portable Torch Tune requires max_concurrent_trials=1 or None"
+                    f"portable {trainer} Tune requires max_concurrent_trials=1 or None"
                 )
             search_alg = tune_config.search_alg
             if isinstance(search_alg, ConcurrencyLimiter):
                 if search_alg.max_concurrent != 1:
                     raise JobConfigurationError(
-                        "portable Torch Tune requires ConcurrencyLimiter(max_concurrent=1)"
+                        f"portable {trainer} Tune requires ConcurrencyLimiter(max_concurrent=1)"
                     )
                 tune_config.max_concurrent_trials = None
             elif search_alg is None or isinstance(search_alg, Searcher):
                 tune_config.max_concurrent_trials = 1
             else:
                 raise JobConfigurationError(
-                    "portable Torch Tune requires the default search algorithm or a Ray Searcher"
+                    f"portable {trainer} Tune requires the default search algorithm or a Ray Searcher"
                 )
         else:
             resources = (

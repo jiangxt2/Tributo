@@ -21,6 +21,7 @@ from tributo._common.cpu_io import CpuIOConfig
 from tributo.algorithms.api import AlgorithmOperation, ExecutionProfile
 from tributo.algorithms.api.artifacts import AlgorithmArtifact, ImageProfile
 from tributo.data import IngestionRequest
+from tributo.training.tune_config import TrainingTuningConfig
 from tributo.util.annotations import PublicAPI
 
 
@@ -197,6 +198,7 @@ class AlgorithmExecutionConfig(StrictConfigModel):
     resume_from: str | None = None
     cpu_io: CpuIOConfig | None = None
     inputs: dict[str, AlgorithmInputConfig] | None = None
+    tuning: TrainingTuningConfig | None = None
 
     @model_validator(mode="after")
     def validate_profile_options(self) -> AlgorithmExecutionConfig:

@@ -27,10 +27,12 @@ from tributo._common.logging import bootstrap_logging
 from tributo._common.reporting.config import ReportingError
 from tributo._common.reporting.session import session_scope
 from tributo.exceptions import (
+    BundleExportError,
     DataSourceError,
     JobConfigurationError,
     JobExecutionError,
     PostPublishCallbackError,
+    TrainingTuningError,
     TributoError,
 )
 from tributo.job import TributoClient
@@ -1590,6 +1592,19 @@ def algo_validate(algo_name: str, config_path: str):
     click.echo(f"Config is valid for algorithm '{algo_name}'.")
 
 
+def _validate_tuning_test_input(execution_config: AlgorithmExecutionConfig) -> None:
+    """Keep a configured test dataset separate from all inputs used to tune."""
+    inputs = execution_config.inputs
+    if inputs is None or "test" not in inputs:
+        return
+    test_ingestion = inputs["test"].ingestion
+    if any(
+        role != "test" and source.ingestion == test_ingestion
+        for role, source in inputs.items()
+    ):
+        raise JobConfigurationError("Tune requires a separate test input")
+
+
 def _algorithm_execution_inputs(
     execution_config: AlgorithmExecutionConfig,
 ) -> tuple[ExecutionRequest, InputExecutionContext, InputResolutionContext]:
@@ -1654,6 +1669,7 @@ def _algorithm_execution_inputs(
         ),
         resume_from=execution_config.resume_from,
         cpu_io=execution_config.cpu_io,
+        tuning=execution_config.tuning,
     )
     return (
         request,
@@ -1740,6 +1756,7 @@ def algo_run(
     from tributo.data.ingestion import (
         _diagnose_failure,
         _diagnostic_error_type,
+        _explicit_failure_chain,
         _FailureDiagnostic,
     )
 
@@ -1774,6 +1791,10 @@ def algo_run(
             raw_config = dict(raw_config)
             raw_config["profile"] = expected_profile
         execution_config = AlgorithmExecutionConfig.model_validate(raw_config)
+        if execution_config.tuning is not None and execution_config.tuning.enabled:
+            _validate_tuning_test_input(execution_config)
+    except JobConfigurationError as exc:
+        raise click.ClickException(str(exc)) from exc
     except ValidationError as exc:
         diagnostics = "; ".join(
             f"{'.'.join(str(item) for item in error['loc'])}: {error['msg']}"
@@ -1816,11 +1837,18 @@ def algo_run(
         )
         try:
             dispatcher = build_algorithm_dispatcher(runtime_manager=manager)
-            result = dispatcher.execute(
-                request,
-                input_context,
-                resolution_context=resolution_context,
+            # Tune can emit a console summary even at its silent verbosity.
+            workload_output = (
+                redirect_stdout(sys.stderr)
+                if request.tuning is not None and request.tuning.enabled
+                else nullcontext()
             )
+            with workload_output:
+                result = dispatcher.execute(
+                    request,
+                    input_context,
+                    resolution_context=resolution_context,
+                )
         except Exception as exc:
             # Let the training runtime select Ray Train before its first import.
             from ray.train.v2.api.exceptions import TrainingFailedError
@@ -1828,10 +1856,18 @@ def algo_run(
             if not isinstance(exc, (TributoError, RayError, TrainingFailedError)):
                 raise
             category = "execution"
+            stage = "execute"
             if isinstance(exc, JobConfigurationError):
                 category = "configuration"
             elif isinstance(exc, DataSourceError):
                 category = "input"
+            elif isinstance(exc, TrainingTuningError):
+                stage = "tuning"
+            elif any(
+                isinstance(error, (BundleExportError, PostPublishCallbackError))
+                for error in _explicit_failure_chain(exc)
+            ):
+                stage = "publication"
             detail = (
                 "Ray execution error"
                 if isinstance(exc, (RayError, TrainingFailedError))
@@ -1840,7 +1876,7 @@ def algo_run(
             diagnostic = (
                 _diagnose_train_failure(exc)
                 if isinstance(exc, TrainingFailedError)
-                else _diagnose_failure(exc, stage="execute", category=category)
+                else _diagnose_failure(exc, stage=stage, category=category)
             )
             raise _AlgorithmRunFailure(
                 f"Distributed algorithm execution failed: {detail}",
@@ -1876,6 +1912,11 @@ def algo_run(
                     "metrics": deep_thaw(result.execution.metrics),
                     "outputs": deep_thaw(result.execution.outputs),
                     "execution_receipt": receipt.to_dict(),
+                    **(
+                        {"tuning": deep_thaw(result.tuning)}
+                        if result.tuning is not None
+                        else {}
+                    ),
                 },
                 indent=2,
                 sort_keys=True,
@@ -2122,16 +2163,12 @@ def tune_run(
             raise JobConfigurationError("Tune requires the fit operation")
         if execution_config.resume_from is not None:
             raise JobConfigurationError("Portable Tune cannot resume training")
+        _validate_tuning_test_input(execution_config)
         trial_inputs = execution_config.inputs
         if trial_inputs is not None and "test" in trial_inputs:
-            test_input = trial_inputs["test"]
             trial_inputs = {
                 role: data for role, data in trial_inputs.items() if role != "test"
             }
-            if any(
-                data.ingestion == test_input.ingestion for data in trial_inputs.values()
-            ):
-                raise JobConfigurationError("Tune requires a separate test input")
         request, input_context, resolution_context = _algorithm_execution_inputs(
             execution_config.model_copy(
                 update={"profile": ExecutionProfile.CLUSTER, "inputs": trial_inputs}

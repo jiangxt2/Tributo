@@ -265,11 +265,20 @@ def test_host_uv_profile_warns_on_version_difference_and_hashes_export(
 
 @pytest.mark.parametrize("enabled", [False, True])
 @pytest.mark.parametrize("platform", ["linux/arm64", "linux/amd64"])
+@pytest.mark.parametrize(
+    ("python_version", "directory"), [("3.12", "cpu"), ("3.13", "cpu-py313")]
+)
 def test_cpu_profile_routing_and_version_preflight(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, enabled: bool, platform: str
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    enabled: bool,
+    platform: str,
+    python_version: str,
+    directory: str,
 ) -> None:
     profile = _write_host_uv_profile(tmp_path)
     profile.definition["torch_cpu"] = enabled
+    profile.definition["python_version"] = python_version
     content = b"torch==2.13.0+cpu --hash=sha256:" + b"a" * 64 + b"\n"
     observed = []
 
@@ -285,9 +294,10 @@ def test_cpu_profile_routing_and_version_preflight(
     identity = tributo_it.runtime_identity(profile, platform)
     expected = enabled and platform == "linux/arm64"
     assert observed[0]["cpu_profile"] == (
-        tmp_path / "docker/tributo-runtime/cpu" if expected else None
+        tmp_path / "docker" / "tributo-runtime" / directory if expected else None
     )
     assert observed[0]["platform"] == platform
+    assert observed[0]["python_version"] == python_version
     code = tributo_it._version_check_code(identity)
     assert ("assert metadata.version('torch') == '2.13.0+cpu'" in code) is expected
     assert ("assert torch.version.cuda is None" in code) is expected
@@ -405,6 +415,7 @@ def test_host_uv_build_inputs_prepare_only_the_ray_base(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     profile = _write_host_uv_profile(tmp_path)
+    profile.definition["python_version"] = "3.13"
     _fake_host_uv(monkeypatch, version="0.11.23")
     identity = tributo_it.runtime_identity(profile, "linux/arm64")
     prepared: list[dict[str, str]] = []
@@ -417,12 +428,12 @@ def test_host_uv_build_inputs_prepare_only_the_ray_base(
     assert tributo_it._prepare_runtime_build_inputs(
         identity,
         build_input_mode=tributo_it.RuntimeBuildInputMode.LOCAL_MIRROR,
-    ) == (tributo_it.LOCAL_RUNTIME_BASE_IMAGE, None)
+    ) == (f"tributo-ray-base:{RAY_VERSION}-py313", None)
     assert prepared == [
         {
             "mirror": profile.base_image_mirror,
             "canonical": profile.base_image,
-            "local": tributo_it.LOCAL_RUNTIME_BASE_IMAGE,
+            "local": f"tributo-ray-base:{RAY_VERSION}-py313",
             "platform": "linux/arm64",
         }
     ]
@@ -531,14 +542,14 @@ def test_runtime_build_inputs_default_to_verified_local_mirror_tags(
     )
 
     assert inputs == (
-        tributo_it.LOCAL_RUNTIME_BASE_IMAGE,
+        f"tributo-ray-base:{RAY_VERSION}-py312",
         tributo_it.LOCAL_RUNTIME_UV_IMAGE,
     )
     assert prepared == [
         {
             "mirror": profile.base_image_mirror,
             "canonical": profile.base_image,
-            "local": tributo_it.LOCAL_RUNTIME_BASE_IMAGE,
+            "local": f"tributo-ray-base:{RAY_VERSION}-py312",
             "platform": "linux/amd64",
         },
         {
@@ -577,6 +588,45 @@ def test_canonical_runtime_build_inputs_bypass_daemon_local_tags(
         identity,
         build_input_mode=tributo_it.RuntimeBuildInputMode.CANONICAL,
     ) == (profile.base_image, profile.uv_image)
+
+
+@pytest.mark.parametrize(
+    ("architecture", "digest", "error"),
+    [
+        pytest.param("arm64", "a" * 64, None, id="matching-cache"),
+        pytest.param("amd64", "a" * 64, "platform mismatch", id="wrong-platform"),
+        pytest.param("arm64", "b" * 64, "digest mismatch", id="wrong-digest"),
+    ],
+)
+def test_prepare_mirrored_image_validates_cached_image_before_tagging(
+    monkeypatch: pytest.MonkeyPatch,
+    architecture: str,
+    digest: str,
+    error: str | None,
+) -> None:
+    source = "example:1@sha256:" + "a" * 64
+    local = "tributo-ray-base:local-test"
+    commands: list[list[str]] = []
+    monkeypatch.setattr(
+        tributo_it,
+        "_image_inspect",
+        lambda _reference: {
+            "Os": "linux",
+            "Architecture": architecture,
+            "RepoDigests": [f"example@sha256:{digest}"],
+        },
+    )
+    monkeypatch.setattr(tributo_it, "_run", lambda args: commands.append(args))
+    expectation = (
+        nullcontext()
+        if error is None
+        else pytest.raises(tributo_it.TributoITError, match=error)
+    )
+    with expectation:
+        tributo_it._prepare_mirrored_image(
+            mirror=source, canonical=source, local=local, platform="linux/arm64"
+        )
+    assert commands == ([["docker", "tag", source, local]] if error is None else [])
 
 
 def test_docker_command_environment_removes_pandafan_proxy_variables(

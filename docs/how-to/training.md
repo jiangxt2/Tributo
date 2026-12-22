@@ -15,6 +15,48 @@ for the training dataset. To consume the winning parameters of an independent
 search, pass `--best-params` to `tributo algo run`.
 See [Tune hyperparameters](tuning.md#run-and-export-a-search-from-the-cli).
 
+## Tune hyperparameters during training
+
+Add the optional `tuning` object to the same execution JSON used by
+`tributo algo run`. For example, an XGBoost classifier with separate
+`inputs.train` and `inputs.validation` bindings can minimize validation log
+loss across two values of `model.max_depth`.
+
+```json
+{
+  "enabled": true,
+  "search_space": {
+    "model.max_depth": {"type": "grid_search", "values": [3, 5]}
+  },
+  "metric": "validation-logloss",
+  "mode": "min",
+  "max_concurrent_trials": 1
+}
+```
+
+Both training modes accept the original single `input` or named `inputs`
+containing a `train` binding. Set `enabled` to `false` or omit `tuning` for
+ordinary training. The SDK accepts the same settings through
+`ExecutionRequest.tuning` with `tributo.training.TrainingTuningConfig`.
+
+Use the same SDK call, CLI command, and Bundle loading procedure with either
+mode. The optional `tuning` result contains the selected parameters, objective
+name and value, direction, and trial ID when available. The usual metrics and
+Bundle reference come from formal training. If tuning fails or every trial is
+ineligible, the request fails before formal training.
+
+Automatic tuning uses the Ray Tune default search and FIFO scheduling. Each
+trial fits the model without publishing a Bundle. The winning parameters lead
+to one additional fit and the usual Bundle publication. Two grid values with
+the default sample count therefore plan two trial fits and one formal fit.
+Use `num_samples`, `max_concurrent_trials`, and `time_budget_s` to manage the
+search budget. Concurrency limits peak trial allocation and the time budget
+applies to the search phase. Local Ray needs a CPU for the Tune driver in
+addition to the training workers. Automatic tuning with XGBoost or Torch runs
+one trial at a time so Ray Train can reserve the workers. Run `tributo tune run` for standalone
+experiments that end after parameter selection. LightGBM does not support the
+automatic tuning stage in `algo run`.
+
 ## Keep storage I/O on CPU nodes
 
 For a Ray cluster with a separate storage-accessible CPU pool, set the

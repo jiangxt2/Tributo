@@ -10,9 +10,9 @@ naming conflicts with Ray's ray.tune.TuneConfig.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from tributo.util.annotations import PublicAPI
 
@@ -20,6 +20,28 @@ if TYPE_CHECKING:
     from ray.tune.schedulers import TrialScheduler
 
     from tributo.algorithms.api import DistributedAlgorithmDescriptor
+
+
+@PublicAPI(stability="alpha")
+class TrainingTuningConfig(BaseModel):
+    """Optional search settings for a single formal training request."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
+
+    enabled: bool = False
+    search_space: dict[str, Any] = Field(default_factory=dict)
+    metric: str | None = Field(default=None, min_length=1)
+    mode: Literal["min", "max"] | None = None
+    num_samples: int = Field(default=1, ge=1)
+    max_concurrent_trials: int | None = Field(default=None, ge=1)
+    time_budget_s: float | None = Field(default=None, gt=0)
+
+    @model_validator(mode="after")
+    def validate_search_space(self) -> TrainingTuningConfig:
+        """Require a search space when the stage is active."""
+        if self.enabled and not self.search_space:
+            raise ValueError("enabled tuning requires a non-empty search_space")
+        return self
 
 
 @PublicAPI(stability="beta")

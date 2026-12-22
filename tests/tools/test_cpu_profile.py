@@ -10,15 +10,31 @@ from pathlib import Path
 import pytest
 
 from tools import generate_cpu_profile as generator
-from tools.host_uv_export import _cpu_export_root
+from tools.host_uv_export import HostUVExportError, _cpu_export_root
 
 
-def test_checked_in_cpu_profile_matches_repository_inputs() -> None:
+@pytest.mark.parametrize(
+    ("name", "python_version", "wheel_tag", "wheel_sha256"),
+    [
+        ("cpu", "3.12", "cp312", generator.TORCH_SHA256),
+        ("cpu-py313", "3.13", "cp313", generator.TORCH_PY313_SHA256),
+    ],
+)
+def test_checked_in_cpu_profile_matches_repository_inputs(
+    name: str, python_version: str, wheel_tag: str, wheel_sha256: str
+) -> None:
+    profile = generator.PROFILE.with_name(name)
     assert (
-        _cpu_export_root(generator.ROOT, generator.PROFILE, "linux/arm64")
-        == generator.PROFILE.resolve()
+        _cpu_export_root(generator.ROOT, profile, "linux/arm64", python_version)
+        == profile.resolve()
     )
-    packages = tomllib.loads((generator.PROFILE / "uv.lock").read_text())["package"]
+    with pytest.raises(HostUVExportError, match="target platform or Python version"):
+        other_version = "3.13" if python_version == "3.12" else "3.12"
+        _cpu_export_root(generator.ROOT, profile, "linux/arm64", other_version)
+    manifest = json.loads((profile / "profile.json").read_text())
+    assert f"-{wheel_tag}-{wheel_tag}-" in manifest["torch_url"]
+    assert manifest["torch_sha256"] == wheel_sha256
+    packages = tomllib.loads((profile / "uv.lock").read_text())["package"]
     names = {package["name"]: package["version"] for package in packages}
     baseline = tomllib.loads((generator.ROOT / "uv.lock").read_text())["package"]
     assert names["xgboost-cpu"] == next(

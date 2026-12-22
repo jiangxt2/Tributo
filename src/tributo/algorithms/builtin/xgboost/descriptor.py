@@ -131,6 +131,7 @@ def _tune_intermediate_reporting(
 
 
 _SPEC = AlgorithmSpec(
+    automatic_tuning="trainer",
     name="xgboost",
     tune_objectives=(
         *_TRAIN_OBJECTIVES,

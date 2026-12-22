@@ -300,6 +300,7 @@ class AlgorithmSpec:
             when no availability resolver is declared.
         tune_native_metrics: Config path containing explicitly selected native
             metric names, exposed as train and validation metrics.
+        automatic_tuning: Worker placement for automatic tuning, or unsupported.
         tune_available_objectives: Optional resolver called with the effective config
             and search paths. It returns emittable metrics in default preference order
             and rejects search paths that can change the metric set.
@@ -373,6 +374,7 @@ class AlgorithmSpec:
         ]
         | None
     ) = None
+    automatic_tuning: Literal["tune", "trainer", "unsupported"] = "tune"
 
     def __post_init__(self) -> None:
         # Runtime plugin entry points are not type-checked. Normalize valid
@@ -426,6 +428,8 @@ class AlgorithmSpec:
             self.tune_intermediate_reporting
         ):
             raise ValueError("Tune intermediate reporting resolver must be callable")
+        if self.automatic_tuning not in ("tune", "trainer", "unsupported"):
+            raise ValueError("automatic_tuning must be tune, trainer, or unsupported")
         object.__setattr__(self, "tune_objectives", objectives)
         object.__setattr__(self, "operations", tuple(self.operations))
         object.__setattr__(self, "data_modalities", tuple(self.data_modalities))

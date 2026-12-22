@@ -104,7 +104,13 @@ def test_dockerfiles_and_compose_consume_the_version_contract() -> None:
     profile = load_profile("data-ingestion", root=ROOT).definition
     versions = load_it_component_versions()
 
-    assert profile["base_image"] == versions["RAY_IMAGE"]
+    assert profile["python_version"] == "3.13"
+    ray_version = re.escape(versions["RAY_VERSION"])
+    assert re.fullmatch(
+        rf"rayproject/ray:{ray_version}-py313@sha256:[0-9a-f]{{64}}",
+        profile["base_image"],
+    )
+    assert profile["base_image_mirror"] == profile["base_image"]
     assert profile["dependency_mode"] == "host-uv-export"
     assert profile["torch_cpu"] is True
     assert profile["uv_version"] == versions["UV_VERSION"]
