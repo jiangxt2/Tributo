@@ -8,6 +8,13 @@ submitted through Ray Jobs or KubeRay.
 Tributo configures Ray Train automatically for its training algorithms on both
 profiles.
 
+In execution JSON, use `inputs` to bind distinct datasets by role. XGBoost uses
+`train` and optionally `validation`. Tabular Torch uses `train` and optional
+`val` and `test` roles. Existing single-input configurations use `input`
+for the training dataset. To consume the winning parameters of an independent
+search, pass `--best-params` to `tributo algo run`.
+See [Tune hyperparameters](tuning.md#run-and-export-a-search-from-the-cli).
+
 ## Keep storage I/O on CPU nodes
 
 For a Ray cluster with a separate storage-accessible CPU pool, set the

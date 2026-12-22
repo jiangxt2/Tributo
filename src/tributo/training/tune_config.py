@@ -9,9 +9,17 @@ naming conflicts with Ray's ray.tune.TuneConfig.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from typing import TYPE_CHECKING, Any
+
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from tributo.util.annotations import PublicAPI
+
+if TYPE_CHECKING:
+    from ray.tune.schedulers import TrialScheduler
+
+    from tributo.algorithms.api import DistributedAlgorithmDescriptor
 
 
 @PublicAPI(stability="beta")
@@ -98,4 +106,97 @@ class TuneSearchConfig(BaseModel):
     fail_fast: bool = Field(
         default=False,
         description="Abort immediately on first trial failure",
+    )
+
+
+def build_portable_scheduler(
+    config: TuneSearchConfig,
+    descriptor: DistributedAlgorithmDescriptor,
+    effective_config: Mapping[str, Any],
+    search_paths: frozenset[str],
+) -> TrialScheduler:
+    """Build a scheduler only when the objective is available at its required cadence."""
+    from ray.tune.schedulers import ASHAScheduler
+
+    from tributo.algorithms.api import (
+        DistributionStrategy,
+        FrameworkNativePolicy,
+        IterativeOptimizationPolicy,
+    )
+    from tributo.exceptions import JobConfigurationError
+    from tributo.training._tune_common import _SCHEDULER_MAP
+
+    if config.scheduler != "asha":
+        if config.scheduler_max_t is not None:
+            raise JobConfigurationError("scheduler_max_t requires ASHA")
+        return _SCHEDULER_MAP[config.scheduler]()
+    if config.progress_attr is None:
+        raise JobConfigurationError("ASHA requires a progress attribute")
+
+    distribution = descriptor.registration.distribution_spec
+    strategy = distribution.strategy if distribution is not None else None
+    policy = distribution.policy if distribution is not None else None
+    training = effective_config.get("training", {})
+    if not isinstance(training, Mapping):
+        raise JobConfigurationError("training must be a mapping")
+    relevant_paths: tuple[str, ...] = ()
+    steps: object = None
+    first_report: object = 1
+    if (
+        isinstance(policy, FrameworkNativePolicy)
+        and policy.framework == "xgboost-rabit"
+    ):
+        if config.progress_attr == "training_rounds" and config.metric.startswith(
+            ("train-", "validation-")
+        ):
+            steps = training.get("num_rounds", 10)
+            first_report = training.get("checkpoint_interval_rounds", 0)
+            relevant_paths = (
+                "training.num_rounds",
+                "training.checkpoint_interval_rounds",
+                "training.early_stopping_rounds",
+                "model.eval_metric",
+            )
+            patience = training.get("early_stopping_rounds")
+            if (
+                patience is not None
+                and isinstance(first_report, int)
+                and (not isinstance(patience, int) or first_report > patience)
+            ):
+                first_report = 0
+    elif (
+        strategy is DistributionStrategy.RAY_TRAIN_TORCH
+        and config.metric == "train_loss"
+    ):
+        if descriptor.name in {"dnn", "pu"}:
+            steps = training.get("epochs", 1)
+            relevant_paths = ("training.epochs",)
+    elif isinstance(policy, IterativeOptimizationPolicy):
+        if (descriptor.name, config.metric) in {
+            ("kmeans", "inertia"),
+            ("linear_regression", "loss"),
+            ("logistic_regression", "loss"),
+        }:
+            steps = policy.max_rounds
+
+    if any(
+        path == key or path.startswith(key + ".") or key.startswith(path + ".")
+        for path in search_paths
+        for key in relevant_paths
+    ):
+        raise JobConfigurationError(
+            "ASHA search cannot vary settings that control reporting"
+        )
+    if (
+        type(first_report) is not int
+        or type(steps) is not int
+        or not 0 < first_report < steps
+    ):
+        raise JobConfigurationError(
+            "ASHA requires the selected objective before training completes; use FIFO"
+        )
+    return ASHAScheduler(
+        time_attr=config.progress_attr,
+        max_t=config.scheduler_max_t or steps,
+        stop_last_trials=False,
     )

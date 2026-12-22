@@ -14,6 +14,7 @@ import sys
 import tempfile
 import time
 import uuid
+from contextlib import nullcontext, redirect_stdout
 from pathlib import Path
 from typing import IO, TYPE_CHECKING, Any, Optional
 
@@ -1340,6 +1341,7 @@ def _algorithm_execution_inputs(
         AlgorithmRequest,
         ExecutionRequest,
         InputBinding,
+        InputBindingSet,
         WorkerResources,
     )
     from tributo.algorithms.spi import InputExecutionContext, InputResolutionContext
@@ -1348,24 +1350,35 @@ def _algorithm_execution_inputs(
         IngestionInputInvocation,
     )
 
-    request_key = "tributo.cli-input"
-    values = {
-        request_key: IngestionInputInvocation(request=execution_config.input.ingestion)
-    }
-    binding = InputBinding(
-        name="train",
-        resolver_id=INGESTION_RESOLVER_ID,
-        reference=request_key,
-        feature_names=tuple(execution_config.input.features),
-        label_name=execution_config.input.label,
-        sample_weight_name=execution_config.input.sample_weight,
-    )
+    configured = execution_config.inputs
+    if execution_config.input is not None:
+        configured = {"train": execution_config.input}
+    assert configured is not None
+    values = {}
+    bindings = []
+    for role, source in configured.items():
+        reference = (
+            "tributo.cli-input" if role == "train" else f"tributo.cli-input.{role}"
+        )
+        values[reference] = IngestionInputInvocation(request=source.ingestion)
+        bindings.append(
+            InputBinding(
+                name=role,
+                resolver_id=INGESTION_RESOLVER_ID,
+                reference=reference,
+                feature_names=tuple(source.features),
+                label_name=source.label,
+                sample_weight_name=source.sample_weight,
+            )
+        )
     resources = execution_config.resources_per_worker
     request = ExecutionRequest(
         algorithm_request=AlgorithmRequest(
             algorithm=execution_config.algorithm,
             operation=execution_config.operation,
-            input_binding=binding,
+            input_binding=bindings[0]
+            if len(bindings) == 1
+            else InputBindingSet(tuple(bindings)),
             algorithm_config=execution_config.algorithm_config,
             implementation_id=execution_config.implementation_id,
             preprocessing=execution_config.preprocessing,
@@ -1392,6 +1405,47 @@ def _algorithm_execution_inputs(
     )
 
 
+def _load_training_overrides(
+    config: AlgorithmExecutionConfig, path: Path
+) -> dict[str, Any]:
+    from tributo._common.immutable import deep_thaw
+    from tributo.algorithms.api import AlgorithmOperation
+    from tributo.algorithms.core.contracts import resolve_algorithm_config
+    from tributo.training.config import apply_dot_overrides
+    from tributo.training.portable_tune import validate_tuning_paths
+    from tributo.training.registry import _registry
+
+    def unique_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        mapping = dict(pairs)
+        if len(mapping) != len(pairs):
+            raise ValueError("duplicate parameter keys")
+        return mapping
+
+    def reject_constant(_value: str) -> None:
+        raise ValueError("non-finite parameter value")
+
+    if config.operation is not AlgorithmOperation.FIT:
+        raise JobConfigurationError("best parameters require the fit operation")
+    overrides = json.loads(
+        path.read_text(encoding="utf-8"),
+        object_pairs_hook=unique_keys,
+        parse_constant=reject_constant,
+    )
+    if not isinstance(overrides, dict) or not overrides:
+        raise JobConfigurationError("best parameters must be a non-empty JSON object")
+    # Reject non-finite values including overflow from JSON exponent notation.
+    json.dumps(overrides, allow_nan=False)
+    descriptor = _registry.distributed_descriptor(
+        config.algorithm, config.operation, config.implementation_id
+    )
+    effective = dict(deep_thaw(descriptor.registration.spec.default_config))
+    effective.update(deep_thaw(config.algorithm_config))
+    validate_tuning_paths(descriptor, effective, overrides)
+    merged = apply_dot_overrides(effective, overrides)
+    resolve_algorithm_config(descriptor.registration, merged)
+    return merged
+
+
 @algo.command("run")
 @click.option(
     "--config",
@@ -1410,7 +1464,14 @@ def _algorithm_execution_inputs(
     default=True,
     help="Wait for a remote Ray Job to finish before returning",
 )
-def algo_run(config_path: str, master: str | None, wait: bool) -> None:
+@click.option(
+    "--best-params",
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    help="Apply a JSON object of winning Tune parameters before training",
+)
+def algo_run(
+    config_path: str, master: str | None, wait: bool, best_params: Path | None
+) -> None:
     """Run one formal algorithm through a local or attached Ray runtime."""
     from pydantic import ValidationError
     from ray.exceptions import RayError
@@ -1468,6 +1529,17 @@ def algo_run(config_path: str, master: str | None, wait: bool) -> None:
         raise click.ClickException(
             f"Unable to read distributed algorithm JSON: {type(exc).__name__}"
         ) from exc
+
+    if best_params is not None:
+        try:
+            merged = _load_training_overrides(execution_config, best_params)
+            raw_config["algorithm_config"] = merged
+            execution_config = AlgorithmExecutionConfig.model_validate(raw_config)
+        except (OSError, ValueError, TributoError) as exc:
+            raise click.ClickException(
+                f"Unable to apply best parameters ({type(exc).__name__}); "
+                "use a finite, non-empty JSON object with valid training parameter paths"
+            ) from exc
 
     def execute_workload() -> None:
         """Execute the shared workload through the selected Ray context."""
@@ -1567,7 +1639,11 @@ def algo_run(config_path: str, master: str | None, wait: bool) -> None:
             "cluster remains alive until the workload exits"
         )
     config_directory: tempfile.TemporaryDirectory[str] | None = None
-    if raw_config.get("profile") == "cluster" and original_profile == "cluster":
+    if (
+        best_params is None
+        and raw_config.get("profile") == "cluster"
+        and original_profile == "cluster"
+    ):
         working_directory = path.parent
         remote_config_name = path.name
     else:
@@ -1622,7 +1698,32 @@ def tune():
     pass
 
 
+def _write_best_parameters(path: Path, parameters: dict[str, Any]) -> None:
+    payload = json.dumps(parameters, sort_keys=True, allow_nan=False) + "\n"
+    with tempfile.TemporaryDirectory(dir=path.parent) as directory:
+        pending = Path(directory) / "parameters.json"
+        pending.write_text(payload, encoding="utf-8")
+        pending.replace(path)
+
+
 @tune.command("run")
+@click.option(
+    "--master",
+    type=click.Choice(["local"]),
+    help="Create a local Ray runtime for the Tune driver",
+)
+@click.option(
+    "--best-params-out",
+    type=click.Path(dir_okay=False, path_type=Path),
+    help="Write the selected flat parameter JSON to a local file",
+)
+@click.option("--json", "json_output", is_flag=True, help="Print one JSON result")
+@click.option("--progress-attr", help="Progress attribute reported by the algorithm")
+@click.option(
+    "--scheduler-max-t",
+    type=click.IntRange(min=1),
+    help="Upper progress bound for ASHA rungs",
+)
 @click.option(
     "--space",
     required=True,
@@ -1705,27 +1806,32 @@ def tune_run(
     time_budget: float | None,
     fail_fast: bool,
     experiment_name: str,
+    master: str | None,
+    best_params_out: Path | None,
+    json_output: bool,
+    progress_attr: str | None,
+    scheduler_max_t: int | None,
 ) -> None:
-    """Run portable fit-only trials on an attached Ray cluster."""
+    """Run portable fit-only trials on owned local or attached Ray."""
+    import ray
     from pydantic import ValidationError
     from ray.tune import FailureConfig, RunConfig, TuneConfig
 
     from tributo._common.immutable import deep_thaw
     from tributo.algorithms.api import AlgorithmOperation, ExecutionProfile
-    from tributo.algorithms.core import RayRuntimeManager
+    from tributo.algorithms.core import LocalRuntimeOptions, RayRuntimeManager
     from tributo.config import AlgorithmExecutionConfig
     from tributo.training._tune_common import (
-        _SCHEDULER_MAP,
         _SEARCH_ALG_MAP,
         _join_storage_path,
     )
     from tributo.training.portable_tune import (
         PortableTuneRunner,
-        extract_best_params,
         resolve_tune_objective,
+        select_completed_trial,
     )
     from tributo.training.registry import _registry
-    from tributo.training.tune_config import TuneSearchConfig
+    from tributo.training.tune_config import TuneSearchConfig, build_portable_scheduler
     from tributo.training.tune_space import (
         parse_search_space,
         to_ray_param_space,
@@ -1736,15 +1842,43 @@ def tune_run(
     try:
         if Path(config).suffix.lower() in {".yaml", ".yml"}:
             raise JobConfigurationError("Tune execution requires JSON configuration")
-        execution_config = AlgorithmExecutionConfig.model_validate_json(
-            Path(config).read_text(encoding="utf-8")
-        )
+        raw_config = json.loads(Path(config).read_text(encoding="utf-8"))
+        if not isinstance(raw_config, dict):
+            raise JobConfigurationError(
+                "Tune execution configuration must be an object"
+            )
+        if best_params_out is not None and best_params_out.resolve() in {
+            Path(config).resolve(),
+            Path(space).resolve(),
+        }:
+            raise JobConfigurationError(
+                "best parameter output must differ from the input files"
+            )
+        if master == "local":
+            if raw_config.get("profile") not in (None, "local"):
+                raise JobConfigurationError(
+                    "--master conflicts with the JSON execution profile"
+                )
+            raw_config["profile"] = "local"
+        execution_config = AlgorithmExecutionConfig.model_validate(raw_config)
         if execution_config.operation is not AlgorithmOperation.FIT:
             raise JobConfigurationError("Tune requires the fit operation")
-        if execution_config.profile is not ExecutionProfile.CLUSTER:
-            raise JobConfigurationError("Portable Tune requires the cluster profile")
+        if execution_config.resume_from is not None:
+            raise JobConfigurationError("Portable Tune cannot resume training")
+        trial_inputs = execution_config.inputs
+        if trial_inputs is not None and "test" in trial_inputs:
+            test_input = trial_inputs["test"]
+            trial_inputs = {
+                role: data for role, data in trial_inputs.items() if role != "test"
+            }
+            if any(
+                data.ingestion == test_input.ingestion for data in trial_inputs.values()
+            ):
+                raise JobConfigurationError("Tune requires a separate test input")
         request, input_context, resolution_context = _algorithm_execution_inputs(
-            execution_config
+            execution_config.model_copy(
+                update={"profile": ExecutionProfile.CLUSTER, "inputs": trial_inputs}
+            )
         )
         descriptor = _registry.distributed_descriptor(
             execution_config.algorithm,
@@ -1779,6 +1913,8 @@ def tune_run(
             search_alg=search_alg,
             scheduler=scheduler,
             fail_fast=fail_fast,
+            progress_attr=progress_attr,
+            scheduler_max_t=scheduler_max_t,
         )
         search_factory = _SEARCH_ALG_MAP[search_config.search_alg]
         tune_config = TuneConfig(
@@ -1792,7 +1928,9 @@ def tune_run(
                 if search_factory is not None
                 else None
             ),
-            scheduler=_SCHEDULER_MAP[search_config.scheduler](None, None),
+            scheduler=build_portable_scheduler(
+                search_config, descriptor, effective_config, frozenset(ray_param_space)
+            ),
         )
         runner = PortableTuneRunner(
             descriptor,
@@ -1801,17 +1939,57 @@ def tune_run(
             ray_param_space,
             input_context,
             resolution_context,
+            progress_attr=search_config.progress_attr,
+            report_completion=True,
         )
-        with RayRuntimeManager().open(ExecutionProfile.CLUSTER):
+        local = execution_config.local_runtime
+        manager = RayRuntimeManager(
+            default_local_options=LocalRuntimeOptions(
+                num_cpus=local.num_cpus, num_gpus=local.num_gpus
+            )
+            if local is not None
+            else None
+        )
+        output_context = redirect_stdout(sys.stderr) if json_output else nullcontext()
+        with output_context, manager.open(execution_config.profile) as session:
+            if execution_config.profile is ExecutionProfile.LOCAL:
+                distribution = descriptor.registration.distribution_spec
+                assert distribution is not None
+                workers = (
+                    request.resources_per_worker or distribution.resources_per_worker
+                )
+                available = dict(session.cluster_resources)
+                if available.get("CPU", 0) < 1:
+                    raise JobConfigurationError(
+                        "local Tune requires one Ray CPU for its driver"
+                    )
+                available["CPU"] -= 1
+                manager.validate_resources(
+                    workers,
+                    request.worker_count,
+                    cluster_resources=available,
+                    nodes=ray.nodes(),
+                )
             result_grid = runner.run(
                 run_config=RunConfig(
                     name=experiment_name,
                     storage_path=_join_storage_path(output, "trials"),
                     failure_config=FailureConfig(fail_fast=search_config.fail_fast),
+                    verbose=0 if json_output else None,
                 )
             )
-            best_params = extract_best_params(result_grid, metric, mode)
-        click.echo(f"Best parameters: {best_params}")
+            selection = select_completed_trial(
+                (result_grid[index] for index in range(len(result_grid))),
+                metric,
+                mode,
+                frozenset(ray_param_space),
+            )
+        if best_params_out is not None:
+            _write_best_parameters(best_params_out, selection["parameters"])
+        if json_output:
+            click.echo(json.dumps(selection, allow_nan=False, sort_keys=True))
+        else:
+            click.echo(f"Best parameters: {selection['parameters']}")
     except ValidationError as exc:
         diagnostics = "; ".join(
             f"{'.'.join(str(item) for item in error['loc'])}: {error['msg']}"
@@ -1820,8 +1998,12 @@ def tune_run(
         raise click.ClickException(
             f"Invalid Tune configuration: {diagnostics}"
         ) from exc
-    except (OSError, TributoError, ValueError) as exc:
-        raise click.ClickException(f"Tune failed: {type(exc).__name__}: {exc}") from exc
+    except JobConfigurationError as exc:
+        raise click.ClickException(f"Invalid Tune configuration: {exc}") from exc
+    except JobExecutionError as exc:
+        raise click.ClickException(str(exc)) from exc
+    except (OSError, TributoError, ValueError, RuntimeError, ImportError) as exc:
+        raise click.ClickException(f"Tune failed ({type(exc).__name__})") from exc
 
 
 if __name__ == "__main__":

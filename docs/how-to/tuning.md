@@ -18,6 +18,74 @@ The program writes separate train, validation, and test datasets. The Tune
 trials use only the first two datasets. The test dataset stays independent
 until batch prediction.
 
+## Run and export a search from the CLI
+
+Save this execution configuration as `training.json`. Replace `/work/classifier`
+with the absolute path created by the prepare step.
+
+```json
+{
+  "algorithm": "xgboost",
+  "profile": "local",
+  "worker_count": 2,
+  "inputs": {
+    "train": {
+      "ingestion": {"engine": "ray", "source": {"type": "parquet", "path": "/work/classifier/train"}},
+      "features": ["usage", "tenure"],
+      "label": "label"
+    },
+    "validation": {
+      "ingestion": {"engine": "ray", "source": {"type": "parquet", "path": "/work/classifier/validation"}},
+      "features": ["usage", "tenure"],
+      "label": "label"
+    }
+  },
+  "algorithm_config": {
+    "data": {"label_col": "label"},
+    "model": {"objective": "binary:logistic", "max_depth": 6, "eval_metric": ["logloss"], "nthread": 1},
+    "training": {"num_rounds": 8},
+    "ray": {"storage_path": "/work/classifier/checkpoints"},
+    "output": {"bundle_uri": "/work/classifier/bundle"}
+  }
+}
+```
+
+Save the candidates as `search.json`.
+
+```json
+{
+  "search_space": {
+    "model.max_depth": {"type": "grid_search", "values": [2, 3]}
+  }
+}
+```
+
+```bash
+tributo tune run --master local --config training.json --space search.json \
+  --output classifier/search --metric validation-logloss --mode min \
+  --max-concurrent 1 --best-params-out best-parameters.json --json
+tributo algo run --master local --config training.json --best-params best-parameters.json
+```
+
+Tune writes trial output under `--output` and writes a flat parameter JSON
+object to `--best-params-out` only after successful selection. JSON stdout
+includes the objective name, direction, value and available Trial ID.
+Check the exit code before using the file. Use a fresh output file for each
+search. Tune compares successful terminal reports with finite objective values.
+The second command applies those parameters and publishes the Bundle.
+
+In Python, set `report_completion=True` on `PortableTuneRunner` and use
+`select_completed_trial` from `tributo.training.portable_tune` for the
+same selection rules. Pass the Trial results, the resolved metric and direction,
+and the set of searched dot paths.
+
+For an attached Ray runtime, use a `cluster` execution profile and omit
+`--master local`. Run the search inside the cluster or submit it through Ray
+Jobs. The search waits in the driver process. A job writes the selected
+parameters to a path it can access. Use shared storage or retrieve the JSON
+before passing it to the formal training client. Formal training submitted
+through a Jobs endpoint sends a configuration with the parameters applied.
+
 ## Run the search
 
 ```bash
@@ -54,6 +122,15 @@ unit. For example, use `progress_attr="epoch"`,
 `training.checkpoint_interval_rounds` to produce periodic reports. FIFO accepts
 intermediate reports without early stopping. HyperBand pause-and-resume and
 Population Based Training are not supported by portable Tune.
+
+For CLI searches, use `--scheduler asha` and `--progress-attr`. The CLI
+checks whether the selected objective can be reported before completion.
+For example, with XGBoost set `training.checkpoint_interval_rounds` below
+`training.num_rounds`, then add `--progress-attr training_rounds`.
+`--scheduler-max-t` bounds the scheduler's rungs in the same progress unit
+and defaults to the training horizon. Trials that survive pruning follow
+the algorithm's own stopping rules. Use FIFO for objectives available only
+at the end of a Trial.
 
 For TorchRecipe and iterative optimization, the last completed epoch or round
 appears only in the final report, together with the final objective. XGBoost

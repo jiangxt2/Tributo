@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterator
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -19,6 +20,7 @@ from tributo.training.algorithm_spec import (
     DataLoadingMode,
     ProblemType,
 )
+from tributo.training.registry import _registry as _builtin_registry
 
 _registry: Registry[str, AlgorithmSpec] = Registry(name="test-cli")
 
@@ -267,6 +269,107 @@ class TestAlgoRun:
             )
         )
         return ["algo", "run", "--config", str(config_file)]
+
+    def test_run_submits_merged_parameters_and_retains_named_inputs(
+        self, runner, run_config, tmp_path
+    ) -> None:
+        path = Path(run_config[-1])
+        raw = json.loads(path.read_text())
+        raw["algorithm"] = "xgboost"
+        train = raw.pop("input")
+        raw["inputs"] = {
+            "train": train,
+            "validation": {
+                **train,
+                "ingestion": {
+                    "engine": "ray",
+                    "source": {"type": "parquet", "path": "/tmp/validation.parquet"},
+                },
+            },
+        }
+        raw["algorithm_config"] = {
+            "data": {"label_col": "label"},
+            "model": {"objective": "binary:logistic", "max_depth": 8},
+            "ray": {"storage_path": "/tmp/cluster-storage"},
+            "output": {"bundle_uri": "/tmp/bundle"},
+        }
+        path.write_text(json.dumps(raw))
+        params = tmp_path / "selected.json"
+        params.write_text('{"model.max_depth": 2}')
+        submitted = []
+
+        def submit(*, entrypoint, runtime_env):
+            assert entrypoint.endswith("--config execution.json")
+            working_dir = Path(runtime_env["working_dir"])
+            assert not (working_dir / params.name).exists()
+            submitted.append(json.loads((working_dir / "execution.json").read_text()))
+            return "job-1"
+
+        with (
+            patch("tributo.cli.TributoClient") as client,
+            patch("tributo.training.registry._registry", _builtin_registry),
+        ):
+            client.return_value.submit.side_effect = submit
+            result = runner.invoke(
+                main,
+                [
+                    *run_config,
+                    "--master",
+                    "http://ray-head:8265",
+                    "--no-wait",
+                    "--best-params",
+                    str(params),
+                ],
+            )
+        assert result.exit_code == 0, result.output
+        assert len(submitted) == 1
+        assert submitted[0]["inputs"] == raw["inputs"]
+        assert submitted[0]["algorithm_config"]["model"]["max_depth"] == 2
+        assert (
+            json.loads(path.read_text())["algorithm_config"]["model"]["max_depth"] == 8
+        )
+
+    @pytest.mark.parametrize(
+        "invalid_params",
+        [
+            pytest.param('{"model.max_depth":2,"model.max_depth":3}', id="duplicate"),
+            pytest.param('{"model.max_depth":1e999}', id="non-finite"),
+            pytest.param('{"model.max_depth":2,"model":3}', id="prefix"),
+            pytest.param('{"ray.storage_path":"/another/location"}', id="storage"),
+        ],
+    )
+    def test_invalid_best_params_fail_before_job_submission(
+        self, runner, run_config, tmp_path, invalid_params
+    ) -> None:
+        path = Path(run_config[-1])
+        raw = json.loads(path.read_text())
+        raw["algorithm"] = "xgboost"
+        raw["algorithm_config"] = {
+            "data": {"label_col": "label"},
+            "model": {"objective": "binary:logistic", "max_depth": 8},
+            "ray": {"storage_path": "/tmp/cluster-storage"},
+            "output": {"bundle_uri": "/tmp/bundle"},
+        }
+        path.write_text(json.dumps(raw))
+        params = tmp_path / "selected.json"
+        params.write_text(invalid_params)
+        with (
+            patch("tributo.cli.TributoClient") as client,
+            patch("tributo.training.registry._registry", _builtin_registry),
+        ):
+            result = runner.invoke(
+                main,
+                [
+                    *run_config,
+                    "--master",
+                    "http://ray-head:8265",
+                    "--best-params",
+                    str(params),
+                ],
+            )
+        assert result.exit_code == 1
+        assert "Unable to apply best parameters" in result.stderr
+        client.assert_not_called()
 
     def test_run_master_submits_the_same_cluster_workload_through_ray_jobs(
         self, runner, tmp_path
