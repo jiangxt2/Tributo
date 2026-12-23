@@ -1,6 +1,6 @@
 name: Feature request
 description: Suggest an idea for Tributo
-title: "[<Tributo component: Core|Algorithms|Training|Data|Exporting|Registry|Inference|Serving|Integrations|CLI|Docs|etc...>] "
+title: "[<Tributo component: Core|Algorithms|Training|Data|Exporting|Registry|Inference|Serving|Integrations|CLI|Server|Studio|Docs|etc...>] "
 labels: [enhancement]
 body:
   - type: markdown

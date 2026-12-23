@@ -1,6 +1,6 @@
 name: Bug report
 description: Report a problem with Tributo
-title: "[<Tributo component: Core|Algorithms|Training|Data|Exporting|Registry|Inference|Serving|Integrations|CLI|Docs|etc...>] "
+title: "[<Tributo component: Core|Algorithms|Training|Data|Exporting|Registry|Inference|Serving|Integrations|CLI|Server|Studio|Docs|etc...>] "
 labels: [bug]
 body:
   - type: markdown
@@ -25,18 +25,22 @@ body:
     attributes:
       label: Versions / Dependencies
       description: >
-        Specify the Tributo, Python, Ray, operating system, and other relevant dependency versions.
+        Specify the relevant versions for the affected component.
+        For SDK or CLI issues, include the Tributo, Python, Ray, and operating system versions.
         For algorithm issues, include the algorithm name or registration ID, selected extras,
         and relevant framework versions.
+        For Server or Studio issues, include the deployed version or commit and, for Studio,
+        the browser version.
       placeholder: List the versions and environment details needed to reproduce the problem.
     validations:
       required: true
 
   - type: textarea
     attributes:
-      label: Reproduction script
+      label: Steps to reproduce
       description: >
-        Provide a narrow, reproducible script or command sequence. For algorithm issues,
+        Describe the steps that trigger the issue. You can list actions in Studio,
+        provide a sequence of commands, or share a minimal script. For algorithm issues,
         include input shape, relevant configuration, execution profile, and worker count
         when applicable. Remove credentials and sensitive data.
       placeholder: Include any setup steps or fixtures needed to reproduce the issue.
