@@ -145,6 +145,7 @@ test("keeps algorithm JSON across workspaces and clears it on disconnect", async
   }
   const raw = '{"training":{"num_rounds":2.0},"model":{"seed":9007199254740993}}';
   connect();
+  await screen.findByText("Registered", { exact: true });
   fireEvent.change(await screen.findByLabelText("Configuration JSON"), { target: { value: raw } });
   fireEvent.click(screen.getByRole("button", { name: "Data" }));
   await screen.findByRole("heading", { name: "Datasets" });

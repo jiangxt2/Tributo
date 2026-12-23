@@ -21,4 +21,4 @@ See the [support matrix](../reference/support-matrix.md) for supported export,
 publication, and runtime combinations.
 See the generated
 [Model lifecycle API](../reference/api/model-lifecycle.md) for public
-signatures and stability labels.
+signatures.

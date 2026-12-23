@@ -60,7 +60,7 @@ from tributo.exporting.runtime import (
     FlavorSupportEntry,
 )
 from tributo.integrations.flavors.onnx_runtime import ONNXRuntimeFlavor
-from tributo.util.annotations import get_stability
+from tributo.util.annotations import is_public_api
 
 _ONNX_CLASSIFIER_FIXTURE = (
     Path(__file__).resolve().parents[1] / "fixtures" / "bundle-runtime-classifier.json"
@@ -913,7 +913,7 @@ class TestFileUriAndE2E:
             assert result["probabilities"].shape == (1, 2)
 
 
-def test_runtime_public_contract_stability_scope() -> None:
+def test_runtime_and_extension_contracts_are_public() -> None:
 
     for obj in (
         BundleReaderLike,
@@ -929,7 +929,8 @@ def test_runtime_public_contract_stability_scope() -> None:
         get_default_capability_registry,
         PluginLoadDiagnostic,
         UnsupportedArtifactFormat,
+        ExportRegistry,
+        ModelFactoryRegistry,
+        DependencySpec,
     ):
-        assert get_stability(obj) == "stable"
-    for beta_obj in (ExportRegistry, ModelFactoryRegistry, DependencySpec):
-        assert get_stability(beta_obj) == "beta"
+        assert is_public_api(obj)

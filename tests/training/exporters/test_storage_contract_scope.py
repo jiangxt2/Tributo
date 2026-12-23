@@ -27,10 +27,10 @@ from tributo.exporting.models import (
 )
 from tributo.exporting.publisher import Publisher
 from tributo.exporting.repository import BundleAliasStore, BundleRepository
-from tributo.util.annotations import get_stability
+from tributo.util.annotations import is_public_api
 
 
-def test_core_storage_metadata_does_not_promote_extensions() -> None:
+def test_storage_and_extension_contracts_are_public() -> None:
     for obj in (
         BundleReader,
         Publisher,
@@ -42,12 +42,14 @@ def test_core_storage_metadata_does_not_promote_extensions() -> None:
         ExportManifest,
         BundleCommitBusyError,
         AliasConflict,
+        ExportManifestV2,
+        HookReceipt,
+        export,
+        load_bundle,
+        ExplainabilityConfig,
+        ExplainabilityDescriptor,
     ):
-        assert get_stability(obj) == "stable"
-    for beta_obj in (ExportManifestV2, HookReceipt, export, load_bundle):
-        assert get_stability(beta_obj) == "beta"
-    for alpha_obj in (ExplainabilityConfig, ExplainabilityDescriptor):
-        assert get_stability(alpha_obj) == "alpha"
+        assert is_public_api(obj)
 
 
 def test_named_profile_preserves_credential_safety(

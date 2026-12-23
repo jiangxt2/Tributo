@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run Tributo's local PR static checks.
 
-Validate static documentation contracts and API stability. Check spelling when
+Validate static documentation contracts. Check spelling when
 documentation inputs change. Run functional tests and documentation builds
 through the repository test plan.
 """
@@ -265,25 +265,6 @@ def check_docs_contracts(root: str) -> list[str]:
     """Run CI's static docs checks without importing optional frameworks."""
     return _check_static_command(
         root, "static documentation checks", ["tools/check_docs.py", "--static-only"]
-    )
-
-
-def check_api_stability(root: str) -> list[str]:
-    """Reuse CI's static API stability inventory assertions."""
-    return _check_static_command(
-        root,
-        "API stability inventory",
-        [
-            "-m",
-            "pytest",
-            "-q",
-            "--tb=short",
-            "-p",
-            "no:cacheprovider",
-            "-o",
-            "addopts=",
-            "tests/test_stability_inventory.py",
-        ],
     )
 
 
@@ -601,7 +582,6 @@ def main() -> None:
         ("Dependency lock", lambda: check_dependency_resolution(root)),
         ("CI test policy", lambda: check_ci_test_policy(root)),
         ("Static documentation contracts", lambda: check_docs_contracts(root)),
-        ("API stability inventory", lambda: check_api_stability(root)),
         ("Python safety", lambda: check_python_safety(root, changed_files)),
         ("Suppressions", lambda: check_suppressions(root, changed_files)),
         ("Commit messages", lambda: check_commit_messages(root)),

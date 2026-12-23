@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted for the Alpha API.
+Accepted for Broker API v1.
 
 ## Context
 
@@ -16,10 +16,10 @@ installable. Core must be usable and testable without any provider dependency.
 
 ## Decision
 
-Core owns a deliberately small Broker API v1 with Alpha stability:
+Core owns a deliberately small Broker API v1 with these contracts:
 
 - `BrokerPlugin` discovery, structural version checks, capability metadata,
-  stability metadata, explicit config validation, and runtime construction;
+  explicit config validation, and runtime construction;
 - opaque `Message` payloads with a delivery token and restricted string
   metadata;
 - `TaskConsumer`, `BrokerRuntime`, `TaskDisposition`, and a minimal
@@ -29,9 +29,8 @@ Core owns a deliberately small Broker API v1 with Alpha stability:
 - ambiguous Ray submission reconciliation plus status and stop operations
   keyed by `submission_id`.
 
-`BROKER_API_VERSION = 1` checks structural compatibility; it does not imply a
-Beta or long-term compatibility promise. Discovery is lazy and fail-open with
-diagnostics. Explicit resolution and configuration validation fail closed.
+`BROKER_API_VERSION = 1` checks structural compatibility. Discovery is lazy
+and fail-open with diagnostics. Explicit resolution and configuration validation fail closed.
 Discovery never instantiates a provider or performs connectivity checks.
 
 The following concerns belong to provider packages:
@@ -47,7 +46,7 @@ Core does not define a workload registry or an external operation schema.
 Providers submit one thin execution-driver Ray Job through the generic helper;
 that driver calls existing in-process training or batch-inference APIs. Worker
 side broker cancellation, arbitrary execution context, a generic Core consume
-loop, and durable workflow semantics are outside the Alpha contract.
+loop, and durable workflow semantics are outside the broker contract.
 
 Trusted deployment configuration may supply an execution-driver package through
 the generic Ray Jobs runtime-environment arguments on `submit_ray_job`. Core

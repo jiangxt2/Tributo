@@ -70,6 +70,7 @@ async def test_catalog_projects_sdk_facts_without_a_running_cluster(
     listing = (await client.get("/api/algorithms")).json()
     assert {entry["name"] for entry in listing} == set(records)
     xgboost = (await client.get("/api/algorithms/xgboost")).json()
+    assert xgboost["stability"] == records["xgboost"].stability
     assert xgboost["implementations"] == list(records["xgboost"].implementation_ids)
     assert xgboost["input_roles"] == [
         {"name": "train", "required": True},

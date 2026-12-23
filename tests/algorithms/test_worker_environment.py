@@ -85,7 +85,7 @@ def test_public_worker_validation_returns_actual_distribution(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from tributo.algorithms import EnvironmentSpec, validate_worker_environment
-    from tributo.util.annotations import get_stability
+    from tributo.util.annotations import is_public_api
 
     def version(name: str) -> str:
         if name == "xgboost-cpu":
@@ -100,7 +100,7 @@ def test_public_worker_validation_returns_actual_distribution(
     actual = validate_worker_environment(environment)
     assert actual["xgboost-cpu"] == "3.3.0"
     assert "xgboost" not in actual
-    assert get_stability(validate_worker_environment) == "alpha"
+    assert is_public_api(validate_worker_environment)
     with pytest.raises(TypeError, match="EnvironmentSpec"):
         validate_worker_environment(cast(EnvironmentSpec, None))
 

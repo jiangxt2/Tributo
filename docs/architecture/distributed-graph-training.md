@@ -2,7 +2,7 @@
 
 ## Scope
 
-Tributo Core provides an Alpha data path for static homogeneous node tasks. It
+Tributo Core provides a data path for static homogeneous node tasks. It
 keeps node features and edge rows in disjoint Ray Data partitions, then gives
 each `RayTorchAdapter` worker a typed `GraphReadHandle`. The worker requests a
 bounded local batch from its seed IDs and receives `GraphBatch` values with

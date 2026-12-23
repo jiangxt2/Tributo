@@ -39,7 +39,7 @@ def broker_list() -> None:
         capabilities = ",".join(descriptor.capabilities) or "-"
         click.echo(
             f"{descriptor.broker_id}\tapi={descriptor.api_version}"
-            f"\tstability={descriptor.stability}\tcapabilities={capabilities}"
+            f"\tcapabilities={capabilities}"
         )
     for diagnostic in registry.diagnostics():
         click.echo(

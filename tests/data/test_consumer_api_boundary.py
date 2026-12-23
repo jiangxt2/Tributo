@@ -8,7 +8,7 @@ from pathlib import Path
 import tributo.data as data_api
 from tributo.data.engine_binding import BindingDescriptor, BindingKey, EngineBinding
 from tributo.data.scan_plan import FileScan, ScanKind, SourceCapability
-from tributo.util.annotations import get_stability
+from tributo.util.annotations import get_stability, is_public_api
 
 _SOURCE_ROOT = Path(__file__).resolve().parents[2] / "src" / "tributo"
 _CONSUMER_PATHS = (
@@ -113,6 +113,6 @@ def test_binding_and_scan_contracts_are_developer_api() -> None:
         assert get_stability(contract) == "developer"
 
 
-def test_consumer_receipt_enums_are_stable() -> None:
-    assert get_stability(ScanKind) == "stable"
-    assert get_stability(SourceCapability) == "stable"
+def test_consumer_receipt_enums_are_public() -> None:
+    assert is_public_api(ScanKind)
+    assert is_public_api(SourceCapability)

@@ -14,7 +14,7 @@ Use the CLI reference to look up commands and options.
 - Use Inference and serving API for batch requests and online deployments.
 - Use Extension API when implementing a supported integration.
 
-Each Python reference lists the public signatures and their stability. Check
+Each Python reference lists the public signatures. Check
 the [support matrix](support-matrix.md) for execution and format boundaries.
 
 ```{toctree}

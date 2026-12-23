@@ -1,7 +1,7 @@
 """Check that all symbols listed in ``__all__`` have ``@PublicAPI`` decorators.
 
 Scans every Python source file under ``src/tributo/`` and reports any exported
-symbol that is missing a ``@PublicAPI(stability=...)`` annotation.  For
+symbol that is missing a ``@PublicAPI`` annotation.  For
 ``__init__.py`` re-exports, follows imports to verify the original definition.
 
 Exit codes:
@@ -10,8 +10,8 @@ Exit codes:
 
 Usage::
 
-    python scripts/check_public_api_annotations.py
-    python scripts/check_public_api_annotations.py --verbose
+    python tools/check_public_api_annotations.py
+    python tools/check_public_api_annotations.py --verbose
 """
 
 from __future__ import annotations

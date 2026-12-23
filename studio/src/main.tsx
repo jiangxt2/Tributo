@@ -47,7 +47,7 @@ function AlgorithmPanel({ name, token, validationAvailable, platformAvailable, d
           .filter((value) => value).map((value) => value?.replaceAll("_", " ")).join(" · ")}</p>
       </header>
       <dl className="facts">
-        <div><dt>Registration</dt><dd>{detail.registered ? "Registered" : "Unavailable"} · {detail.stability}</dd></div>
+        <div><dt>Registration</dt><dd>{detail.registered ? "Registered" : "Unavailable"}</dd></div>
         <div><dt>Default FIT implementation</dt><dd>{detail.fit_implementation ?? "Unavailable"}</dd></div>
         <div><dt>Capabilities</dt><dd>{detail.capabilities.join(", ") || "Undeclared"}</dd></div>
         <div><dt>Input views</dt><dd>{detail.input_views.join(", ") || "Undeclared"}</dd></div>

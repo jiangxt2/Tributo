@@ -205,9 +205,10 @@ configuration, metrics, and worker receipt in `dnn/training-result.json`. The pr
 step reads the ONNX Bundle, binds the `features` tensor, and writes 128 scores
 to `dnn/predictions/`.
 
-## Stable DNN and PU CPU training
+(stable-dnn-and-pu-cpu-training)=
+## Validated DNN and PU CPU training
 
-The Stable profile covers `tributo algo run` with `dnn` and `pu`, operation
+The validated profile covers `tributo algo run` with `dnn` and `pu`, operation
 `fit`, profile `cluster`, and `worker_count=2`. Formal DNN and PU fits reject a
 single worker during planning because distributed result validation requires
 two workers. Existing single-worker `fit_only` Tune trials remain supported.
@@ -248,10 +249,9 @@ Bundle output.
 
 For PU, set `algorithm` to `pu`, use the confirmed-positive label, and add
 `"loss": {"type": "nnpu", "class_prior": 0.5}` under `algorithm_config`.
-The Stable configuration surface consists of the fields shown above, including
+The validated configuration consists of the fields shown above, including
 the Parquet source `type` and `path`, `input.ingestion.engine`, `input.features`,
-and `input.label`. Other native options and execution profiles retain their
-existing stability levels.
+and `input.label`.
 
 The default `ray.max_failures=0` fails the job after a retryable worker error.
 Set it to `1` to restart the current training stage once from its beginning in
@@ -265,8 +265,8 @@ the Tributo 2.0.0 Wheel under the existing manifest policy. The compatibility
 Gate compares fixed-input predictions with an absolute and relative tolerance
 of `1e-6`.
 
-Run the owned two-node CPU Gate on a Docker host with native Linux arm64
-container support:
+When changing this workflow, use a Docker host with native Linux arm64
+container support to run the two-node CPU compatibility suite.
 
 ```bash
 ./scripts/run_algorithm_contract_ray_jobs_it.sh --suite stable-torch

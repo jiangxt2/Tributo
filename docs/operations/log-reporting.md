@@ -1,6 +1,6 @@
 # Lifecycle log reporting
 
-This feature is Alpha. Reporting is explicitly opt-in and disabled by default. It adds an independent
+Reporting is explicitly opt-in and disabled by default. It adds an independent
 bounded branch to selected Python logging namespaces across an execution
 domain. It does not tail files or forward worker console output a second time.
 Ray native/C++ logs, stdout, prints, and records disabled at their source are

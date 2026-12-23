@@ -22,7 +22,6 @@ class PublicSymbol:
     module: str
     name: str
     kind: str
-    stability: str
     source_path: str
     line: int
 
@@ -88,32 +87,10 @@ def _module_name(path: Path, source_root: Path) -> str:
     return ".".join(parts)
 
 
-def _decorator_stability(decorator: ast.expr) -> str | None:
-    if isinstance(decorator, ast.Name) and decorator.id == "PublicAPI":
-        return "beta"
-    if not isinstance(decorator, ast.Call):
-        return None
-    function = decorator.func
-    if not isinstance(function, ast.Name) or function.id != "PublicAPI":
-        return None
-
-    value: ast.expr | None = None
-    for keyword in decorator.keywords:
-        if keyword.arg == "stability":
-            value = keyword.value
-            break
-    if value is None and decorator.args:
-        value = decorator.args[0]
-    if value is None:
-        return "beta"
-    if isinstance(value, ast.Constant) and isinstance(value.value, str):
-        return value.value
-    if isinstance(value, ast.Attribute) and isinstance(value.value, ast.Name):
-        if value.value.id == "Stability":
-            return value.attr.lower()
-    raise PublicAPIInventoryError(
-        "PublicAPI stability must be a string literal or Stability member"
-    )
+def _is_public_api(decorator: ast.expr) -> bool:
+    if isinstance(decorator, ast.Call):
+        decorator = decorator.func
+    return isinstance(decorator, ast.Name) and decorator.id == "PublicAPI"
 
 
 def _is_exception_class(node: ast.ClassDef) -> bool:
@@ -140,22 +117,8 @@ def build_inventory(source_root: Path = SOURCE_ROOT) -> tuple[PublicSymbol, ...]
                 node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)
             ):
                 continue
-            stability_values = [
-                stability
-                for decorator in node.decorator_list
-                if (stability := _decorator_stability(decorator)) is not None
-            ]
-            if not stability_values:
+            if not any(_is_public_api(item) for item in node.decorator_list):
                 continue
-            if len(set(stability_values)) != 1:
-                raise PublicAPIInventoryError(
-                    f"{path}:{node.lineno}: conflicting PublicAPI decorators"
-                )
-            stability = stability_values[0]
-            if stability not in {"stable", "beta", "alpha"}:
-                raise PublicAPIInventoryError(
-                    f"{path}:{node.lineno}: unsupported stability {stability!r}"
-                )
             if isinstance(node, ast.ClassDef):
                 kind = "exception" if _is_exception_class(node) else "class"
             else:
@@ -165,7 +128,6 @@ def build_inventory(source_root: Path = SOURCE_ROOT) -> tuple[PublicSymbol, ...]
                     module=module,
                     name=node.name,
                     kind=kind,
-                    stability=stability,
                     source_path=str(path.relative_to(REPOSITORY_ROOT)),
                     line=node.lineno,
                 )
@@ -224,9 +186,6 @@ def render_component(component: Component, symbols: tuple[PublicSymbol, ...]) ->
         "by hand. Run `python tools/generate_public_api_reference.py` after changing",
         "a public annotation or moving a public object.",
         "```",
-        "",
-        "Stable, Beta, and Alpha objects appear because Ray-style API policy requires",
-        "documentation for every public stability tier.",
     ]
     by_module: dict[str, list[PublicSymbol]] = {}
     for symbol in symbols:

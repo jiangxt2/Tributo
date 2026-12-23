@@ -19,4 +19,4 @@ compares batch and HTTP predictions from the same model.
 
 See the generated
 [Inference and serving API](../reference/api/inference-serving.md) for public
-signatures and stability labels.
+signatures.

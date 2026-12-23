@@ -744,8 +744,6 @@ def _broker_contract_issues(cls: Any) -> tuple[str, ...]:
         isinstance(value, str) and bool(value.strip()) for value in capabilities
     ):
         issues.append("capabilities")
-    if getattr(cls, "stability", None) not in {"alpha", "beta", "stable"}:
-        issues.append("stability")
     for method in (
         "validate_config",
         "create_runtime",

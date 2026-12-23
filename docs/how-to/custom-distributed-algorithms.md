@@ -77,7 +77,7 @@ preflight and in the process running the algorithm runtime. For Ray Train
 strategies that process is the orchestration process; this check does not
 attest each underlying training worker. The execution receipt records the
 distribution and version observed by that process. A framework-owned training
-worker can call the alpha API `tributo.algorithms.validate_worker_environment`
+worker can call the documented helper `tributo.algorithms.validate_worker_environment`
 with its `EnvironmentSpec` before accessing data. The returned mapping can be
 included in that worker's `WorkerExecutionEvidence.environment_versions`;
 the caller is responsible for gathering it from each worker. Alternative groups

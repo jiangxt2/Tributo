@@ -20,7 +20,7 @@ tributo algo info xgboost
 
 Use the catalog to inspect configuration, available implementations, and
 compatibility. Check the [support matrix](../reference/support-matrix.md) for
-validation evidence and release stability.
+validation evidence and support boundaries.
 
 `tributo algo validate --algo xgboost --config algorithm-config.json` checks
 an algorithm configuration against the executable contract of the default fit

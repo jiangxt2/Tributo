@@ -414,7 +414,6 @@
         "tests/test_registry.py",
         "tests/test_retry.py",
         "tests/test_runtime_env.py",
-        "tests/test_stability_inventory.py",
         "tests/test_submission_id.py",
         "-o",
         "addopts=",
@@ -1152,7 +1151,7 @@
       "ci_allowed": false,
       "forbid_skips": true,
       "log_contract": "/tmp/tributo-algorithm-contract-it-*/tests.log, *-ray-job.log, ray-jobs.log, services.log, and owned-resource cleanup evidence",
-      "rationale": "Lifecycle-owned Docker Ray Jobs runs validate Core fixture-plugin, portable execution, graph partition, offline Wheelhouse, and scoped built-in DNN/PU CPU stability with released Bundle compatibility."
+      "rationale": "Lifecycle-owned Docker Ray Jobs runs validate Core fixture-plugin, portable execution, graph partition, offline Wheelhouse, and DNN/PU CPU training with released Bundle compatibility."
     },
     {
       "id": "ray-runtime-environment",

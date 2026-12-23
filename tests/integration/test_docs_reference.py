@@ -95,11 +95,10 @@ def test_generated_sidebar_contains_global_navigation() -> None:
     assert positions == sorted(positions)
 
 
-def test_generated_api_renders_stability_admonitions() -> None:
+def test_generated_api_renders_signatures_without_maturity_badges() -> None:
     html_path = DOCS_BUILD_ROOT / "html" / "reference" / "api" / "core" / "index.html"
     html = html_path.read_text(encoding="utf-8")
 
-    assert '<div class="tributo-stability tributo-stability-stable admonition">' in html
-    assert '<div class="tributo-stability tributo-stability-beta admonition">' in html
-    assert '<div class="tributo-stability tributo-stability-alpha admonition">' in html
+    assert "Unified Ray cluster client." in html
+    assert "tributo-stability" not in html
     assert ".. admonition::" not in html

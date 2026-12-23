@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import ast
-import importlib
 import json
 import os
 import re
@@ -42,13 +41,10 @@ from tools.generate_public_api_reference import (
     check_pages,
     component_for,
 )
-from tributo.util.annotations import DeveloperAPI, PublicAPI
 
 pytestmark = pytest.mark.integration
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(REPOSITORY_ROOT / "docs" / "_ext"))
-stability = importlib.import_module("stability")
 
 
 def test_autodoc_targets_preserve_source_order() -> None:
@@ -269,50 +265,33 @@ def test_mock_inventory_is_sorted_and_third_party_only() -> None:
     assert validate_mock_inventory() == []
 
 
-def test_stability_extension_handles_every_contract_level() -> None:
-    @PublicAPI(stability="stable")
-    class StableAPI:
-        pass
+def test_public_api_reference_accepts_bare_and_legacy_annotations(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = tmp_path / "tributo"
+    source.mkdir()
+    (source / "example.py").write_text(
+        """@PublicAPI
+def bare(): ...
 
-    @PublicAPI(stability="beta")
-    def beta_api() -> None:
-        pass
+@PublicAPI()
+def called(): ...
 
-    @PublicAPI(stability="alpha")
-    def alpha_api() -> None:
-        pass
+@PublicAPI(stability=configured_level)
+def legacy(): ...
 
-    @DeveloperAPI
-    def developer_api() -> None:
-        pass
-
-    def unannotated() -> None:
-        pass
-
-    assert stability.get_object_stability(StableAPI) == "stable"
-    assert stability.get_object_stability(beta_api) == "beta"
-    assert stability.get_object_stability(alpha_api) == "alpha"
-    assert stability.get_object_stability(developer_api) == "developer"
-    assert stability.get_object_stability(unannotated) == "developer"
-
-
-def test_stability_extension_only_marks_top_level_objects() -> None:
-    @PublicAPI(stability="stable")
-    class StableAPI:
-        pass
-
-    lines = ["Existing documentation."]
-    stability.add_stability_to_docstring(
-        None, "class", "example.StableAPI", StableAPI, None, lines
+@DeveloperAPI
+def internal(): ...
+""",
+        encoding="utf-8",
     )
-    assert ":::{admonition} Stable API" in lines
-    assert ":class: tributo-stability tributo-stability-stable" in lines
+    monkeypatch.setattr(public_api_generator, "REPOSITORY_ROOT", tmp_path)
 
-    method_lines = ["Method documentation."]
-    stability.add_stability_to_docstring(
-        None, "method", "example.StableAPI.method", object(), None, method_lines
-    )
-    assert method_lines == ["Method documentation."]
+    assert [symbol.name for symbol in build_inventory(source)] == [
+        "bare",
+        "called",
+        "legacy",
+    ]
 
 
 def test_command_paths_walk_nested_click_groups() -> None:

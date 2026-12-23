@@ -13,6 +13,15 @@ from tributo.plugin import discover_broker_plugins, resolve_broker_plugin
 from tributo.util.annotations import PublicAPI
 
 
+def _legacy_stability(provider: type[Any]) -> str:
+    value = getattr(provider, "stability", None)
+    return (
+        value
+        if isinstance(value, str) and value in {"alpha", "beta", "stable"}
+        else "alpha"
+    )
+
+
 @PublicAPI(stability="alpha")
 @dataclass(frozen=True)
 class BrokerDescriptor:
@@ -57,7 +66,7 @@ class BrokerRegistry:
                     broker_id=broker_id,
                     api_version=cls.api_version,
                     capabilities=tuple(sorted(cls.capabilities)),
-                    stability=cls.stability,
+                    stability=_legacy_stability(cls),
                 )
             )
         return tuple(descriptors)

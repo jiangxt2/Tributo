@@ -16,7 +16,7 @@ The main flow runs from top to bottom:
   uses strict JSON, while `TributoClient` wraps submission, status, logs, and
   stop operations over the Ray Jobs API.
 - Scenario workloads cover training and tuning, custom batch inference, and
-  online serving. Portable algorithm execution and explainability are Alpha.
+  online serving.
 - The portable contract layer separates bounded ingestion, algorithm dispatch,
   and Bundle-based model delivery. Providers, engine bindings, exporters,
   validators, model importers, flavors, hooks, runtime adapters, and sinks
@@ -38,7 +38,7 @@ framework boundary:
   may integrate with the framework through its public extension contracts.
 
 The [support matrix](../reference/support-matrix.md) is the authoritative view
-of verified, Alpha, Beta, adapter-only, and unsupported paths. The diagram
+of verification evidence, adapter-only paths, and unsupported capabilities. The diagram
 groups architectural responsibilities; it does not promote every extension
 contract to a supported product capability.
 

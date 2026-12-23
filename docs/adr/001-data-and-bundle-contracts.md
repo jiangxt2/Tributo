@@ -390,11 +390,11 @@ Every exported artifact has one of these statuses:
 ## Related Documents
 
 - `docs/architecture/product-scope.md` — Framework/SDK positioning and Non-Goals
-- `docs/architecture/version-policy.md` — SemVer, API stability tiers, Manifest/Plugin versioning
+- `docs/architecture/version-policy.md` — SemVer, public API compatibility, Manifest/Plugin versioning
 - `docs/architecture/migration-safety.md` — Migration paths for older configurations and APIs
 - `docs/architecture/benchmark-protocol.md` — Reproducible benchmark methodology
 - `docs/architecture/call-chain-inventory.md` — Current data/export call chains
 - `docs/architecture/decision-log.md` — Selected architecture decisions
-- `docs/STABILITY.md` — Module-level stability inventory
+- `docs/STABILITY.md` — API compatibility and migration
 
 <!-- END -->

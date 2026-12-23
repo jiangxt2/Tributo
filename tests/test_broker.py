@@ -6,9 +6,11 @@ import operator
 from typing import Any, ClassVar, cast
 
 import pytest
+from click.testing import CliRunner
 
 import tributo.integrations.broker as broker_contract
 import tributo.plugin as plugin
+from tributo.cli_broker import broker
 from tributo.exceptions import JobConfigurationError
 from tributo.integrations.broker import (
     BROKER_API_VERSION,
@@ -56,7 +58,7 @@ class _Plugin(BrokerPlugin):
     api_version: ClassVar[int] = BROKER_API_VERSION
     broker_id: ClassVar[str] = "fake"
     capabilities: ClassVar[frozenset[str]] = frozenset({"task-consumer"})
-    stability: ClassVar[str] = "alpha"
+    stability: ClassVar[str] = "beta"
 
     def validate_config(self, config, *, check_connectivity=False) -> None:
         del config, check_connectivity
@@ -124,7 +126,6 @@ def test_discovery_is_lazy_and_records_import_diagnostics(monkeypatch) -> None:
     ("attribute", "value"),
     [
         ("capabilities", ("task-consumer",)),
-        ("stability", "prototype"),
     ],
 )
 def test_discovery_rejects_invalid_provider_metadata(
@@ -196,6 +197,35 @@ def test_registry_reports_metadata_and_duplicate_ids(monkeypatch) -> None:
     descriptors = registry.list()
 
     assert descriptors[0].broker_id == "fake"
-    assert descriptors[0].stability == "alpha"
+    assert descriptors[0].stability == "beta"
     assert descriptors[0].capabilities == ("task-consumer",)
     assert registry.diagnostics()[0].reason == "Duplicate broker_id discovered"
+
+
+def test_registry_lists_structural_provider_without_stability(monkeypatch) -> None:
+    class StructuralPlugin:
+        api_version = BROKER_API_VERSION
+        broker_id = "structural"
+        capabilities = frozenset({"task-consumer"})
+        validate_config = _Plugin.validate_config
+        create_runtime = _Plugin.create_runtime
+
+    monkeypatch.setattr(
+        plugin,
+        "_iter_entry_points",
+        lambda _group: iter([_EntryPoint("structural", StructuralPlugin)]),
+    )
+    registry = BrokerRegistry()
+
+    (descriptor,) = registry.list()
+    assert descriptor.broker_id == "structural"
+    assert descriptor.stability == "alpha"
+    assert descriptor.capabilities == ("task-consumer",)
+    assert registry.diagnostics() == ()
+
+    result = CliRunner().invoke(broker, ["list"])
+    assert result.exit_code == 0
+    assert (
+        result.output
+        == f"structural\tapi={BROKER_API_VERSION}\tcapabilities=task-consumer\n"
+    )
