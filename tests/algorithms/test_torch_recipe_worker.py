@@ -68,11 +68,6 @@ class BinaryLinearRecipe(TorchRecipe):
             loss=TorchLossContribution(numerator, batch.local_rows),
         )
 
-    def validation_step(
-        self, modules: TorchModuleSet, batch: TorchBatch, context: object
-    ) -> TorchStepResult:
-        return self.training_step(modules, batch, context)
-
     def configure_optimizers(
         self, modules: TorchModuleSet, context: object
     ) -> TorchOptimizationPlan:
@@ -115,6 +110,16 @@ class CoverageCountingRecipe(BinaryLinearRecipe):
                 "coverage.positive": positive,
                 "coverage.unlabeled": batch.local_rows - positive,
             },
+        )
+
+
+class DropoutRecipe(BinaryLinearRecipe):
+    def build_modules(self, context: object) -> TorchModuleSet:
+        return TorchModuleSet(
+            {
+                "model": torch.nn.Sequential(torch.nn.Dropout(), torch.nn.Linear(2, 1)),
+                "loss": torch.nn.MSELoss(),
+            }
         )
 
 
@@ -320,6 +325,75 @@ def test_recipe_worker_reports_typed_checkpoint_and_exact_coverage(
         "torch_execution_evidence.json",
         "torch_checkpoint_descriptor.json",
     } <= final_files
+
+
+def test_recipe_worker_runs_default_validation_in_eval_mode(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    batch = {
+        "x1": torch.tensor([0.0, 1.0]),
+        "x2": torch.tensor([0.0, 1.0]),
+        "label": torch.tensor([0.0, 1.0]),
+    }
+    shards = {role: _Iterator([batch]) for role in ("train", "val", "test")}
+    forward_modes: list[tuple[bool, bool]] = []
+
+    def observe_dropout(module: Any, inputs: object) -> None:
+        del inputs
+        forward_modes.append((module.training, torch.is_grad_enabled()))
+
+    def prepare_model(model: Any) -> Any:
+        model[0].register_forward_pre_hook(observe_dropout)
+        return model
+
+    report = Mock()
+    monkeypatch.setattr(ray_train_torch, "prepare_model", prepare_model)
+    monkeypatch.setattr(ray.train, "get_context", lambda: _TrainContext())
+    monkeypatch.setattr(ray.train, "get_dataset_shard", shards.__getitem__)
+    monkeypatch.setattr(ray.train, "report", report)
+    monkeypatch.setattr(ray, "get_runtime_context", lambda: _RuntimeContext())
+    monkeypatch.setattr(
+        "tributo.integrations.algorithm_runtimes.ray_train_torch._validate_module_digest",
+        lambda reference, digest: None,
+    )
+    identity = TorchStageRunIdentity(
+        "aabbccdd",
+        "11223344",
+        "train",
+        1,
+        "example",
+        "example.binary",
+        "0" * 64,
+        "1" * 64,
+        "2" * 64,
+    )
+    runtime = TorchRuntimeContext(
+        {},
+        "example.binary",
+        1,
+        "1" * 64,
+        "2" * 64,
+        identity,
+        input_binding_digest="3" * 64,
+    )
+    stage = TorchStageContext(runtime, "train", 0, True, tuple(shards))
+    torch_recipe_train_loop_per_worker(
+        {
+            "training": {"epochs": 1, "batch_size": 2},
+            "_core_implementation_ref": "tests.algorithms.test_torch_recipe_worker:DropoutRecipe",
+            "_core_implementation_code_digest": "0" * 64,
+            "_core_input_binding_digest": "3" * 64,
+            "_core_stage_context": stage.to_dict(),
+        }
+    )
+
+    assert forward_modes == [(True, True), (False, False), (False, False)]
+    report.assert_called_once()
+    assert report.call_args.args[0]["execution_workers"][0]["input_rows"] == {
+        "train": 2,
+        "val": 2,
+        "test": 2,
+    }
 
 
 @pytest.mark.parametrize(

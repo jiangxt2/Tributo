@@ -5,18 +5,18 @@ from __future__ import annotations
 import hashlib
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
 from tributo import __version__ as _VERSION
 from tributo.algorithms import AlgorithmBuilder
 from tributo.algorithms.api import (
     ContractBinding,
     ContractBindingSet,
+    DistributedAlgorithmDescriptor,
     DistributionSpec,
     EnvironmentSpec,
     ExecutionMode,
     ExecutionProfile,
-    MetricReduction,
     QualifiedReference,
     SingleStageTorchPlan,
     TorchDatasetRoute,
@@ -35,6 +35,7 @@ from tributo.algorithms.builtin.tabular_torch.contracts import (
     PUTorchBundleOutputValidator,
     TabularTorchConfigValidator,
 )
+from tributo.algorithms.builtin.tabular_torch.recipe import DNNRecipe, PURecipe
 from tributo.training.algorithm_spec import (
     AlgorithmSpec,
     Capability,
@@ -89,8 +90,9 @@ def _tune_intermediate_reporting(
     )
 
 
-def _spec(name: str, *, pu: bool) -> AlgorithmSpec:
-    quality_metric = "observed_positive_recall" if pu else "accuracy"
+def _spec(
+    name: str, quality_metric: str, contracts: ContractBindingSet, *, pu: bool
+) -> AlgorithmSpec:
     return AlgorithmSpec(
         name=name,
         tune_objectives=(
@@ -106,7 +108,7 @@ def _spec(name: str, *, pu: bool) -> AlgorithmSpec:
         supported_tasks=("fit",),
         operations=("fit",),
         resource_hints=ResourceHints(gpu_required=False),
-        extras_group="pu" if pu else "dnn",
+        extras_group=name,
         problem_types=(
             (ProblemType.PU_LEARNING,) if pu else (ProblemType.BINARY_CLASSIFICATION,)
         ),
@@ -121,81 +123,59 @@ def _spec(name: str, *, pu: bool) -> AlgorithmSpec:
             Capability.DISTRIBUTED,
         ),
         allowed_execution_modes=(ExecutionMode.RAY_TRAIN_TORCH.value,),
-        config_contract_ref=f"tributo.algorithm-config.{name}.v1",
-        input_contract_ref=(
-            "tributo.official.pu.named-tensor.v2"
-            if pu
-            else "tributo.official.dnn.named-tensor.v2"
-        ),
-        output_contract_ref=(f"tributo.official.{name}.onnx-bundle.v2"),
+        config_contract_ref=contracts.config.contract_id,
+        input_contract_ref=contracts.input.contract_id,
+        output_contract_ref=contracts.output.contract_id,
     )
 
 
-def _policy(*, pu: bool) -> TorchPolicy:
+def _policy(recipe: type[DNNRecipe] | type[PURecipe]) -> TorchPolicy:
+    pu = recipe is PURecipe
     routes = (
         TorchDatasetRoute("train", "split_exact", True, 1, 1, "reject"),
         TorchDatasetRoute("val", "split_exact", False, 1, 0, "zero_contribution"),
         TorchDatasetRoute("test", "split_exact", False, 1, 0, "zero_contribution"),
     )
-    metrics = (
-        {"observed_positive_recall": MetricReduction.SUM_COUNT}
-        if pu
-        else {"accuracy": MetricReduction.SUM_COUNT}
-    )
-    metrics["train_loss"] = MetricReduction.SUM_COUNT
-    policy_kwargs: dict[str, object] = {
-        "torch_runtime_api_version": 1,
-        "loop_owner": "core_recipe",
-        "parallelism_id": "torch.ddp.replicated",
-        "dataset_routing": routes,
-        "execution_plan": SingleStageTorchPlan(
-            stage=TorchStageSpec(
-                "train",
-                ("train", "val", "test"),
-            )
+    return TorchPolicy(
+        torch_runtime_api_version=1,
+        loop_owner="core_recipe",
+        parallelism_id="torch.ddp.replicated",
+        dataset_routing=routes,
+        execution_plan=SingleStageTorchPlan(
+            stage=TorchStageSpec("train", ("train", "val", "test"))
         ),
-        "state_layout": "replicated",
-        "metric_reducers": metrics,
-        "backend": "auto",
-    }
-    if pu:
-        policy_kwargs.update(
-            {
-                "global_loss_reducer_ref": "tributo.algorithms.builtin.tabular_torch.pu_reducer:PUGlobalLossReducer",
-                "global_loss_reducer_api_version": 1,
-                "global_loss_reducer_code_digest": _code_digest("pu_reducer.py"),
-                "composite_loss_schema_id": "tributo.official.tabular_torch.pu-risk-components.v1",
-            }
-        )
-    return cast(TorchPolicy, cast(Any, TorchPolicy)(**policy_kwargs))
+        state_layout="replicated",
+        metric_reducers=recipe.metric_reducers(),
+        backend="auto",
+        global_loss_reducer_ref=(
+            "tributo.algorithms.builtin.tabular_torch.pu_reducer:PUGlobalLossReducer"
+            if pu
+            else None
+        ),
+        global_loss_reducer_api_version=1 if pu else None,
+        global_loss_reducer_code_digest=_code_digest("pu_reducer.py") if pu else None,
+        composite_loss_schema_id=PURecipe.component_schema_id if pu else None,
+    )
 
 
-def _contracts(*, pu: bool) -> ContractBindingSet:
-    if pu:
-        return ContractBindingSet(
-            config=_binding(
-                "tributo.algorithm-config.pu.v1", PUConfigValidator, version=1
-            ),
-            input=_binding(
-                "tributo.official.pu.named-tensor.v2", PUTensorInputValidator
-            ),
-            output=_binding(
-                "tributo.official.pu.onnx-bundle.v2", PUTorchBundleOutputValidator
-            ),
-            coverage=_binding(
-                "tributo.official.pu.torch-coverage.v2", PUCoverageValidator
-            ),
-        )
+def _contracts(name: str, *, pu: bool) -> ContractBindingSet:
     return ContractBindingSet(
         config=_binding(
-            "tributo.algorithm-config.dnn.v1", TabularTorchConfigValidator, version=1
+            f"tributo.algorithm-config.{name}.v1",
+            PUConfigValidator if pu else TabularTorchConfigValidator,
+            version=1,
         ),
-        input=_binding("tributo.official.dnn.named-tensor.v2", DNNTensorInputValidator),
+        input=_binding(
+            f"tributo.official.{name}.named-tensor.v2",
+            PUTensorInputValidator if pu else DNNTensorInputValidator,
+        ),
         output=_binding(
-            "tributo.official.dnn.onnx-bundle.v2", DNNTorchBundleOutputValidator
+            f"tributo.official.{name}.onnx-bundle.v2",
+            PUTorchBundleOutputValidator if pu else DNNTorchBundleOutputValidator,
         ),
         coverage=_binding(
-            "tributo.official.dnn.torch-coverage.v2", DNNTorchCoverageValidator
+            f"tributo.official.{name}.torch-coverage.v2",
+            PUCoverageValidator if pu else DNNTorchCoverageValidator,
         ),
     )
 
@@ -210,63 +190,43 @@ _ENVIRONMENT = EnvironmentSpec(
     ),
 )
 
-_DNN_SPEC = _spec("dnn", pu=False)
-_PU_SPEC = _spec("pu", pu=True)
 
-DNN_DESCRIPTOR = AlgorithmBuilder.from_torch(
-    spec=_DNN_SPEC,
-    implementation_id="tributo.official.tabular_torch.dnn",
-    implementation_version="2.0.0",
-    recipe="tributo.algorithms.builtin.tabular_torch.recipe:DNNRecipe",
-    environment=_ENVIRONMENT,
-    metric_reducers={"accuracy": MetricReduction.SUM_COUNT},
-    supported_worker_range=WorkerRange(2, 64),
-    allow_single_worker_fit_only=True,
-    supported_execution_profiles=(ExecutionProfile.LOCAL, ExecutionProfile.CLUSTER),
-    resources_per_worker=WorkerResources(num_cpus=1),
-    package_name=_PACKAGE,
-    package_version=_VERSION,
-    tributo_version_spec=">=1.1",
-    stability="stable",
-    tested=True,
-    supported=True,
-    validated_execution_profiles=(ExecutionProfile.CLUSTER,),
-    limitations=("scoped_stable_profile",),
-    policy=_policy(pu=False),
-    code_digest=_code_digest("recipe.py"),
-    contract_bindings=_contracts(pu=False),
-    delegate_config=True,
-    tune_config_sections=("model", "optimizer", "training"),
-    descriptor_api_version=2,
-    is_default=True,
-)
+def _descriptor(
+    name: str, recipe: type[DNNRecipe] | type[PURecipe]
+) -> DistributedAlgorithmDescriptor:
+    pu = recipe is PURecipe
+    contracts = _contracts(name, pu=pu)
+    return AlgorithmBuilder.from_torch(
+        spec=_spec(name, recipe.quality_metric, contracts, pu=pu),
+        implementation_id=f"tributo.official.tabular_torch.{name}",
+        implementation_version="2.0.0",
+        recipe=f"{recipe.__module__}:{recipe.__name__}",
+        environment=_ENVIRONMENT,
+        supported_worker_range=WorkerRange(2, 64),
+        allow_single_worker_fit_only=True,
+        supported_execution_profiles=(ExecutionProfile.LOCAL, ExecutionProfile.CLUSTER),
+        resources_per_worker=WorkerResources(num_cpus=1),
+        package_name=_PACKAGE,
+        package_version=_VERSION,
+        tributo_version_spec=">=1.1",
+        stability="stable",
+        tested=True,
+        supported=True,
+        validated_execution_profiles=(ExecutionProfile.CLUSTER,),
+        limitations=("scoped_stable_profile",),
+        policy=_policy(recipe),
+        code_digest=_code_digest("recipe.py"),
+        contract_bindings=contracts,
+        delegate_config=True,
+        tune_config_sections=("loss", "model", "optimizer", "training")
+        if pu
+        else ("model", "optimizer", "training"),
+        descriptor_api_version=2,
+        is_default=True,
+    )
 
-PU_DESCRIPTOR = AlgorithmBuilder.from_torch(
-    spec=_PU_SPEC,
-    implementation_id="tributo.official.tabular_torch.pu",
-    implementation_version="2.0.0",
-    recipe="tributo.algorithms.builtin.tabular_torch.recipe:PURecipe",
-    environment=_ENVIRONMENT,
-    metric_reducers={"observed_positive_recall": MetricReduction.SUM_COUNT},
-    supported_worker_range=WorkerRange(2, 64),
-    allow_single_worker_fit_only=True,
-    supported_execution_profiles=(ExecutionProfile.LOCAL, ExecutionProfile.CLUSTER),
-    resources_per_worker=WorkerResources(num_cpus=1),
-    package_name=_PACKAGE,
-    package_version=_VERSION,
-    tributo_version_spec=">=1.1",
-    stability="stable",
-    tested=True,
-    supported=True,
-    validated_execution_profiles=(ExecutionProfile.CLUSTER,),
-    limitations=("scoped_stable_profile",),
-    policy=_policy(pu=True),
-    code_digest=_code_digest("recipe.py"),
-    contract_bindings=_contracts(pu=True),
-    delegate_config=True,
-    tune_config_sections=("loss", "model", "optimizer", "training"),
-    descriptor_api_version=2,
-    is_default=True,
-)
+
+DNN_DESCRIPTOR = _descriptor("dnn", DNNRecipe)
+PU_DESCRIPTOR = _descriptor("pu", PURecipe)
 
 __all__ = ["DNN_DESCRIPTOR", "PU_DESCRIPTOR"]

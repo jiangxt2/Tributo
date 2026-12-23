@@ -1627,6 +1627,7 @@ def _recipe_worker(config: Mapping[str, Any]) -> bool | None:
             dist.all_reduce(active_state, op=dist.ReduceOp.SUM)
         if int(active_state.item()) == 0:
             continue
+        model.eval()
         template_raw: object | None = raw
         if dist.is_available() and dist.is_initialized():
             templates: list[object | None] = [None] * world_size

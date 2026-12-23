@@ -255,11 +255,15 @@ Registration and runtime identities migrate as follows:
 ## Use a low-code PyTorch recipe
 
 For Core-owned training, subclass `TorchRecipe` and implement the typed
-`build_modules`, `adapt_batch`, `training_step`, `validation_step`,
-`configure_optimizers`, `metric_plan`, and `artifact_plan` hooks. Framework-
-owned training instead subclasses `RayTorchAdapter`; the Adapter validates its
-environment, binds role datasets, receives a Core-selected checkpoint context,
-and cannot create a nested Trainer or declare a second execution plan.
+`build_modules`, `adapt_batch`, `training_step`, `configure_optimizers`,
+`metric_plan`, and `artifact_plan` hooks. The default `validation_step` uses
+`training_step` in the Core evaluation loop. Override it when evaluation
+needs different computation or when the training hook has training-only side
+effects. Core owns the Ray Trainer, data routing, checkpoint transport, and
+Bundle publication. For a framework-owned training loop, subclass
+`RayTorchAdapter` to validate the environment, bind role datasets, and receive
+a Core-selected checkpoint context. Core controls Trainer creation and the
+execution plan for both integration paths.
 
 ```python
 from tributo.algorithms import (
@@ -301,9 +305,6 @@ class BinaryLinearRecipe(TorchRecipe):
             loss=TorchLossContribution(numerator, batch.local_rows),
         )
 
-    def validation_step(self, modules, batch, context):
-        return self.training_step(modules, batch, context)
-
     def configure_optimizers(self, modules, context):
         import torch
 
@@ -332,10 +333,17 @@ class BinaryLinearRecipe(TorchRecipe):
         )
 ```
 
-Use `AlgorithmBuilder.from_torch()` to lower a Recipe, or
-`AlgorithmBuilder.from_torch_adapter()` for a framework Adapter. Losses always
-submit explicit numerator/normalizer pairs; model-specific composite reducers
-remain owned by the algorithm Wheel while Core owns collectives and scaling.
+Use `AlgorithmBuilder.from_torch()` to register a Recipe. For the example
+above, the builder supplies the `train_loss` reducer by default. When passing
+an explicit `TorchPolicy`, you can omit the builder's `metric_reducers` and
+use the policy's values. The recipe's `metric_plan()` must agree with the
+policy. Existing plugins can keep passing explicit reducers. Tune objective
+direction, required dataset roles, and intermediate reporting are separate
+from distributed reduction.
+
+Use `AlgorithmBuilder.from_torch_adapter()` to register a framework Adapter.
+Losses provide explicit numerators and normalizers. The algorithm package
+defines any composite reducer, and Core owns the collectives and scaling.
 
 The complete independent package used by conformance lives under
 the installed algorithm Wheel. It contains no Tributo private Runtime import,
