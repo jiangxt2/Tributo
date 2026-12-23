@@ -335,8 +335,13 @@ def test_recipe_worker_runs_default_validation_in_eval_mode(
         "x2": torch.tensor([0.0, 1.0]),
         "label": torch.tensor([0.0, 1.0]),
     }
-    shards = {role: _Iterator([batch]) for role in ("train", "val", "test")}
+    shards = {
+        "train": _Iterator([batch]),
+        "val": _Iterator([{**batch, "label": torch.tensor([0.0, 2.0])}]),
+        "test": _Iterator([{**batch, "label": torch.tensor([2.0, 3.0])}]),
+    }
     forward_modes: list[tuple[bool, bool]] = []
+    predictions: list[Any] = []
 
     def observe_dropout(module: Any, inputs: object) -> None:
         del inputs
@@ -344,6 +349,9 @@ def test_recipe_worker_runs_default_validation_in_eval_mode(
 
     def prepare_model(model: Any) -> Any:
         model[0].register_forward_pre_hook(observe_dropout)
+        model.register_forward_hook(
+            lambda _model, _inputs, output: predictions.append(output.detach())
+        )
         return model
 
     report = Mock()
@@ -389,11 +397,20 @@ def test_recipe_worker_runs_default_validation_in_eval_mode(
 
     assert forward_modes == [(True, True), (False, False), (False, False)]
     report.assert_called_once()
-    assert report.call_args.args[0]["execution_workers"][0]["input_rows"] == {
+    metrics = report.call_args.args[0]
+    assert metrics["execution_workers"][0]["input_rows"] == {
         "train": 2,
         "val": 2,
         "test": 2,
     }
+    val_targets = torch.tensor([0.0, 2.0]).reshape(-1, 1)
+    test_targets = torch.tensor([2.0, 3.0]).reshape(-1, 1)
+    assert metrics["val_loss"] == pytest.approx(
+        (predictions[1] - val_targets).square().mean().item()
+    )
+    assert metrics["test_loss"] == pytest.approx(
+        (predictions[2] - test_targets).square().mean().item()
+    )
 
 
 @pytest.mark.parametrize(
