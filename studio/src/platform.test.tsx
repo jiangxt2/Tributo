@@ -34,7 +34,7 @@ test("submits a selected prediction alias and shows the pinned result", async ()
     }
     return Response.json([]);
   }));
-  render(<PredictionWorkspace token="test-token" />);
+  render(<PredictionWorkspace token="test-token" session={{ requests: new Map(), abort: new AbortController() }} />);
   await screen.findByRole("option", { name: "Alias · current" });
   await screen.findByRole("option", { name: "Local" });
   fireEvent.change(screen.getByLabelText("Model or alias"), { target: { value: "current" } });
@@ -57,6 +57,56 @@ test("submits a selected prediction alias and shows the pinned result", async ()
   expect(submitted).toEqual([expect.objectContaining({
     alias: "current", profile_revision: "profile-1", input_path: "/tmp/test.parquet",
   })]);
+});
+
+test("reuses an accepted prediction key after the response is lost and the page is reopened", async () => {
+  const keys: string[] = [];
+  const runs = new Map<string, string>();
+  vi.stubGlobal("fetch", vi.fn(async (path: string, options: RequestInit) => {
+    if (path.endsWith("/capabilities")) return Response.json({ platform_metadata: true, batch_prediction: true });
+    if (path.endsWith("/models")) return Response.json({
+      versions: [{ id: "version-1", algorithm: "xgboost", batch_supported: true }],
+      aliases: {},
+    });
+    if (path.endsWith("/profiles")) return Response.json([{ revision: "profile-1", name: "Local" }]);
+    if (path.endsWith("/predictions") && options.method === "POST") {
+      const { request_key: key } = JSON.parse(String(options.body));
+      keys.push(key);
+      if (!runs.has(key)) runs.set(key, `run-${runs.size + 1}`);
+      if (keys.length === 1) throw new TypeError("Response lost");
+      return Response.json({ id: runs.get(key) });
+    }
+    if (path.endsWith("/predictions/run-1")) return Response.json({
+      model_version: "version-1", attempts: [],
+    });
+    return Response.json([]);
+  }));
+
+  render(<Studio />);
+  fireEvent.change(screen.getByLabelText("Local access token"), { target: { value: "test-token" } });
+  fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+
+  async function submitPrediction() {
+    fireEvent.click(await screen.findByRole("button", { name: "Predictions" }));
+    await screen.findByRole("option", { name: /xgboost/ });
+    await screen.findByRole("option", { name: "Local" });
+    fireEvent.change(screen.getByLabelText("Model or alias"), { target: { value: "version-1" } });
+    fireEvent.change(screen.getByLabelText("Runtime profile"), { target: { value: "profile-1" } });
+    fireEvent.change(screen.getByLabelText("Local test Parquet path"), { target: { value: "/tmp/test.parquet" } });
+    fireEvent.change(screen.getByLabelText("Input binding"), { target: { value: '{"tensors":[]}' } });
+    fireEvent.change(screen.getByLabelText("Output binding"), { target: { value: '{"tensors":[]}' } });
+    fireEvent.click(screen.getByRole("button", { name: "Submit prediction" }));
+  }
+
+  await submitPrediction();
+  await screen.findByRole("alert");
+  fireEvent.click(screen.getByRole("button", { name: "Models" }));
+  expect(screen.queryByRole("heading", { name: "Batch predictions" })).toBeNull();
+  await submitPrediction();
+  await screen.findByText("version-1");
+  expect(keys).toHaveLength(2);
+  expect(keys[1]).toBe(keys[0]);
+  expect([...runs.values()]).toEqual(["run-1"]);
 });
 
 test("submits SDK input and output paths with the original JSON numbers", async () => {

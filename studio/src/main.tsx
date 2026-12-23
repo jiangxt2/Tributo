@@ -126,7 +126,7 @@ export function Studio() {
           {workspace === "models" && <ModelWorkspace token={token} openRun={(id) => {
             setRun(id); setWorkspace("runs");
           }} />}
-          {workspace === "predictions" && <PredictionWorkspace token={token} />}
+          {workspace === "predictions" && <PredictionWorkspace token={token} session={session.training} />}
         </main>
       ) : session ? (
         <main className="workspace">

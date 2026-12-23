@@ -678,13 +678,17 @@ interface PredictionAttempt {
   result?: { directory: string; fragments: string[]; rows: number };
 }
 
-export function PredictionWorkspace({ token }: { token: string }) {
+export function PredictionWorkspace({ token, session }: { token: string; session: TrainingSession }) {
   const [generation, setGeneration] = useState(0);
   const [detailGeneration, setDetailGeneration] = useState(0);
   const [run, setRun] = useState("");
   const [model, setModel] = useState("");
   const [profile, setProfile] = useState("");
-  const request = useRef<{ payload: string; key: string } | undefined>(undefined);
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
   const models = usePlatformList<{ versions: ModelVersion[]; aliases: Record<string, string> }>(token, "models");
   const profiles = usePlatformList<Profile[]>(token, "profiles");
   const history = usePlatformList<RunSummary[]>(token, "predictions", generation);
@@ -728,11 +732,16 @@ export function PredictionWorkspace({ token }: { token: string }) {
       };
       const objects: Record<string, string> = { input_binding: input, output_binding: output };
       if (preprocessing) objects.preprocessing = preprocessing;
-      const payload = jsonWithObjects(fields, objects);
-      if (request.current?.payload !== payload) request.current = { payload, key: crypto.randomUUID() };
-      const result = await save<{ id: string }>(token, "predictions",
-        jsonWithObjects({ ...fields, request_key: request.current.key }, objects));
-      request.current = undefined;
+      const payload = `prediction:${jsonWithObjects(fields, objects)}`;
+      const { requests, abort } = session;
+      const key = requests.get(payload) ?? crypto.randomUUID();
+      requests.set(payload, key);
+      const result = await api<{ id: string }>(token, "/platform/predictions", {
+        method: "POST", signal: abort.signal,
+        body: jsonWithObjects({ ...fields, request_key: key }, objects),
+      });
+      if (!mounted.current || abort.signal.aborted || requests.get(payload) !== key) return "";
+      requests.delete(payload);
       setRun(result.id);
       refresh();
       return "Prediction queued.";
