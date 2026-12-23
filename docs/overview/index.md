@@ -15,8 +15,8 @@ bounded source -> Ray Data -> algorithm -> Bundle -> inference
                                                 -> explainability
 ```
 
-Use the [support matrix](../reference/support-matrix.md) to distinguish stable
-features from alpha contracts and planned extension points.
+Use the [support matrix](../reference/support-matrix.md) for supported
+configurations, validation evidence, and planned capabilities.
 
 ## Start here
 

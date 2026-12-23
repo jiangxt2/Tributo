@@ -1,10 +1,3 @@
-:root {
-  --tributo-stable: #137333;
-  --tributo-beta: #075985;
-  --tributo-alpha: #9a6700;
-  --tributo-internal: #57606a;
-}
-
 html[data-theme="light"] {
   --pst-color-primary: #096553;
   --pst-color-link: #096553;
@@ -13,10 +6,6 @@ html[data-theme="light"] {
   --pst-color-on-background: #ffffff;
   --tributo-border: #d5e3dc;
   --tributo-panel: #eaf4ee;
-  --tributo-stable: #137333;
-  --tributo-beta: #075985;
-  --tributo-alpha: #9a6700;
-  --tributo-internal: #57606a;
 }
 
 html[data-theme="dark"] {
@@ -27,31 +16,6 @@ html[data-theme="dark"] {
   --pst-color-on-background: #182421;
   --tributo-border: #344b43;
   --tributo-panel: #19312a;
-  --tributo-stable: #56d364;
-  --tributo-beta: #58a6ff;
-  --tributo-alpha: #e3b341;
-  --tributo-internal: #8c959f;
-}
-
-.tributo-stability {
-  border-left-width: 0.3rem;
-  box-shadow: none;
-}
-
-.tributo-stability-stable {
-  border-left-color: var(--tributo-stable);
-}
-
-.tributo-stability-beta {
-  border-left-color: var(--tributo-beta);
-}
-
-.tributo-stability-alpha {
-  border-left-color: var(--tributo-alpha);
-}
-
-.tributo-stability-developer {
-  border-left-color: var(--tributo-internal);
 }
 
 .bd-main .bd-content .bd-article-container {

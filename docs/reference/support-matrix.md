@@ -25,9 +25,9 @@ automation eligibility.
 | Model export and Bundle publication | Export planner, exporters, validators, publisher, and storage profiles | `unit`, `unit-integration-contracts`, and `s3-contract` | `model-export-cluster` |
 | Batch and online inference | Inference plans, model flavors, sinks, and serving configuration | `unit` and `unit-integration-contracts` | `inference-cluster` |
 | Tune and explainability | Capability declarations and typed job configuration | `unit` contracts | `tune-cluster` and `explainability-cluster` |
-| Lifecycle log reporting (Alpha) | Explicit reporting session or switch, managed/external OTLP HTTP logs pipeline and Doris probe readback | `unit` reporting configuration, real SDK protocol, environment and lifecycle contracts | `log-reporting-cluster`; see [ownership and boundaries](../operations/log-reporting.md) |
+| Lifecycle log reporting | Explicit reporting session or switch, managed/external OTLP HTTP logs pipeline and Doris probe readback | `unit` reporting configuration, real SDK protocol, environment and lifecycle contracts | `log-reporting-cluster`; see [ownership and boundaries](../operations/log-reporting.md) |
 | Distributed algorithms | Core descriptors, execution profiles, and portable receipts | `unit` and `unit-integration-contracts` | Algorithm-specific Ray Jobs Gates |
-| Full runtime image for CPU validation | Pinned Ray base, host uv export, locked first-party extras, Alpha import closure, and `ImageProfile` attestation | `unit` contracts | `runtime-image` |
+| Full runtime image for CPU validation | Pinned Ray base, host uv export, locked first-party extras, declared import closure, and `ImageProfile` attestation | `unit` contracts | `runtime-image` |
 
 External suite names describe required evidence, not GitHub Actions jobs.
 Quarantined serving, streaming, and legacy standalone tests do not
@@ -47,7 +47,7 @@ platform, not a Tributo profile or control plane.
 
 | Capability | Status | Boundary |
 | --- | --- | --- |
-| Canonical source configuration and DatasetRef identity | Stable | Existing JSON shapes, fields, defaults, projection, and identity version 1; Provider/Gateway/Binding execution and provider-private options keep their own contracts |
+| Canonical source configuration and DatasetRef identity | Supported | Existing JSON shapes, fields, defaults, projection, and identity version 1; Provider/Gateway/Binding execution and provider-private options keep their own contracts |
 | Local/S3 Parquet and CSV reads | Verified | Native Ray Data handle through one Gateway |
 | Local/S3 Iceberg reads | Verified | Built-in bindings use PyIceberg `>=0.11.1,<0.12.0` with `PyArrowFileIO`; Ray may push `row_filter` into the scan, and empty-table schema is preserved from Iceberg metadata; broader Catalog/delete-file matrix remains gated |
 | PostgreSQL structured table reads | Verified | Ray uses a single public SQL read and fails closed on parallel shard requirements |
@@ -63,7 +63,7 @@ platform, not a Tributo profile or control plane.
 | Native bounded writes | Basic local/S3 native round-trips are implemented through `WriteGateway` for Ray Parquet, CSV, and Iceberg. The optional Ray ClickHouse binding delegates append-only writes and native row/byte receipts to `ray-clickhouse==2.0`; real-database Tributo Conformance remains required. The Ray Doris binding delegates existing-table `load`, `upsert` and `partial_update` to `ray-doris==2.0`; supported operations depend on the target table model. Mode support comes from the selected native Binding capability. Existing-target `CREATE`, missing-target `APPEND`, schema evolution, and empty writes remain provider-owned, are not general Tributo guarantees | Tributo owns control-plane validation only; Ray Data or a native integration owns data-plane writes |
 | Custom Hugging Face Predictor | User-provided Ray Data/Jobs extension point | Tokenization, task semantics, output interpretation, pooling, normalization, and metadata remain user-owned |
 | Database inference sinks | Adapter only | `DataWriteResultSink` routes generic targets through `WriteGateway`, including the ClickHouse and Doris bindings when installed. End-to-end inference to Doris remains unverified. Tributo does not implement a database-specific ResultSink, Distributed-table routing, or exactly-once semantics |
-| Ray transform contract | Stable API | Portable bounded ETL subset with Ray Conformance; execution follows the documented Ray and connector limitations |
+| Ray transform contract | Verified | Portable bounded ETL subset with Ray Conformance; execution follows the documented Ray and connector limitations |
 | File glob empty-match behavior | Engine-defined | Tributo delegates discovery; exception type and timing follow the selected Ray reader |
 | Bounded SQL empty result | Valid | Ingestion returns an empty native handle; Training, Inference, or another consumer decides whether empty input is acceptable |
 
@@ -73,47 +73,46 @@ platform, not a Tributo profile or control plane.
 
 <!-- BEGIN GENERATED: TRIBUTO ALGORITHM SUPPORT -->
 <!-- Generated by tools/generate_algorithm_support_matrix.py; do not edit. -->
-| Algorithm | Lifecycle | Stability | Availability | Tested | Supported | Execution | Implementations | Topology | Distribution | Compatible profiles | Validated profiles | Input views | Limitations |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| <code>dnn</code> | <code>ready</code> | <code>stable</code> | <code>available</code> | <code>yes</code> | <code>yes</code> | <code>fit</code> | <code>tributo.official.tabular_torch.dnn</code> | <code>ray_train_torch</code> | <code>ray_train_torch</code> | <code>cluster</code>, <code>local</code> | <code>cluster</code> | <code>ray_data</code> | <code>scoped_stable_profile</code> |
-| <code>kmeans</code> | <code>ready</code> | <code>alpha</code> | <code>available</code> | <code>no</code> | <code>no</code> | <code>fit</code> | <code>tributo.official.classical.kmeans.iterative</code> | <code>ray_iterative_optimization</code> | <code>ray_iterative_optimization</code> | <code>cluster</code>, <code>local</code> | — | <code>ray_data</code> | — |
-| <code>lightgbm</code> | <code>ready</code> | <code>alpha</code> | <code>available</code> | <code>no</code> | <code>no</code> | <code>fit</code> | <code>tributo.official.boosting.lightgbm</code> | <code>framework_native</code> | <code>framework_native</code> | <code>cluster</code>, <code>local</code> | — | <code>ray_data</code> | — |
-| <code>linear_regression</code> | <code>ready</code> | <code>alpha</code> | <code>available</code> | <code>no</code> | <code>no</code> | <code>fit</code> | <code>tributo.official.linear_regression.squared_l2</code> | <code>ray_iterative_optimization</code> | <code>ray_iterative_optimization</code> | <code>cluster</code>, <code>local</code> | — | <code>ray_data</code> | — |
-| <code>logistic_regression</code> | <code>ready</code> | <code>alpha</code> | <code>available</code> | <code>no</code> | <code>no</code> | <code>fit</code> | <code>tributo.official.logistic_regression.binary_l2</code> | <code>ray_iterative_optimization</code> | <code>ray_iterative_optimization</code> | <code>cluster</code>, <code>local</code> | — | <code>ray_data</code> | — |
-| <code>pu</code> | <code>ready</code> | <code>stable</code> | <code>available</code> | <code>yes</code> | <code>yes</code> | <code>fit</code> | <code>tributo.official.tabular_torch.pu</code> | <code>ray_train_torch</code> | <code>ray_train_torch</code> | <code>cluster</code>, <code>local</code> | <code>cluster</code> | <code>ray_data</code> | <code>scoped_stable_profile</code> |
-| <code>random_forest</code> | <code>ready</code> | <code>alpha</code> | <code>available</code> | <code>no</code> | <code>no</code> | <code>fit</code> | <code>tributo.official.random_forest.joblib</code>, <code>tributo.official.random_forest.native_ensemble</code> | <code>ray_joblib_estimator</code>, <code>ray_parallel_ensemble</code> | <code>ray_joblib_estimator</code>, <code>ray_parallel_ensemble</code> | <code>cluster</code>, <code>local</code> | — | <code>ray_data</code> | — |
-| <code>x_learner</code> | <code>ready</code> | <code>alpha</code> | <code>available</code> | <code>no</code> | <code>no</code> | <code>fit</code> | <code>tributo.official.causal_xlearner.xgboost</code> | <code>framework_native</code> | <code>framework_native</code> | <code>cluster</code>, <code>local</code> | — | <code>ray_data</code> | — |
-| <code>xgboost</code> | <code>ready</code> | <code>alpha</code> | <code>available</code> | <code>no</code> | <code>no</code> | <code>fit</code> | <code>tributo.official.boosting.xgboost</code> | <code>framework_native</code> | <code>framework_native</code> | <code>cluster</code>, <code>local</code> | — | <code>ray_data</code> | — |
+| Algorithm | Lifecycle | Availability | Tested | Supported | Execution | Implementations | Topology | Distribution | Compatible profiles | Validated profiles | Input views | Limitations |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| <code>dnn</code> | <code>ready</code> | <code>available</code> | <code>yes</code> | <code>yes</code> | <code>fit</code> | <code>tributo.official.tabular_torch.dnn</code> | <code>ray_train_torch</code> | <code>ray_train_torch</code> | <code>cluster</code>, <code>local</code> | <code>cluster</code> | <code>ray_data</code> | <code>scoped_stable_profile</code> |
+| <code>kmeans</code> | <code>ready</code> | <code>available</code> | <code>no</code> | <code>no</code> | <code>fit</code> | <code>tributo.official.classical.kmeans.iterative</code> | <code>ray_iterative_optimization</code> | <code>ray_iterative_optimization</code> | <code>cluster</code>, <code>local</code> | — | <code>ray_data</code> | — |
+| <code>lightgbm</code> | <code>ready</code> | <code>available</code> | <code>no</code> | <code>no</code> | <code>fit</code> | <code>tributo.official.boosting.lightgbm</code> | <code>framework_native</code> | <code>framework_native</code> | <code>cluster</code>, <code>local</code> | — | <code>ray_data</code> | — |
+| <code>linear_regression</code> | <code>ready</code> | <code>available</code> | <code>no</code> | <code>no</code> | <code>fit</code> | <code>tributo.official.linear_regression.squared_l2</code> | <code>ray_iterative_optimization</code> | <code>ray_iterative_optimization</code> | <code>cluster</code>, <code>local</code> | — | <code>ray_data</code> | — |
+| <code>logistic_regression</code> | <code>ready</code> | <code>available</code> | <code>no</code> | <code>no</code> | <code>fit</code> | <code>tributo.official.logistic_regression.binary_l2</code> | <code>ray_iterative_optimization</code> | <code>ray_iterative_optimization</code> | <code>cluster</code>, <code>local</code> | — | <code>ray_data</code> | — |
+| <code>pu</code> | <code>ready</code> | <code>available</code> | <code>yes</code> | <code>yes</code> | <code>fit</code> | <code>tributo.official.tabular_torch.pu</code> | <code>ray_train_torch</code> | <code>ray_train_torch</code> | <code>cluster</code>, <code>local</code> | <code>cluster</code> | <code>ray_data</code> | <code>scoped_stable_profile</code> |
+| <code>random_forest</code> | <code>ready</code> | <code>available</code> | <code>no</code> | <code>no</code> | <code>fit</code> | <code>tributo.official.random_forest.joblib</code>, <code>tributo.official.random_forest.native_ensemble</code> | <code>ray_joblib_estimator</code>, <code>ray_parallel_ensemble</code> | <code>ray_joblib_estimator</code>, <code>ray_parallel_ensemble</code> | <code>cluster</code>, <code>local</code> | — | <code>ray_data</code> | — |
+| <code>x_learner</code> | <code>ready</code> | <code>available</code> | <code>no</code> | <code>no</code> | <code>fit</code> | <code>tributo.official.causal_xlearner.xgboost</code> | <code>framework_native</code> | <code>framework_native</code> | <code>cluster</code>, <code>local</code> | — | <code>ray_data</code> | — |
+| <code>xgboost</code> | <code>ready</code> | <code>available</code> | <code>no</code> | <code>no</code> | <code>fit</code> | <code>tributo.official.boosting.xgboost</code> | <code>framework_native</code> | <code>framework_native</code> | <code>cluster</code>, <code>local</code> | — | <code>ray_data</code> | — |
 <!-- END GENERATED: TRIBUTO ALGORITHM SUPPORT -->
 
 Official algorithm descriptors are distributed in the Tributo Wheel. Install
 the corresponding extra before execution; see the
 [algorithm installation guide](../algorithms/getting-started.md).
 
-### Stable DNN and PU CPU profile
+### Validated DNN and PU CPU profile
 
-Built-in DNN and PU have a scoped Stable `algo run` fit contract on the
-[documented Linux arm64 CPU cluster profile](../how-to/training.md#stable-dnn-and-pu-cpu-training).
+Built-in DNN and PU have a verified `algo run` fit workflow on the
+[documented Linux arm64 CPU cluster profile](../how-to/training.md#validated-dnn-and-pu-cpu-training).
 The owned two-node Ray Jobs Gate verifies exact candidate and Tributo 2.0.0
 Wheel installations, two training workers on distinct nodes, complete input and
 PU group coverage, synchronized model digests, both retry settings, and standard
 ONNX Bundle batch inference. On fixed inputs, the candidate runtime reproduces
 the 2.0.0 runtime's predictions for the same Bundles produced by Tributo 2.0.0
-within `1e-6` absolute and relative tolerance. Other algorithms, execution
-profiles, worker counts, and native options keep their existing stability levels.
+within `1e-6` absolute and relative tolerance. Validation is specific to this workflow and configuration.
 
 ### Training infrastructure and planned capabilities
 
 | Capability | Status | Boundary |
 | --- | --- | --- |
-| Ray Tune | Alpha | Fit-only trials for capability-gated algorithms. CLI supports local and attached drivers and JSON parameter handoff to formal training. ASHA requires a supported intermediate objective. |
+| Ray Tune | Implemented | Fit-only trials for capability-gated algorithms. CLI supports local and attached drivers and JSON parameter handoff to formal training. ASHA requires a supported intermediate objective. |
 | Ray Train runtime | V2 | Tributo selects V2 for the Ray Train-backed algorithms it launches |
-| Ray Data feature preprocessing | Alpha | Built-in tabular algorithms share the native Ray pipeline. X-Learner fits each fold independently. Model input contracts determine which Ray output types are usable. |
-| Portable distributed execution | Alpha | Explicit collective, framework-native, and bounded tree-MapReduce strategies; owned local and attached cluster profiles share one contract |
-| Constrained algorithm descriptor SPI | Alpha | Trusted packages from the selected image or a validated Job artifact; no arbitrary dependency resolution, isolation, hot reload, or PluginManager lifecycle |
-| Algorithm Wheel distribution | Alpha | Image Profiles plus code-only `py_modules` Wheels by default; opt-in offline Wheelhouse installs use `--no-index`, an attested manifest, and the existing entry-point registry. No online dependency resolution or untrusted-code sandbox is provided |
-| Graph training | Alpha Core data path | Core provides partitioned Ray graph reads and seed mini-batches for static homogeneous node tasks; no built-in PyG/DGL trainer |
-| X-Learner causal estimation | Alpha, conformance-tested | Binary treatment/outcome, numeric tabular features, deterministic 5-fold cross-fitting over five native Ray Train XGBoost stages, causal report, and batch CATE inference; the previously recorded priority multi-node result is version-specific, and the built-in Wheel requires its own validation |
+| Ray Data feature preprocessing | Implemented | Built-in tabular algorithms share the native Ray pipeline. X-Learner fits each fold independently. Model input contracts determine which Ray output types are usable. |
+| Portable distributed execution | Implemented | Explicit collective, framework-native, and bounded tree-MapReduce strategies; owned local and attached cluster profiles share one contract |
+| Constrained algorithm descriptor SPI | Implemented | Trusted packages from the selected image or a validated Job artifact; no arbitrary dependency resolution, isolation, hot reload, or PluginManager lifecycle |
+| Algorithm Wheel distribution | Implemented | Image Profiles plus code-only `py_modules` Wheels by default; opt-in offline Wheelhouse installs use `--no-index`, an attested manifest, and the existing entry-point registry. No online dependency resolution or untrusted-code sandbox is provided |
+| Graph training | Core data path | Core provides partitioned Ray graph reads and seed mini-batches for static homogeneous node tasks; no built-in PyG/DGL trainer |
+| X-Learner causal estimation | Conformance-tested | Binary treatment/outcome, numeric tabular features, deterministic 5-fold cross-fitting over five native Ray Train XGBoost stages, causal report, and batch CATE inference; the previously recorded priority multi-node result is version-specific, and the built-in Wheel requires its own validation |
 
 The tabular DNN, PU, and XGBoost implementations use formal distributed
 registrations included in Tributo, with optional runtime dependencies. Graph neural networks, Transformers, and `RLlib` policies
@@ -124,14 +123,14 @@ generated from the same Registry projection.
 
 | Capability | Status | Boundary |
 | --- | --- | --- |
-| Local and `file://` bundle publication | Stable | Core Publisher/repository contracts, immutable identity, manifest and digest validation; Explainability and Hook extensions retain their own levels |
-| S3 bundle publication | Stable | Core Publisher/repository contracts, manifest-last, leases, idempotency, and alias compare-and-set |
-| Bundle manifest/artifact reading and integrity | Stable | BundleReader, schema-v1 fields, exact committed bytes, digest/identity checks, bounded materialization, and context lifetime; extension payload semantics are independent |
+| Local and `file://` bundle publication | Supported | Core Publisher/repository contracts, immutable identity, manifest and digest validation. Explainability and Hook behavior follow their extension contracts |
+| S3 bundle publication | Supported | Core Publisher/repository contracts, manifest-last, leases, idempotency, and alias compare-and-set |
+| Bundle manifest/artifact reading and integrity | Supported | BundleReader, schema-v1 fields, exact committed bytes, digest/identity checks, bounded materialization, and context lifetime; extension payload semantics are independent |
 | HDFS bundle publication | Not implemented | Storage backend extension |
-| ONNX Bundle model loading and prediction | Stable | BundleModelLoader/Runtime and onnx-runtime-v1 only: named tensors, typed signatures, integrity/security gates, and reader-resource lifetime; transport and orchestration levels are separate |
-| Ray Data batch inference | Beta | Actor-based model reuse |
+| ONNX Bundle model loading and prediction | Supported | BundleModelLoader/Runtime and onnx-runtime-v1 only: named tensors, typed signatures, integrity/security gates, and reader-resource lifetime; transport and orchestration are listed separately |
+| Ray Data batch inference | Implemented | Actor-based model reuse |
 | Batch output to local/S3 Parquet | Implemented | Database sinks are separate |
-| Batch explainability | Alpha | Optional SHAP adapter over a declared Bundle role; batch-only Ray ingestion and bounded Parquet results |
+| Batch explainability | Implemented | Optional SHAP adapter over a declared Bundle role; batch-only Ray ingestion and bounded Parquet results |
 
 Artifact capabilities are independent. "Readable" means `BundleReader` can
 verify and expose the artifact; it does not imply that Tributo can execute it.
@@ -178,8 +177,8 @@ bindings and digest requirements.
 
 | Capability | Status | Boundary |
 | --- | --- | --- |
-| ONNX HTTP serving | Beta | Ray Serve |
-| gRPC serving | Beta | Install the `grpc` extra |
+| ONNX HTTP serving | Implemented | Ray Serve |
+| gRPC serving | Optional | Install the `grpc` extra |
 
 ## Configuration and compatibility
 
@@ -188,7 +187,7 @@ bindings and digest requirements.
 | Python | `>=3.12,<3.14` |
 | Configuration files | JSON |
 | YAML configuration | Rejected |
-| Public stability source | `@PublicAPI` and the stability inventory |
+| Public API reference | Generated from `@PublicAPI` |
 | Versioning | Semantic Versioning |
 | Third-party Provider `normalize()+open()` | Independent Provider SPI retained; canonical Gateway requires `plan()` plus `EngineBinding`, and does not fallback or emit the removed adapter warning |
 | Third-party bounded source | `ProviderSourceConfig` plus versioned Provider/Binding descriptors; no consumer-module source branches |
@@ -197,11 +196,11 @@ bindings and digest requirements.
 
 | Capability | Status | Boundary |
 | --- | --- | --- |
-| Full Tributo runtime image for CPU validation | Alpha, Linux arm64 CPU gate verified | Supports explicit Linux `arm64`/`amd64` targets, defaulting to the native host architecture. Python 3.12, Ray 2.59.0, locked connector packages and the runtime extras listed in `tools/tributo-runtime-full.json` are locked. The selected extras do not include the built-in algorithm extras; the Linux arm64 CPU export does not contain XGBoost. The Linux arm64 image passed dependency checks, imports, manifest sealing and the Ray Jobs worker probe. PyG, DoWhy and EconML are selected by application images. Native `amd64` execution remains unverified. Linux PyTorch resolution may include transitive CUDA/NVIDIA distributions, but no GPU support is claimed |
-| Custom connector wheelhouse variant | Alpha, optional extension | An external wheelhouse remains available for packages outside the locked connector set, for optional image extensions; it does not change the Tributo lockfile |
-| Runtime image attestation | Alpha | `manifest.json`, `image-profile.json`, normalized distribution inventory, and sealed `org.tributo.manifest-sha256` label |
-| Runtime image Ray Jobs gate | Alpha, validation gate | Requires a unique two-node Docker Ray cluster on a native host architecture; verifies driver/worker imports, Ray Data, Jobs API submission, and the source connector package presence. `linux/amd64` requires a matching native host |
+| Full Tributo runtime image for CPU validation | Linux arm64 CPU verified | Supports explicit Linux `arm64`/`amd64` targets, defaulting to the native host architecture. Python 3.12, Ray 2.59.0, locked connector packages and the runtime extras listed in `tools/tributo-runtime-full.json` are locked. The selected extras do not include the built-in algorithm extras; the Linux arm64 CPU export does not contain XGBoost. The Linux arm64 image passed dependency checks, imports, manifest sealing and the Ray Jobs worker probe. PyG, DoWhy and EconML are selected by application images. Native `amd64` execution remains unverified. Linux PyTorch resolution may include transitive CUDA/NVIDIA distributions, but no GPU support is claimed |
+| Custom connector wheelhouse variant | Optional extension | An external wheelhouse remains available for packages outside the locked connector set, for optional image extensions; it does not change the Tributo lockfile |
+| Runtime image attestation | Implemented | `manifest.json`, `image-profile.json`, normalized distribution inventory, and sealed `org.tributo.manifest-sha256` label |
+| Runtime image Ray Jobs gate | Validation suite | Requires a unique two-node Docker Ray cluster on a native host architecture; verifies driver/worker imports, Ray Data, Jobs API submission, and the source connector package presence. `linux/amd64` requires a matching native host |
 | GPU runtime image | Not implemented | The Linux dependency closure may contain transitive CUDA/NVIDIA distributions from PyTorch, but no GPU driver, scheduling, NCCL, or GPU compatibility contract has been validated |
 
-For symbol-level compatibility promises, consult the
-[API stability inventory](../STABILITY.md).
+For compatibility policy and migration paths, consult the
+[API compatibility and migration guide](../STABILITY.md).

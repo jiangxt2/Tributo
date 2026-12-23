@@ -14,7 +14,7 @@ The annotated consumer requests, handles, receipts, Gateway APIs, and Transform
 IR have stable compatibility guarantees. Individual source routes, modes,
 options, and native execution behavior retain the boundaries listed in the
 support matrix and user guides. Provider and Binding extension APIs have their
-own stability levels.
+own versioned contracts.
 
 ## Start with a task
 
@@ -46,7 +46,7 @@ Ray-only loaders are compatibility adapters over this same path.
 `ScanKind` and `SourceCapability` are stable values in ingestion descriptions.
 The remaining `scan_plan` types, `engine_binding`, Provider registries, and
 native Binding plans are Developer SPI for ingestion extensions and must not
-be imported by Training, Inference, or graph algorithms. Historical beta Provider
+be imported by Training, Inference, or graph algorithms. Historical Provider
 exports remain available for existing callers.
 
 Third-party bounded sources use `ProviderSourceConfig(provider, uri, options)` and may

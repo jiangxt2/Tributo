@@ -1,6 +1,6 @@
 # Version policy
 
-How Tributo handles versioning across the Python package, API stability tiers,
+How Tributo handles versioning across the Python package, public API compatibility,
 Bundle Manifests, and Plugin contracts.
 
 ## Package Version (SemVer)
@@ -9,8 +9,8 @@ Tributo follows [Semantic Versioning 2.0.0](https://semver.org/).
 
 | Version component | When to increment |
 |------------------|-------------------|
-| **Major** (X.0.0) | Breaking change to stable public API |
-| **Minor** (0.X.0) | New feature or change to an evolving public API |
+| **Major** (X.0.0) | Breaking change to an existing public compatibility commitment |
+| **Minor** (0.X.0) | New feature or public API change consistent with existing compatibility commitments |
 | **Patch** (0.0.X) | Bug fix; internal refactor with no API change; dependency version bump within declared range |
 
 Current version: **2.4.0.dev0** (as declared in `pyproject.toml`).
@@ -36,16 +36,14 @@ README and installation examples distinguish the published source tag from
 the development checkout. Update the mainline's published installation entry
 only after the corresponding GitHub source release and PyPI package exist.
 
-## API Stability Tiers
+## Public API compatibility
 
-See the [stability inventory](../STABILITY.md) for module-level classifications.
-
-| Tier | Meaning |
-|------|---------|
-| `stable` | Backward-compatible within the current major version |
-| `beta` | Public API under active development that may change between releases |
-| `alpha` | Experimental public API |
-| `developer` | Internal API |
+Public API documentation is generated from `@PublicAPI`. Describe supported
+behavior in the relevant API or task guide and record execution evidence in the
+[support matrix](../reference/support-matrix.md). Existing compatibility
+commitments continue to apply to their documented operations and configurations.
+Legacy maturity metadata is accepted for compatibility and carries no new
+support claim.
 
 For a breaking change to a released public API, record the affected
 behavior and available replacement or migration steps in the release notes.

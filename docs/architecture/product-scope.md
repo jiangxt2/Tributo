@@ -34,7 +34,7 @@ carry their own integrity and provenance.
 3. **Fix export failure semantics**: Required artifact failure → task failure.
    No silent "training succeeded but ONNX is missing".
 4. **Establish Framework-level contracts**: Error model, version policy, API
-   stability tiers, benchmark protocol, migration safety rules.
+   compatibility, benchmark protocol, migration safety rules.
 5. **Build validation gates**: Keep bounded contracts in CI and validate
    end-to-end `training → bundle → inference → serving` through an owned
    external environment.

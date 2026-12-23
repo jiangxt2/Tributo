@@ -6,9 +6,6 @@ by hand. Run `python tools/generate_public_api_reference.py` after changing
 a public annotation or moving a public object.
 ```
 
-Stable, Beta, and Alpha objects appear because Ray-style API policy requires
-documentation for every public stability tier.
-
 ## `tributo.algorithms.api.artifacts`
 
 ```{autoclass} tributo.algorithms.api.artifacts.AlgorithmArtifact

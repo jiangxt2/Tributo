@@ -161,7 +161,7 @@
   <text class="strong" x="156" y="174">Scenario workloads</text>
   <text x="156" y="204">Train / Tune</text>
   <text class="tiny" x="156" y="225">Ray Train / Tune</text>
-  <text class="tiny" x="156" y="243">portable Alpha</text>
+  <text class="tiny" x="156" y="243">portable</text>
   <line class="divider" x1="326" y1="190" x2="326" y2="244"/>
   <text x="344" y="204">Batch inference</text>
   <text class="tiny" x="344" y="225">Bundle / user Predictor</text>

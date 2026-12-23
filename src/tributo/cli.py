@@ -1454,7 +1454,7 @@ def algo_list(
             return
         header = (
             f"{'NAME':<20} {'FAMILY':<25} {'MODALITY':<12} {'GPU REQ':<8} "
-            f"{'STATUS':<10} {'STABILITY':<9} {'AVAILABLE':<10} {'COMPAT':<8} "
+            f"{'STATUS':<10} {'AVAILABLE':<10} {'COMPAT':<8} "
             f"{'TESTED':<7} {'SUPPORTED':<9}"
         )
         click.echo(header)
@@ -1483,7 +1483,6 @@ def algo_list(
             click.echo(
                 f"{name:<20} {family_str:<25} "
                 f"{modality_str:<12} {gpu_required:<8} {status:<10} "
-                f"{record.stability:<9} "
                 f"{'Y' if record.available else 'N':<10} "
                 f"{'Y' if record.compatibility_only else 'N':<8} "
                 f"{'Y' if record.tested else 'N':<7} "
@@ -1510,7 +1509,6 @@ def algo_info(name: str):
     click.echo(f"Compatibility:  {record.compatibility_only}")
     click.echo(f"Tested:         {record.tested}")
     click.echo(f"Supported:      {record.supported}")
-    click.echo(f"Stability:      {record.stability}")
     click.echo(f"Implementations: {list(record.implementation_ids) or '-'}")
     click.echo(f"Topologies:     {list(record.runtime_topologies) or '-'}")
     click.echo(f"Distribution:   {list(record.distribution_strategies) or '-'}")

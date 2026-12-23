@@ -278,23 +278,13 @@ def validate_api_reference(docs_root: Path, *, import_objects: bool) -> list[str
     if not import_objects:
         return errors
 
-    from tributo.util.annotations import get_stability
-
     for target in targets:
-        symbol = expected.get(target)
-        if symbol is None:
+        if target not in expected:
             continue
         try:
-            obj = resolve_target(target)
+            resolve_target(target)
         except (AttributeError, ImportError) as exc:
             errors.append(f"{target}: import failed: {type(exc).__name__}: {exc}")
-            continue
-        stability = get_stability(obj)
-        if stability != symbol.stability:
-            errors.append(
-                f"{target}: runtime stability {stability!r} does not match "
-                f"source inventory {symbol.stability!r}"
-            )
     return errors
 
 

@@ -58,4 +58,4 @@ requests verify the same state identity without loading the Ray object.
 
 Use the current Ray Serve deployment path for new workloads. For the legacy
 streaming API and supported replacements, see the
-[API stability inventory](../STABILITY.md).
+[API compatibility and migration guide](../STABILITY.md).

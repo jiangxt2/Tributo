@@ -1,7 +1,7 @@
 # Contribute documentation
 
 Tributo follows the organization and writing conventions of the Ray project
-while keeping Tributo's component boundaries and maturity levels explicit.
+while keeping Tributo's component boundaries and supported configurations explicit.
 
 ## Organize by component and task
 
@@ -29,7 +29,7 @@ voice, tense, precision, and unsupported claims.
 
 ## Document every public API
 
-Every top-level object annotated Stable, Beta, or Alpha must appear in the API
+Every top-level object annotated with `@PublicAPI` must appear in the API
 reference. Do not hand-edit generated component pages.
 
 ```bash
@@ -39,8 +39,7 @@ python tools/generate_public_api_reference.py --check
 
 The generator reads source annotations with the Python AST, routes objects to a
 component, and emits explicit autodoc directives. `tools/check_docs.py` rejects
-missing, duplicated, unexpected, stale, or runtime-stability-mismatched
-targets.
+missing, duplicated, unexpected, or stale targets and reports import failures.
 
 Describe the behavior of the documented release, including existing warnings
 and available replacements when relevant. Use the

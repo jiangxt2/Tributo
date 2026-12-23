@@ -78,7 +78,7 @@ class TestAlgoList:
         assert "MODALITY" in result.output
         assert "GPU REQ" in result.output
         assert "STATUS" in result.output
-        assert "STABILITY" in result.output
+        assert "STABILITY" not in result.output
         assert "AVAILABLE" in result.output
         assert "TESTED" in result.output
         assert "SUPPORTED" in result.output
@@ -146,7 +146,7 @@ class TestAlgoInfo:
         assert "Execution Kind" in result.output
         assert "Capabilities" in result.output
         assert "distributed" in result.output
-        assert "Stability:      beta" in result.output
+        assert "Stability:" not in result.output
         assert "Implementations: -" in result.output
         assert "Distribution:   -" in result.output
         assert "Profiles:       -" in result.output

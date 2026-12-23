@@ -58,7 +58,6 @@ extensions = [
     "sphinx.ext.viewcode",
     "sphinx_click",
     "sphinxcontrib.spelling",
-    "stability",
 ]
 
 source_suffix = {".md": "markdown"}

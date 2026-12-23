@@ -5,7 +5,7 @@ for a native RayJob that tunes, trains, publishes a Bundle, and checks batch
 and HTTP predictions. It supplies the RayJob manifest and its required shared
 storage and code mounts.
 
-`tributo.kuberay_submission` provides an alpha adapter for an existing
+`tributo.kuberay_submission` provides an optional adapter for an existing
 Kubernetes cluster with the KubeRay operator installed. Install the optional
 `kuberay` extra. Tributo does not install the operator or create a Kubernetes
 cluster.

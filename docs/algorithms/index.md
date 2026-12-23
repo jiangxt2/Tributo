@@ -26,4 +26,4 @@ See the [generated algorithm matrix](../reference/support-matrix.md#registered-a
 for implementation, topology, profile, and validation evidence.
 See the generated
 [Algorithms and training API](../reference/api/algorithms-training.md) for
-public signatures and stability labels.
+public signatures.

@@ -60,7 +60,7 @@ their own entry points.
 
 - Keep each PR focused on one change.
 - Test new or changed behavior.
-- Document the stability of public API additions; `@PublicAPI(stability=...)` may be used to record it.
+- Mark public API additions with `@PublicAPI` and describe their behavior and supported scope.
 - Follow the PR template (`.github/PULL_REQUEST_TEMPLATE.md`).
 - Address failures in the applicable CI checks before merging.
 

@@ -26,12 +26,23 @@ idempotency, and alias compare-and-set. HDFS publication is not implemented.
 `BundleReader` validates the manifest, artifact digests, resource limits,
 flavor, safe-mode policy, and typed signatures before returning content.
 
+`ResolvedArtifact` paths are usable inside their materialization context.
+`PublishedBundle.local_dir_ephemeral` identifies transient S3 staging.
+Persist `BundleRef` or `BundleResult.canonical_uri` for later consumption.
+Core storage compatibility covers publication and reading. Explainability
+artifacts and Hook delivery follow their own contracts.
+
 ## Runtime flavors
 
 Exported formats and executable formats are separate capabilities. The safe
 unified runtime supports `onnx-runtime-v1` and `xgboost-native-v1`. Other
 exported formats remain readable but fail closed in batch or serving until a
 matching loader passes its compatibility gate.
+
+The published runtime compatibility commitment covers `onnx-runtime-v1`.
+Closing its runtime releases reader resources while the loaded ONNX session
+remains usable. Load and signature validation failures release the artifact
+context before propagating.
 
 ## External integrations
 

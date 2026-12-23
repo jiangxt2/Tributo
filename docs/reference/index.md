@@ -5,8 +5,8 @@ and execution profiles. Use the guides below to look up interfaces,
 deploy workloads, or extend Tributo.
 
 The support matrix lists data sources, algorithms, Bundle formats, and
-execution profiles alongside their validation status. The stability inventory
-describes the compatibility tier of each annotated public API.
+execution profiles alongside their validation status. The compatibility guide
+links to the version policy and migration paths.
 
 Use [API and CLI](command-and-api.md) for signatures and commands.
 [Deployment and operations](../operations/index.md) covers Ray Jobs, KubeRay,
@@ -18,7 +18,7 @@ architecture, and test execution.
 :maxdepth: 1
 
 support-matrix
-API stability inventory <../STABILITY>
+API compatibility and migration <../STABILITY>
 command-and-api
 ../operations/index
 ../developer/index
