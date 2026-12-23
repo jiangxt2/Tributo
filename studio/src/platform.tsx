@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { api, isConfigObject, jsonWithObject, jsonWithObjects } from "./api";
-import type { JsonObject } from "./api";
+import type { Json, JsonObject } from "./api";
 
 interface RecordRevision {
   id: string;
@@ -30,17 +30,33 @@ function save<T>(token: string, path: string, body: string, replacement = "") {
   });
 }
 
-function usePlatformList<T>(token: string, name: string, generation = 0) {
+function usePlatformList<T>(token: string, name: string, generation = 0, poll?: (data: T) => boolean) {
   const [snapshot, setSnapshot] = useState<{ name: string; data: T }>();
   const [failure, setFailure] = useState<{ name: string; error: string }>();
   useEffect(() => {
     if (!name) return;
     const controller = new AbortController();
-    api<T>(token, `/platform/${name}`, { signal: controller.signal })
-      .then((data) => { if (!controller.signal.aborted) { setSnapshot({ name, data }); setFailure(undefined); } })
-      .catch((failure: Error) => { if (!controller.signal.aborted) setFailure({ name, error: failure.message }); });
-    return () => controller.abort();
-  }, [token, name, generation]);
+    let timer: number | undefined;
+    async function load() {
+      let continuePolling = Boolean(poll);
+      try {
+        const data = await api<T>(token, `/platform/${name}`, { signal: controller.signal });
+        if (controller.signal.aborted) return;
+        setSnapshot({ name, data });
+        setFailure(undefined);
+        continuePolling = poll?.(data) ?? false;
+      } catch (failure) {
+        if (controller.signal.aborted) return;
+        setFailure({ name, error: (failure as Error).message });
+      }
+      if (continuePolling) timer = window.setTimeout(() => void load(), 4000);
+    }
+    void load();
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+  }, [token, name, generation, poll]);
   return { items: snapshot?.name === name ? snapshot.data : undefined, error: failure?.name === name ? failure.error : "" };
 }
 
@@ -678,6 +694,24 @@ interface PredictionAttempt {
   result?: { directory: string; fragments: string[]; rows: number };
 }
 
+interface PredictionDetail {
+  model_version: string;
+  attempts: PredictionAttempt[];
+}
+
+function shouldPollPrediction(detail: PredictionDetail): boolean {
+  const state = detail.attempts[0]?.state;
+  return !["succeeded", "failed", "cancelled", "result_unconfirmed"].includes(state ?? "");
+}
+
+function sortJsonKeys(value: Json): Json {
+  if (Array.isArray(value)) return value.map(sortJsonKeys);
+  if (value !== null && typeof value === "object") {
+    return Object.fromEntries(Object.keys(value).sort().map((key) => [key, sortJsonKeys(value[key])]));
+  }
+  return value;
+}
+
 export function PredictionWorkspace({ token, session }: { token: string; session: TrainingSession }) {
   const [generation, setGeneration] = useState(0);
   const [detailGeneration, setDetailGeneration] = useState(0);
@@ -692,7 +726,7 @@ export function PredictionWorkspace({ token, session }: { token: string; session
   const models = usePlatformList<{ versions: ModelVersion[]; aliases: Record<string, string> }>(token, "models");
   const profiles = usePlatformList<Profile[]>(token, "profiles");
   const history = usePlatformList<RunSummary[]>(token, "predictions", generation);
-  const detail = usePlatformList<{ model_version: string; attempts: PredictionAttempt[] }>(token, run ? `predictions/${run}` : "", detailGeneration);
+  const detail = usePlatformList<PredictionDetail>(token, run ? `predictions/${run}` : "", detailGeneration, shouldPollPrediction);
   const action = useAction();
   const selected = models.items?.versions.find(({ id }) => id === model || id === models.items?.aliases[model]);
   const options: [string, string][] = [
@@ -702,18 +736,14 @@ export function PredictionWorkspace({ token, session }: { token: string; session
     ).map(([name]): [string, string] => [name, `Alias · ${name}`]),
   ];
   const current = detail.items?.attempts[0];
-  const pollDetail = Boolean(run) && !["succeeded", "failed", "cancelled", "result_unconfirmed"].includes(current?.state ?? "");
   const refresh = () => {
     setGeneration((value) => value + 1);
     setDetailGeneration((value) => value + 1);
   };
   useEffect(() => {
-    const timer = window.setInterval(() => {
-      setGeneration((value) => value + 1);
-      if (pollDetail) setDetailGeneration((value) => value + 1);
-    }, 4000);
+    const timer = window.setInterval(() => setGeneration((value) => value + 1), 4000);
     return () => window.clearInterval(timer);
-  }, [pollDetail]);
+  }, []);
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -732,7 +762,7 @@ export function PredictionWorkspace({ token, session }: { token: string; session
       };
       const objects: Record<string, string> = { input_binding: input, output_binding: output };
       if (preprocessing) objects.preprocessing = preprocessing;
-      const payload = `prediction:${jsonWithObjects(fields, objects)}`;
+      const payload = `prediction:${JSON.stringify(sortJsonKeys(JSON.parse(jsonWithObjects(fields, objects))))}`;
       const { requests, abort } = session;
       const key = requests.get(payload) ?? crypto.randomUUID();
       requests.set(payload, key);

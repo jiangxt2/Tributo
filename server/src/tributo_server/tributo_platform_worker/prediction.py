@@ -123,7 +123,18 @@ def read_fragments(output: Path, receipt: PredictionReceipt) -> PredictionManife
     raw = (output / "fragments.json").read_bytes()
     if hashlib.sha256(raw).hexdigest() != receipt.fragments_sha256:
         raise ValueError("The prediction manifest changed.")
+    if receipt.sink.result_id != receipt.fragments_sha256:
+        raise ValueError(
+            "The prediction result ID does not match the fragment manifest."
+        )
     manifest = PredictionManifest.model_validate_json(raw)
+    if (
+        receipt.sink.rows_written is not None
+        and receipt.sink.rows_written != manifest.rows
+    ):
+        raise ValueError(
+            "The prediction row count does not match the fragment manifest."
+        )
     if len({fragment.name for fragment in manifest.fragments}) != len(
         manifest.fragments
     ):
