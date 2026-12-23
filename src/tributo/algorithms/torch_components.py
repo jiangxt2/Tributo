@@ -76,14 +76,17 @@ def binary_cross_entropy_loss(
 ) -> TorchLossContribution:
     """Return unweighted BCE with logits as a differentiable sum and row count.
 
-    Supply one logit and one target in [0, 1] per row. Empty tensors contribute
-    a differentiable zero and a zero normalizer for distributed alignment.
+    Supply one logit and one target in [0, 1] per row. Floating-point targets
+    retain their dtype when passed to PyTorch. Empty tensors contribute a
+    differentiable zero and a zero normalizer for distributed alignment.
     """
     import torch
 
     _check_binary_shapes(logits, targets)
+    if not (targets.is_floating_point() or targets.is_complex()):
+        targets = targets.to(dtype=logits.dtype)
     numerator = torch.nn.functional.binary_cross_entropy_with_logits(
-        logits, targets.to(dtype=logits.dtype), reduction="sum"
+        logits, targets, reduction="sum"
     )
     return TorchLossContribution(numerator, logits.shape[0])
 
@@ -94,8 +97,8 @@ def binary_accuracy(
 ) -> TorchMetricContribution:
     """Return correct predictions and row count for binary labels of 0 or 1.
 
-    A sigmoid probability of at least 0.5 predicts the positive class.
+    A nonnegative logit predicts the positive class.
     """
     _check_binary_shapes(logits, targets)
-    correct = (logits.detach().sigmoid() >= 0.5).eq(targets)
+    correct = (logits >= 0).eq(targets)
     return TorchMetricContribution(float(correct.sum().item()), logits.shape[0])

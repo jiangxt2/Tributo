@@ -106,10 +106,11 @@ def test_dense_column_batch_rejects_unsupported_bindings(
         dense_column_batch(columns, _batch_context(weight_name=weight_name))
 
 
-def test_binary_components_produce_sums_and_row_counts() -> None:
+@pytest.mark.parametrize("target_dtype", ["int64", "bool"])
+def test_binary_components_produce_sums_and_row_counts(target_dtype: str) -> None:
     torch = pytest.importorskip("torch")
     logits = torch.tensor([[0.0], [-2.0]], requires_grad=True)
-    targets = torch.tensor([[1], [1]])
+    targets = torch.tensor([[1], [1]], dtype=getattr(torch, target_dtype))
     loss = binary_cross_entropy_loss(logits, targets)
     accuracy = binary_accuracy(logits, targets)
 
@@ -117,7 +118,41 @@ def test_binary_components_produce_sums_and_row_counts() -> None:
     assert loss.numerator.item() == pytest.approx(math.log(2) + math.log1p(math.exp(2)))
     assert accuracy.numerator == 1
     loss.numerator.backward()
-    torch.testing.assert_close(logits.grad, logits.detach().sigmoid() - targets)
+    torch.testing.assert_close(logits.grad, logits.detach().sigmoid() - targets.float())
+
+
+@pytest.mark.parametrize("dtype_name", ["float16", "bfloat16"])
+def test_binary_cross_entropy_preserves_soft_labels_under_autocast(
+    dtype_name: str,
+) -> None:
+    torch = pytest.importorskip("torch")
+    dtype = getattr(torch, dtype_name)
+    logits = torch.tensor([20.0], dtype=dtype, requires_grad=True)
+    reference_logits = logits.detach().clone().requires_grad_()
+    targets = torch.tensor([0.9999], dtype=torch.float32)
+
+    with torch.autocast(device_type="cpu", dtype=dtype):
+        loss = binary_cross_entropy_loss(logits, targets)
+        reference = torch.nn.functional.binary_cross_entropy_with_logits(
+            reference_logits, targets, reduction="sum"
+        )
+
+    (gradient,) = torch.autograd.grad(loss.numerator, logits)
+    (reference_gradient,) = torch.autograd.grad(reference, reference_logits)
+    assert loss.normalizer == 1
+    torch.testing.assert_close(loss.numerator, reference)
+    torch.testing.assert_close(gradient, reference_gradient, rtol=0, atol=0)
+
+
+@pytest.mark.parametrize("dtype_name", ["float16", "bfloat16"])
+def test_binary_accuracy_preserves_logit_decision_boundary(dtype_name: str) -> None:
+    torch = pytest.importorskip("torch")
+    logits = torch.tensor([-0.0001, 0.0, 0.0001], dtype=getattr(torch, dtype_name))
+    targets = torch.tensor([0, 1, 1])
+
+    accuracy = binary_accuracy(logits, targets)
+
+    assert accuracy.numerator == accuracy.normalizer == 3
 
 
 def test_binary_components_preserve_zero_row_batches_and_backward() -> None:
