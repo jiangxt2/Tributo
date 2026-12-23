@@ -16,7 +16,10 @@ from tributo_server.tributo_platform_worker.contracts import Deployment, Runtime
 from tributo_server.tributo_platform_worker.training import TrainingExecution
 
 
-def test_lost_ray_submission_response_recovers_original_job(monkeypatch):
+@pytest.mark.parametrize("lost_after_acceptance", [False, True])
+def test_lost_ray_submission_response_recovers_original_job(
+    monkeypatch, lost_after_acceptance
+):
     url = os.environ["TRIBUTO_TEST_PLATFORM_POSTGRES"]
     ray_dir = os.environ["TRIBUTO_TEST_RAY_TMPDIR"]
     monkeypatch.setenv("RAY_TMPDIR", ray_dir)
@@ -46,6 +49,7 @@ def test_lost_ray_submission_response_recovers_original_job(monkeypatch):
                         "dashboard": dashboard,
                         "instance": "recovery",
                         "environment": "test",
+                        "retain_training_jobs": True,
                     }
                 },
             }
@@ -83,8 +87,15 @@ def test_lost_ray_submission_response_recovers_original_job(monkeypatch):
             ),
         )
         submitted = []
+        first = True
 
         def lose_response(ray_client, attempt):
+            nonlocal first
+            if first and not lost_after_acceptance:
+                first = False
+                raise TimeoutError("Test interruption before the request reached Ray.")
+            lose_acknowledgement = first
+            first = False
             submitted.append(attempt.submission_id)
             ray_client.submit_job(
                 entrypoint="python -c 'import time; time.sleep(90)'",
@@ -95,7 +106,8 @@ def test_lost_ray_submission_response_recovers_original_job(monkeypatch):
                     "tributo.request_digest": attempt.request_digest,
                 },
             )
-            raise TimeoutError("Test fault after Ray accepted the request.")
+            if lose_acknowledgement:
+                raise TimeoutError("Test fault after Ray accepted the request.")
 
         monkeypatch.setattr(
             TrainingController, "_preflight", staticmethod(lambda *_: True)

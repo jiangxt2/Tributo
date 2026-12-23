@@ -1,6 +1,6 @@
 """Authenticated metadata routes shared by Studio and downstream workflows."""
 
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Query
@@ -50,6 +50,7 @@ class DatasetRecord(DatasetRevision):
 
 class RuntimeCheck(PlatformModel):
     dataset_revision: UUID
+    algorithm: Literal["xgboost", "x_learner"] = "xgboost"
     workers: int = Field(default=1, gt=0, le=1024)
     cpus_per_worker: float = Field(default=1, gt=0, le=1024)
 
@@ -266,6 +267,7 @@ def platform_routes(store: PlatformStore, deployment: Deployment) -> APIRouter:
                 instance=target.instance,
                 environment=target.environment,
                 source=pinned,
+                algorithm=body.algorithm,
                 dataset=DatasetInput.model_validate(
                     selected.model_dump(include=set(DatasetInput.model_fields))
                 ),

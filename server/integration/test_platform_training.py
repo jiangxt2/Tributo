@@ -24,10 +24,21 @@ from tributo.exporting.models import BundleRef
 
 @pytest.fixture(scope="module")
 def deployment():
+    port = os.environ.get("TRIBUTO_TEST_PLATFORM_CLICKHOUSE_PORT")
+    sources = {}
+    if port:
+        sources["events"] = {
+            "dialect": "clickhouse",
+            "host": "127.0.0.1",
+            "port": int(port),
+            "database": "default",
+            "metadata_ref": "reader",
+            "worker_ref": "reader",
+        }
     original = Deployment.model_validate(
         {
             "project": f"local_{uuid4().hex}",
-            "sources": {},
+            "sources": sources,
             "clusters": {
                 "cpu": {
                     "dashboard": "http://127.0.0.1",
@@ -63,14 +74,19 @@ def deployment():
 
 
 @pytest.mark.asyncio
-async def test_studio_training_delivers_local_file_bundle(deployment, tmp_path):
+@pytest.mark.parametrize("algorithm", ["xgboost", "x_learner"])
+async def test_studio_training_delivers_local_file_bundle(
+    deployment, tmp_path, algorithm
+):
     source = tmp_path / "train.parquet"
     pq.write_table(
         pa.table(
             {
                 "signal": [float(index % 31) for index in range(128)],
                 "secondary": [float(index % 23) for index in range(128)],
-                "label": [index % 2 for index in range(128)],
+                "row_id": list(range(128)),
+                "treatment": [index % 2 for index in range(128)],
+                "label": [(index // 2) % 2 for index in range(128)],
             }
         ),
         source,
@@ -88,6 +104,12 @@ async def test_studio_training_delivers_local_file_bundle(deployment, tmp_path):
             base_url="http://localhost",
             headers={"Authorization": "Bearer test-token"},
         ) as client:
+
+            async def create(path, body):
+                response = await client.post(f"/api/platform/{path}", json=body)
+                assert response.is_success, response.text
+                return response.json()
+
             profile = (
                 (
                     await client.post(
@@ -98,9 +120,29 @@ async def test_studio_training_delivers_local_file_bundle(deployment, tmp_path):
                 .raise_for_status()
                 .json()
             )
+            config = {
+                "data": {"label_col": "label"},
+                "model": {"objective": "binary:logistic"},
+                "training": {"num_rounds": 3},
+                "ray": {"storage_path": train_path},
+                "output": {"bundle_uri": bundle_path},
+            }
+            features = ["signal", "secondary"]
+            if algorithm == "x_learner":
+                features.extend(("row_id", "treatment"))
+                config.update(
+                    data={
+                        "feature_columns": ["signal", "secondary"],
+                        "treatment_col": "treatment",
+                        "outcome_col": "label",
+                        "identity_col": "row_id",
+                    },
+                    model={"outcome": {}, "effect": {}, "propensity": {}},
+                    training={"cross_fit_folds": 2, "num_rounds": 3},
+                )
             request = {
                 "request_key": uuid4().hex,
-                "algorithm": "xgboost",
+                "algorithm": algorithm,
                 "profile_revision": profile["revision"],
                 "sdk_inputs": {
                     "train": {
@@ -108,20 +150,44 @@ async def test_studio_training_delivers_local_file_bundle(deployment, tmp_path):
                             "source": {"type": "parquet", "path": str(source)},
                             "engine": "tributo.ray_data",
                         },
-                        "features": ["signal", "secondary"],
+                        "features": features,
                         "label": "label",
                     }
                 },
-                "config": {
-                    "data": {"label_col": "label"},
-                    "model": {"objective": "binary:logistic"},
-                    "training": {"num_rounds": 3},
-                    "ray": {"storage_path": train_path},
-                    "output": {"bundle_uri": bundle_path},
-                },
+                "config": config,
                 "workers": 1,
                 "cpus_per_worker": 1,
             }
+            if algorithm == "x_learner" and "events" in deployment.sources:
+                connection = await create(
+                    "sources", {"name": "Fixture", "target": "events"}
+                )
+                dataset = await create(
+                    "datasets",
+                    {
+                        "name": "Local uplift data",
+                        "source_revision": connection["revision"],
+                        "table": "training_fixture",
+                        "columns": [*features, "label"],
+                    },
+                )
+                binding = await create(
+                    "bindings",
+                    {
+                        "workflow": algorithm,
+                        "roles": {
+                            "train": {
+                                "revision": dataset["revision"],
+                                "features": ["signal", "secondary"],
+                                "label": "label",
+                                "identity": "row_id",
+                                "treatment": "treatment",
+                            }
+                        },
+                    },
+                )
+                request.pop("sdk_inputs")
+                request["binding_revision"] = binding["revision"]
             run = (
                 (await client.post("/api/platform/runs", json=request))
                 .raise_for_status()
@@ -133,7 +199,9 @@ async def test_studio_training_delivers_local_file_bundle(deployment, tmp_path):
                 .json()
             )
             assert duplicate == run
-            deadline = time.monotonic() + 120
+            # Two X-Learner folds and the final fit each run five SDK stages.
+            # A single local Worker starts a fresh Ray Train group per stage.
+            deadline = time.monotonic() + (420 if algorithm == "x_learner" else 120)
             path = f"/api/platform/runs/{run['id']}"
             while True:
                 await asyncio.to_thread(controller.check_one)

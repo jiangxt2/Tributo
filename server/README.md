@@ -124,6 +124,13 @@ PostgreSQL. If the job finishes and the result is unavailable, **Check result
 again** reads the same job. Use **Retry run** to start a new Attempt after a
 training failure or cancellation.
 
+On a managed Ray cluster, set `retain_training_jobs` on the cluster entry
+only when Ray Job records are kept until the Controller observes the job.
+The Controller can then recover a definitively absent, previously unconfirmed
+submission once with its original ID, or complete a pending cancellation.
+Network failures and previously confirmed jobs with missing records remain
+available for operator review.
+
 For local acceptance, set `TRIBUTO_TEST_PLATFORM_POSTGRES` to a disposable
 local database and `TRIBUTO_TEST_RAY_TMPDIR` to an empty temporary directory.
 The following suite starts one Ray node and trains with one Worker. It generates

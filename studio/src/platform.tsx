@@ -312,6 +312,7 @@ function BindingEditor({ token, workflow, datasets, configuration, mappings, upd
   useEffect(() => () => loadRequest.current?.abort(), [token, workflow]);
 
   function load() {
+    onSavedSelection?.("");
     loadRequest.current?.abort();
     const controller = new AbortController();
     loadRequest.current = controller;
@@ -324,6 +325,7 @@ function BindingEditor({ token, workflow, datasets, configuration, mappings, upd
         revision: mapping.revision, features: mapping.features.join(", "),
         label: mapping.label ?? "", identity: mapping.identity ?? "", treatment: mapping.treatment ?? "",
       }])));
+      onSavedSelection?.(binding.revision);
       return "Input binding loaded.";
     });
   }
@@ -362,13 +364,16 @@ function BindingEditor({ token, workflow, datasets, configuration, mappings, upd
         const names = Object.values(boundRoles).map((mapping) =>
           datasets.find((dataset) => dataset.revision === mapping.revision)?.name ?? mapping.revision);
         return [revision, `${names.join(" / ")} · ${revision.slice(0, 8)}`];
-      })} value={selected} update={(revision) => { setSelected(revision); onSavedSelection?.(revision); }} optional />
+      })} value={selected} update={(revision) => { setSelected(revision); onSavedSelection?.(""); }} optional />
       <button type="button" disabled={!selected} onClick={load}>Load input binding</button>
     </fieldset>}
     {datasets.length === 0 ? <p>Save a dataset to map its columns.</p> : <form onSubmit={submit}>
       <fieldset disabled={action.pending}>
         {roles.map((role) => <RoleMapping key={role} role={role} datasets={datasets} workflow={workflow}
-          mapping={mappings[role] ?? EMPTY_ROLE} update={(mapping) => update({ ...mappings, [role]: mapping })} />)}
+          mapping={mappings[role] ?? EMPTY_ROLE} update={(mapping) => {
+            onSavedSelection?.("");
+            update({ ...mappings, [role]: mapping });
+          }} />)}
         <button className="primary">Save input binding</button>
       </fieldset>
     </form>}
@@ -376,16 +381,27 @@ function BindingEditor({ token, workflow, datasets, configuration, mappings, upd
   </section>;
 }
 
-export function TrainingInputs({ token, workflow, configuration, draft, onDraftChange, openRun }: {
+export interface TrainingSession {
+  requests: Map<string, string>;
+  abort: AbortController;
+}
+
+export function TrainingInputs({ token, workflow, configuration, draft, onDraftChange, openRun, session,
+  sdkDraft, onSdkDraftChange }: {
   token: string; workflow: string; configuration: string;
   draft?: BindingDraft; onDraftChange?: (draft: BindingDraft) => void;
   openRun?: (id: string) => void;
+  session?: TrainingSession;
+  sdkDraft?: string; onSdkDraftChange?: (draft: string) => void;
 }) {
   const datasets = usePlatformList<Dataset[]>(token, "datasets");
   const profiles = usePlatformList<Profile[]>(token, "profiles");
   const [profile, setProfile] = useState("");
   const [savedBinding, setSavedBinding] = useState("");
+  const [inputMode, setInputMode] = useState("sdk");
   const [localDraft, setLocalDraft] = useState<BindingDraft>({});
+  const [localSdkDraft, setLocalSdkDraft] = useState("");
+  const [localSession] = useState<TrainingSession>(() => ({ requests: new Map(), abort: new AbortController() }));
   const mappings = draft ?? localDraft;
   const { choices, historyError } = useBindingDatasets(token, datasets.items ?? [], mappings);
   const trainRevision = mappings.train?.revision || "";
@@ -403,22 +419,29 @@ export function TrainingInputs({ token, workflow, configuration, draft, onDraftC
             value={profile} update={setProfile} optional />
         : <p>Save a profile in Runtime to check the target environment.</p>}
       {selected && <RuntimeCheckPanel key={`${selected.revision}/${trainRevision}`} token={token}
-        profile={selected} datasets={choices} initialDatasetRevision={trainRevision}
-        training={openRun ? { algorithm: workflow, binding: savedBinding, configuration, openRun } : undefined} />}
+        profile={selected} datasets={choices} initialDatasetRevision={trainRevision} algorithm={workflow}
+        training={openRun ? { binding: savedBinding, configuration, openRun, session: session ?? localSession,
+          sdkInputs: sdkDraft ?? localSdkDraft, setSdkInputs: onSdkDraftChange ?? setLocalSdkDraft,
+          inputMode, setInputMode } : undefined} />}
     </section>
   </>;
 }
 
-function RuntimeCheckPanel({ token, profile, datasets, initialDatasetRevision = "", disabled = false, training }: {
+function RuntimeCheckPanel({ token, profile, datasets, initialDatasetRevision = "", disabled = false, training,
+  algorithm = "xgboost" }: {
   token: string; profile: Profile; datasets: Dataset[]; initialDatasetRevision?: string; disabled?: boolean;
-  training?: { algorithm: string; binding: string; configuration: string; openRun: (id: string) => void };
+  training?: { binding: string; configuration: string; openRun: (id: string) => void; session: TrainingSession;
+    sdkInputs: string; setSdkInputs: (value: string) => void; inputMode: string; setInputMode: (value: string) => void };
+  algorithm?: string;
 }) {
   const [datasetRevision, setDatasetRevision] = useState(initialDatasetRevision);
-  const [inputMode, setInputMode] = useState("sdk");
-  const [sdkInputs, setSdkInputs] = useState("");
   const [result, setResult] = useState<RuntimeResult>();
   const checking = useAction();
-  const priorSubmission = useRef<{ key: string; payload: string } | undefined>(undefined);
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
   const hasSelectedDataset = datasets.some(({ revision }) => revision === datasetRevision);
 
   function check(event: FormEvent<HTMLFormElement>) {
@@ -430,23 +453,27 @@ function RuntimeCheckPanel({ token, profile, datasets, initialDatasetRevision = 
     if ((event.nativeEvent as SubmitEvent).submitter?.getAttribute("value") === "train" && training) {
       void checking.run(async () => {
         if (!isConfigObject(training.configuration)) throw new Error("Enter a valid algorithm configuration.");
-        const request: JsonObject = { algorithm: training.algorithm, profile_revision: profile.revision, ...resources };
+        const request: JsonObject = { algorithm, profile_revision: profile.revision, ...resources };
         const objects: Record<string, string> = { config: training.configuration };
-        if (inputMode === "sdk") {
-          if (!isConfigObject(sdkInputs)) throw new Error("Enter SDK inputs as a JSON object.");
-          objects.sdk_inputs = sdkInputs;
+        if (training.inputMode === "sdk") {
+          if (!isConfigObject(training.sdkInputs)) throw new Error("Enter SDK inputs as a JSON object.");
+          objects.sdk_inputs = training.sdkInputs;
         } else {
+          if (!training.binding) throw new Error("Load or save a binding before submitting.");
           request.binding_revision = training.binding;
         }
         const payload = jsonWithObjects(request, objects);
-        if (priorSubmission.current?.payload !== payload) {
-          priorSubmission.current = { payload, key: crypto.randomUUID() };
+        const { requests, abort } = training.session;
+        const key = requests.get(payload) ?? crypto.randomUUID();
+        requests.set(payload, key);
+        const run = await api<{ id: string }>(token, "/platform/runs", {
+          method: "POST", signal: abort.signal,
+          body: jsonWithObjects({ ...request, request_key: key }, objects),
+        });
+        if (mounted.current && !abort.signal.aborted && requests.get(payload) === key) {
+          requests.delete(payload);
+          training.openRun(run.id);
         }
-        const run = await save<{ id: string }>(token, "runs", jsonWithObjects({
-          ...request, request_key: priorSubmission.current.key,
-        }, objects));
-        priorSubmission.current = undefined;
-        training.openRun(run.id);
         return "";
       });
       return;
@@ -455,6 +482,7 @@ function RuntimeCheckPanel({ token, profile, datasets, initialDatasetRevision = 
     void checking.run(async () => {
       const evidence = await save<RuntimeResult>(token, `profiles/${profile.revision}/check`, JSON.stringify({
         dataset_revision: datasetRevision,
+        algorithm,
         ...resources,
       }));
       setResult(evidence);
@@ -474,12 +502,13 @@ function RuntimeCheckPanel({ token, profile, datasets, initialDatasetRevision = 
         <button className="primary" disabled={!hasSelectedDataset} value="probe">{checking.pending ? "Working…" : "Check Worker read"}</button>
         {training && <>
           <Selector label="Training input" values={[["sdk", "SDK inputs (JSON)"], ["binding", "Saved dataset binding"]]}
-            value={inputMode} update={setInputMode} />
-          {inputMode === "sdk" && <label>SDK inputs
-            <textarea value={sdkInputs} rows={6} onChange={(event) => setSdkInputs(event.target.value)}
+            value={training.inputMode} update={training.setInputMode} />
+          {training.inputMode === "sdk" && <label>SDK inputs
+            <textarea value={training.sdkInputs} rows={6} onChange={(event) => training.setSdkInputs(event.target.value)}
               placeholder='{"train":{"ingestion":{"engine":"tributo.ray_data","source":{"type":"parquet","path":"/path/train.parquet"}},"features":["signal"],"label":"label"}}' />
           </label>}
-          <button disabled={inputMode === "sdk" ? !sdkInputs.trim() : !training.binding} value="train">Submit training</button>
+          {training.inputMode === "binding" && !training.binding && <p>Load or save a binding to submit training.</p>}
+          <button disabled={training.inputMode === "sdk" ? !training.sdkInputs.trim() : !training.binding} value="train">Submit training</button>
         </>}
       </fieldset>
     </form>
@@ -489,7 +518,7 @@ function RuntimeCheckPanel({ token, profile, datasets, initialDatasetRevision = 
       <dl className="facts">
         <div><dt>Worker read</dt><dd>{result.evidence.read ? "Verified" : "Unverified"}</dd></div>
         <div><dt>Worker CPU capacity</dt><dd>{result.resources.replaceAll("_", " ")}</dd></div>
-        <div><dt>XGBoost dependency</dt><dd>{result.evidence.algorithm_dependency.replaceAll("_", " ")}</dd></div>
+        <div><dt>{algorithm === "x_learner" ? "X-Learner" : "XGBoost"} dependency</dt><dd>{result.evidence.algorithm_dependency.replaceAll("_", " ")}</dd></div>
         <div><dt>Installed distributions</dt><dd>{Object.entries(result.evidence.packages).map(([name, versions]) =>
           `${name} ${[...new Set(versions)].join(", ")}`).join(" · ") || "Unknown"}</dd></div>
       </dl>
@@ -568,7 +597,7 @@ export function TrainingRuns({ token, run, select }: {
       })}>Load job logs</button>
       {logs?.attempt === attempt.id && <pre>{logs.available
         ? logs.lines.join("\n") || "The job has not emitted training logs."
-        : "Ray job logs are unavailable."}</pre>}
+        : ["Ray job logs are unavailable.", ...logs.lines].join("\n")}</pre>}
     </section>)}
   </article>;
 }

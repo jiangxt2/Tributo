@@ -3,14 +3,20 @@
 import logging
 import time
 from collections.abc import Mapping
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from ray.dashboard.modules.job.pydantic_models import JobDetails
 
 from tributo.ray_jobs import _submit_ray_job_with_client
 
-from .platform_probe import _WORKER_PACKAGE, ProbeClient, ProbeRequest, probe
+from .platform_probe import (
+    _WORKER_PACKAGE,
+    ProbeClient,
+    ProbeRequest,
+    RayJobNotFound,
+    probe,
+)
 from .run_store import RunStore
 from .tributo_platform_worker.contracts import Deployment
 from .tributo_platform_worker.training import (
@@ -22,9 +28,12 @@ from .tributo_platform_worker.training import (
 
 _LEASE = timedelta(minutes=3)
 _POLL = timedelta(seconds=3)
-_RESULT_WINDOW = 120
 _MAX_RECEIPT = 1 << 20
 _LOG = logging.getLogger(__name__)
+
+
+def _result_expired(deadline: datetime | None) -> bool:
+    return deadline is not None and datetime.now(UTC) >= deadline
 
 
 def owns_job(
@@ -114,7 +123,7 @@ class TrainingController:
         except ValueError:
             self.store.complete_check(
                 claim,
-                "failed" if state == "pending_submission" else state,
+                self._unavailable_state(claim, state, reject_pending=True),
                 delay=_POLL,
                 diagnostic="Invalid stored training request. Review required.",
             )
@@ -131,7 +140,7 @@ class TrainingController:
         ):
             self.store.complete_check(
                 claim,
-                "failed" if state == "pending_submission" else state,
+                self._unavailable_state(claim, state, reject_pending=True),
                 delay=_POLL,
                 diagnostic="The pinned Ray environment is no longer authorized.",
             )
@@ -141,7 +150,7 @@ class TrainingController:
             if client.cluster_id() != execution.cluster_id:
                 self.store.complete_check(
                     claim,
-                    "failed" if state == "pending_submission" else state,
+                    self._unavailable_state(claim, state, reject_pending=True),
                     delay=_POLL,
                     diagnostic="The pinned Ray cluster instance changed.",
                 )
@@ -166,15 +175,62 @@ class TrainingController:
                 state = "submitting"
                 if self.store.holds_claim(claim):
                     self._submit(client, execution)
+                    self.store.mark_submission_confirmed(claim)
             self._observe(client, claim, execution)
+        except RayJobNotFound:
+            if (
+                claim["state"] == "submitting"
+                and not claim["submission_confirmed"]
+                and target.retain_training_jobs
+            ):
+                self._recover_missing(client, claim, execution)
+            else:
+                self._unavailable(claim, state)
         except Exception:
-            self.store.complete_check(
-                claim,
-                state,
-                delay=_POLL,
-                diagnostic="Ray job ownership or status could not be confirmed. Verification pending.",
-            )
+            self._unavailable(claim, state)
         return True
+
+    def _recover_missing(
+        self,
+        client: ProbeClient,
+        claim: Mapping[str, Any],
+        execution: TrainingExecution,
+    ) -> None:
+        try:
+            if client.cluster_id() != execution.cluster_id:
+                self._unavailable(claim, "submitting")
+                return
+            if self.store.cancel_missing_submission(claim):
+                return
+            if self.store.reserve_recovery(claim) and self.store.holds_claim(claim):
+                self._submit(client, execution)
+                self.store.mark_submission_confirmed(claim)
+                self._observe(client, claim, execution)
+                return
+        except Exception:
+            pass
+        self._unavailable(claim, "submitting")
+
+    @staticmethod
+    def _unavailable_state(
+        claim: Mapping[str, Any], state: str, *, reject_pending: bool = False
+    ) -> str:
+        if state == "confirming" and _result_expired(claim.get("result_deadline")):
+            return "result_unconfirmed"
+        return "failed" if reject_pending and state == "pending_submission" else state
+
+    def _unavailable(self, claim: Mapping[str, Any], state: str) -> None:
+        next_state = self._unavailable_state(claim, state)
+        self.store.complete_check(
+            claim,
+            next_state,
+            delay=_POLL,
+            diagnostic=(
+                "Ray completed the job. The SDK result is unavailable."
+                if next_state == "result_unconfirmed"
+                else "Ray job ownership or status could not be confirmed. Verification pending."
+            ),
+        )
 
     @staticmethod
     def _preflight(execution: TrainingExecution, dashboard: str) -> bool:
@@ -231,14 +287,18 @@ class TrainingController:
         if not owns_job(client, execution, info):
             self.store.complete_check(
                 claim,
-                claim["state"]
-                if claim["state"] != "pending_submission"
-                else "submitting",
+                self._unavailable_state(
+                    claim,
+                    claim["state"]
+                    if claim["state"] != "pending_submission"
+                    else "submitting",
+                ),
                 delay=_POLL,
                 diagnostic="The Ray job identity differs from the pinned Attempt. Review required.",
             )
             return
         status = info.status.value
+        self.store.mark_submission_confirmed(claim)
         observation = {"ray_job_id": info.job_id}
         if status in ("PENDING", "RUNNING"):
             if claim["cancel_requested_at"] is not None and self.store.holds_claim(
@@ -266,6 +326,10 @@ class TrainingController:
                     and failure.diagnostic is not None
                 ):
                     diagnostic = failure.diagnostic
+                    if failure.failure is not None:
+                        diagnostic += f" {failure.failure.format()}"
+                        if failure.failure.diagnostic_code == "file_not_found":
+                            diagnostic += " Check that the configured files are visible to the Ray runtime."
             self.store.complete_check(
                 claim,
                 "failed",
@@ -273,7 +337,9 @@ class TrainingController:
                 **observation,
             )
         elif status == "SUCCEEDED":
-            self._deliver(client, claim, execution, info.end_time, info.job_id)
+            deadline = self.store.mark_confirming(claim)
+            if deadline is not None:
+                self._deliver(client, claim, execution, deadline, info.job_id)
         else:
             raise ValueError("Unsupported Ray job status.")
 
@@ -282,7 +348,7 @@ class TrainingController:
         client: ProbeClient,
         claim: Mapping[str, Any],
         execution: TrainingExecution,
-        end_time: int | None,
+        deadline: datetime,
         ray_job_id: str | None,
     ) -> None:
         try:
@@ -300,12 +366,9 @@ class TrainingController:
         except Exception:
             receipt = None
         if receipt is None:
-            expired = (
-                end_time is None or time.time() - end_time / 1000 >= _RESULT_WINDOW
-            )
             self.store.complete_check(
                 claim,
-                "result_unconfirmed" if expired else "confirming",
+                "result_unconfirmed" if _result_expired(deadline) else "confirming",
                 delay=_POLL,
                 ray_job_id=ray_job_id,
                 diagnostic="Ray completed the job. The SDK result is unavailable.",

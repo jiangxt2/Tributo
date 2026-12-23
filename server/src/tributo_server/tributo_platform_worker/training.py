@@ -8,6 +8,12 @@ from uuid import UUID
 from pydantic import Field, StringConstraints
 
 from tributo.config import AlgorithmExecutionConfig, AlgorithmInputConfig
+from tributo.data.ingestion import (
+    _diagnose_failure,
+    _diagnostic_error_type,
+    _explicit_failure_chain,
+    _FailureDiagnostic,
+)
 from tributo.exporting.models import BundleRef
 
 from .contracts import (
@@ -82,6 +88,7 @@ class TrainingReceipt(PlatformModel):
     diagnostic: str | None = Field(
         default=None, pattern=r"^Training failed \([A-Za-z_][A-Za-z0-9_]*\)\.$"
     )
+    failure: _FailureDiagnostic | None = None
 
 
 def verify_worker_target(execution: TrainingExecution, deployment: Deployment) -> None:
@@ -159,7 +166,16 @@ def main() -> int:
         outcome = _train(execution, deployment)
     except Exception as error:
         status = "failed"
-        outcome = {"diagnostic": f"Training failed ({type(error).__name__})."}
+        failure = _diagnose_failure(error, stage="training", category="execution")
+        if any(
+            isinstance(cause, FileNotFoundError)
+            for cause in _explicit_failure_chain(error)
+        ):
+            failure = failure.model_copy(update={"diagnostic_code": "file_not_found"})
+        outcome = {
+            "diagnostic": f"Training failed ({_diagnostic_error_type(type(error).__name__)}).",
+            "failure": failure,
+        }
     receipt = TrainingReceipt(
         run_id=execution.run_id,
         attempt_id=execution.attempt_id,

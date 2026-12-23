@@ -1,15 +1,18 @@
 """Check path passthrough and job result ownership without external services."""
 
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import Mock
 from uuid import uuid4
 
 import httpx
 import pytest
-from tributo_server import training_api
+from tributo_server import training_api, training_controller
 from tributo_server.app import create_app
+from tributo_server.platform_probe import RayJobNotFound
 from tributo_server.run_store import RunStore
 from tributo_server.training_controller import TrainingController, owns_job
+from tributo_server.tributo_platform_worker import training
 from tributo_server.tributo_platform_worker.contracts import Deployment, RuntimeProfile
 from tributo_server.tributo_platform_worker.training import (
     RECEIPT_PREFIX,
@@ -176,9 +179,154 @@ def test_completed_ray_job_preserves_attempt_on_result_failure(result):
     store = Mock()
     controller = TrainingController(store, _deployment())
     claim = {"id": execution.attempt_id}
-    controller._deliver(client, claim, execution, 0, None)
+    controller._deliver(
+        client, claim, execution, datetime(2000, 1, 1, tzinfo=UTC), None
+    )
     args, values = store.complete_check.call_args
     assert args[0] == claim
     assert args[1] == ("succeeded" if result == "valid" else "result_unconfirmed")
     assert ("receipt" in values) == (result == "valid")
     store.retry.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("binding", [True, False])
+@pytest.mark.parametrize(
+    "config",
+    [
+        {"model": {"password": "fake-review-value"}},
+        {
+            "output": {
+                "bundle_uri": "s3://fixture/output?X-Amz-Signature=fake-review-value"
+            }
+        },
+    ],
+)
+async def test_rejects_credentials_before_any_store_access(binding, config):
+    platform = SimpleNamespace(engine=None, project="ml")
+    inputs = (
+        {"binding_revision": str(uuid4())}
+        if binding
+        else {
+            "sdk_inputs": {
+                "train": {
+                    "ingestion": {
+                        "engine": "tributo.ray_data",
+                        "source": {"type": "parquet", "path": "/tmp/demo.parquet"},
+                    },
+                    "features": ["signal"],
+                    "label": "label",
+                },
+            }
+        }
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(
+            app=create_app("test-token", store=platform, deployment=_deployment())
+        ),
+        base_url="http://localhost",
+        headers={"Authorization": "Bearer test-token"},
+    ) as api:
+        response = await api.post(
+            "/api/platform/runs",
+            json={
+                "request_key": "review",
+                "algorithm": "xgboost",
+                "profile_revision": str(uuid4()),
+                "workers": 1,
+                "cpus_per_worker": 1,
+                "config": config,
+                **inputs,
+            },
+        )
+    assert response.status_code == 422
+    assert "fake-review-value" not in response.text
+
+
+@pytest.mark.parametrize(
+    ("error", "retained", "confirmed", "cancel", "recover"),
+    [
+        (RayJobNotFound, True, False, False, True),
+        (RayJobNotFound, True, False, True, False),
+        (RayJobNotFound, False, False, False, False),
+        (RayJobNotFound, True, True, False, False),
+        (TimeoutError, True, False, False, False),
+    ],
+)
+def test_only_recovers_a_definitively_missing_unconfirmed_submission(
+    monkeypatch, error, retained, confirmed, cancel, recover
+):
+    execution = _execution()
+    deployment = _deployment()
+    deployment.clusters["cpu"] = deployment.clusters["cpu"].model_copy(
+        update={"retain_training_jobs": retained}
+    )
+    claim = {
+        "id": execution.attempt_id,
+        "state": "submitting",
+        "submission_confirmed": confirmed,
+        "execution": execution.model_dump(mode="json"),
+    }
+    store = Mock()
+    store.claim.return_value = claim
+    store.cancel_missing_submission.return_value = cancel
+    store.reserve_recovery.return_value = True
+    client = Mock()
+    client.cluster_id.return_value = execution.cluster_id
+    client.get_job_info.side_effect = error()
+    monkeypatch.setattr(training_controller, "ProbeClient", lambda _: client)
+    submitted = Mock()
+    controller = TrainingController(store, deployment)
+    monkeypatch.setattr(controller, "_submit", submitted)
+    assert controller.check_one()
+    if recover:
+        submitted.assert_called_once_with(client, execution)
+    else:
+        submitted.assert_not_called()
+    if cancel:
+        store.cancel_missing_submission.assert_called_once_with(claim)
+        store.reserve_recovery.assert_not_called()
+
+
+def test_result_deadline_survives_ray_lookup_failure(monkeypatch):
+    execution = _execution()
+    store = Mock()
+    claim = {
+        "id": execution.attempt_id,
+        "state": "confirming",
+        "result_deadline": datetime.now(UTC) - timedelta(seconds=1),
+        "execution": execution.model_dump(mode="json"),
+    }
+    store.claim.return_value = claim
+    client = Mock()
+    client.cluster_id.return_value = execution.cluster_id
+    client.get_job_info.side_effect = RayJobNotFound()
+    monkeypatch.setattr(training_controller, "ProbeClient", lambda _: client)
+    assert TrainingController(store, _deployment()).check_one()
+    assert store.complete_check.call_args.args == (claim, "result_unconfirmed")
+    store.reserve_recovery.assert_not_called()
+
+
+def test_worker_reports_missing_file_without_the_exception_payload(monkeypatch, capsys):
+    execution = _execution()
+    monkeypatch.setenv(training.REQUEST_ENV, execution.model_dump_json())
+    monkeypatch.setenv("TRIBUTO_PLATFORM_CONFIG", _deployment().model_dump_json())
+    monkeypatch.setenv("TRIBUTO_PLATFORM_INSTANCE", "first")
+    monkeypatch.setenv("TRIBUTO_PLATFORM_ENVIRONMENT", "cpu")
+    monkeypatch.setattr(
+        training,
+        "_train",
+        Mock(side_effect=FileNotFoundError("credential=fixture-secret")),
+    )
+    assert training.main() == 1
+    output = capsys.readouterr().out
+    assert "fixture-secret" not in output
+    payload = next(
+        line.removeprefix(RECEIPT_PREFIX)
+        for line in output.splitlines()
+        if line.startswith(RECEIPT_PREFIX)
+    )
+    assert (
+        TrainingReceipt.model_validate_json(payload).failure.diagnostic_code
+        == "file_not_found"
+    )

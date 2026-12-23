@@ -2,7 +2,7 @@
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -13,6 +13,7 @@ from .platform_store import PlatformStore, metadata
 from .tributo_platform_worker.contracts import PlatformError
 
 TERMINAL = ("succeeded", "failed", "cancelled", "result_unconfirmed")
+RESULT_WINDOW = timedelta(seconds=120)
 
 runs = sa.Table(
     "platform_runs",
@@ -40,6 +41,13 @@ attempts = sa.Table(
     sa.Column("lease_until", sa.DateTime(timezone=True)),
     sa.Column("check_after", sa.DateTime(timezone=True), nullable=False),
     sa.Column("ray_job_id", sa.String(128)),
+    sa.Column(
+        "submission_confirmed", sa.Boolean(), nullable=False, server_default=sa.false()
+    ),
+    sa.Column(
+        "recovery_submitted", sa.Boolean(), nullable=False, server_default=sa.false()
+    ),
+    sa.Column("result_deadline", sa.DateTime(timezone=True)),
     sa.Column("diagnostic", sa.Text()),
     sa.Column("first_error", sa.Text()),
     sa.Column("stages", JSONB, nullable=False),
@@ -182,7 +190,11 @@ class RunStore:
             connection.execute(
                 attempts.update()
                 .where(self._attempt_id(current["id"]))
-                .values(state="confirming", check_after=sa.func.clock_timestamp())
+                .values(
+                    state="confirming",
+                    check_after=sa.func.clock_timestamp(),
+                    result_deadline=sa.func.clock_timestamp() + RESULT_WINDOW,
+                )
             )
 
     def claim(self, duration: timedelta) -> Mapping[str, Any] | None:
@@ -240,6 +252,67 @@ class RunStore:
                     sa.select(attempts.c.id).where(*self._claim_conditions(claim))
                 )
                 is not None
+            )
+
+    def mark_submission_confirmed(self, claim: Mapping[str, Any]) -> None:
+        with self.engine.begin() as connection:
+            connection.execute(
+                self._claimed_update(claim).values(submission_confirmed=True)
+            )
+
+    def reserve_recovery(self, claim: Mapping[str, Any]) -> bool:
+        with self.engine.begin() as connection:
+            return (
+                connection.scalar(
+                    self._unconfirmed_submission(claim)
+                    .where(
+                        attempts.c.recovery_submitted.is_(False),
+                        attempts.c.cancel_requested_at.is_(None),
+                    )
+                    .values(recovery_submitted=True)
+                    .returning(attempts.c.id)
+                )
+                is not None
+            )
+
+    def cancel_missing_submission(self, claim: Mapping[str, Any]) -> bool:
+        with self.engine.begin() as connection:
+            return (
+                connection.scalar(
+                    self._unconfirmed_submission(claim)
+                    .where(attempts.c.cancel_requested_at.is_not(None))
+                    .values(
+                        state="cancelled",
+                        lease_until=None,
+                        stages=_record_stage("cancelled"),
+                    )
+                    .returning(attempts.c.id)
+                )
+                is not None
+            )
+
+    def _unconfirmed_submission(self, claim: Mapping[str, Any]) -> sa.Update:
+        return self._claimed_update(claim).where(
+            attempts.c.state == "submitting", attempts.c.submission_confirmed.is_(False)
+        )
+
+    def mark_confirming(self, claim: Mapping[str, Any]) -> datetime | None:
+        with self.engine.begin() as connection:
+            return connection.scalar(
+                self._claimed_update(claim)
+                .values(
+                    state="confirming",
+                    submission_confirmed=True,
+                    result_deadline=sa.func.coalesce(
+                        attempts.c.result_deadline,
+                        sa.func.clock_timestamp() + RESULT_WINDOW,
+                    ),
+                    stages=sa.case(
+                        (attempts.c.state != "confirming", _record_stage("confirming")),
+                        else_=attempts.c.stages,
+                    ),
+                )
+                .returning(attempts.c.result_deadline)
             )
 
     def complete_check(

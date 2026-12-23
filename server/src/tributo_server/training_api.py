@@ -10,7 +10,11 @@ from fastapi import APIRouter
 from pydantic import Field
 
 from tributo._common.submission_id import generate_submission_id
+from tributo.algorithms.api.models import (
+    _credential_paths as _algorithm_credential_paths,
+)
 from tributo.config import AlgorithmInputConfig
+from tributo.data.refs import _credential_paths as _data_credential_paths
 
 from . import catalog
 from .bindings import validate_binding
@@ -52,6 +56,16 @@ class TrainingRequest(PlatformModel):
 
 
 def _check_client_config(config: dict[str, Any]) -> None:
+    try:
+        leaked = _algorithm_credential_paths(config) or _data_credential_paths(config)
+    except ValueError:
+        raise PlatformError(
+            "The SDK configuration contains an invalid URI.", 422
+        ) from None
+    if leaked:
+        raise PlatformError(
+            "Configure credentials in the runtime or a storage profile.", 422
+        )
     output = config.get("output")
     if isinstance(output, dict) and "checkpoint_evaluation" in output:
         raise PlatformError(
@@ -231,26 +245,28 @@ def training_routes(
         )
         if matched is None:
             raise PlatformError("The selected Attempt was not found.", 404)
+        diagnostics = [matched["diagnostic"]] if matched["diagnostic"] else []
         execution = TrainingExecution.model_validate(matched["execution"])
         target = deployment.clusters.get(execution.profile.target)
         if target is None or (target.instance, target.environment) != (
             execution.profile.instance,
             execution.profile.environment,
         ):
-            return {"available": False, "lines": []}
+            return {"available": False, "lines": diagnostics}
         try:
             client = ProbeClient(target.dashboard)
             if not owns_job(
                 client, execution, client.get_job_info(execution.submission_id)
             ):
-                return {"available": False, "lines": []}
+                return {"available": False, "lines": diagnostics}
             raw = client.get_job_logs(execution.submission_id)
         except Exception:
-            return {"available": False, "lines": []}
+            return {"available": False, "lines": diagnostics}
         allowed = {LOG_PREFIX + event: event for event in LOG_EVENTS}
         return {
             "available": True,
-            "lines": [allowed[line] for line in raw.splitlines() if line in allowed],
+            "lines": [allowed[line] for line in raw.splitlines() if line in allowed]
+            + diagnostics,
         }
 
     @router.post("/{run_id}/cancel", status_code=202)

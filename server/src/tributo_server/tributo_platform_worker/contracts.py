@@ -66,6 +66,7 @@ class ClusterTarget(PlatformModel):
     dashboard: str
     instance: Name
     environment: Name
+    retain_training_jobs: bool = False
 
 
 class Deployment(PlatformModel):
