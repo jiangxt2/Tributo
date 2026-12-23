@@ -160,8 +160,11 @@ class MappingInput(PlatformModel):
     treatment: Identifier | None = None
 
 
+BindingWorkflow = Literal["xgboost", "x_learner", "prediction"]
+
+
 class BindingInput(PlatformModel):
-    workflow: Literal["xgboost", "x_learner", "prediction"]
+    workflow: BindingWorkflow
     roles: dict[Literal["train", "validation", "test"], MappingInput]
     configuration: dict[str, Any] = Field(default_factory=dict)
 

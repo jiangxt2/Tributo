@@ -273,3 +273,112 @@ def test_discovery_ignores_unsupported_column_names(monkeypatch, supported):
         ("row_id", "Int64"),
         ("signal", "Float64"),
     ]
+
+
+@pytest.mark.parametrize("kind", ["LARGEINT", "Decimal(18, 2)", "Nullable(UInt128)"])
+def test_binding_rejects_connector_types_outside_xgboost_arrow_contract(revision, kind):
+    columns = tuple(
+        column.model_copy(update={"type": kind}) if column.name == "feature" else column
+        for column in revision.schema_columns
+    )
+    request = BindingInput(
+        workflow="xgboost",
+        roles={
+            "train": {
+                "revision": revision.revision,
+                "features": ["feature"],
+                "label": "label",
+            }
+        },
+    )
+    with pytest.raises(PlatformError, match="train column feature must be numeric"):
+        validate_binding(
+            request, {"train": revision.model_copy(update={"schema_columns": columns})}
+        )
+
+
+@pytest.mark.parametrize(
+    "worker_versions, expected",
+    [
+        (
+            {"node-a": {"python": "3.12.12"}, "node-b": {"python": "3.12.12"}},
+            "verified",
+        ),
+        ({"node-a": {"python": "3.12.12"}, "node-b": None}, "missing_or_incompatible"),
+        (
+            {"node-a": {"python": "3.12.12"}, "node-b": {"python": "3.13.18"}},
+            "missing_or_incompatible",
+        ),
+    ],
+)
+def test_algorithm_check_compares_each_eligible_worker(
+    monkeypatch, worker_versions, expected
+):
+    import ray
+    from tributo_server.tributo_platform_worker import __main__ as worker
+
+    checked = []
+    node_ids = ("a" * 56, "b" * 56)
+    expected_by_node = dict(zip(node_ids, worker_versions.values(), strict=True))
+
+    class Check:
+        def options(self, *, scheduling_strategy):
+            assert not scheduling_strategy.soft
+            return SimpleNamespace(remote=lambda: scheduling_strategy.node_id)
+
+    def collect(refs, *, timeout):
+        assert timeout > 0
+        checked.extend(refs)
+        return [expected_by_node[node_id] for node_id in refs]
+
+    monkeypatch.setattr(worker, "_xgboost_environment", lambda: {"python": "3.12.12"})
+    monkeypatch.setattr(ray, "remote", lambda **kwargs: lambda function: Check())
+    monkeypatch.setattr(ray, "get", collect)
+    assert worker._worker_algorithm_dependency(node_ids) == expected
+    assert checked == list(node_ids)
+
+
+@pytest.mark.parametrize(
+    "removed, conflicting",
+    [
+        (None, False),
+        (None, True),
+        ("onnxmltools", False),
+        ("scikit-learn", False),
+    ],
+)
+def test_algorithm_check_reuses_full_sdk_worker_environment(
+    monkeypatch, removed, conflicting
+):
+    from importlib import metadata
+
+    from tributo_server.tributo_platform_worker import __main__ as worker
+
+    from tributo.algorithms.builtin.xgboost.descriptor import XGBOOST_DESCRIPTOR
+
+    environment = XGBOOST_DESCRIPTOR.registration.environment
+    package_versions = {
+        "tributo": next(
+            item.split("==")[1]
+            for item in environment.dependencies
+            if item.startswith("tributo==")
+        ),
+        "onnxmltools": "1.13.0",
+        "scikit-learn": "1.4.0",
+        "xgboost": "2.1.0",
+    }
+    if removed is not None:
+        del package_versions[removed]
+    if conflicting:
+        package_versions["xgboost-cpu"] = "2.1.0"
+
+    def version(name):
+        if name not in package_versions:
+            raise metadata.PackageNotFoundError(name)
+        return package_versions[name]
+
+    monkeypatch.setattr(metadata, "version", version)
+    if conflicting or removed is not None:
+        assert worker._xgboost_environment() is None
+    else:
+        assert worker._xgboost_environment()["xgboost"] == "2.1.0"

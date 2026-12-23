@@ -1,5 +1,6 @@
 """Integration tests against a disposable PostgreSQL database."""
 
+import json
 import os
 from uuid import uuid4
 
@@ -47,7 +48,10 @@ async def test_migrate_and_preserve_source_revisions_across_server_restart(monke
         monkeypatch.setattr(
             source_metadata,
             "list_columns",
-            lambda target, table: (Column(name="signal", type="INT"),),
+            lambda target, table, **kwargs: (
+                Column(name="signal", type="BIGINT"),
+                Column(name="row_id", type="BIGINT"),
+            ),
         )
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(
@@ -74,8 +78,32 @@ async def test_migrate_and_preserve_source_revisions_across_server_restart(monke
                             "name": "Dataset",
                             "source_revision": source["revision"],
                             "table": "sample",
-                            "columns": ["signal"],
+                            "columns": ["signal", "row_id"],
+                            "filters": {
+                                "steps": [
+                                    {
+                                        "type": "filter_eq",
+                                        "column": "signal",
+                                        "value": 9007199254740993,
+                                    }
+                                ]
+                            },
                         },
+                    )
+                )
+                .raise_for_status()
+                .json()
+            )
+            mapping = {
+                "revision": dataset["revision"],
+                "features": ["signal"],
+                "identity": "row_id",
+            }
+            binding = (
+                (
+                    await client.post(
+                        "/api/platform/bindings",
+                        json={"workflow": "prediction", "roles": {"test": mapping}},
                     )
                 )
                 .raise_for_status()
@@ -122,6 +150,27 @@ async def test_migrate_and_preserve_source_revisions_across_server_restart(monke
                 .json()
             )
             assert result["source_revision"] == source["revision"]
+            assert (
+                json.loads(result["filters_json"])["steps"][0]["value"]["value"]
+                == 9007199254740993
+            )
+            saved = (
+                (
+                    await client.get(
+                        "/api/platform/bindings", params={"workflow": "prediction"}
+                    )
+                )
+                .raise_for_status()
+                .json()
+            )
+            assert [item["revision"] for item in saved] == [binding["revision"]]
+            loaded = (
+                (await client.get(f"/api/platform/bindings/{binding['revision']}"))
+                .raise_for_status()
+                .json()
+            )
+            assert loaded["roles"]["test"]["features"] == ["signal"]
+            assert loaded["roles"]["test"]["identity"] == "row_id"
         foreign = PlatformStore(second, "another_project")
         with pytest.raises(PlatformError, match="revision was not found"):
             foreign.read("dataset", dataset["revision"])

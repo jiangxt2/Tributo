@@ -13,28 +13,41 @@ from .tributo_platform_worker.contracts import (
     PlatformError,
 )
 
-_NUMERIC_PREFIXES = (
-    "tinyint",
-    "smallint",
-    "mediumint",
-    "int",
-    "bigint",
-    "largeint",
-    "uint",
-    "float",
-    "double",
-    "decimal",
-    "numeric",
-    "real",
-    "bool",
+# Only source types mapped to Arrow integer, float, or boolean by the
+# native readers. Wider integers and fixed precision decimals need an
+# explicit conversion before they can be used as model features.
+_NUMERIC_TYPES = frozenset(
+    {
+        "boolean",
+        "bool",
+        "tinyint",
+        "smallint",
+        "int",
+        "integer",
+        "bigint",
+        "int8",
+        "int16",
+        "int32",
+        "int64",
+        "uint8",
+        "uint16",
+        "uint32",
+        "uint64",
+        "float",
+        "float32",
+        "float64",
+        "double",
+    }
 )
 
 
 def _numeric(type_name: str) -> bool:
-    name = type_name.lower()
-    for wrapper in ("nullable(", "lowcardinality("):
-        name = name.removeprefix(wrapper)
-    return name.startswith(_NUMERIC_PREFIXES)
+    name = type_name.strip().lower()
+    for wrapper in ("lowcardinality(", "nullable("):
+        if name.startswith(wrapper) and name.endswith(")"):
+            name = name[len(wrapper) : -1].strip()
+    base = name.split("(", 1)[0].strip()
+    return base in _NUMERIC_TYPES
 
 
 def validate_binding(

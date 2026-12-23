@@ -1,9 +1,9 @@
 """Authenticated metadata routes shared by Studio and downstream workflows."""
 
-from typing import Any
+from typing import Annotated, Any
 from uuid import UUID
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Query
 from pydantic import Field
 
 from . import source_metadata
@@ -13,6 +13,7 @@ from .platform_store import PlatformStore
 from .tributo_platform_worker.__main__ import source_target
 from .tributo_platform_worker.contracts import (
     BindingInput,
+    BindingWorkflow,
     Column,
     DatasetInput,
     DatasetRevision,
@@ -30,6 +31,20 @@ from .tributo_platform_worker.contracts import (
 class SourceSummary(SourceInput):
     id: UUID
     revision: UUID
+
+
+class DatasetRecord(DatasetRevision):
+    filters_json: str
+
+    @classmethod
+    def from_revision(cls, dataset: DatasetRevision) -> "DatasetRecord":
+        # Keep SDK scalar tokens intact through browser JSON parsing.
+        return cls.model_validate(
+            {
+                **dataset.model_dump(),
+                "filters_json": dataset.filters.model_dump_json(indent=2),
+            }
+        )
 
 
 class RuntimeCheck(PlatformModel):
@@ -51,7 +66,9 @@ def platform_routes(store: PlatformStore, deployment: Deployment) -> APIRouter:
         target = source_target(deployment, source(value.source_revision))
         actual = {
             column.name: column
-            for column in source_metadata.list_columns(target, value.table)
+            for column in source_metadata.list_columns(
+                target, value.table, selected=value.columns
+            )
         }
         for column in value.schema_columns:
             if actual.get(column.name) != column:
@@ -104,20 +121,36 @@ def platform_routes(store: PlatformStore, deployment: Deployment) -> APIRouter:
         return {"connected": True}
 
     @router.get("/sources/{revision}/tables")
-    def tables(revision: UUID) -> list[str]:
-        return source_metadata.list_tables(source(revision).target_config)
+    def tables(
+        revision: UUID, prefix: Annotated[str, Query(max_length=128)] = ""
+    ) -> list[str]:
+        return source_metadata.list_tables(source(revision).target_config, prefix)
 
     @router.get("/sources/{revision}/tables/{table}/columns")
-    def columns(revision: UUID, table: Identifier) -> tuple[Column, ...]:
-        return source_metadata.list_columns(source(revision).target_config, table)
+    def columns(
+        revision: UUID,
+        table: Identifier,
+        prefix: Annotated[str, Query(max_length=128)] = "",
+    ) -> tuple[Column, ...]:
+        return source_metadata.list_columns(
+            source(revision).target_config, table, prefix=prefix
+        )
 
     @router.get("/datasets")
-    def datasets() -> list[DatasetRevision]:
-        return [DatasetRevision.model_validate(row) for row in store.list("dataset")]
+    def datasets() -> list[DatasetRecord]:
+        return [
+            DatasetRecord.from_revision(DatasetRevision.model_validate(row))
+            for row in store.list("dataset")
+        ]
 
     def save_dataset(body: DatasetInput, entity: UUID | None = None) -> DatasetRevision:
         available = {
-            column.name: column for column in columns(body.source_revision, body.table)
+            column.name: column
+            for column in source_metadata.list_columns(
+                source(body.source_revision).target_config,
+                body.table,
+                selected=body.columns,
+            )
         }
         for name in body.columns:
             if name not in available:
@@ -132,16 +165,16 @@ def platform_routes(store: PlatformStore, deployment: Deployment) -> APIRouter:
         )
 
     @router.post("/datasets", status_code=201)
-    def create_dataset(body: DatasetInput) -> DatasetRevision:
-        return save_dataset(body)
+    def create_dataset(body: DatasetInput) -> DatasetRecord:
+        return DatasetRecord.from_revision(save_dataset(body))
 
     @router.put("/datasets/{entity}")
-    def revise_dataset(entity: UUID, body: DatasetInput) -> DatasetRevision:
-        return save_dataset(body, entity)
+    def revise_dataset(entity: UUID, body: DatasetInput) -> DatasetRecord:
+        return DatasetRecord.from_revision(save_dataset(body, entity))
 
     @router.get("/datasets/{revision}")
-    def read_dataset(revision: UUID) -> DatasetRevision:
-        return dataset(revision)
+    def read_dataset(revision: UUID) -> DatasetRecord:
+        return DatasetRecord.from_revision(dataset(revision))
 
     @router.post("/bindings", status_code=201)
     def save_binding(body: BindingInput) -> dict[str, Any]:
@@ -159,6 +192,14 @@ def platform_routes(store: PlatformStore, deployment: Deployment) -> APIRouter:
                 "input_binding": descriptor,
             },
         )
+
+    @router.get("/bindings")
+    def bindings(workflow: BindingWorkflow) -> list[dict[str, Any]]:
+        return [
+            {"revision": row["revision"], "roles": row["roles"]}
+            for row in store.list("binding")
+            if row["workflow"] == workflow
+        ]
 
     @router.get("/bindings/{revision}")
     def read_binding(revision: UUID) -> dict[str, Any]:

@@ -21,7 +21,7 @@ def _query(
     target: SourceTarget,
     doris_sql: str,
     clickhouse_sql: str,
-    params: tuple[str, ...] = (),
+    params: tuple[str | int, ...] = (),
 ) -> Sequence[Sequence[Any]]:
     auth = credentials(target.metadata_ref)
     try:
@@ -76,40 +76,62 @@ def check_connection(target: SourceTarget) -> None:
 
 def _bounded(rows: Sequence[Sequence[Any]]) -> Sequence[Sequence[Any]]:
     if len(rows) > _MAX_RESULTS:
-        raise PlatformError("The metadata result exceeds the discovery limit.")
+        raise PlatformError("Too many results. Narrow the search by name.")
     return rows
 
 
-def list_tables(target: SourceTarget) -> list[str]:
+def list_tables(target: SourceTarget, prefix: str = "") -> list[str]:
     return [
         str(row[0])
         for row in _bounded(
             _query(
                 target,
-                "SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = %s ORDER BY TABLE_NAME LIMIT 257",
-                "SELECT name FROM system.tables WHERE database = %s ORDER BY name LIMIT 257",
-                (target.database,),
+                "SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = %s "
+                "AND LEFT(TABLE_NAME, %s) = %s ORDER BY TABLE_NAME LIMIT 257",
+                "SELECT name FROM system.tables WHERE database = %s "
+                "AND left(name, %s) = %s ORDER BY name LIMIT 257",
+                (target.database, len(prefix), prefix),
             )
         )
     ]
 
 
-def list_columns(target: SourceTarget, table: str) -> tuple[Column, ...]:
+def list_columns(
+    target: SourceTarget,
+    table: str,
+    *,
+    prefix: str = "",
+    selected: tuple[str, ...] = (),
+) -> tuple[Column, ...]:
+    if selected:
+        placeholders = ", ".join(["%s"] * len(selected))
+        doris_filter = f"COLUMN_NAME IN ({placeholders})"
+        clickhouse_filter = f"name IN ({placeholders})"
+        params: tuple[str | int, ...] = (target.database, table, *selected)
+    else:
+        doris_filter = "LEFT(COLUMN_NAME, %s) = %s"
+        clickhouse_filter = "left(name, %s) = %s"
+        params = (target.database, table, len(prefix), prefix)
     rows = _bounded(
         _query(
             target,
             "SELECT COLUMN_NAME, COLUMN_TYPE FROM information_schema.COLUMNS "
-            "WHERE TABLE_SCHEMA = %s AND TABLE_NAME = %s ORDER BY ORDINAL_POSITION LIMIT 257",
-            "SELECT name, type FROM system.columns WHERE database = %s AND table = %s ORDER BY position LIMIT 257",
-            (target.database, table),
+            f"WHERE TABLE_SCHEMA = %s AND TABLE_NAME = %s AND {doris_filter} "
+            "ORDER BY ORDINAL_POSITION LIMIT 257",
+            "SELECT name, type FROM system.columns "
+            f"WHERE database = %s AND table = %s AND {clickhouse_filter} "
+            "ORDER BY position LIMIT 257",
+            params,
         )
     )
     if not rows:
+        if prefix or selected:
+            return ()
         raise PlatformError("No visible columns for the selected table.", 404)
     columns = []
     for name, kind in rows:
         with suppress(ValidationError):
             columns.append(Column(name=name, type=kind))
-    if not columns:
+    if not columns and not (prefix or selected):
         raise PlatformError("The selected table has no supported column names.", 422)
     return tuple(columns)

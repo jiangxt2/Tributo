@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
-import { api } from "./api";
+import { api, isConfigObject, jsonWithObject } from "./api";
+import type { JsonObject } from "./api";
 
 interface RecordRevision {
   id: string;
@@ -9,13 +10,12 @@ interface RecordRevision {
 }
 interface Source extends RecordRevision { target: string }
 interface Column { name: string; type: string }
-interface FilterPipeline { version: number; steps: unknown[] }
 interface Dataset extends RecordRevision {
   source_revision: string;
   table: string;
   columns: string[];
   schema_columns: Column[];
-  filters: FilterPipeline;
+  filters_json: string;
 }
 interface Profile extends Source { instance: string; environment: string }
 interface Targets { sources: string[]; clusters: string[] }
@@ -24,24 +24,24 @@ interface RuntimeResult {
   evidence: { read: boolean; reason: string; observed_at: string; packages: Record<string, string[]>; algorithm_dependency: string };
 }
 
-function save<T>(token: string, path: string, body: unknown, replacement = "") {
+function save<T>(token: string, path: string, body: string, replacement = "") {
   return api<T>(token, `/platform/${path}${replacement ? `/${replacement}` : ""}`, {
-    method: replacement ? "PUT" : "POST", body: JSON.stringify(body),
+    method: replacement ? "PUT" : "POST", body,
   });
 }
 
 function usePlatformList<T>(token: string, name: string, generation = 0) {
   const [snapshot, setSnapshot] = useState<{ name: string; data: T }>();
-  const [error, setError] = useState("");
+  const [failure, setFailure] = useState<{ name: string; error: string }>();
   useEffect(() => {
     if (!name) return;
     const controller = new AbortController();
     api<T>(token, `/platform/${name}`, { signal: controller.signal })
-      .then((data) => { if (!controller.signal.aborted) { setSnapshot({ name, data }); setError(""); } })
-      .catch((failure: Error) => { if (!controller.signal.aborted) setError(failure.message); });
+      .then((data) => { if (!controller.signal.aborted) { setSnapshot({ name, data }); setFailure(undefined); } })
+      .catch((failure: Error) => { if (!controller.signal.aborted) setFailure({ name, error: failure.message }); });
     return () => controller.abort();
   }, [token, name, generation]);
-  return { items: snapshot?.name === name ? snapshot.data : undefined, error };
+  return { items: snapshot?.name === name ? snapshot.data : undefined, error: failure?.name === name ? failure.error : "" };
 }
 
 function useAction() {
@@ -97,9 +97,9 @@ function SourceEditor({ token, sources, targets, onSave }: {
     event.preventDefault();
     const fields = new FormData(event.currentTarget);
     void action.run(async () => {
-      await save<Source>(token, "sources", {
+      await save<Source>(token, "sources", JSON.stringify({
         name: fields.get("Connection name"), target: fields.get("Source target"),
-      }, selected);
+      }), selected);
       onSave();
       return "Connection checked and saved.";
     });
@@ -147,26 +147,31 @@ function DatasetForm({ token, sources, current, onSave }: {
 }) {
   const [source, setSource] = useState(current?.source_revision ?? "");
   const [table, setTable] = useState(current?.table ?? "");
+  const [tablePrefix, setTablePrefix] = useState("");
+  const [columnPrefix, setColumnPrefix] = useState("");
+  const [projection, setProjection] = useState<string[]>(current?.columns ?? []);
   const base = `sources/${source}/tables`;
-  const tables = usePlatformList<string[]>(token, source ? base : "");
-  const columns = usePlatformList<Column[]>(token, table ? `${base}/${encodeURIComponent(table)}/columns` : "");
+  const tables = usePlatformList<string[]>(token, source ? `${base}?prefix=${encodeURIComponent(tablePrefix)}` : "");
+  const columns = usePlatformList<Column[]>(token, table
+    ? `${base}/${encodeURIComponent(table)}/columns?prefix=${encodeURIComponent(columnPrefix)}` : "");
+
+  function selectTable(value: string) {
+    setTable(value);
+    setProjection([]);
+    setColumnPrefix("");
+  }
   const action = useAction();
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const fields = new FormData(event.currentTarget);
     void action.run(async () => {
-      const projection = fields.getAll("column");
       if (!projection.length) throw new Error("Choose at least one column.");
-      let filters: unknown;
-      try {
-        filters = JSON.parse(String(fields.get("Filters")));
-      } catch {
-        throw new Error("Enter valid JSON for the filter pipeline.");
-      }
-      await save<Dataset>(token, "datasets", {
-        name: fields.get("Dataset name"), source_revision: source, table, columns: projection, filters,
-      }, current?.id);
+      const filters = String(fields.get("Filters"));
+      if (!isConfigObject(filters)) throw new Error("Enter a valid JSON filter object.");
+      await save<Dataset>(token, "datasets", jsonWithObject({
+        name: String(fields.get("Dataset name")), source_revision: source, table, columns: projection,
+      }, "filters", filters), current?.id);
       onSave();
       return "Dataset revision saved.";
     });
@@ -179,23 +184,32 @@ function DatasetForm({ token, sources, current, onSave }: {
   return <form onSubmit={submit}>
     <fieldset disabled={action.pending}>
       <label>Dataset name<input required name="Dataset name" maxLength={128} defaultValue={current?.name} /></label>
-      <Selector label="Connection" values={choices}
-        value={source} update={(value) => { setSource(value); setTable(""); }} />
-      <Selector label="Source table" values={source && Array.isArray(tables.items) ? tables.items : []}
-        value={table} update={setTable} />
+      <Selector label="Connection" values={choices} value={source}
+        update={(value) => { setSource(value); setTablePrefix(""); selectTable(""); }} />
+      {source && <label>Table name prefix
+        <input value={tablePrefix} maxLength={128} onChange={(event) => setTablePrefix(event.target.value)} />
+      </label>}
+      <Selector label="Source table" values={[...new Set([...(tables.items ?? []), ...(table ? [table] : [])])]}
+        value={table} update={selectTable} />
       {source && tables.error && <p role="alert">{tables.error}</p>}
+      {table && <label>Column name prefix
+        <input value={columnPrefix} maxLength={128} onChange={(event) => setColumnPrefix(event.target.value)} />
+      </label>}
       {table && columns.error && <p role="alert">{columns.error}</p>}
-      {table && Array.isArray(columns.items) && <fieldset key={`${source}/${table}`}>
+      {table && projection.length > 0 && <p>Selected columns: {projection.join(", ")}</p>}
+      {table && columns.items && <fieldset>
         <legend>Columns</legend>
         {columns.items.map((column) => <label key={column.name}>
-          <input type="checkbox" name="column" value={column.name} defaultChecked={current?.columns.includes(column.name)} />
+          <input type="checkbox" name="column" value={column.name} checked={projection.includes(column.name)}
+            onChange={(event) => setProjection(event.target.checked
+              ? [...projection, column.name] : projection.filter((name) => name !== column.name))} />
           {column.name} · {column.type}
         </label>)}
       </fieldset>}
       <label>Filters
-        <textarea name="Filters" rows={4} defaultValue={JSON.stringify(current?.filters ?? { version: 1, steps: [] }, null, 2)} />
+        <textarea name="Filters" rows={4} defaultValue={current?.filters_json ?? '{"version":1,"steps":[]}'} />
       </label>
-      <button className="primary" disabled={!table || !Array.isArray(columns.items)}>Save dataset revision</button>
+      <button className="primary" disabled={!table || projection.length === 0}>Save dataset revision</button>
     </fieldset>
     {action.feedback}
   </form>;
@@ -217,55 +231,130 @@ export function DataWorkspace({ token }: { token: string }) {
   </article>;
 }
 
-function RoleMapping({ role, datasets, workflow }: { role: string; datasets: Dataset[]; workflow: string }) {
-  const [selected, setSelected] = useState("");
-  const dataset = datasets.find(({ revision }) => revision === selected);
+interface RoleDraft {
+  revision: string;
+  features: string;
+  label: string;
+  identity: string;
+  treatment: string;
+}
+export type BindingDraft = Record<string, RoleDraft>;
+interface SavedBinding {
+  revision: string;
+  roles: Record<string, { revision: string; features: string[]; label?: string | null; identity?: string | null; treatment?: string | null }>;
+}
+
+const EMPTY_ROLE: RoleDraft = { revision: "", features: "", label: "", identity: "", treatment: "" };
+
+function RoleMapping({ role, datasets, workflow, mapping, update }: {
+  role: string; datasets: Dataset[]; workflow: string; mapping: RoleDraft;
+  update: (mapping: RoleDraft) => void;
+}) {
+  const dataset = datasets.find(({ revision }) => revision === mapping.revision);
   const columns = dataset?.columns ?? [];
   return <fieldset>
     <legend>{role}</legend>
     <Selector label={`${role} dataset`} values={datasets.map(({ revision, name }) => [revision, name])}
-      value={selected} update={setSelected} optional={role === "validation"} />
-    {dataset && <div key={selected}>
+      value={mapping.revision} update={(revision) => update({ ...EMPTY_ROLE, revision })} optional={role === "validation"} />
+    {dataset && <>
       <label>Ordered features
-        <input name={`${role} features`} required aria-describedby={`${role}-columns`} />
+        <input name={`${role} features`} required aria-describedby={`${role}-columns`}
+          value={mapping.features} onChange={(event) => update({ ...mapping, features: event.target.value })} />
         <small id={`${role}-columns`}>Comma-separated. Available: {columns.join(", ")}</small>
       </label>
-      {workflow !== "prediction" && <Selector label={`${role} label`} values={columns} />}
-      {workflow !== "xgboost" && <Selector label={`${role} identity`} values={columns} />}
-      {workflow === "x_learner" && <Selector label={`${role} treatment`} values={columns} />}
-    </div>}
+      {workflow !== "prediction" && <Selector label={`${role} label`} values={columns}
+        value={mapping.label} update={(label) => update({ ...mapping, label })} />}
+      {workflow !== "xgboost" && <Selector label={`${role} identity`} values={columns}
+        value={mapping.identity} update={(identity) => update({ ...mapping, identity })} />}
+      {workflow === "x_learner" && <Selector label={`${role} treatment`} values={columns}
+        value={mapping.treatment} update={(treatment) => update({ ...mapping, treatment })} />}
+    </>}
   </fieldset>;
 }
 
-function BindingEditor({ token, workflow, datasets, configuration }: {
+function BindingEditor({ token, workflow, datasets, configuration, draft, onDraftChange }: {
   token: string; workflow: string; datasets: Dataset[]; configuration?: string;
+  draft?: BindingDraft; onDraftChange?: (mapping: BindingDraft) => void;
 }) {
+  const [localDraft, setLocalDraft] = useState<BindingDraft>({});
+  const [selected, setSelected] = useState("");
+  const [generation, setGeneration] = useState(0);
+  const [historical, setHistorical] = useState<Dataset[]>([]);
+  const [historyError, setHistoryError] = useState("");
+  const mappings = draft ?? localDraft;
+  const update = onDraftChange ?? setLocalDraft;
+  const saved = usePlatformList<SavedBinding[]>(token, `bindings?workflow=${encodeURIComponent(workflow)}`, generation);
   const action = useAction();
   const roles = workflow === "prediction" ? ["test"] : workflow === "xgboost" ? ["train", "validation"] : ["train"];
+  const missingRevisions = [...new Set(Object.values(mappings).map((item) => item.revision)
+    .filter((revision) => revision && !datasets.some((item) => item.revision === revision)))].sort().join(",");
+
+  useEffect(() => {
+    setHistorical([]);
+    setHistoryError("");
+    if (!missingRevisions) return;
+    const controller = new AbortController();
+    Promise.all(missingRevisions.split(",").map((revision) =>
+      api<Dataset>(token, `/platform/datasets/${encodeURIComponent(revision)}`, { signal: controller.signal })
+    )).then((items) => { if (!controller.signal.aborted) setHistorical(items); })
+      .catch((failure: Error) => { if (!controller.signal.aborted) setHistoryError(failure.message); });
+    return () => controller.abort();
+  }, [token, missingRevisions]);
+
+  const choices = [...datasets, ...historical.filter((historicalItem) =>
+    !datasets.some((item) => item.revision === historicalItem.revision))];
+
+  function load() {
+    void action.run(async () => {
+      const binding = await api<SavedBinding>(token, `/platform/bindings/${encodeURIComponent(selected)}`);
+      update(Object.fromEntries(Object.entries(binding.roles).map(([role, mapping]) => [role, {
+        revision: mapping.revision, features: mapping.features.join(", "),
+        label: mapping.label ?? "", identity: mapping.identity ?? "", treatment: mapping.treatment ?? "",
+      }])));
+      return "Input binding loaded.";
+    });
+  }
+
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const fields = new FormData(event.currentTarget);
     void action.run(async () => {
-      const bindings = Object.fromEntries(roles.flatMap((role) => {
-        const revision = fields.get(`${role} dataset`);
-        if (!revision) return [];
+      const raw = configuration ?? "{}";
+      if (!isConfigObject(raw)) throw new Error("Enter a valid JSON configuration object.");
+      const bindings: JsonObject = Object.fromEntries(roles.flatMap((role) => {
+        const mapping = mappings[role];
+        if (!mapping?.revision) return [];
         return [[role, {
-          revision,
-          features: String(fields.get(`${role} features`)).split(",").map((value) => value.trim()),
-          label: fields.get(`${role} label`),
-          identity: fields.get(`${role} identity`),
-          treatment: fields.get(`${role} treatment`),
+          revision: mapping.revision,
+          features: mapping.features.split(",").map((value) => value.trim()),
+          label: mapping.label || null,
+          identity: mapping.identity || null,
+          treatment: mapping.treatment || null,
         }]];
       }));
-      await save(token, "bindings", { workflow, roles: bindings, configuration: configuration ? JSON.parse(configuration) : {} });
+      const binding = await save<SavedBinding>(token, "bindings", jsonWithObject({
+        workflow, roles: bindings,
+      }, "configuration", raw));
+      setSelected(binding.revision);
+      setGeneration((value) => value + 1);
       return "Dataset binding saved.";
     });
   }
   return <section>
     <h2>{workflow === "prediction" ? "Prediction input" : "Training inputs"}</h2>
-    {datasets.length === 0 ? <p>Save a dataset to map its columns.</p> : <form onSubmit={submit}>
+    {saved.error && <p role="alert">{saved.error}</p>}
+    {historyError && <p role="alert">{historyError}</p>}
+    {saved.items && saved.items.length > 0 && <fieldset disabled={action.pending}>
+      <Selector label="Saved input binding" values={saved.items.map(({ revision, roles: boundRoles }) => {
+        const names = Object.values(boundRoles).map((mapping) =>
+          choices.find((dataset) => dataset.revision === mapping.revision)?.name ?? mapping.revision);
+        return [revision, `${names.join(" / ")} · ${revision.slice(0, 8)}`];
+      })} value={selected} update={setSelected} optional />
+      <button type="button" disabled={!selected} onClick={load}>Load input binding</button>
+    </fieldset>}
+    {choices.length === 0 ? <p>Save a dataset to map its columns.</p> : <form onSubmit={submit}>
       <fieldset disabled={action.pending}>
-        {roles.map((role) => <RoleMapping key={role} role={role} datasets={datasets} workflow={workflow} />)}
+        {roles.map((role) => <RoleMapping key={role} role={role} datasets={choices} workflow={workflow}
+          mapping={mappings[role] ?? EMPTY_ROLE} update={(mapping) => update({ ...mappings, [role]: mapping })} />)}
         <button className="primary">Save input binding</button>
       </fieldset>
     </form>}
@@ -273,8 +362,9 @@ function BindingEditor({ token, workflow, datasets, configuration }: {
   </section>;
 }
 
-export function TrainingInputs({ token, workflow, configuration }: {
+export function TrainingInputs({ token, workflow, configuration, draft, onDraftChange }: {
   token: string; workflow: string; configuration: string;
+  draft?: BindingDraft; onDraftChange?: (draft: BindingDraft) => void;
 }) {
   const datasets = usePlatformList<Dataset[]>(token, "datasets");
   const profiles = usePlatformList<Profile[]>(token, "profiles");
@@ -284,7 +374,8 @@ export function TrainingInputs({ token, workflow, configuration }: {
   if (error) return <p role="alert">{error}</p>;
   if (!datasets.items || !profiles.items) return <p role="status">Loading training inputs…</p>;
   return <>
-    <BindingEditor token={token} workflow={workflow} datasets={datasets.items} configuration={configuration} />
+    <BindingEditor token={token} workflow={workflow} datasets={datasets.items} configuration={configuration}
+      draft={draft} onDraftChange={onDraftChange} />
     <section className="platform">
       <h2>Training environment</h2>
       {profiles.items.length > 0
@@ -308,10 +399,10 @@ function RuntimeCheckPanel({ token, profile, datasets, disabled = false }: {
     const fields = new FormData(event.currentTarget);
     setResult(undefined);
     void checking.run(async () => {
-      const evidence = await save<RuntimeResult>(token, `profiles/${profile.revision}/check`, {
+      const evidence = await save<RuntimeResult>(token, `profiles/${profile.revision}/check`, JSON.stringify({
         dataset_revision: fields.get("Probe dataset"),
         workers: Number(fields.get("Workers")), cpus_per_worker: Number(fields.get("CPUs per worker")),
-      });
+      }));
       setResult(evidence);
       return "";
     });
@@ -355,9 +446,9 @@ export function RuntimeWorkspace({ token }: { token: string }) {
     event.preventDefault();
     const fields = new FormData(event.currentTarget);
     void saving.run(async () => {
-      const saved = await save<Profile>(token, "profiles", {
+      const saved = await save<Profile>(token, "profiles", JSON.stringify({
         name: fields.get("Profile name"), target: fields.get("Ray target"),
-      }, profile);
+      }), profile);
       setProfile(saved.id);
       setGeneration((value) => value + 1);
       return "Runtime profile saved.";

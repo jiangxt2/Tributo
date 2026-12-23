@@ -49,11 +49,54 @@ def source_target(deployment: Deployment, source: SourceRevision) -> SourceTarge
     return active
 
 
+def _xgboost_environment() -> dict[str, str] | None:
+    from tributo.algorithms import validate_worker_environment
+    from tributo.algorithms.api import AlgorithmDependencyError
+    from tributo.algorithms.builtin.xgboost.descriptor import XGBOOST_DESCRIPTOR
+
+    try:
+        return validate_worker_environment(XGBOOST_DESCRIPTOR.registration.environment)
+    except AlgorithmDependencyError:
+        return None
+
+
+def _worker_algorithm_dependency(
+    node_ids: tuple[str, ...],
+) -> Literal["verified", "missing_or_incompatible", "unknown"]:
+    import ray
+    from ray.util.scheduling_strategies import NodeAffinitySchedulingStrategy
+
+    expected = _xgboost_environment()
+    if expected is None:
+        return "missing_or_incompatible"
+    if not node_ids:
+        return "unknown"
+
+    check = ray.remote(num_cpus=0)(_xgboost_environment)
+    checks = [
+        check.options(
+            scheduling_strategy=NodeAffinitySchedulingStrategy(
+                node_id=node_id, soft=False
+            )
+        ).remote()
+        for node_id in node_ids
+    ]
+    try:
+        actual = ray.get(checks, timeout=10)
+    except ray.exceptions.RayError:
+        for check_ref in checks:
+            ray.cancel(check_ref)
+        return "unknown"
+    return (
+        "verified"
+        if all(versions == expected for versions in actual)
+        else "missing_or_incompatible"
+    )
+
+
 def inspect_worker(request: ProbeRequest, deployment: Deployment) -> ProbeEvidence:
     import ray
 
-    from tributo.algorithms.api import AlgorithmDependencyError
-    from tributo.algorithms.builtin.xgboost.dependency import validate_xgboost
     from tributo.data.ingestion import (
         IngestionRequest,
         IngestionRuntimeContext,
@@ -88,29 +131,16 @@ def inspect_worker(request: ProbeRequest, deployment: Deployment) -> ProbeEviden
             packages.update(ray_worker_distribution_probe((package,)))
         except PackageNotFoundError:
             missing.append(package)
-    cpus = tuple(
-        float(node["Resources"].get("CPU", 0))
+    workers = {
+        node["NodeID"]: float(node["Resources"].get("CPU", 0))
         for node in ray.nodes()
-        if node.get("Alive")
-    )
-    algorithm_dependency: Literal["verified", "missing_or_incompatible"]
-    try:
-        expected = validate_xgboost()
-        algorithm_dependency = (
-            "verified"
-            if all(
-                packages.get(name) == (version,) * len(cpus)
-                for name, version in expected.items()
-            )
-            else "missing_or_incompatible"
-        )
-    except AlgorithmDependencyError:
-        algorithm_dependency = "missing_or_incompatible"
+        if node.get("Alive") and node["Resources"].get("CPU", 0) > 0
+    }
     evidence = ProbeEvidence(
         observed_at=now,
         packages=packages,
-        worker_cpus=cpus,
-        algorithm_dependency=algorithm_dependency,
+        worker_cpus=tuple(workers.values()),
+        algorithm_dependency=_worker_algorithm_dependency(tuple(workers)),
         reason="Worker read completed.",
     )
     if any(

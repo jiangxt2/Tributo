@@ -61,3 +61,18 @@ export async function api<T>(token: string, path: string, options: RequestInit =
   }
   return response.json() as Promise<T>;
 }
+
+export function isConfigObject(raw: string): boolean {
+  try {
+    const value: unknown = JSON.parse(raw);
+    return value !== null && typeof value === "object" && !Array.isArray(value);
+  } catch {
+    return false;
+  }
+}
+
+// The native parser checks shape only. Keep the original numeric tokens.
+export function jsonWithObject(fields: JsonObject, key: string, raw: string): string {
+  const prefix = JSON.stringify(fields).slice(0, -1);
+  return `${prefix},${JSON.stringify(key)}:${raw}}`;
+}
