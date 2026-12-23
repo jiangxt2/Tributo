@@ -524,13 +524,14 @@ class TorchRecipe(ABC):
         context: TorchStepContext,
     ) -> TorchStepResult: ...
 
-    @abstractmethod
     def validation_step(
         self,
         modules: TorchModuleSet,
         batch: TorchBatch,
         context: TorchStepContext,
-    ) -> TorchStepResult: ...
+    ) -> TorchStepResult:
+        """Reuse the training computation in the Core evaluation loop."""
+        return self.training_step(modules, batch, context)
 
     @abstractmethod
     def configure_optimizers(

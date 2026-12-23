@@ -104,15 +104,13 @@ class PUConfigValidator(TabularTorchConfigValidator):
             or not 0 <= float(gamma) <= 1
         ):
             raise ValueError("PU loss.gamma must be in [0, 1]")
-        training = normalized.get("training", {})
-        if isinstance(training, Mapping) and training.get("accumulation_steps", 1) != 1:
-            raise ValueError("PU requires gradient_accumulation_steps=1")
-        optimizer = normalized.get("optimizer", {})
-        if (
-            isinstance(optimizer, Mapping)
-            and optimizer.get("accumulation_steps", 1) != 1
-        ):
-            raise ValueError("PU requires gradient_accumulation_steps=1")
+        for section in ("training", "optimizer"):
+            options = normalized.get(section, {})
+            if (
+                isinstance(options, Mapping)
+                and options.get("accumulation_steps", 1) != 1
+            ):
+                raise ValueError("PU requires gradient_accumulation_steps=1")
         return normalized
 
 

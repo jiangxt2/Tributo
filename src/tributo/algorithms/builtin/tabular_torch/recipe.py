@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any, cast
 
+from tributo.algorithms.api.distribution import MetricReduction
 from tributo.algorithms.api.torch_runtime import (
     TorchCompositeLossContribution,
     TorchLossContribution,
@@ -108,6 +109,32 @@ def _model(config: Mapping[str, Any]) -> object:
 class _BaseDenseRecipe(TorchRecipe):
     """Shared typed hooks for dense binary classifiers."""
 
+    quality_metric: str
+
+    @classmethod
+    def metric_reducers(cls) -> dict[str, MetricReduction]:
+        return {
+            cls.quality_metric: MetricReduction.SUM_COUNT,
+            "train_loss": MetricReduction.SUM_COUNT,
+        }
+
+    def metric_plan(self, context: TorchRuntimeContext) -> TorchMetricPlan:
+        del context
+        return TorchMetricPlan(
+            {name: reducer.value for name, reducer in self.metric_reducers().items()}
+        )
+
+    def build_modules(self, context: TorchBuildContext) -> TorchModuleSet:
+        import torch
+
+        config = _config(context)
+        model_config = config.get("model", {})
+        if not isinstance(model_config, Mapping):
+            raise ValueError("model config must be a mapping")
+        return TorchModuleSet(
+            {"model": _model(model_config), "loss": torch.nn.Identity()}
+        )
+
     def adapt_batch(self, batch: object, context: TorchBatchContext) -> TorchBatch:
         return _dense_batch(batch, context)
 
@@ -167,16 +194,7 @@ class _BaseDenseRecipe(TorchRecipe):
 class DNNRecipe(_BaseDenseRecipe):
     """Binary dense DNN classification."""
 
-    def build_modules(self, context: TorchBuildContext) -> TorchModuleSet:
-        import torch
-
-        config = _config(context)
-        model_config = config.get("model", {})
-        if not isinstance(model_config, Mapping):
-            raise ValueError("model config must be a mapping")
-        return TorchModuleSet(
-            {"model": _model(model_config), "loss": torch.nn.Identity()}
-        )
+    quality_metric = "accuracy"
 
     def training_step(
         self, modules: TorchModuleSet, batch: TorchBatch, context: TorchStepContext
@@ -193,34 +211,15 @@ class DNNRecipe(_BaseDenseRecipe):
         return TorchStepResult(
             outputs={"output": predictions},
             loss=TorchLossContribution(numerator, batch.local_rows),
-            metrics={"accuracy": _binary_metric(predictions, targets)},
+            metrics={self.quality_metric: _binary_metric(predictions, targets)},
         )
-
-    def validation_step(
-        self, modules: TorchModuleSet, batch: TorchBatch, context: TorchStepContext
-    ) -> TorchStepResult:
-        return self.training_step(modules, batch, context)
-
-    def metric_plan(self, context: TorchRuntimeContext) -> TorchMetricPlan:
-        del context
-        return TorchMetricPlan({"accuracy": "sum_count", "train_loss": "sum_count"})
 
 
 class PURecipe(_BaseDenseRecipe):
     """Positive-unlabeled classifier using the Wheel-owned global reducer."""
 
+    quality_metric = "observed_positive_recall"
     component_schema_id = "tributo.official.tabular_torch.pu-risk-components.v1"
-
-    def build_modules(self, context: TorchBuildContext) -> TorchModuleSet:
-        import torch
-
-        config = _config(context)
-        model_config = config.get("model", {})
-        if not isinstance(model_config, Mapping):
-            raise ValueError("model config must be a mapping")
-        return TorchModuleSet(
-            {"model": _model(model_config), "loss": torch.nn.Identity()}
-        )
 
     def configure_optimizers(
         self, modules: TorchModuleSet, context: TorchBuildContext
@@ -247,7 +246,7 @@ class PURecipe(_BaseDenseRecipe):
         positive_count = int(positive.sum().item())
         unlabeled_count = int(unlabeled.sum().item())
         metrics = {
-            "observed_positive_recall": TorchMetricContribution(
+            self.quality_metric: TorchMetricContribution(
                 float((torch.sigmoid(predictions[positive]) >= 0.5).sum().item()),
                 positive_count,
             )
@@ -275,20 +274,6 @@ class PURecipe(_BaseDenseRecipe):
                 "coverage.unlabeled": unlabeled_count,
             },
             metrics=metrics,
-        )
-
-    def validation_step(
-        self, modules: TorchModuleSet, batch: TorchBatch, context: TorchStepContext
-    ) -> TorchStepResult:
-        return self.training_step(modules, batch, context)
-
-    def metric_plan(self, context: TorchRuntimeContext) -> TorchMetricPlan:
-        del context
-        return TorchMetricPlan(
-            {
-                "observed_positive_recall": "sum_count",
-                "train_loss": "sum_count",
-            }
         )
 
 
