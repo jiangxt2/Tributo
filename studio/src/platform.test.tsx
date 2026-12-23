@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { DataWorkspace, RuntimeWorkspace, TrainingInputs } from "./platform";
 import { Studio } from "./main";
@@ -154,4 +154,90 @@ test("keeps algorithm JSON across workspaces and clears it on disconnect", async
   connect();
   expect(JSON.parse((await screen.findByLabelText("Configuration JSON") as HTMLTextAreaElement).value))
     .toEqual(algorithm.example);
+});
+
+test("probes the historical revision from a loaded training binding", async () => {
+  const historical = { revision: "a1111111-dataset", name: "Events", columns: ["first", "label"] };
+  const current = { ...historical, revision: "b2222222-dataset" };
+  const binding = { revision: "binding-v1", roles: {
+    train: { revision: historical.revision, features: ["first"], label: "label" },
+  } };
+  const bodies: string[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (path: string, options: RequestInit) => {
+    if (path.endsWith("/profiles")) return Response.json([{
+      revision: "profile-v1", name: "Training", instance: "ray-a", environment: "worker-v1",
+    }]);
+    if (path.endsWith("/datasets")) return Response.json([current]);
+    if (path.endsWith(`/datasets/${historical.revision}`)) return Response.json(historical);
+    if (path.endsWith("/binding-v1")) return Response.json(binding);
+    if (path.includes("/bindings?")) return Response.json([binding]);
+    if (path.endsWith("/check")) {
+      bodies.push(String(options.body));
+      return Response.json({ resources: "sufficient_capacity", evidence: {
+        read: true, reason: "Worker read completed.", algorithm_dependency: "verified", packages: {},
+      } });
+    }
+    throw new Error(`Unexpected request ${path}`);
+  }));
+
+  render(<TrainingInputs token="test-token" workflow="xgboost" configuration="{}" />);
+  fireEvent.change(await screen.findByLabelText("Saved input binding"), { target: { value: binding.revision } });
+  fireEvent.click(screen.getByRole("button", { name: "Load input binding" }));
+  await screen.findByDisplayValue("first");
+  fireEvent.change(screen.getByLabelText("Runtime profile"), { target: { value: "profile-v1" } });
+
+  expect(screen.getByRole("option", { name: "Events · a1111111" })).toBeTruthy();
+  expect(screen.getByRole("option", { name: "Events · b2222222" })).toBeTruthy();
+  expect((screen.getByLabelText("Probe dataset") as HTMLSelectElement).value).toBe(historical.revision);
+  fireEvent.click(screen.getByRole("button", { name: "Check Worker read" }));
+  await screen.findByText("Worker read completed.");
+  expect(JSON.parse(bodies[0]).dataset_revision).toBe(historical.revision);
+});
+
+test("ignores a delayed binding response after disconnecting and reconnecting", async () => {
+  const algorithm = {
+    name: "xgboost", registered: true, stability: "stable", capabilities: [], input_views: [],
+    problem_types: [], validated_profiles: [], limitations: [], can_validate: true,
+    example: {},
+  };
+  const dataset = { revision: "dataset-v1", name: "Events", columns: ["first", "label"] };
+  const binding = { revision: "binding-v1", roles: {
+    train: { revision: dataset.revision, features: ["first"], label: "label" },
+  } };
+  let requestSignal: AbortSignal | null | undefined;
+  let resolveBinding!: (response: Response) => void;
+  const delayedBinding = new Promise<Response>((resolve) => { resolveBinding = resolve; });
+  vi.stubGlobal("fetch", vi.fn(async (path: string, options: RequestInit) => {
+    if (path.endsWith("/capabilities")) return Response.json({ catalog: true, config_validation: true, platform_metadata: true });
+    if (path.endsWith("/algorithms")) return Response.json([algorithm]);
+    if (path.endsWith("/algorithms/xgboost")) return Response.json(algorithm);
+    if (path.endsWith("/datasets")) return Response.json([dataset]);
+    if (path.endsWith("/profiles")) return Response.json([]);
+    if (path.includes("/bindings?")) return Response.json([binding]);
+    if (path.endsWith("/binding-v1")) {
+      requestSignal = options.signal;
+      // Simulate a response that was already in flight when cancellation occurred.
+      return delayedBinding;
+    }
+    throw new Error(`Unexpected request ${path}`);
+  }));
+
+  render(<Studio />);
+  function connect(token: string) {
+    fireEvent.change(screen.getByLabelText("Local access token"), { target: { value: token } });
+    fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+  }
+
+  connect("first-token");
+  fireEvent.change(await screen.findByLabelText("Saved input binding"), { target: { value: binding.revision } });
+  fireEvent.click(screen.getByRole("button", { name: "Load input binding" }));
+  expect(requestSignal?.aborted).toBe(false);
+  fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
+  expect(requestSignal?.aborted).toBe(true);
+
+  connect("second-token");
+  await screen.findByLabelText("train dataset");
+  await act(async () => { resolveBinding(Response.json(binding)); });
+  expect((screen.getByLabelText("train dataset") as HTMLSelectElement).value).toBe("");
+  expect(screen.queryByLabelText("Ordered features")).toBeNull();
 });

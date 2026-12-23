@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { api, isConfigObject, jsonWithObject } from "./api";
 import type { JsonObject } from "./api";
@@ -217,9 +217,11 @@ function DatasetForm({ token, sources, current, onSave }: {
 
 export function DataWorkspace({ token }: { token: string }) {
   const [generation, setGeneration] = useState(0);
+  const [predictionDraft, setPredictionDraft] = useState<BindingDraft>({});
   const targets = usePlatformList<Targets>(token, "targets");
   const sources = usePlatformList<Source[]>(token, "sources", generation);
   const datasets = usePlatformList<Dataset[]>(token, "datasets", generation);
+  const { choices, historyError } = useBindingDatasets(token, datasets.items ?? [], predictionDraft);
   const refresh = () => setGeneration((value) => value + 1);
   const error = targets.error || sources.error || datasets.error;
   if (error) return <p role="alert">{error}</p>;
@@ -227,7 +229,8 @@ export function DataWorkspace({ token }: { token: string }) {
   return <article className="platform">
     <SourceEditor token={token} targets={targets.items.sources} sources={sources.items} onSave={refresh} />
     <DatasetEditor token={token} sources={sources.items} datasets={datasets.items} onSave={refresh} />
-    <BindingEditor token={token} workflow="prediction" datasets={datasets.items} />
+    <BindingEditor token={token} workflow="prediction" datasets={choices}
+      mappings={predictionDraft} update={setPredictionDraft} historyError={historyError} />
   </article>;
 }
 
@@ -272,22 +275,12 @@ function RoleMapping({ role, datasets, workflow, mapping, update }: {
   </fieldset>;
 }
 
-function BindingEditor({ token, workflow, datasets, configuration, draft, onDraftChange }: {
-  token: string; workflow: string; datasets: Dataset[]; configuration?: string;
-  draft?: BindingDraft; onDraftChange?: (mapping: BindingDraft) => void;
-}) {
-  const [localDraft, setLocalDraft] = useState<BindingDraft>({});
-  const [selected, setSelected] = useState("");
-  const [generation, setGeneration] = useState(0);
+function useBindingDatasets(token: string, datasets: Dataset[], mappings: BindingDraft) {
   const [historical, setHistorical] = useState<Dataset[]>([]);
   const [historyError, setHistoryError] = useState("");
-  const mappings = draft ?? localDraft;
-  const update = onDraftChange ?? setLocalDraft;
-  const saved = usePlatformList<SavedBinding[]>(token, `bindings?workflow=${encodeURIComponent(workflow)}`, generation);
-  const action = useAction();
-  const roles = workflow === "prediction" ? ["test"] : workflow === "xgboost" ? ["train", "validation"] : ["train"];
-  const missingRevisions = [...new Set(Object.values(mappings).map((item) => item.revision)
-    .filter((revision) => revision && !datasets.some((item) => item.revision === revision)))].sort().join(",");
+  const missing = new Set(Object.values(mappings).map(({ revision }) => revision)
+    .filter((revision) => revision && !datasets.some((item) => item.revision === revision)));
+  const missingRevisions = [...missing].sort().join(",");
 
   useEffect(() => {
     setHistorical([]);
@@ -301,12 +294,31 @@ function BindingEditor({ token, workflow, datasets, configuration, draft, onDraf
     return () => controller.abort();
   }, [token, missingRevisions]);
 
-  const choices = [...datasets, ...historical.filter((historicalItem) =>
-    !datasets.some((item) => item.revision === historicalItem.revision))];
+  return { choices: [...datasets, ...historical.filter(({ revision }) => missing.has(revision))], historyError };
+}
+
+function BindingEditor({ token, workflow, datasets, configuration, mappings, update, historyError }: {
+  token: string; workflow: string; datasets: Dataset[]; configuration?: string;
+  mappings: BindingDraft; update: (mapping: BindingDraft) => void; historyError: string;
+}) {
+  const [selected, setSelected] = useState("");
+  const [generation, setGeneration] = useState(0);
+  const loadRequest = useRef<AbortController | null>(null);
+  const saved = usePlatformList<SavedBinding[]>(token, `bindings?workflow=${encodeURIComponent(workflow)}`, generation);
+  const action = useAction();
+  const roles = workflow === "prediction" ? ["test"] : workflow === "xgboost" ? ["train", "validation"] : ["train"];
+
+  useEffect(() => () => loadRequest.current?.abort(), [token, workflow]);
 
   function load() {
+    loadRequest.current?.abort();
+    const controller = new AbortController();
+    loadRequest.current = controller;
     void action.run(async () => {
-      const binding = await api<SavedBinding>(token, `/platform/bindings/${encodeURIComponent(selected)}`);
+      const binding = await api<SavedBinding>(token, `/platform/bindings/${encodeURIComponent(selected)}`, {
+        signal: controller.signal,
+      });
+      if (controller.signal.aborted) return "";
       update(Object.fromEntries(Object.entries(binding.roles).map(([role, mapping]) => [role, {
         revision: mapping.revision, features: mapping.features.join(", "),
         label: mapping.label ?? "", identity: mapping.identity ?? "", treatment: mapping.treatment ?? "",
@@ -346,14 +358,14 @@ function BindingEditor({ token, workflow, datasets, configuration, draft, onDraf
     {saved.items && saved.items.length > 0 && <fieldset disabled={action.pending}>
       <Selector label="Saved input binding" values={saved.items.map(({ revision, roles: boundRoles }) => {
         const names = Object.values(boundRoles).map((mapping) =>
-          choices.find((dataset) => dataset.revision === mapping.revision)?.name ?? mapping.revision);
+          datasets.find((dataset) => dataset.revision === mapping.revision)?.name ?? mapping.revision);
         return [revision, `${names.join(" / ")} · ${revision.slice(0, 8)}`];
       })} value={selected} update={setSelected} optional />
       <button type="button" disabled={!selected} onClick={load}>Load input binding</button>
     </fieldset>}
-    {choices.length === 0 ? <p>Save a dataset to map its columns.</p> : <form onSubmit={submit}>
+    {datasets.length === 0 ? <p>Save a dataset to map its columns.</p> : <form onSubmit={submit}>
       <fieldset disabled={action.pending}>
-        {roles.map((role) => <RoleMapping key={role} role={role} datasets={choices} workflow={workflow}
+        {roles.map((role) => <RoleMapping key={role} role={role} datasets={datasets} workflow={workflow}
           mapping={mappings[role] ?? EMPTY_ROLE} update={(mapping) => update({ ...mappings, [role]: mapping })} />)}
         <button className="primary">Save input binding</button>
       </fieldset>
@@ -369,30 +381,36 @@ export function TrainingInputs({ token, workflow, configuration, draft, onDraftC
   const datasets = usePlatformList<Dataset[]>(token, "datasets");
   const profiles = usePlatformList<Profile[]>(token, "profiles");
   const [profile, setProfile] = useState("");
+  const [localDraft, setLocalDraft] = useState<BindingDraft>({});
+  const mappings = draft ?? localDraft;
+  const { choices, historyError } = useBindingDatasets(token, datasets.items ?? [], mappings);
+  const trainRevision = mappings.train?.revision || "";
   const selected = profiles.items?.find(({ revision }) => revision === profile);
   const error = datasets.error || profiles.error;
   if (error) return <p role="alert">{error}</p>;
   if (!datasets.items || !profiles.items) return <p role="status">Loading training inputs…</p>;
   return <>
-    <BindingEditor token={token} workflow={workflow} datasets={datasets.items} configuration={configuration}
-      draft={draft} onDraftChange={onDraftChange} />
+    <BindingEditor token={token} workflow={workflow} datasets={choices} configuration={configuration}
+      mappings={mappings} update={onDraftChange ?? setLocalDraft} historyError={historyError} />
     <section className="platform">
       <h2>Training environment</h2>
       {profiles.items.length > 0
         ? <Selector label="Runtime profile" values={profiles.items.map(({ revision, name }) => [revision, name])}
             value={profile} update={setProfile} optional />
         : <p>Save a profile in Runtime to check the target environment.</p>}
-      {selected && <RuntimeCheckPanel key={selected.revision} token={token}
-        profile={selected} datasets={datasets.items} />}
+      {selected && <RuntimeCheckPanel key={`${selected.revision}/${trainRevision}`} token={token}
+        profile={selected} datasets={choices} initialDatasetRevision={trainRevision} />}
     </section>
   </>;
 }
 
-function RuntimeCheckPanel({ token, profile, datasets, disabled = false }: {
-  token: string; profile: Profile; datasets: Dataset[]; disabled?: boolean;
+function RuntimeCheckPanel({ token, profile, datasets, initialDatasetRevision = "", disabled = false }: {
+  token: string; profile: Profile; datasets: Dataset[]; initialDatasetRevision?: string; disabled?: boolean;
 }) {
+  const [datasetRevision, setDatasetRevision] = useState(initialDatasetRevision);
   const [result, setResult] = useState<RuntimeResult>();
   const checking = useAction();
+  const hasSelectedDataset = datasets.some(({ revision }) => revision === datasetRevision);
 
   function check(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -400,7 +418,7 @@ function RuntimeCheckPanel({ token, profile, datasets, disabled = false }: {
     setResult(undefined);
     void checking.run(async () => {
       const evidence = await save<RuntimeResult>(token, `profiles/${profile.revision}/check`, JSON.stringify({
-        dataset_revision: fields.get("Probe dataset"),
+        dataset_revision: datasetRevision,
         workers: Number(fields.get("Workers")), cpus_per_worker: Number(fields.get("CPUs per worker")),
       }));
       setResult(evidence);
@@ -412,14 +430,16 @@ function RuntimeCheckPanel({ token, profile, datasets, disabled = false }: {
     <p>{profile.instance} · {profile.environment}</p>
     <form onSubmit={check} onChange={() => setResult(undefined)}>
       <fieldset disabled={checking.pending || disabled}>
-        <Selector label="Probe dataset" values={datasets.map(({ revision, name }) => [revision, name])} />
+        <Selector label="Probe dataset"
+          values={datasets.map(({ revision, name }) => [revision, `${name} · ${revision.slice(0, 8)}`])}
+          value={hasSelectedDataset ? datasetRevision : ""} update={setDatasetRevision} />
         <label>Workers<input name="Workers" required type="number" min={1} defaultValue={1} /></label>
         <label>CPUs per worker<input name="CPUs per worker" required type="number" min={0.1} step="any" defaultValue={1} /></label>
-        <button className="primary">{checking.pending ? "Checking…" : "Check Worker read"}</button>
+        <button className="primary" disabled={!hasSelectedDataset}>{checking.pending ? "Checking…" : "Check Worker read"}</button>
       </fieldset>
     </form>
     {checking.feedback}
-    {result && <>
+    {result && hasSelectedDataset && <>
       <p role="status">{result.evidence.reason}</p>
       <dl className="facts">
         <div><dt>Worker read</dt><dd>{result.evidence.read ? "Verified" : "Unverified"}</dd></div>
