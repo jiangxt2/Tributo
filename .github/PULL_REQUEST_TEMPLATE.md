@@ -17,6 +17,7 @@
 
 > Include when applicable:
 > - Reproducible test commands and results, including pending or unavailable integration tests
+> - For Server or Studio changes, list the affected components and the checks run for each
 > - For numerical behavior changes, the comparison baseline and acceptance tolerances
 > - For distributed algorithm changes, the execution profile and worker count validated
 > - User-facing, API, or breaking changes and migration notes, including algorithm and Bundle compatibility when affected

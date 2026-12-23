@@ -33,8 +33,12 @@ environment.
 3. Commit with a clear message and `Signed-off-by` line.
 4. Open a pull request against `master` and summarize the change and validation.
 
-Use the [test guide](docs/developer/testing.md) to select checks for the changed
-paths. For example, inspect the plan for an installation-guide change:
+Use the [test guide](docs/developer/testing.md) to select SDK, CLI, and
+documentation checks. For changes to Server (`server/`) or Studio (`studio/`),
+see the [local setup and checks](server/README.md) and the
+[Platform CI workflow](.github/workflows/platform-ci.yml).
+
+For example, inspect the plan for an installation-guide change:
 
 ```bash
 python3 scripts/ci_test_plan.py plan --event pull_request --mode pr \
@@ -79,7 +83,7 @@ We use [ruff](https://docs.astral.sh/ruff/) for linting and formatting.
 ## Reporting bugs
 
 Use the Bug Report template (`.github/ISSUE_TEMPLATE/bug_report.yml`).
-Include: Tributo version, Python version, Ray version, and steps to reproduce.
+Include the affected component, relevant versions, and steps to reproduce.
 
 ## Feature requests
 
