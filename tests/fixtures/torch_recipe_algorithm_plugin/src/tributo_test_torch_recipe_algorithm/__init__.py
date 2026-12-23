@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 from collections.abc import Mapping
 from importlib.resources import files
+from typing import cast
 
 from tributo.algorithms import (
     AlgorithmBuilder,
@@ -13,8 +14,6 @@ from tributo.algorithms import (
     TorchBatch,
     TorchBatchContext,
     TorchBuildContext,
-    TorchLossContribution,
-    TorchMetricContribution,
     TorchMetricPlan,
     TorchModuleSet,
     TorchOptimizationPlan,
@@ -28,6 +27,11 @@ from tributo.algorithms.api import (
     MetricReduction,
     WorkerRange,
     WorkerResources,
+)
+from tributo.algorithms.torch_components import (
+    binary_accuracy,
+    binary_cross_entropy_loss,
+    dense_column_batch,
 )
 from tributo.training.algorithm_spec import (
     AlgorithmSpec,
@@ -63,20 +67,11 @@ class ThirdPartyBinaryLinearRecipe(TorchRecipe):
             raise TypeError("batch must be a mapping")
         if not isinstance(context, TorchBatchContext):
             raise TypeError("Torch batch context is invalid")
-        features = torch.stack(
-            [
-                torch.as_tensor(batch[name], dtype=torch.float32)
-                for name in context.feature_names
-            ],
-            dim=1,
-        )
-        if context.label_name is None:
-            raise ValueError("Torch fixture requires a label")
-        targets = torch.as_tensor(
-            batch[context.label_name], dtype=torch.float32
-        ).reshape(-1, 1)
-        return TorchBatch(
-            positional=(features,), targets=targets, local_rows=len(targets)
+        return dense_column_batch(
+            batch,
+            context,
+            feature_dtype=torch.float32,
+            target_dtype=torch.float32,
         )
 
     def training_step(
@@ -85,25 +80,14 @@ class ThirdPartyBinaryLinearRecipe(TorchRecipe):
         import torch
 
         del context
-        predictions = modules["model"](batch.positional[0])
-        numerator = torch.nn.functional.binary_cross_entropy_with_logits(
-            predictions, batch.targets.float(), reduction="sum"
-        )
-        correct = (torch.sigmoid(predictions) >= 0.5).eq(batch.targets.float())
+        model = cast(torch.nn.Module, modules["model"])
+        predictions = model(batch.positional[0])
+        targets = cast(torch.Tensor, batch.targets)
         return TorchStepResult(
             outputs={"output": predictions},
-            loss=TorchLossContribution(numerator, batch.local_rows),
-            metrics={
-                "accuracy": TorchMetricContribution(
-                    float(correct.sum().item()), float(batch.local_rows)
-                )
-            },
+            loss=binary_cross_entropy_loss(predictions, targets),
+            metrics={"accuracy": binary_accuracy(predictions, targets)},
         )
-
-    def validation_step(
-        self, modules: TorchModuleSet, batch: TorchBatch, context: object
-    ) -> TorchStepResult:
-        return self.training_step(modules, batch, context)
 
     def configure_optimizers(
         self, modules: TorchModuleSet, context: object
