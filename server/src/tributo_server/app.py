@@ -90,6 +90,14 @@ def create_app(
             "submit": store is not None
             and deployment is not None
             and bool(deployment.clusters),
+            **(
+                {"batch_prediction": True}
+                if store is not None
+                and deployment is not None
+                and deployment.clusters
+                and deployment.prediction_output is not None
+                else {}
+            ),
             "runtime": "unchecked",
         }
 

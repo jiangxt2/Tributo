@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { api, isConfigObject, jsonWithObject, jsonWithObjects } from "./api";
-import type { JsonObject } from "./api";
+import type { Json, JsonObject } from "./api";
 
 interface RecordRevision {
   id: string;
@@ -30,17 +30,33 @@ function save<T>(token: string, path: string, body: string, replacement = "") {
   });
 }
 
-function usePlatformList<T>(token: string, name: string, generation = 0) {
+function usePlatformList<T>(token: string, name: string, generation = 0, poll?: (data: T) => boolean) {
   const [snapshot, setSnapshot] = useState<{ name: string; data: T }>();
   const [failure, setFailure] = useState<{ name: string; error: string }>();
   useEffect(() => {
     if (!name) return;
     const controller = new AbortController();
-    api<T>(token, `/platform/${name}`, { signal: controller.signal })
-      .then((data) => { if (!controller.signal.aborted) { setSnapshot({ name, data }); setFailure(undefined); } })
-      .catch((failure: Error) => { if (!controller.signal.aborted) setFailure({ name, error: failure.message }); });
-    return () => controller.abort();
-  }, [token, name, generation]);
+    let timer: number | undefined;
+    async function load() {
+      let continuePolling = Boolean(poll);
+      try {
+        const data = await api<T>(token, `/platform/${name}`, { signal: controller.signal });
+        if (controller.signal.aborted) return;
+        setSnapshot({ name, data });
+        setFailure(undefined);
+        continuePolling = poll?.(data) ?? false;
+      } catch (failure) {
+        if (controller.signal.aborted) return;
+        setFailure({ name, error: (failure as Error).message });
+      }
+      if (continuePolling) timer = window.setTimeout(() => void load(), 4000);
+    }
+    void load();
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+  }, [token, name, generation, poll]);
   return { items: snapshot?.name === name ? snapshot.data : undefined, error: failure?.name === name ? failure.error : "" };
 }
 
@@ -589,6 +605,14 @@ export function TrainingRuns({ token, run, select }: {
         <div><dt>Ray Train storage</dt><dd>{attempt.storage_path}</dd></div>
       </dl>
       {attempt.receipt && <details><summary>Training metrics</summary><pre>{JSON.stringify(attempt.receipt.metrics, null, 2)}</pre></details>}
+      {attempt.state === "succeeded" && attempt.receipt?.bundle && (
+        <button disabled={action.pending} onClick={() => void action.run(async () => {
+          const result = await save<{ id: string }>(token, "models", JSON.stringify({
+            run_id: run, attempt_id: attempt.id,
+          }));
+          return `Registered model version ${result.id}.`;
+        })}>Register model</button>
+      )}
       <button disabled={action.pending} onClick={() => void action.run(async () => {
         const result = await api<{ available: boolean; lines: string[] }>(token,
           `/platform/runs/${encodeURIComponent(run)}/attempts/${encodeURIComponent(attempt.id)}/logs`);
@@ -599,6 +623,209 @@ export function TrainingRuns({ token, run, select }: {
         ? logs.lines.join("\n") || "The job has not emitted training logs."
         : ["Ray job logs are unavailable.", ...logs.lines].join("\n")}</pre>}
     </section>)}
+  </article>;
+}
+
+interface ModelVersion {
+  id: string;
+  run_id: string;
+  attempt_id: string;
+  algorithm: string;
+  binding_revision: string | null;
+  batch_supported: boolean;
+  flavor: string;
+  bundle: { canonical_uri: string; bundle_id: string };
+  metrics: JsonObject;
+}
+
+export function ModelWorkspace({ token, openRun }: { token: string; openRun: (id: string) => void }) {
+  const [generation, setGeneration] = useState(0);
+  const [selected, setSelected] = useState("");
+  const [alias, setAlias] = useState("");
+  const models = usePlatformList<{ versions: ModelVersion[]; aliases: Record<string, string> }>(token, "models", generation);
+  const action = useAction();
+  const version = models.items?.versions.find(({ id }) => id === selected);
+  const names = Object.entries(models.items?.aliases ?? {}).filter(([, id]) => id === selected);
+
+  return <article className="platform">
+    <section>
+      <h1>Model versions</h1>
+      {models.error && <p role="alert">{models.error}</p>}
+      {models.items?.versions.length === 0 && <p>Register a Bundle from a successful training attempt.</p>}
+      {!!models.items?.versions.length && <Selector label="Model version"
+        values={models.items.versions.map(({ id, algorithm }) => [id, `${algorithm} · ${id.slice(0, 8)}`])}
+        value={selected} update={setSelected} optional />}
+    </section>
+    {version && <section>
+      <h2>{version.algorithm}</h2>
+      <dl className="facts">
+        <div><dt>Bundle</dt><dd>{version.bundle.canonical_uri}</dd></div>
+        <div><dt>Flavor</dt><dd>{version.flavor}</dd></div>
+        <div><dt>Batch capability</dt><dd>{version.batch_supported ? "Declared by SDK" : "Unavailable"}</dd></div>
+        <div><dt>Training attempt</dt><dd>{version.attempt_id}</dd></div>
+        {version.binding_revision && <div><dt>Input binding</dt><dd>{version.binding_revision}</dd></div>}
+        <div><dt>Aliases</dt><dd>{names.map(([name]) => name).join(", ") || "None"}</dd></div>
+      </dl>
+      <button onClick={() => openRun(version.run_id)}>Open training run</button>
+      <details><summary>Training metrics</summary><pre>{JSON.stringify(version.metrics, null, 2)}</pre></details>
+      <form onSubmit={(event) => {
+        event.preventDefault();
+        void action.run(async () => {
+          await save(token, "models/aliases", JSON.stringify({ version_id: version.id }), encodeURIComponent(alias));
+          setGeneration((value) => value + 1);
+          return "Alias saved.";
+        });
+      }}>
+        <label>Model alias<input required pattern="[A-Za-z_][A-Za-z0-9_]*" maxLength={128}
+          value={alias} onChange={(event) => setAlias(event.target.value)} /></label>
+        <button disabled={action.pending}>Set alias</button>
+      </form>
+      {action.feedback}
+    </section>}
+  </article>;
+}
+
+interface PredictionAttempt {
+  id: string;
+  number: number;
+  state: string;
+  submission_id: string;
+  diagnostic?: string;
+  result?: { directory: string; fragments: string[]; rows: number };
+}
+
+interface PredictionDetail {
+  model_version: string;
+  attempts: PredictionAttempt[];
+}
+
+function shouldPollPrediction(detail: PredictionDetail): boolean {
+  const state = detail.attempts[0]?.state;
+  return !["succeeded", "failed", "cancelled", "result_unconfirmed"].includes(state ?? "");
+}
+
+function sortJsonKeys(value: Json): Json {
+  if (Array.isArray(value)) return value.map(sortJsonKeys);
+  if (value !== null && typeof value === "object") {
+    return Object.fromEntries(Object.keys(value).sort().map((key) => [key, sortJsonKeys(value[key])]));
+  }
+  return value;
+}
+
+export function PredictionWorkspace({ token, session }: { token: string; session: TrainingSession }) {
+  const [generation, setGeneration] = useState(0);
+  const [detailGeneration, setDetailGeneration] = useState(0);
+  const [run, setRun] = useState("");
+  const [model, setModel] = useState("");
+  const [profile, setProfile] = useState("");
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+  const models = usePlatformList<{ versions: ModelVersion[]; aliases: Record<string, string> }>(token, "models");
+  const profiles = usePlatformList<Profile[]>(token, "profiles");
+  const history = usePlatformList<RunSummary[]>(token, "predictions", generation);
+  const detail = usePlatformList<PredictionDetail>(token, run ? `predictions/${run}` : "", detailGeneration, shouldPollPrediction);
+  const action = useAction();
+  const selected = models.items?.versions.find(({ id }) => id === model || id === models.items?.aliases[model]);
+  const options: [string, string][] = [
+    ...(models.items?.versions.filter(({ batch_supported }) => batch_supported).map(({ id, algorithm }): [string, string] => [id, `${algorithm} · ${id.slice(0, 8)}`]) ?? []),
+    ...Object.entries(models.items?.aliases ?? {}).filter(([, id]) =>
+      models.items?.versions.some((version) => version.id === id && version.batch_supported),
+    ).map(([name]): [string, string] => [name, `Alias · ${name}`]),
+  ];
+  const current = detail.items?.attempts[0];
+  const refresh = () => {
+    setGeneration((value) => value + 1);
+    setDetailGeneration((value) => value + 1);
+  };
+  useEffect(() => {
+    const timer = window.setInterval(() => setGeneration((value) => value + 1), 4000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    void action.run(async () => {
+      if (!selected || !profile) throw new Error("Choose a model and runtime profile.");
+      const input = String(form.get("input_binding"));
+      const output = String(form.get("output_binding"));
+      const preprocessing = String(form.get("preprocessing")).trim();
+      if (!isConfigObject(input) || !isConfigObject(output) || (preprocessing && !isConfigObject(preprocessing))) {
+        throw new Error("Enter JSON objects for the binding and preprocessing fields.");
+      }
+      const fields = {
+        profile_revision: profile, input_path: String(form.get("input_path")),
+        ...(model === selected.id ? { model_version: model } : { alias: model }),
+      };
+      const objects: Record<string, string> = { input_binding: input, output_binding: output };
+      if (preprocessing) objects.preprocessing = preprocessing;
+      const payload = `prediction:${JSON.stringify(sortJsonKeys(JSON.parse(jsonWithObjects(fields, objects))))}`;
+      const { requests, abort } = session;
+      const key = requests.get(payload) ?? crypto.randomUUID();
+      requests.set(payload, key);
+      const result = await api<{ id: string }>(token, "/platform/predictions", {
+        method: "POST", signal: abort.signal,
+        body: jsonWithObjects({ ...fields, request_key: key }, objects),
+      });
+      if (!mounted.current || abort.signal.aborted || requests.get(payload) !== key) return "";
+      requests.delete(payload);
+      setRun(result.id);
+      refresh();
+      return "Prediction queued.";
+    });
+  }
+
+  function operate(operation: "cancel" | "retry" | "recheck-result") {
+    void action.run(async () => {
+      await save(token, `predictions/${run}/${operation}`, "{}");
+      refresh();
+      return { cancel: "Cancellation requested.", retry: "A new Attempt was queued.", "recheck-result": "Result check requested." }[operation];
+    });
+  }
+
+  return <article className="platform">
+    <section>
+      <h1>Batch predictions</h1>
+      {(models.error || profiles.error || history.error || detail.error) &&
+        <p role="alert">{models.error || profiles.error || history.error || detail.error}</p>}
+      <form onSubmit={submit}>
+        <Selector label="Model or alias" values={options} value={model} update={setModel} optional />
+        <Selector label="Runtime profile" values={profiles.items?.map(({ revision, name }) => [revision, name]) ?? []}
+          value={profile} update={setProfile} optional />
+        <label>Local test Parquet path<input name="input_path" required placeholder="/path/test.parquet" /></label>
+        <label>Input binding<textarea name="input_binding" required rows={3}
+          placeholder='{"tensors":[{"tensor_name":"features","columns":["signal"]}],"passthrough_columns":["id"]}' /></label>
+        <label>Output binding<textarea name="output_binding" required rows={3}
+          placeholder='{"tensors":[{"tensor_name":"output","column":"prediction","semantic":"score"}]}' /></label>
+        <label>Preprocessing JSON (optional)<textarea name="preprocessing" rows={2} /></label>
+        <button className="primary" disabled={!model || !profile || action.pending}>Submit prediction</button>
+      </form>
+      {action.feedback}
+    </section>
+    <section>
+      <h2>Prediction runs</h2>
+      <Selector label="Prediction run" values={history.items?.map(({ id, state }) => [id, `${state.replaceAll("_", " ")} · ${id.slice(0, 8)}`]) ?? []}
+        value={run} update={setRun} optional />
+      {detail.items && <p>Pinned model version <code>{detail.items.model_version}</code></p>}
+      {current && ["pending_submission", "submitting", "queued", "running"].includes(current.state) &&
+        <button disabled={action.pending} onClick={() => operate("cancel")}>Cancel prediction</button>}
+      {current && ["failed", "cancelled"].includes(current.state) &&
+        <button disabled={action.pending} onClick={() => operate("retry")}>Retry prediction</button>}
+      {current?.state === "result_unconfirmed" &&
+        <button disabled={action.pending} onClick={() => operate("recheck-result")}>Check result again</button>}
+      {detail.items?.attempts.map((attempt) => <div key={attempt.id}>
+        <h3>Attempt {attempt.number} · {attempt.state.replaceAll("_", " ")}</h3>
+        <p>Ray submission <code>{attempt.submission_id}</code></p>
+        {attempt.diagnostic && <p role="status">{attempt.diagnostic}</p>}
+        {attempt.result && <>
+          <p>{attempt.result.rows} rows in <code>{attempt.result.directory}</code></p>
+          <details><summary>Parquet files</summary><ul>{attempt.result.fragments.map((name) => <li key={name}>{name}</li>)}</ul></details>
+        </>}
+      </div>)}
+    </section>
   </article>;
 }
 

@@ -2,6 +2,7 @@
 
 import json
 import os
+from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any, Literal, Self
 from uuid import UUID
 
@@ -73,6 +74,14 @@ class Deployment(PlatformModel):
     project: Identifier
     sources: dict[Identifier, SourceTarget]
     clusters: dict[Identifier, ClusterTarget] = Field(default_factory=dict)
+    prediction_output: Path | None = None
+
+    @field_validator("prediction_output")
+    @classmethod
+    def absolute_prediction_output(cls, value: Path | None) -> Path | None:
+        if value is not None and not value.is_absolute():
+            raise ValueError("Expected an absolute local prediction output directory.")
+        return value.resolve() if value is not None else None
 
 
 class Credentials(PlatformModel):

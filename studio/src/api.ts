@@ -31,6 +31,7 @@ export interface AlgorithmDetail extends Algorithm {
 }
 
 export interface Capabilities {
+  batch_prediction?: boolean;
   catalog: boolean;
   config_validation: boolean;
   submit: boolean;

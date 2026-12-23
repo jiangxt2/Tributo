@@ -1,11 +1,130 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
-import { DataWorkspace, RuntimeWorkspace, TrainingInputs } from "./platform";
+import { DataWorkspace, PredictionWorkspace, RuntimeWorkspace, TrainingInputs } from "./platform";
 import { Studio } from "./main";
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+test("shows a slow prediction result without restarting the detail request", async () => {
+  const submitted: unknown[] = [];
+  let details = 0;
+  let detailSignal: AbortSignal | null | undefined;
+  let finishDetail!: (response: Response) => void;
+  const pendingDetail = new Promise<Response>((resolve) => { finishDetail = resolve; });
+  vi.stubGlobal("fetch", vi.fn(async (path: string, options: RequestInit) => {
+    if (path.endsWith("/models")) return Response.json({
+      versions: [{ id: "version-1", algorithm: "xgboost", batch_supported: true }],
+      aliases: { current: "version-1" },
+    });
+    if (path.endsWith("/profiles")) return Response.json([{ revision: "profile-1", name: "Local" }]);
+    if (path.endsWith("/predictions") && options.method === "POST") {
+      submitted.push(JSON.parse(String(options.body)));
+      return Response.json({ id: "run-1" });
+    }
+    if (path.endsWith("/predictions/run-1")) {
+      details++;
+      detailSignal = options.signal;
+      if (details > 1) return pendingDetail;
+      return Response.json({
+        model_version: "version-1",
+        attempts: [{ id: "attempt-1", number: 1, submission_id: "submission-1", state: "running" }],
+      });
+    }
+    return Response.json([]);
+  }));
+  render(<PredictionWorkspace token="test-token" session={{ requests: new Map(), abort: new AbortController() }} />);
+  await screen.findByRole("option", { name: "Alias · current" });
+  await screen.findByRole("option", { name: "Local" });
+  fireEvent.change(screen.getByLabelText("Model or alias"), { target: { value: "current" } });
+  fireEvent.change(screen.getByLabelText("Runtime profile"), { target: { value: "profile-1" } });
+  fireEvent.change(screen.getByLabelText("Local test Parquet path"), { target: { value: "/tmp/test.parquet" } });
+  fireEvent.change(screen.getByLabelText("Input binding"), { target: { value: '{"tensors":[]}' } });
+  fireEvent.change(screen.getByLabelText("Output binding"), { target: { value: '{"tensors":[]}' } });
+  vi.useFakeTimers();
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Submit prediction" })); });
+  expect(screen.getByRole("heading", { name: "Attempt 1 · running" })).toBeTruthy();
+  await act(async () => { await vi.advanceTimersByTimeAsync(4000); });
+  expect(details).toBe(2);
+  const slowRequest = detailSignal;
+  await act(async () => { await vi.advanceTimersByTimeAsync(8000); });
+  expect(slowRequest?.aborted).toBe(false);
+  expect(details).toBe(2);
+  await act(async () => {
+    finishDetail(Response.json({
+      model_version: "version-1",
+      attempts: [{ id: "attempt-1", number: 1, submission_id: "submission-1", state: "succeeded",
+        result: { directory: "/tmp/result", fragments: ["part.parquet"], rows: 2 } }],
+    }));
+  });
+  expect(screen.getByRole("heading", { name: "Attempt 1 · succeeded" })).toBeTruthy();
+  expect(screen.getByText("part.parquet")).toBeTruthy();
+  await act(async () => { await vi.advanceTimersByTimeAsync(8000); });
+  expect(details).toBe(2);
+  expect(submitted).toEqual([expect.objectContaining({
+    alias: "current", profile_revision: "profile-1", input_path: "/tmp/test.parquet",
+  })]);
+});
+
+test("reuses an accepted prediction key after reopening the page and reformatting the input", async () => {
+  const keys: string[] = [];
+  const bodies: string[] = [];
+  const runs = new Map<string, string>();
+  vi.stubGlobal("fetch", vi.fn(async (path: string, options: RequestInit) => {
+    if (path.endsWith("/capabilities")) return Response.json({ platform_metadata: true, batch_prediction: true });
+    if (path.endsWith("/models")) return Response.json({
+      versions: [{ id: "version-1", algorithm: "xgboost", batch_supported: true }],
+      aliases: {},
+    });
+    if (path.endsWith("/profiles")) return Response.json([{ revision: "profile-1", name: "Local" }]);
+    if (path.endsWith("/predictions") && options.method === "POST") {
+      const raw = String(options.body);
+      const { request_key: key } = JSON.parse(raw);
+      bodies.push(raw);
+      keys.push(key);
+      if (!runs.has(key)) runs.set(key, `run-${runs.size + 1}`);
+      if (keys.length === 1) throw new TypeError("Response lost");
+      return Response.json({ id: runs.get(key) });
+    }
+    if (path.endsWith("/predictions/run-1")) return Response.json({
+      model_version: "version-1", attempts: [],
+    });
+    return Response.json([]);
+  }));
+
+  render(<Studio />);
+  fireEvent.change(screen.getByLabelText("Local access token"), { target: { value: "test-token" } });
+  fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+
+  async function submitPrediction(input: string) {
+    fireEvent.click(await screen.findByRole("button", { name: "Predictions" }));
+    await screen.findByRole("option", { name: /xgboost/ });
+    await screen.findByRole("option", { name: "Local" });
+    fireEvent.change(screen.getByLabelText("Model or alias"), { target: { value: "version-1" } });
+    fireEvent.change(screen.getByLabelText("Runtime profile"), { target: { value: "profile-1" } });
+    fireEvent.change(screen.getByLabelText("Local test Parquet path"), { target: { value: "/tmp/test.parquet" } });
+    fireEvent.change(screen.getByLabelText("Input binding"), { target: { value: input } });
+    fireEvent.change(screen.getByLabelText("Output binding"), { target: { value: '{"tensors":[]}' } });
+    fireEvent.click(screen.getByRole("button", { name: "Submit prediction" }));
+  }
+
+  const original = '{"tensors":[{"tensor_name":"features","columns":["signal"]}]}';
+  const reformatted = '{ "tensors": [{ "columns": ["signal"], "tensor_name": "features" }] }';
+  await submitPrediction(original);
+  await screen.findByRole("alert");
+  fireEvent.click(screen.getByRole("button", { name: "Models" }));
+  expect(screen.queryByRole("heading", { name: "Batch predictions" })).toBeNull();
+  await submitPrediction(reformatted);
+  await screen.findByText("version-1");
+  expect(keys).toHaveLength(2);
+  expect(keys[1]).toBe(keys[0]);
+  expect(bodies[0]).toContain(original);
+  expect(bodies[1]).toContain(reformatted);
+  expect([...runs.values()]).toEqual(["run-1"]);
 });
 
 test("submits SDK input and output paths with the original JSON numbers", async () => {

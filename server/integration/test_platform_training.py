@@ -8,6 +8,7 @@ from pathlib import Path
 from uuid import uuid4
 
 import httpx
+import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
@@ -20,10 +21,11 @@ from tributo_server.tributo_platform_worker.contracts import Deployment, Profile
 
 from tributo.exporting.bundle_reader import BundleReader
 from tributo.exporting.models import BundleRef
+from tributo.exporting.runtime import BundleModelLoader
 
 
 @pytest.fixture(scope="module")
-def deployment():
+def deployment(tmp_path_factory):
     port = os.environ.get("TRIBUTO_TEST_PLATFORM_CLICKHOUSE_PORT")
     sources = {}
     if port:
@@ -39,6 +41,7 @@ def deployment():
         {
             "project": f"local_{uuid4().hex}",
             "sources": sources,
+            "prediction_output": str(tmp_path_factory.mktemp("predictions")),
             "clusters": {
                 "cpu": {
                     "dashboard": "http://127.0.0.1",
@@ -230,8 +233,110 @@ async def test_studio_training_delivers_local_file_bundle(
             assert Path(ref.canonical_uri.removeprefix("file://")).parent == Path(
                 bundle_path
             )
-            with BundleReader().open_artifact(ref, role="inference"):
+            reader = BundleReader()
+            with reader.open_artifact(ref, role="inference"):
                 pass
             assert Path(train_path).is_dir()
+            model_request = {"run_id": run["id"], "attempt_id": attempt["id"]}
+            first, second = await asyncio.gather(
+                create("models", model_request), create("models", model_request)
+            )
+            assert first["id"] == second["id"]
+            assert first["batch_supported"]
+            assert first["bundle"] == receipt["bundle"]
+            alias = await client.put(
+                "/api/platform/models/aliases/current", json={"version_id": first["id"]}
+            )
+            assert alias.raise_for_status().json() == {"version_id": first["id"]}
+
+            manifest = reader.read_manifest(ref)
+            test_path = tmp_path / "test.parquet"
+            expected_ids = list(range(1000, 1016))
+            pq.write_table(
+                pa.table(
+                    {
+                        "row_id": expected_ids,
+                        "signal": pa.array(range(16), type=pa.float32()),
+                        "secondary": pa.array(reversed(range(16)), type=pa.float32()),
+                    }
+                ),
+                test_path,
+            )
+            input_name = manifest.input_signature.input_fields[0].name
+            output_names = [
+                field.name for field in manifest.output_signature.output_fields
+            ]
+            prediction = await create(
+                "predictions",
+                {
+                    "request_key": uuid4().hex,
+                    "profile_revision": profile["revision"],
+                    "alias": "current",
+                    "input_path": str(test_path),
+                    "input_binding": {
+                        "tensors": [
+                            {
+                                "tensor_name": input_name,
+                                "columns": ["signal", "secondary"],
+                                "dtype": "float32",
+                            }
+                        ],
+                        "passthrough_columns": ["row_id"],
+                    },
+                    "output_binding": {
+                        "tensors": [
+                            {"tensor_name": name, "column": name, "semantic": "score"}
+                            for name in output_names
+                        ]
+                    },
+                },
+            )
+            controller = TrainingController(RunStore(platform), deployment)
+            deadline = time.monotonic() + 90
+            while True:
+                await asyncio.to_thread(controller.check_one)
+                result = (
+                    (await client.get(f"/api/platform/predictions/{prediction['id']}"))
+                    .raise_for_status()
+                    .json()
+                )
+                current = result["attempts"][0]
+                if current["state"] in (
+                    "succeeded",
+                    "failed",
+                    "result_unconfirmed",
+                    "cancelled",
+                ):
+                    break
+                assert time.monotonic() < deadline, current
+                await asyncio.sleep(1)
+            assert result["model_version"] == first["id"]
+            assert current["state"] == "succeeded", current
+            output = current["result"]
+            assert output["rows"] == len(expected_ids)
+            table = pq.read_table(
+                [Path(output["directory"]) / name for name in output["fragments"]]
+            )
+            assert sorted(table["row_id"].to_pylist()) == expected_ids
+            assert set(output_names) <= set(table.column_names)
+            inputs = pq.read_table(test_path)
+            features = np.column_stack([inputs["signal"], inputs["secondary"]])
+            ordered = table.sort_by("row_id")
+            with BundleModelLoader().open(
+                ref.canonical_uri,
+                expected_manifest_sha256=ref.manifest_sha256,
+                use_case="batch",
+            ) as runtime:
+                expected = runtime.predict({input_name: features})
+            for name in output_names:
+                np.testing.assert_allclose(
+                    np.asarray(ordered[name].to_pylist()),
+                    expected[name],
+                    rtol=1e-6,
+                    atol=1e-7,
+                )
+            if algorithm == "x_learner":
+                assert len(output_names) == 7
+                assert all(-1 <= value <= 1 for value in table["cate"].to_pylist())
     finally:
         engine.dispose()
