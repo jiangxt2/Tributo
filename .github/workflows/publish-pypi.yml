@@ -25,6 +25,7 @@ concurrency:
 jobs:
   build:
     name: Build and verify distributions
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.event.release.tag_name, 'tributo-')
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.release.outputs.version }}

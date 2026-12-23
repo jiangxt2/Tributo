@@ -1,0 +1,107 @@
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+import type { AlgorithmDetail } from "./api";
+import { ConfigEditor } from "./editor";
+
+const algorithm: AlgorithmDetail = {
+  name: "xgboost",
+  registered: true,
+  implementations: [],
+  input_views: [],
+  problem_types: [],
+  model_family: null,
+  capabilities: [],
+  stability: "beta",
+  supported: true,
+  validated_profiles: [],
+  limitations: [],
+  fit_implementation: "test",
+  input_roles: null,
+  can_validate: true,
+  form_schema: {
+    properties: {
+      training: {
+        type: "object",
+        properties: { num_rounds: { type: "integer", title: "Boosting rounds" } },
+      },
+    },
+  },
+  example: {
+    training: { num_rounds: 2, checkpoint_interval_rounds: 1 },
+    output: { bundle_uri: "/example/bundle" },
+    ray: { storage_path: "/example/ray" },
+  },
+};
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+function setup(detail = algorithm) {
+  render(<ConfigEditor algorithm={detail} token="test" validationAvailable />);
+}
+
+function jsonEditor(): HTMLTextAreaElement {
+  return screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Configuration JSON" });
+}
+
+it("preserves extra fields and the last valid object across editing modes", () => {
+  setup();
+  fireEvent.change(screen.getByRole("spinbutton", { name: "Boosting rounds" }), { target: { value: "3" } });
+  fireEvent.click(screen.getByRole("button", { name: "JSON" }));
+  const updated = { ...algorithm.example, training: { num_rounds: 3, checkpoint_interval_rounds: 1 } };
+  expect(JSON.parse(jsonEditor().value)).toEqual(updated);
+  fireEvent.change(jsonEditor(), { target: { value: "{" } });
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: "Form" }).disabled).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "Restore last valid JSON" }));
+  expect(JSON.parse(jsonEditor().value)).toEqual(updated);
+  fireEvent.click(screen.getByRole("button", { name: "Form" }));
+  expect(screen.getByRole<HTMLInputElement>("spinbutton").value).toBe("3");
+});
+
+it("allows JSON editing without a form schema and keeps it after a request failure", async () => {
+  const fetch = vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce(
+    Response.json({ valid: true, issues: [] }),
+  );
+  vi.stubGlobal("fetch", fetch);
+  setup({ ...algorithm, form_schema: null });
+  const draft = '{"example":true}';
+  fireEvent.change(jsonEditor(), { target: { value: draft } });
+  fireEvent.click(screen.getByRole("button", { name: "Validate configuration" }));
+  expect((await screen.findByRole("alert")).textContent).toContain("could not reach the Server");
+  expect(jsonEditor().value).toBe(draft);
+  fireEvent.click(screen.getByRole("button", { name: "Validate configuration" }));
+  expect((await screen.findByRole("status")).textContent).toContain("Runtime environment unchecked");
+  expect(fetch.mock.calls[1][1].body).toBe(draft);
+});
+
+it("renders field and configuration errors from the API", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({
+    valid: false,
+    issues: [
+      { path: ["training", "num_rounds"], message: "Enter a positive integer." },
+      { path: [], message: "The SDK rejected this configuration." },
+    ],
+  })));
+  setup();
+  fireEvent.click(screen.getByRole("button", { name: "Validate configuration" }));
+  const errors = await screen.findByRole("alert");
+  expect(errors.textContent).toContain("training.num_rounds");
+  expect(errors.textContent).toContain("The SDK rejected this configuration.");
+});
+
+it("sends the JSON draft without changing SDK-significant number syntax", async () => {
+  const fetch = vi.fn().mockResolvedValue(Response.json({
+    valid: false,
+    issues: [{ path: ["training", "num_rounds"], message: "Enter a positive integer." }],
+  }));
+  vi.stubGlobal("fetch", fetch);
+  setup();
+  fireEvent.click(screen.getByRole("button", { name: "JSON" }));
+  const draft = JSON.stringify(algorithm.example).replace('"num_rounds":2', '"num_rounds":2.0');
+  fireEvent.change(jsonEditor(), { target: { value: draft } });
+  fireEvent.click(screen.getByRole("button", { name: "Validate configuration" }));
+  expect((await screen.findByRole("alert")).textContent).toContain("training.num_rounds");
+  expect(fetch.mock.calls[0][1].body).toBe(draft);
+});

@@ -1,0 +1,20 @@
+[project]
+name = "tributo-server"
+version = "0.1.0"
+requires-python = ">=3.12,<3.14"
+dependencies = [
+    "fastapi>=0.141,<1",
+    "pydantic>=2,<3",
+    "tributo==2.4.0.dev0",
+    "uvicorn>=0.52,<1",
+]
+
+[project.optional-dependencies]
+test = ["httpx>=0.28,<1", "pytest>=9,<10"]
+
+[project.scripts]
+tributo-server = "tributo_server.app:main"
+
+[build-system]
+requires = ["hatchling==1.29.0"]
+build-backend = "hatchling.build"
