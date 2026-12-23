@@ -1,0 +1,140 @@
+import json
+from collections.abc import AsyncIterator
+from pathlib import Path
+
+import httpx
+import pytest
+import ray
+from click.testing import CliRunner
+from tributo_server.app import create_app
+
+from tributo.cli import main
+from tributo.training.catalog import get_algorithm_catalog
+
+pytestmark = pytest.mark.anyio
+
+
+@pytest.fixture
+def anyio_backend() -> str:
+    return "asyncio"
+
+
+@pytest.fixture
+async def client() -> AsyncIterator[httpx.AsyncClient]:
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=create_app("test-token")),
+        base_url="http://localhost",
+        headers={"Authorization": "Bearer test-token"},
+    ) as client:
+        yield client
+
+
+@pytest.mark.parametrize(
+    ("method", "route"),
+    [
+        ("GET", "/api/capabilities"),
+        ("GET", "/api/algorithms"),
+        ("GET", "/api/algorithms/xgboost"),
+        ("POST", "/api/algorithms/xgboost/validate"),
+    ],
+)
+async def test_catalog_routes_require_local_authentication(
+    method: str, route: str
+) -> None:
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=create_app("test-token")),
+        base_url="http://localhost",
+    ) as client:
+        for headers in ({}, {"Authorization": "Bearer invalid"}):
+            response = await client.request(method, route, headers=headers, json={})
+            assert response.status_code == 401
+
+
+async def test_catalog_and_studio_share_the_local_origin(tmp_path: Path) -> None:
+    (tmp_path / "index.html").write_text("<h1>Studio</h1>")
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=create_app("test-token", tmp_path)),
+        base_url="http://127.0.0.1",
+    ) as client:
+        assert (await client.get("/")).text == "<h1>Studio</h1>"
+        assert (await client.get("/api/algorithms")).status_code == 401
+        assert (
+            await client.get("/", headers={"Host": "example.org"})
+        ).status_code == 400
+
+
+async def test_catalog_projects_sdk_facts_without_a_running_cluster(
+    client: httpx.AsyncClient,
+) -> None:
+    records = {record.name: record for record in get_algorithm_catalog().list_records()}
+    listing = (await client.get("/api/algorithms")).json()
+    assert {entry["name"] for entry in listing} == set(records)
+    xgboost = (await client.get("/api/algorithms/xgboost")).json()
+    assert xgboost["implementations"] == list(records["xgboost"].implementation_ids)
+    assert xgboost["input_roles"] == [
+        {"name": "train", "required": True},
+        {"name": "validation", "required": False},
+    ]
+    assert xgboost["form_schema"]["properties"]["training"]["properties"]["num_rounds"]
+    assert (await client.get("/api/algorithms/unknown")).status_code == 404
+    assert (await client.get("/api/capabilities")).json() == {
+        "catalog": True,
+        "config_validation": True,
+        "submit": False,
+        "runtime": "unchecked",
+    }
+    assert not ray.is_initialized()
+
+
+@pytest.mark.parametrize("name", ["dnn", "pu"])
+async def test_torch_fit_input_roles_and_json_fallback(
+    client: httpx.AsyncClient, name: str
+) -> None:
+    detail = (await client.get(f"/api/algorithms/{name}")).raise_for_status().json()
+    assert {role["name"]: role["required"] for role in detail["input_roles"]} == {
+        "train": True,
+        "val": False,
+        "test": False,
+    }
+    assert detail["form_schema"] is None
+
+
+@pytest.mark.parametrize(
+    ("rounds", "expected"), [(2, True), (0, False)], ids=["valid", "invalid-rounds"]
+)
+async def test_real_xgboost_contract_agrees_with_cli(
+    client: httpx.AsyncClient,
+    tmp_path: Path,
+    rounds: int,
+    expected: bool,
+) -> None:
+    config = (await client.get("/api/algorithms/xgboost")).json()["example"]
+    config["training"]["num_rounds"] = rounds
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps(config))
+    response = await client.post("/api/algorithms/xgboost/validate", json=config)
+    assert response.status_code == 200
+    result = response.json()
+    assert result["valid"] is expected
+    assert [issue["path"] for issue in result["issues"]] == (
+        [] if expected else [["training", "num_rounds"]]
+    )
+    cli = CliRunner().invoke(
+        main, ["algo", "validate", "--algo", "xgboost", "--config", str(path)]
+    )
+    assert cli.exit_code == (0 if expected else 1), cli.output
+    assert not ray.is_initialized()
+
+
+async def test_validation_errors_keep_configuration_values_out_of_responses(
+    client: httpx.AsyncClient,
+) -> None:
+    endpoint = "/api/algorithms/xgboost/validate"
+    malformed = await client.post(endpoint, json=["private-value"])
+    assert malformed.status_code == 422
+    assert "private-value" not in malformed.text
+    rejected = (await client.post(endpoint, json={"private-value": True})).json()
+    assert rejected["valid"] is False
+    assert rejected["issues"] == [
+        {"path": [], "message": "The SDK rejected this configuration."}
+    ]
