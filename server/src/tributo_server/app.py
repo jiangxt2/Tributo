@@ -18,9 +18,22 @@ from tributo.exceptions import JobConfigurationError
 from tributo.training.catalog import AlgorithmCatalogRecord, get_algorithm_catalog
 
 from . import catalog
+from .platform_api import platform_routes
+from .platform_store import PlatformStore, migrate, postgres_engine
+from .tributo_platform_worker.contracts import (
+    Deployment,
+    PlatformError,
+    read_deployment,
+)
 
 
-def create_app(access_token: str, studio_dist: Path | None = None) -> FastAPI:
+def create_app(
+    access_token: str,
+    studio_dist: Path | None = None,
+    *,
+    store: PlatformStore | None = None,
+    deployment: Deployment | None = None,
+) -> FastAPI:
     if (
         not access_token
         or not access_token.isascii()
@@ -51,6 +64,13 @@ def create_app(access_token: str, studio_dist: Path | None = None) -> FastAPI:
             {"detail": "Expected a JSON configuration object."}, status_code=422
         )
 
+    @app.exception_handler(PlatformError)
+    async def platform_error(_request: Request, error: PlatformError) -> JSONResponse:
+        return JSONResponse({"detail": str(error)}, status_code=error.status)
+
+    if store is not None and deployment is not None:
+        api.include_router(platform_routes(store, deployment))
+
     def find_record(name: str) -> AlgorithmCatalogRecord:
         try:
             return get_algorithm_catalog().get_record(name)
@@ -60,6 +80,11 @@ def create_app(access_token: str, studio_dist: Path | None = None) -> FastAPI:
     @api.get("/capabilities")
     def capabilities() -> dict[str, bool | str]:
         return {
+            **(
+                {"platform_metadata": True}
+                if store is not None and deployment is not None
+                else {}
+            ),
             "catalog": True,
             "config_validation": True,
             "submit": False,
@@ -95,13 +120,39 @@ def create_app(access_token: str, studio_dist: Path | None = None) -> FastAPI:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Start Tributo Studio on loopback.")
-    parser.add_argument("--studio-dist", type=Path, required=True)
+    parser.add_argument("--studio-dist", type=Path)
+    parser.add_argument("--migrate", action="store_true")
     parser.add_argument("--port", type=int, default=8080)
     args = parser.parse_args()
-    if not (args.studio_dist / "index.html").is_file():
+    url = os.environ.get("TRIBUTO_PLATFORM_DATABASE_URL")
+    if args.migrate:
+        if not url:
+            parser.error("Set TRIBUTO_PLATFORM_DATABASE_URL before running migrations.")
+        try:
+            migrate(postgres_engine(url))
+        except Exception:
+            parser.error(
+                "Platform migration failed. Check the database connection and migration permissions."
+            )
+        return
+    if args.studio_dist is None or not (args.studio_dist / "index.html").is_file():
         parser.error("Build Studio and pass its dist directory.")
     try:
-        app = create_app(os.environ.get("TRIBUTO_STUDIO_TOKEN", ""), args.studio_dist)
+        settings = os.environ.get("TRIBUTO_PLATFORM_CONFIG")
+        if bool(url) != bool(settings):
+            raise ValueError("Set both platform database and deployment configuration.")
+        deployment = read_deployment(settings) if settings else None
+        store = (
+            PlatformStore(postgres_engine(url), deployment.project)
+            if url and deployment
+            else None
+        )
+        app = create_app(
+            os.environ.get("TRIBUTO_STUDIO_TOKEN", ""),
+            args.studio_dist,
+            store=store,
+            deployment=deployment,
+        )
     except ValueError as exc:
         parser.error(str(exc))
     uvicorn.run(app, host="127.0.0.1", port=args.port, proxy_headers=False)

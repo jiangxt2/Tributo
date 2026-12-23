@@ -1,0 +1,174 @@
+"""Platform metadata and deployment-owned access policy."""
+
+import json
+import os
+from typing import Annotated, Any, Literal, Self
+from uuid import UUID
+
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SecretStr,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
+
+from tributo.data.transform_ir import TransformPipeline
+
+Identifier = Annotated[
+    str, StringConstraints(pattern=r"^[A-Za-z_][A-Za-z0-9_]{0,127}$")
+]
+Name = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=128)
+]
+Dialect = Literal["doris", "clickhouse"]
+
+
+class PlatformModel(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+class SourceTarget(PlatformModel):
+    dialect: Dialect
+    host: str
+    port: int = Field(ge=1, le=65535)
+    database: Identifier
+    http_port: int | None = Field(default=None, ge=1, le=65535)
+    metadata_ref: Identifier
+    worker_ref: Identifier
+
+    @field_validator("host")
+    @classmethod
+    def validate_host(cls, host: str) -> str:
+        if not host or any(
+            char
+            not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-:"
+            for char in host
+        ):
+            raise ValueError("Expected a deployment-owned host name or address.")
+        return host
+
+    @model_validator(mode="after")
+    def validate_protocol(self) -> Self:
+        if self.http_port is not None and self.dialect != "doris":
+            raise ValueError(
+                "The separate HTTP planning port is only supported for Doris."
+            )
+        return self
+
+
+class ClusterTarget(PlatformModel):
+    dashboard: str
+    instance: Name
+    environment: Name
+
+
+class Deployment(PlatformModel):
+    project: Identifier
+    sources: dict[Identifier, SourceTarget]
+    clusters: dict[Identifier, ClusterTarget] = Field(default_factory=dict)
+
+
+class Credentials(PlatformModel):
+    username: str = Field(min_length=1)
+    password: SecretStr
+
+
+class PlatformError(Exception):
+    def __init__(self, message: str, status: int = 409):
+        super().__init__(message)
+        self.status = status
+
+
+def credentials(ref: str) -> Credentials:
+    value = os.environ.get(f"TRIBUTO_PLATFORM_CREDENTIAL_{ref}")
+    try:
+        result = Credentials.model_validate_json(value or "")
+    except ValueError:
+        raise PlatformError(
+            "The selected credential reference is unavailable."
+        ) from None
+    if not result.password.get_secret_value():
+        raise PlatformError("The selected credential reference is unavailable.")
+    return result
+
+
+class SourceInput(PlatformModel):
+    name: Name
+    target: Identifier
+
+
+class SourceRevision(SourceInput):
+    target_config: SourceTarget
+    id: UUID
+    revision: UUID
+
+
+class Column(PlatformModel):
+    name: Identifier
+    type: str
+
+
+class DatasetInput(PlatformModel):
+    name: Name
+    source_revision: UUID
+    table: Identifier
+    columns: tuple[Identifier, ...] = Field(min_length=1, max_length=128)
+    filters: TransformPipeline = Field(default_factory=TransformPipeline)
+
+    @model_validator(mode="after")
+    def validate_projection(self) -> Self:
+        if len(set(self.columns)) != len(self.columns):
+            raise ValueError("Columns must be unique.")
+        if len(self.filters.steps) > 32 or any(
+            not step.type.startswith("filter_")
+            or getattr(step, "column", None) not in self.columns
+            for step in self.filters.steps
+        ):
+            raise ValueError("Use structured filters on selected columns.")
+        if len(self.filters.model_dump_json()) > 8192:
+            raise ValueError("Filters exceed the supported size.")
+        return self
+
+
+class DatasetRevision(DatasetInput):
+    id: UUID
+    revision: UUID
+    schema_columns: tuple[Column, ...]
+    reference_type: Literal["live"] = "live"
+
+
+class ProfileInput(PlatformModel):
+    name: Name
+    target: Identifier
+
+
+class RuntimeProfile(ProfileInput):
+    id: UUID
+    revision: UUID
+    instance: Name
+    environment: Name
+
+
+class MappingInput(PlatformModel):
+    revision: UUID
+    features: tuple[Identifier, ...] = Field(min_length=1, max_length=128)
+    label: Identifier | None = None
+    identity: Identifier | None = None
+    treatment: Identifier | None = None
+
+
+class BindingInput(PlatformModel):
+    workflow: Literal["xgboost", "x_learner", "prediction"]
+    roles: dict[Literal["train", "validation", "test"], MappingInput]
+    configuration: dict[str, Any] = Field(default_factory=dict)
+
+
+def read_deployment(raw: str) -> Deployment:
+    # Report configuration errors without echoing a deployment's values.
+    try:
+        return Deployment.model_validate(json.loads(raw))
+    except ValueError:
+        raise ValueError("Invalid TRIBUTO_PLATFORM_CONFIG.") from None

@@ -4,13 +4,16 @@ import { createRoot } from "react-dom/client";
 import { api } from "./api";
 import type { Algorithm, AlgorithmDetail, Capabilities } from "./api";
 import { ConfigEditor } from "./editor";
+import { DataWorkspace, RuntimeWorkspace, TrainingInputs } from "./platform";
 import "./styles.css";
 
-function AlgorithmPanel({ name, token, validationAvailable }: {
+function AlgorithmPanel({ name, token, validationAvailable, platformAvailable }: {
   name: string;
   token: string;
   validationAvailable: boolean;
+  platformAvailable?: boolean;
 }) {
+  const [configuration, setConfiguration] = useState("");
   const [detail, setDetail] = useState<AlgorithmDetail>();
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
@@ -45,7 +48,9 @@ function AlgorithmPanel({ name, token, validationAvailable }: {
         <div><dt>Validated SDK profiles</dt><dd>{detail.validated_profiles.join(", ") || "Undeclared"}</dd></div>
       </dl>
       {detail.limitations.length > 0 && <ul>{detail.limitations.map((item) => <li key={item}>{item}</li>)}</ul>}
-      <ConfigEditor algorithm={detail} token={token} validationAvailable={validationAvailable} />
+      <ConfigEditor algorithm={detail} token={token} validationAvailable={validationAvailable} onConfigChange={setConfiguration} />
+      {platformAvailable && ["xgboost", "x_learner"].includes(detail.name) &&
+        <TrainingInputs token={token} workflow={detail.name} configuration={configuration} />}
     </article>
   );
 }
@@ -53,6 +58,7 @@ function AlgorithmPanel({ name, token, validationAvailable }: {
 function Studio() {
   const [token, setToken] = useState("");
   const [session, setSession] = useState<{ capabilities: Capabilities; algorithms: Algorithm[] }>();
+  const [workspace, setWorkspace] = useState<"algorithms" | "data" | "runtime">("algorithms");
   const [selected, setSelected] = useState("");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
@@ -80,12 +86,18 @@ function Studio() {
         <strong>Tributo <span>Studio</span></strong>
         {session && (
           <div>
-            <span className="muted">Runtime unchecked</span>
-            <button onClick={() => { setSession(undefined); setToken(""); }}>Disconnect</button>
+            {session.capabilities.platform_metadata ? <nav aria-label="Workspace" className="workspace-nav">
+              <button aria-pressed={workspace === "algorithms"} onClick={() => setWorkspace("algorithms")}>Algorithms</button>
+              <button aria-pressed={workspace === "data"} onClick={() => setWorkspace("data")}>Data</button>
+              <button aria-pressed={workspace === "runtime"} onClick={() => setWorkspace("runtime")}>Runtime</button>
+            </nav> : <span className="muted">Runtime unchecked</span>}
+            <button onClick={() => { setSession(undefined); setToken(""); setWorkspace("algorithms"); }}>Disconnect</button>
           </div>
         )}
       </header>
-      {session ? (
+      {session && workspace !== "algorithms" ? (
+        <main className="details">{workspace === "data" ? <DataWorkspace token={token} /> : <RuntimeWorkspace token={token} />}</main>
+      ) : session ? (
         <main className="workspace">
           <nav aria-label="Algorithms">
             <h2>Algorithms</h2>
@@ -97,7 +109,7 @@ function Studio() {
           </nav>
           <section className="details" aria-label="Algorithm details">
             {selected && <AlgorithmPanel key={selected} name={selected} token={token}
-              validationAvailable={session.capabilities.config_validation} />}
+              validationAvailable={session.capabilities.config_validation} platformAvailable={session.capabilities.platform_metadata} />}
           </section>
         </main>
       ) : (

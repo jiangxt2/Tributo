@@ -35,6 +35,7 @@ export interface Capabilities {
   config_validation: boolean;
   submit: boolean;
   runtime: "unchecked";
+  platform_metadata?: boolean;
 }
 
 export interface Validation {
@@ -54,6 +55,9 @@ export async function api<T>(token: string, path: string, options: RequestInit =
     throw new Error("Studio could not reach the Server. Try again.");
   }
   if (response.status === 401) throw new Error("The access token was rejected.");
-  if (!response.ok) throw new Error("The Server could not complete this request.");
+  if (!response.ok) {
+    const failure: { detail?: unknown } = await response.json().catch(() => ({}));
+    throw new Error(typeof failure.detail === "string" ? failure.detail : "The Server could not complete this request.");
+  }
   return response.json() as Promise<T>;
 }

@@ -61,10 +61,11 @@ function FormFields({ schema, raw, node, path, change }: {
   });
 }
 
-export function ConfigEditor({ algorithm, token, validationAvailable }: {
+export function ConfigEditor({ algorithm, token, validationAvailable, onConfigChange }: {
   algorithm: AlgorithmDetail;
   token: string;
   validationAvailable: boolean;
+  onConfigChange?: (configuration: string) => void;
 }) {
   const [mode, setMode] = useState<"form" | "json">(algorithm.form_schema ? "form" : "json");
   const [raw, setRaw] = useState(() => JSON.stringify(algorithm.example, null, 2));
@@ -76,6 +77,7 @@ export function ConfigEditor({ algorithm, token, validationAvailable }: {
   const invalid = mode === "json" && !isConfigObject(raw);
 
   useEffect(() => () => request.current?.abort(), []);
+  useEffect(() => onConfigChange?.(raw), [onConfigChange, raw]);
 
   function clearValidation() {
     request.current?.abort();
