@@ -677,6 +677,18 @@ a public annotation or moving a public object.
 ```
 
 
+## `tributo.algorithms.torch_components`
+
+```{autofunction} tributo.algorithms.torch_components.binary_accuracy
+```
+
+```{autofunction} tributo.algorithms.torch_components.binary_cross_entropy_loss
+```
+
+```{autofunction} tributo.algorithms.torch_components.dense_column_batch
+```
+
+
 ## `tributo.integrations.algorithm_inputs.ingestion`
 
 ```{autoclass} tributo.integrations.algorithm_inputs.ingestion.IngestionInputInvocation
