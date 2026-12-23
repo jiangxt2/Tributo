@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
-import { api, isConfigObject, jsonWithObject } from "./api";
+import { api, isConfigObject, jsonWithObject, jsonWithObjects } from "./api";
 import type { JsonObject } from "./api";
 
 interface RecordRevision {
@@ -297,9 +297,10 @@ function useBindingDatasets(token: string, datasets: Dataset[], mappings: Bindin
   return { choices: [...datasets, ...historical.filter(({ revision }) => missing.has(revision))], historyError };
 }
 
-function BindingEditor({ token, workflow, datasets, configuration, mappings, update, historyError }: {
+function BindingEditor({ token, workflow, datasets, configuration, mappings, update, historyError, onSavedSelection }: {
   token: string; workflow: string; datasets: Dataset[]; configuration?: string;
   mappings: BindingDraft; update: (mapping: BindingDraft) => void; historyError: string;
+  onSavedSelection?: (revision: string) => void;
 }) {
   const [selected, setSelected] = useState("");
   const [generation, setGeneration] = useState(0);
@@ -347,6 +348,7 @@ function BindingEditor({ token, workflow, datasets, configuration, mappings, upd
         workflow, roles: bindings,
       }, "configuration", raw));
       setSelected(binding.revision);
+      onSavedSelection?.(binding.revision);
       setGeneration((value) => value + 1);
       return "Dataset binding saved.";
     });
@@ -360,7 +362,7 @@ function BindingEditor({ token, workflow, datasets, configuration, mappings, upd
         const names = Object.values(boundRoles).map((mapping) =>
           datasets.find((dataset) => dataset.revision === mapping.revision)?.name ?? mapping.revision);
         return [revision, `${names.join(" / ")} · ${revision.slice(0, 8)}`];
-      })} value={selected} update={setSelected} optional />
+      })} value={selected} update={(revision) => { setSelected(revision); onSavedSelection?.(revision); }} optional />
       <button type="button" disabled={!selected} onClick={load}>Load input binding</button>
     </fieldset>}
     {datasets.length === 0 ? <p>Save a dataset to map its columns.</p> : <form onSubmit={submit}>
@@ -374,13 +376,15 @@ function BindingEditor({ token, workflow, datasets, configuration, mappings, upd
   </section>;
 }
 
-export function TrainingInputs({ token, workflow, configuration, draft, onDraftChange }: {
+export function TrainingInputs({ token, workflow, configuration, draft, onDraftChange, openRun }: {
   token: string; workflow: string; configuration: string;
   draft?: BindingDraft; onDraftChange?: (draft: BindingDraft) => void;
+  openRun?: (id: string) => void;
 }) {
   const datasets = usePlatformList<Dataset[]>(token, "datasets");
   const profiles = usePlatformList<Profile[]>(token, "profiles");
   const [profile, setProfile] = useState("");
+  const [savedBinding, setSavedBinding] = useState("");
   const [localDraft, setLocalDraft] = useState<BindingDraft>({});
   const mappings = draft ?? localDraft;
   const { choices, historyError } = useBindingDatasets(token, datasets.items ?? [], mappings);
@@ -391,7 +395,7 @@ export function TrainingInputs({ token, workflow, configuration, draft, onDraftC
   if (!datasets.items || !profiles.items) return <p role="status">Loading training inputs…</p>;
   return <>
     <BindingEditor token={token} workflow={workflow} datasets={choices} configuration={configuration}
-      mappings={mappings} update={onDraftChange ?? setLocalDraft} historyError={historyError} />
+      mappings={mappings} update={onDraftChange ?? setLocalDraft} historyError={historyError} onSavedSelection={setSavedBinding} />
     <section className="platform">
       <h2>Training environment</h2>
       {profiles.items.length > 0
@@ -399,27 +403,59 @@ export function TrainingInputs({ token, workflow, configuration, draft, onDraftC
             value={profile} update={setProfile} optional />
         : <p>Save a profile in Runtime to check the target environment.</p>}
       {selected && <RuntimeCheckPanel key={`${selected.revision}/${trainRevision}`} token={token}
-        profile={selected} datasets={choices} initialDatasetRevision={trainRevision} />}
+        profile={selected} datasets={choices} initialDatasetRevision={trainRevision}
+        training={openRun ? { algorithm: workflow, binding: savedBinding, configuration, openRun } : undefined} />}
     </section>
   </>;
 }
 
-function RuntimeCheckPanel({ token, profile, datasets, initialDatasetRevision = "", disabled = false }: {
+function RuntimeCheckPanel({ token, profile, datasets, initialDatasetRevision = "", disabled = false, training }: {
   token: string; profile: Profile; datasets: Dataset[]; initialDatasetRevision?: string; disabled?: boolean;
+  training?: { algorithm: string; binding: string; configuration: string; openRun: (id: string) => void };
 }) {
   const [datasetRevision, setDatasetRevision] = useState(initialDatasetRevision);
+  const [inputMode, setInputMode] = useState("sdk");
+  const [sdkInputs, setSdkInputs] = useState("");
   const [result, setResult] = useState<RuntimeResult>();
   const checking = useAction();
+  const priorSubmission = useRef<{ key: string; payload: string } | undefined>(undefined);
   const hasSelectedDataset = datasets.some(({ revision }) => revision === datasetRevision);
 
   function check(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const fields = new FormData(event.currentTarget);
+    const resources = {
+      workers: Number(fields.get("Workers")), cpus_per_worker: Number(fields.get("CPUs per worker")),
+    };
+    if ((event.nativeEvent as SubmitEvent).submitter?.getAttribute("value") === "train" && training) {
+      void checking.run(async () => {
+        if (!isConfigObject(training.configuration)) throw new Error("Enter a valid algorithm configuration.");
+        const request: JsonObject = { algorithm: training.algorithm, profile_revision: profile.revision, ...resources };
+        const objects: Record<string, string> = { config: training.configuration };
+        if (inputMode === "sdk") {
+          if (!isConfigObject(sdkInputs)) throw new Error("Enter SDK inputs as a JSON object.");
+          objects.sdk_inputs = sdkInputs;
+        } else {
+          request.binding_revision = training.binding;
+        }
+        const payload = jsonWithObjects(request, objects);
+        if (priorSubmission.current?.payload !== payload) {
+          priorSubmission.current = { payload, key: crypto.randomUUID() };
+        }
+        const run = await save<{ id: string }>(token, "runs", jsonWithObjects({
+          ...request, request_key: priorSubmission.current.key,
+        }, objects));
+        priorSubmission.current = undefined;
+        training.openRun(run.id);
+        return "";
+      });
+      return;
+    }
     setResult(undefined);
     void checking.run(async () => {
       const evidence = await save<RuntimeResult>(token, `profiles/${profile.revision}/check`, JSON.stringify({
         dataset_revision: datasetRevision,
-        workers: Number(fields.get("Workers")), cpus_per_worker: Number(fields.get("CPUs per worker")),
+        ...resources,
       }));
       setResult(evidence);
       return "";
@@ -432,10 +468,19 @@ function RuntimeCheckPanel({ token, profile, datasets, initialDatasetRevision = 
       <fieldset disabled={checking.pending || disabled}>
         <Selector label="Probe dataset"
           values={datasets.map(({ revision, name }) => [revision, `${name} · ${revision.slice(0, 8)}`])}
-          value={hasSelectedDataset ? datasetRevision : ""} update={setDatasetRevision} />
+          value={hasSelectedDataset ? datasetRevision : ""} update={setDatasetRevision} optional={Boolean(training)} />
         <label>Workers<input name="Workers" required type="number" min={1} defaultValue={1} /></label>
         <label>CPUs per worker<input name="CPUs per worker" required type="number" min={0.1} step="any" defaultValue={1} /></label>
-        <button className="primary" disabled={!hasSelectedDataset}>{checking.pending ? "Checking…" : "Check Worker read"}</button>
+        <button className="primary" disabled={!hasSelectedDataset} value="probe">{checking.pending ? "Working…" : "Check Worker read"}</button>
+        {training && <>
+          <Selector label="Training input" values={[["sdk", "SDK inputs (JSON)"], ["binding", "Saved dataset binding"]]}
+            value={inputMode} update={setInputMode} />
+          {inputMode === "sdk" && <label>SDK inputs
+            <textarea value={sdkInputs} rows={6} onChange={(event) => setSdkInputs(event.target.value)}
+              placeholder='{"train":{"ingestion":{"engine":"tributo.ray_data","source":{"type":"parquet","path":"/path/train.parquet"}},"features":["signal"],"label":"label"}}' />
+          </label>}
+          <button disabled={inputMode === "sdk" ? !sdkInputs.trim() : !training.binding} value="train">Submit training</button>
+        </>}
       </fieldset>
     </form>
     {checking.feedback}
@@ -450,6 +495,82 @@ function RuntimeCheckPanel({ token, profile, datasets, initialDatasetRevision = 
       </dl>
     </>}
   </div>;
+}
+
+interface RunSummary { id: string; created_at: string; state: string }
+interface RunAttempt {
+  id: string; number: number; state: string; submission_id: string;
+  cancel_requested: boolean; diagnostic?: string; first_error?: string; stages: string[];
+  bundle_root: string; storage_path: string;
+  receipt?: { metrics: JsonObject; bundle: { canonical_uri: string } };
+}
+
+export function TrainingRuns({ token, run, select }: {
+  token: string; run: string; select: (id: string) => void;
+}) {
+  const [generation, setGeneration] = useState(0);
+  const [logs, setLogs] = useState<{ attempt: string; available: boolean; lines: string[] }>();
+  const history = usePlatformList<RunSummary[]>(token, "runs", generation);
+  const detail = usePlatformList<{ attempts: RunAttempt[] }>(token, run ? `runs/${encodeURIComponent(run)}` : "", generation);
+  const action = useAction();
+  const current = detail.items?.attempts[0];
+  const active = current && ["pending_submission", "submitting", "queued", "running"].includes(current.state);
+  const refresh = () => setGeneration((value) => value + 1);
+  useEffect(() => {
+    const timer = window.setInterval(() => setGeneration((value) => value + 1), 4000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  function operate(operation: "retry" | "cancel" | "recheck-result") {
+    void action.run(async () => {
+      await save(token, `runs/${encodeURIComponent(run)}/${operation}`, "{}");
+      refresh();
+      return {
+        cancel: "Cancellation requested.",
+        retry: "A new Attempt was queued.",
+        "recheck-result": "Result check requested.",
+      }[operation];
+    });
+  }
+
+  return <article className="platform">
+    <section>
+      <h1>Training runs</h1>
+      {(history.error || detail.error) && <p role="alert">{history.error || detail.error}</p>}
+      {history.items && history.items.length === 0 && <p>No training runs yet.</p>}
+      {history.items && history.items.length > 0 && <Selector label="Run"
+        values={history.items.map(({ id, created_at, state }) => [id, `${new Date(created_at).toLocaleString()} · ${state.replaceAll("_", " ")} · ${id.slice(0, 8)}`])}
+        value={run} update={select} optional />}
+      {current && <>
+        {active && <button disabled={action.pending || current.cancel_requested} onClick={() => operate("cancel")}>Cancel run</button>}
+        {["failed", "cancelled"].includes(current.state) && <button disabled={action.pending} onClick={() => operate("retry")}>Retry run</button>}
+        {current.state === "result_unconfirmed" && <button disabled={action.pending} onClick={() => operate("recheck-result")}>Check result again</button>}
+      </>}
+      {action.feedback}
+    </section>
+    {detail.items?.attempts.map((attempt) => <section key={attempt.id}>
+      <h2>Attempt {attempt.number} · {attempt.state.replaceAll("_", " ")}</h2>
+      {attempt.cancel_requested && <p>Cancellation requested.</p>}
+      {attempt.diagnostic && <p role="status">{attempt.diagnostic}</p>}
+      {attempt.first_error && attempt.first_error !== attempt.diagnostic && <p>{attempt.first_error}</p>}
+      <dl className="facts">
+        <div><dt>Ray submission</dt><dd>{attempt.submission_id}</dd></div>
+        <div><dt>Stages</dt><dd>{attempt.stages.map((stage) => stage.replaceAll("_", " ")).join(" → ")}</dd></div>
+        <div><dt>Bundle location</dt><dd>{attempt.receipt?.bundle?.canonical_uri ?? attempt.bundle_root}</dd></div>
+        <div><dt>Ray Train storage</dt><dd>{attempt.storage_path}</dd></div>
+      </dl>
+      {attempt.receipt && <details><summary>Training metrics</summary><pre>{JSON.stringify(attempt.receipt.metrics, null, 2)}</pre></details>}
+      <button disabled={action.pending} onClick={() => void action.run(async () => {
+        const result = await api<{ available: boolean; lines: string[] }>(token,
+          `/platform/runs/${encodeURIComponent(run)}/attempts/${encodeURIComponent(attempt.id)}/logs`);
+        setLogs({ ...result, attempt: attempt.id });
+        return "";
+      })}>Load job logs</button>
+      {logs?.attempt === attempt.id && <pre>{logs.available
+        ? logs.lines.join("\n") || "The job has not emitted training logs."
+        : "Ray job logs are unavailable."}</pre>}
+    </section>)}
+  </article>;
 }
 
 export function RuntimeWorkspace({ token }: { token: string }) {

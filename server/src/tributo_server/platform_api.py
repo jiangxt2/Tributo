@@ -10,7 +10,7 @@ from . import source_metadata
 from .bindings import validate_binding
 from .platform_probe import ProbeEvidence, ProbeRequest, probe
 from .platform_store import PlatformStore
-from .tributo_platform_worker.__main__ import source_target
+from .training_api import training_routes
 from .tributo_platform_worker.contracts import (
     BindingInput,
     BindingWorkflow,
@@ -25,6 +25,7 @@ from .tributo_platform_worker.contracts import (
     RuntimeProfile,
     SourceInput,
     SourceRevision,
+    source_target,
 )
 
 
@@ -279,6 +280,10 @@ def platform_routes(store: PlatformStore, deployment: Deployment) -> APIRouter:
             "resources": capacity(result, body),
         }
 
+    if deployment.clusters:
+        router.include_router(
+            training_routes(store, deployment, source, dataset, resolve_profile)
+        )
     return router
 
 

@@ -8,6 +8,30 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+test("submits SDK input and output paths with the original JSON numbers", async () => {
+  const config = '{"output":{"bundle_uri":"/demo/bundle"},"ray":{"storage_path":"/demo/train"},"model":{"seed":9007199254740993}}';
+  const inputs = '{"train":{"ingestion":{"source":{"type":"parquet","path":"/demo/train.parquet"},"engine":"tributo.ray_data"},"features":["signal"],"label":"label"}}';
+  const openRun = vi.fn();
+  const bodies: string[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (path: string, options: RequestInit) => {
+    if (path.endsWith("/profiles")) return Response.json([
+      { id: "cpu", revision: "cpu-v1", name: "CPU", instance: "local", environment: "host" },
+    ]);
+    if (path.endsWith("/runs") && options.method === "POST") {
+      bodies.push(String(options.body));
+      return Response.json({ id: "run-1" });
+    }
+    return Response.json([]);
+  }));
+  render(<TrainingInputs token="test-token" workflow="xgboost" configuration={config} openRun={openRun} />);
+  fireEvent.change(await screen.findByLabelText("Runtime profile"), { target: { value: "cpu-v1" } });
+  fireEvent.change(screen.getByLabelText("SDK inputs"), { target: { value: inputs } });
+  fireEvent.click(screen.getByRole("button", { name: "Submit training" }));
+  await waitFor(() => expect(openRun).toHaveBeenCalledWith("run-1"));
+  expect(bodies[0]).toContain(`"config":${config}`);
+  expect(bodies[0]).toContain(`"sdk_inputs":${inputs}`);
+});
+
 test("saves a dataset with the selected source revision and authorized projection", async () => {
   const calls: [string, RequestInit][] = [];
   const responses = {

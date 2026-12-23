@@ -87,7 +87,9 @@ def create_app(
             ),
             "catalog": True,
             "config_validation": True,
-            "submit": False,
+            "submit": store is not None
+            and deployment is not None
+            and bool(deployment.clusters),
             "runtime": "unchecked",
         }
 
@@ -121,7 +123,9 @@ def create_app(
 def main() -> None:
     parser = argparse.ArgumentParser(description="Start Tributo Studio on loopback.")
     parser.add_argument("--studio-dist", type=Path)
-    parser.add_argument("--migrate", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--migrate", action="store_true")
+    mode.add_argument("--controller", action="store_true")
     parser.add_argument("--port", type=int, default=8080)
     args = parser.parse_args()
     url = os.environ.get("TRIBUTO_PLATFORM_DATABASE_URL")
@@ -135,7 +139,9 @@ def main() -> None:
                 "Platform migration failed. Check the database connection and migration permissions."
             )
         return
-    if args.studio_dist is None or not (args.studio_dist / "index.html").is_file():
+    if not args.controller and (
+        args.studio_dist is None or not (args.studio_dist / "index.html").is_file()
+    ):
         parser.error("Build Studio and pass its dist directory.")
     try:
         settings = os.environ.get("TRIBUTO_PLATFORM_CONFIG")
@@ -147,6 +153,14 @@ def main() -> None:
             if url and deployment
             else None
         )
+        if args.controller:
+            if store is None or deployment is None:
+                parser.error("Configure the platform database and training deployment.")
+            from .run_store import RunStore
+            from .training_controller import TrainingController
+
+            TrainingController(RunStore(store), deployment).run()
+            return
         app = create_app(
             os.environ.get("TRIBUTO_STUDIO_TOKEN", ""),
             args.studio_dist,

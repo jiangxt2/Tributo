@@ -73,6 +73,13 @@ export function isConfigObject(raw: string): boolean {
 
 // The native parser checks shape only. Keep the original numeric tokens.
 export function jsonWithObject(fields: JsonObject, key: string, raw: string): string {
-  const prefix = JSON.stringify(fields).slice(0, -1);
-  return `${prefix},${JSON.stringify(key)}:${raw}}`;
+  return jsonWithObjects(fields, { [key]: raw });
+}
+
+export function jsonWithObjects(fields: JsonObject, objects: Record<string, string>): string {
+  const entries = [
+    ...Object.entries(fields).map(([key, value]) => `${JSON.stringify(key)}:${JSON.stringify(value)}`),
+    ...Object.entries(objects).map(([key, raw]) => `${JSON.stringify(key)}:${raw}`),
+  ];
+  return `{${entries.join(",")}}`;
 }

@@ -85,6 +85,56 @@ deployment target aliases `readable` and `no_read` and set
 `TRIBUTO_TEST_PLATFORM_TABLE` before running
 `PYTHONPATH=server/src uv run --no-sync pytest server/integration/test_platform_olap.py`.
 
+## Training jobs
+
+Run `tributo-server --migrate` to upgrade the platform database. Start
+`tributo-server --controller` separately with the same database and deployment
+configuration as the API. The Ray environment uses the matching SDK and
+deployment identity. Its installed SDK dependencies and runtime credentials
+determine which data sources and storage backends it can use.
+
+For a local demo, create a runtime profile for Ray Jobs on the same machine and
+use a local Parquet file. In the training panel select **SDK inputs (JSON)**.
+This is the SDK `inputs` object, with an entry for each input role.
+
+```json
+{
+  "train": {
+    "ingestion": {
+      "source": {"type": "parquet", "path": "/path/to/train.parquet"},
+      "engine": "tributo.ray_data"
+    },
+    "features": ["signal"],
+    "label": "label"
+  }
+}
+```
+
+Set `ray.storage_path` and `output.bundle_uri` in the algorithm configuration
+to local paths such as `/path/to/checkpoints` and `/path/to/bundle`. Edit the
+paths in JSON and submit. These paths are interpreted in the Ray job's runtime.
+The same fields accept paths and URIs supported by the SDK and its configured
+plugins. Use runtime credentials or SDK storage profiles for sources that need
+credentials. Existing saved dataset bindings remain available for inputs prepared
+through Studio.
+
+**Runs** displays state, logs, metrics, and the Bundle URI returned by the SDK.
+The Controller copies the SDK execution result from the identified Ray job to
+PostgreSQL. If the job finishes and the result is unavailable, **Check result
+again** reads the same job. Use **Retry run** to start a new Attempt after a
+training failure or cancellation.
+
+For local acceptance, set `TRIBUTO_TEST_PLATFORM_POSTGRES` to a disposable
+local database and `TRIBUTO_TEST_RAY_TMPDIR` to an empty temporary directory.
+The following suite starts one Ray node and trains with one Worker. It generates
+its own Parquet file and reads back the local Bundle.
+
+```sh
+PYTHONPATH=server/src uv run --no-sync pytest \
+  server/integration/test_platform_training.py \
+  server/integration/test_training_ray.py
+```
+
 ## Targeted verification
 
 ```sh

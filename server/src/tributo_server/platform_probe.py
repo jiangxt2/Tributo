@@ -23,6 +23,14 @@ class ProbeClient(JobSubmissionClient):
         kwargs.setdefault("timeout", (3, 5))
         return cast(Response, super()._do_request(method, endpoint, **kwargs))
 
+    def cluster_id(self) -> str:
+        response = self._do_request("GET", "/cluster_id")
+        response.raise_for_status()
+        value = response.json()["data"]["clusterId"]
+        if not isinstance(value, str) or not value:
+            raise ValueError("Ray did not report a cluster identity.")
+        return value
+
 
 def probe(dashboard: str, payload: ProbeRequest) -> ProbeEvidence:
     fallback = ProbeEvidence(
