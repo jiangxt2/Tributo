@@ -3,12 +3,13 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=22.13" },
+  "engines": { "node": "^22.22.2 || ^24.15.0 || >=26.0.0" },
   "scripts": {
     "build": "tsc --noEmit && vite build",
     "test": "vitest run --environment jsdom"
   },
   "dependencies": {
+    "jsonc-parser": "3.3.1",
     "react": "19.2.8",
     "react-dom": "19.2.8"
   },

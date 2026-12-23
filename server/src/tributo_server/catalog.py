@@ -9,11 +9,14 @@ from tributo.algorithms.api import (
     AlgorithmOperation,
     AlgorithmRegistration,
     AlgorithmResolutionError,
+    FrameworkNativeInputRoute,
     FrameworkNativePolicy,
+    TorchDatasetRoute,
+    TorchPolicy,
 )
 from tributo.algorithms.core.contracts import resolve_algorithm_config
 from tributo.exceptions import TributoError
-from tributo.training.catalog import AlgorithmCatalogRecord, get_algorithm_catalog
+from tributo.training.catalog import AlgorithmCatalogRecord
 from tributo.training.registry import get_execution_registry
 
 from .xgboost import XGBOOST_FORM, XGBOOST_IMPLEMENTATION, XGBOOST_ISSUES
@@ -90,15 +93,20 @@ def describe(record: AlgorithmCatalogRecord) -> AlgorithmDetail:
     example: dict[str, Any] = {}
     if registration is not None:
         implementation = registration.implementation.implementation_id
-        distribution = registration.distribution_spec
-        if distribution and isinstance(distribution.policy, FrameworkNativePolicy):
-            roles = [
-                InputRole(name=route.role, required=route.required)
-                for route in distribution.policy.input_routes
-            ] or None
-        if registration.spec.config_model is not None:
-            schema = get_algorithm_catalog().get_config_schema(record.name)
-        elif implementation == XGBOOST_IMPLEMENTATION:
+        policy = (
+            registration.distribution_spec.policy
+            if registration.distribution_spec
+            else None
+        )
+        routes: tuple[FrameworkNativeInputRoute | TorchDatasetRoute, ...] = ()
+        if isinstance(policy, FrameworkNativePolicy):
+            routes = policy.input_routes
+        elif isinstance(policy, TorchPolicy):
+            routes = policy.dataset_routing
+        roles = [
+            InputRole(name=route.role, required=route.required) for route in routes
+        ] or None
+        if implementation == XGBOOST_IMPLEMENTATION:
             schema = XGBOOST_FORM
             example = schema["examples"][0]
     return AlgorithmDetail(

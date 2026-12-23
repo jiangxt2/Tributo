@@ -1,0 +1,54 @@
+name: Platform CI
+
+on:
+  pull_request:
+    branches: [master, "release-*"]
+    paths:
+      - ".github/workflows/platform-ci.yml"
+      - "pyproject.toml"
+      - "uv.lock"
+      - "src/tributo/**"
+      - "server/**"
+      - "studio/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: platform-ci-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  server:
+    name: Platform Server tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a
+      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884
+        with:
+          python-version: "3.12"
+          enable-cache: true
+      - run: uv sync --locked --extra dev
+      - name: Run Server tests
+        env:
+          PYTHONPATH: server/src
+        run: uv run --locked --no-sync pytest server/tests
+
+  studio:
+    name: Platform Studio tests and build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: studio
+    steps:
+      - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: "24.15.0"
+          cache: npm
+          cache-dependency-path: studio/package-lock.json
+      - run: npm ci
+      - run: npm test
+      - run: npm run build

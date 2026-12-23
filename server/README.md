@@ -1,6 +1,7 @@
 # Tributo Server and Studio
 
-Build Studio from the repository root with Node 22.13 or newer. Install the
+Build Studio from the repository root with Node 22.22.2 or later in the 22.x
+series, 24.15.0 or later in the 24.x series, or Node 26.0.0 or newer. Install the
 separate Server project alongside the SDK in a Python 3.12 or 3.13 environment.
 
 ```sh

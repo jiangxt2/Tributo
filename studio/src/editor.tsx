@@ -1,61 +1,58 @@
+import { applyEdits, modify, parseTree } from "jsonc-parser";
+import type { Node } from "jsonc-parser";
 import { useEffect, useRef, useState } from "react";
 import { api } from "./api";
-import type { AlgorithmDetail, FormSchema, Json, JsonObject, Validation } from "./api";
+import type { AlgorithmDetail, FormSchema, Validation } from "./api";
 
-function isObject(value: Json | undefined): value is JsonObject {
-  return value != null && typeof value === "object" && !Array.isArray(value);
-}
-
-function parseConfig(raw: string): JsonObject | null {
+function isConfigObject(raw: string): boolean {
   try {
-    const value = JSON.parse(raw) as Json;
-    return isObject(value) ? value : null;
+    const value: unknown = JSON.parse(raw);
+    return value !== null && typeof value === "object" && !Array.isArray(value);
   } catch {
-    return null;
+    return false;
   }
 }
 
-function formatConfig(value: JsonObject): string {
-  return JSON.stringify(value, null, 2);
-}
+type ChangeField = (path: string[], value: string | number | undefined) => void;
 
-function FormFields({ schema, value, change }: {
+function FormFields({ schema, raw, node, path, change }: {
   schema: FormSchema;
-  value: JsonObject;
-  change: (value: JsonObject) => void;
+  raw: string;
+  node: Node | undefined;
+  path: string[];
+  change: ChangeField;
 }) {
   return Object.entries(schema.properties ?? {}).map(([key, field]) => {
-    const current = Object.hasOwn(value, key) ? value[key] : undefined;
+    const properties = node?.children?.filter((property) => property.children?.[0]?.value === key) ?? [];
+    if (properties.length > 1) return null;
+    const current = properties[0]?.children?.[1];
+    const fieldPath = [...path, key];
     const label = field.title ?? key;
-    const update = (next: Json | undefined) => {
-      const result = { ...value, [key]: next };
-      if (next === undefined) delete result[key];
-      change(result as JsonObject);
-    };
-    if (field.type === "object" && (current === undefined || isObject(current))) {
+    if (field.type === "object" && (current === undefined || current.type === "object")) {
       return (
         <fieldset key={key}>
           <legend>{label}</legend>
-          <FormFields schema={field} value={current ?? {}} change={update} />
+          <FormFields schema={field} raw={raw} node={current} path={fieldPath} change={change} />
         </fieldset>
       );
     }
-    if (field.type === "string" && (current === undefined || typeof current === "string")) {
+    if (field.type === "string" && (current === undefined || current.type === "string")) {
+      const value = typeof current?.value === "string" ? current.value : "";
       return (
         <label key={key}>{label}
-          <input value={current ?? ""} onChange={(event) => update(event.target.value)} />
+          <input value={value} onChange={(event) => change(fieldPath, event.target.value)} />
         </label>
       );
     }
     if (["integer", "number"].includes(field.type ?? "") &&
-        (current === undefined || typeof current === "number")) {
+        (current === undefined || current.type === "number")) {
       return (
         <label key={key}>{label}
           <input type="number" step={field.type === "integer" ? 1 : "any"}
-            value={current ?? ""}
+            value={current ? raw.slice(current.offset, current.offset + current.length) : ""}
             onChange={(event) => {
               const next = event.target.valueAsNumber;
-              update(Number.isFinite(next) ? next : undefined);
+              change(fieldPath, Number.isFinite(next) ? next : undefined);
             }} />
         </label>
       );
@@ -70,13 +67,13 @@ export function ConfigEditor({ algorithm, token, validationAvailable }: {
   validationAvailable: boolean;
 }) {
   const [mode, setMode] = useState<"form" | "json">(algorithm.form_schema ? "form" : "json");
-  const [config, setConfig] = useState(algorithm.example);
-  const [raw, setRaw] = useState(() => formatConfig(algorithm.example));
+  const [raw, setRaw] = useState(() => JSON.stringify(algorithm.example, null, 2));
+  const [lastValidRaw, setLastValidRaw] = useState(raw);
   const [result, setResult] = useState<Validation>();
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
   const request = useRef<AbortController | null>(null);
-  const invalid = mode === "json" && parseConfig(raw) === null;
+  const invalid = mode === "json" && !isConfigObject(raw);
 
   useEffect(() => () => request.current?.abort(), []);
 
@@ -90,8 +87,7 @@ export function ConfigEditor({ algorithm, token, validationAvailable }: {
   function editJson(next: string) {
     clearValidation();
     setRaw(next);
-    const parsed = parseConfig(next);
-    if (parsed !== null) setConfig(parsed);
+    if (isConfigObject(next)) setLastValidRaw(next);
   }
 
   async function validate() {
@@ -132,11 +128,8 @@ export function ConfigEditor({ algorithm, token, validationAvailable }: {
       )}
       {mode === "form" && algorithm.form_schema ? (
         <>
-          <FormFields schema={algorithm.form_schema} value={config} change={(next) => {
-            clearValidation();
-            setConfig(next);
-            setRaw(formatConfig(next));
-          }} />
+          <FormFields schema={algorithm.form_schema} raw={raw} node={parseTree(raw)} path={[]}
+            change={(path, value) => editJson(applyEdits(raw, modify(raw, path, value, {})))} />
           <p className="muted">Use JSON to view and edit the remaining fields.</p>
         </>
       ) : (
@@ -146,7 +139,7 @@ export function ConfigEditor({ algorithm, token, validationAvailable }: {
         </label>
       )}
       <div className="actions">
-        {invalid && <button type="button" onClick={() => editJson(formatConfig(config))}>Restore last valid JSON</button>}
+        {invalid && <button type="button" onClick={() => editJson(lastValidRaw)}>Restore last valid JSON</button>}
         <button type="button" className="primary"
           disabled={invalid || pending || !algorithm.can_validate || !validationAvailable}
           onClick={() => void validate()}>{pending ? "Validating…" : "Validate configuration"}</button>

@@ -20,6 +20,10 @@ const algorithm: AlgorithmDetail = {
   can_validate: true,
   form_schema: {
     properties: {
+      data: {
+        type: "object",
+        properties: { label_col: { type: "string", title: "Label column" } },
+      },
       training: {
         type: "object",
         properties: { num_rounds: { type: "integer", title: "Boosting rounds" } },
@@ -104,4 +108,27 @@ it("sends the JSON draft without changing SDK-significant number syntax", async 
   fireEvent.click(screen.getByRole("button", { name: "Validate configuration" }));
   expect((await screen.findByRole("alert")).textContent).toContain("training.num_rounds");
   expect(fetch.mock.calls[0][1].body).toBe(draft);
+});
+
+it("preserves unedited number tokens when restoring JSON and editing a form field", async () => {
+  const fetch = vi.fn().mockResolvedValue(Response.json({ valid: false, issues: [] }));
+  vi.stubGlobal("fetch", fetch);
+  setup();
+  fireEvent.click(screen.getByRole("button", { name: "JSON" }));
+  const draft = '{"data":{"label_col":"label"},"training":{"num_rounds":10,"checkpoint_interval_rounds":2.0},"model":{"seed":9007199254740993}}';
+  fireEvent.change(jsonEditor(), { target: { value: draft } });
+
+  fireEvent.click(screen.getByRole("button", { name: "Form" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "Label column" }), {
+    target: { value: "outcome" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Validate configuration" }));
+  await screen.findByRole("alert");
+  const edited = draft.replace('"label"', '"outcome"');
+  expect(fetch.mock.calls[0][1].body).toBe(edited);
+
+  fireEvent.click(screen.getByRole("button", { name: "JSON" }));
+  fireEvent.change(jsonEditor(), { target: { value: "{" } });
+  fireEvent.click(screen.getByRole("button", { name: "Restore last valid JSON" }));
+  expect(jsonEditor().value).toBe(edited);
 });

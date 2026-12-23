@@ -76,7 +76,6 @@ async def test_catalog_projects_sdk_facts_without_a_running_cluster(
         {"name": "validation", "required": False},
     ]
     assert xgboost["form_schema"]["properties"]["training"]["properties"]["num_rounds"]
-    assert (await client.get("/api/algorithms/dnn")).json()["form_schema"] is None
     assert (await client.get("/api/algorithms/unknown")).status_code == 404
     assert (await client.get("/api/capabilities")).json() == {
         "catalog": True,
@@ -85,6 +84,19 @@ async def test_catalog_projects_sdk_facts_without_a_running_cluster(
         "runtime": "unchecked",
     }
     assert not ray.is_initialized()
+
+
+@pytest.mark.parametrize("name", ["dnn", "pu"])
+async def test_torch_fit_input_roles_and_json_fallback(
+    client: httpx.AsyncClient, name: str
+) -> None:
+    detail = (await client.get(f"/api/algorithms/{name}")).raise_for_status().json()
+    assert {role["name"]: role["required"] for role in detail["input_roles"]} == {
+        "train": True,
+        "val": False,
+        "test": False,
+    }
+    assert detail["form_schema"] is None
 
 
 @pytest.mark.parametrize(
