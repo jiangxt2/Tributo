@@ -8,8 +8,10 @@ from pydantic import Field
 
 from . import source_metadata
 from .bindings import validate_binding
+from .model_api import model_routes
 from .platform_probe import ProbeEvidence, ProbeRequest, probe
 from .platform_store import PlatformStore
+from .prediction_api import prediction_routes
 from .training_api import training_routes
 from .tributo_platform_worker.contracts import (
     BindingInput,
@@ -286,6 +288,9 @@ def platform_routes(store: PlatformStore, deployment: Deployment) -> APIRouter:
         router.include_router(
             training_routes(store, deployment, source, dataset, resolve_profile)
         )
+        if deployment.prediction_output is not None:
+            router.include_router(prediction_routes(store, deployment, resolve_profile))
+    router.include_router(model_routes(store))
     return router
 
 

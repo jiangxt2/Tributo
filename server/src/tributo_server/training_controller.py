@@ -8,6 +8,7 @@ from typing import Any
 
 from ray.dashboard.modules.job.pydantic_models import JobDetails
 
+from tributo._common.runtime_env import build_runtime_env
 from tributo.ray_jobs import _submit_ray_job_with_client
 
 from .platform_probe import (
@@ -18,6 +19,7 @@ from .platform_probe import (
     probe,
 )
 from .run_store import RunStore
+from .tributo_platform_worker import prediction
 from .tributo_platform_worker.contracts import Deployment
 from .tributo_platform_worker.training import (
     RECEIPT_PREFIX,
@@ -30,15 +32,14 @@ _LEASE = timedelta(minutes=3)
 _POLL = timedelta(seconds=3)
 _MAX_RECEIPT = 1 << 20
 _LOG = logging.getLogger(__name__)
+Execution = TrainingExecution | prediction.PredictionExecution
 
 
 def _result_expired(deadline: datetime | None) -> bool:
     return deadline is not None and datetime.now(UTC) >= deadline
 
 
-def owns_job(
-    client: ProbeClient, execution: TrainingExecution, info: JobDetails
-) -> bool:
+def owns_job(client: ProbeClient, execution: Execution, info: JobDetails) -> bool:
     metadata = info.metadata or {}
     return (
         client.cluster_id() == execution.cluster_id
@@ -50,8 +51,10 @@ def owns_job(
 
 
 def _receipt(
-    client: ProbeClient, execution: TrainingExecution
-) -> TrainingReceipt | None:
+    client: ProbeClient, execution: Execution
+) -> TrainingReceipt | prediction.PredictionReceipt | None:
+    if isinstance(execution, prediction.PredictionExecution):
+        return prediction.read_prediction(execution)
     lines = client.get_job_logs(execution.submission_id).splitlines()
     raw = next(
         (
@@ -119,13 +122,19 @@ class TrainingController:
             return False
         state = claim["state"]
         try:
-            execution = TrainingExecution.model_validate(claim["execution"])
+            payload = claim["execution"]
+            contract = (
+                prediction.PredictionExecution
+                if payload.get("kind") == "prediction"
+                else TrainingExecution
+            )
+            execution = contract.model_validate(payload)
         except ValueError:
             self.store.complete_check(
                 claim,
                 self._unavailable_state(claim, state, reject_pending=True),
                 delay=_POLL,
-                diagnostic="Invalid stored training request. Review required.",
+                diagnostic="Invalid stored run request. Review required.",
             )
             return True
         target = self.deployment.clusters.get(execution.profile.target)
@@ -156,7 +165,9 @@ class TrainingController:
                 )
                 return True
             if state == "pending_submission":
-                if not self._preflight(execution, target.dashboard):
+                if isinstance(execution, TrainingExecution) and not self._preflight(
+                    execution, target.dashboard
+                ):
                     self.store.complete_check(
                         claim,
                         "failed",
@@ -195,7 +206,7 @@ class TrainingController:
         self,
         client: ProbeClient,
         claim: Mapping[str, Any],
-        execution: TrainingExecution,
+        execution: Execution,
     ) -> None:
         try:
             if client.cluster_id() != execution.cluster_id:
@@ -262,21 +273,38 @@ class TrainingController:
         return True
 
     @staticmethod
-    def _submit(client: ProbeClient, execution: TrainingExecution) -> None:
-        _submit_ray_job_with_client(
-            client,
-            entrypoint="python -m tributo_platform_worker.training",
-            run_id=str(execution.run_id),
-            attempt_id=str(execution.attempt_id),
-            submission_id=execution.submission_id,
-            runtime_env={
+    def _submit(client: ProbeClient, execution: Execution) -> None:
+        run_id = str(execution.run_id)
+        attempt_id = str(execution.attempt_id)
+        if isinstance(execution, prediction.PredictionExecution):
+            entrypoint = "python -m tributo_platform_worker.prediction"
+            runtime_env = build_runtime_env(
+                extra_py_modules=[_WORKER_PACKAGE],
+                env_vars={
+                    "TRIBUTO_JOB_KIND": "inference",
+                    "TRIBUTO_RUN_ID": run_id,
+                    "TRIBUTO_ATTEMPT_ID": attempt_id,
+                    "TRIBUTO_SUBMISSION_ID": execution.submission_id,
+                    prediction.REQUEST_ENV: execution.model_dump_json(),
+                },
+            )
+        else:
+            entrypoint = "python -m tributo_platform_worker.training"
+            runtime_env = {
                 "py_modules": [str(_WORKER_PACKAGE)],
                 "excludes": ["__pycache__"],
                 "env_vars": {REQUEST_ENV: execution.model_dump_json()},
-            },
+            }
+        _submit_ray_job_with_client(
+            client,
+            entrypoint=entrypoint,
+            run_id=run_id,
+            attempt_id=attempt_id,
+            submission_id=execution.submission_id,
+            runtime_env=runtime_env,
             metadata={
-                "tributo.run_id": str(execution.run_id),
-                "tributo.attempt_id": str(execution.attempt_id),
+                "tributo.run_id": run_id,
+                "tributo.attempt_id": attempt_id,
             },
             request_digest=execution.request_digest,
         )
@@ -285,7 +313,7 @@ class TrainingController:
         self,
         client: ProbeClient,
         claim: Mapping[str, Any],
-        execution: TrainingExecution,
+        execution: Execution,
     ) -> None:
         info = client.get_job_info(execution.submission_id)
         if not owns_job(client, execution, info):
@@ -318,7 +346,11 @@ class TrainingController:
         elif status == "STOPPED":
             self.store.complete_check(claim, "cancelled", **observation)
         elif status == "FAILED":
-            diagnostic = "Ray reported a training failure."
+            diagnostic = (
+                "Ray reported a training failure."
+                if isinstance(execution, TrainingExecution)
+                else "Ray reported a prediction failure."
+            )
             try:
                 failure = _receipt(client, execution)
             except Exception:
@@ -330,7 +362,10 @@ class TrainingController:
                     and failure.diagnostic is not None
                 ):
                     diagnostic = failure.diagnostic
-                    if failure.failure is not None:
+                    if (
+                        isinstance(failure, TrainingReceipt)
+                        and failure.failure is not None
+                    ):
                         diagnostic += f" {failure.failure.format()}"
                         if failure.failure.diagnostic_code == "file_not_found":
                             diagnostic += " Check that the configured files are visible to the Ray runtime."
@@ -351,15 +386,25 @@ class TrainingController:
         self,
         client: ProbeClient,
         claim: Mapping[str, Any],
-        execution: TrainingExecution,
+        execution: Execution,
         deadline: datetime,
         ray_job_id: str | None,
     ) -> None:
         try:
             receipt = _receipt(client, execution)
-            if receipt is not None:
+            if isinstance(receipt, TrainingReceipt):
                 _verify_delivery(receipt)
-        except ValueError:
+            elif isinstance(receipt, prediction.PredictionReceipt):
+                if (
+                    receipt.status != "succeeded"
+                    or receipt.bundle_id != execution.bundle_id
+                    or receipt.manifest_sha256 != execution.model_digest
+                ):
+                    raise ValueError(
+                        "The prediction receipt does not match the pinned model."
+                    )
+                prediction.read_fragments(execution.output, receipt)
+        except (ValueError, FileNotFoundError):
             self.store.complete_check(
                 claim,
                 "result_unconfirmed",

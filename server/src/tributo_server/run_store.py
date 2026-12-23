@@ -67,9 +67,10 @@ class AttemptSpec:
 
 
 class RunStore:
-    def __init__(self, platform: PlatformStore) -> None:
+    def __init__(self, platform: PlatformStore, *, kind: str = "training") -> None:
         self.engine = platform.engine
         self.project = platform.project
+        self.kind = kind
 
     def create(
         self,
@@ -147,7 +148,7 @@ class RunStore:
             return list(
                 connection.execute(
                     sa.select(runs, latest.label("state"))
-                    .where(runs.c.project == self.project)
+                    .where(runs.c.project == self.project, self._kind())
                     .order_by(runs.c.created_at.desc(), runs.c.id.desc())
                     .limit(100)
                 ).mappings()
@@ -349,7 +350,13 @@ class RunStore:
 
     def _select_run(self, run_id: UUID) -> sa.Select:
         return sa.select(runs).where(
-            runs.c.project == self.project, runs.c.id == run_id
+            runs.c.project == self.project, runs.c.id == run_id, self._kind()
+        )
+
+    def _kind(self) -> sa.ColumnElement[bool]:
+        return (
+            sa.func.coalesce(runs.c.request["kind"].as_string(), "training")
+            == self.kind
         )
 
     def _select_attempts(self, run_id: UUID | sa.Column) -> sa.Select:

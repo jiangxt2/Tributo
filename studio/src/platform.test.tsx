@@ -1,11 +1,62 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
-import { DataWorkspace, RuntimeWorkspace, TrainingInputs } from "./platform";
+import { DataWorkspace, PredictionWorkspace, RuntimeWorkspace, TrainingInputs } from "./platform";
 import { Studio } from "./main";
 
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+test("submits a selected prediction alias and shows the pinned result", async () => {
+  const submitted: unknown[] = [];
+  const intervals = vi.spyOn(window, "setInterval");
+  let details = 0;
+  vi.stubGlobal("fetch", vi.fn(async (path: string, options: RequestInit) => {
+    if (path.endsWith("/models")) return Response.json({
+      versions: [{ id: "version-1", algorithm: "xgboost", batch_supported: true }],
+      aliases: { current: "version-1" },
+    });
+    if (path.endsWith("/profiles")) return Response.json([{ revision: "profile-1", name: "Local" }]);
+    if (path.endsWith("/predictions") && options.method === "POST") {
+      submitted.push(JSON.parse(String(options.body)));
+      return Response.json({ id: "run-1" });
+    }
+    if (path.endsWith("/predictions/run-1")) {
+      details++;
+      const result = { directory: "/tmp/result", fragments: ["part.parquet"], rows: 2 };
+      return Response.json({
+        model_version: "version-1",
+        attempts: [{ id: "attempt-1", number: 1, submission_id: "submission-1",
+          ...(details === 1 ? { state: "running" } : { state: "succeeded", result }) }],
+      });
+    }
+    return Response.json([]);
+  }));
+  render(<PredictionWorkspace token="test-token" />);
+  await screen.findByRole("option", { name: "Alias · current" });
+  await screen.findByRole("option", { name: "Local" });
+  fireEvent.change(screen.getByLabelText("Model or alias"), { target: { value: "current" } });
+  fireEvent.change(screen.getByLabelText("Runtime profile"), { target: { value: "profile-1" } });
+  fireEvent.change(screen.getByLabelText("Local test Parquet path"), { target: { value: "/tmp/test.parquet" } });
+  fireEvent.change(screen.getByLabelText("Input binding"), { target: { value: '{"tensors":[]}' } });
+  fireEvent.change(screen.getByLabelText("Output binding"), { target: { value: '{"tensors":[]}' } });
+  fireEvent.click(screen.getByRole("button", { name: "Submit prediction" }));
+  await screen.findByRole("heading", { name: "Attempt 1 · running" });
+  async function poll() {
+    const tick = intervals.mock.calls.filter(([, delay]) => delay === 4000).at(-1)?.[0];
+    if (typeof tick !== "function") throw new Error("Expected a prediction polling callback.");
+    await act(async () => { tick(); });
+  }
+  await poll();
+  await screen.findByRole("heading", { name: "Attempt 1 · succeeded" });
+  expect(screen.getByText("part.parquet")).toBeTruthy();
+  await poll();
+  expect(details).toBe(2);
+  expect(submitted).toEqual([expect.objectContaining({
+    alias: "current", profile_revision: "profile-1", input_path: "/tmp/test.parquet",
+  })]);
 });
 
 test("submits SDK input and output paths with the original JSON numbers", async () => {

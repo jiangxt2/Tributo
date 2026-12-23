@@ -9,10 +9,10 @@ import httpx
 import pytest
 from tributo_server import training_api, training_controller
 from tributo_server.app import create_app
-from tributo_server.platform_probe import RayJobNotFound
+from tributo_server.platform_probe import ProbeClient, RayJobNotFound
 from tributo_server.run_store import RunStore
 from tributo_server.training_controller import TrainingController, owns_job
-from tributo_server.tributo_platform_worker import training
+from tributo_server.tributo_platform_worker import prediction, training
 from tributo_server.tributo_platform_worker.contracts import Deployment, RuntimeProfile
 from tributo_server.tributo_platform_worker.training import (
     RECEIPT_PREFIX,
@@ -61,6 +61,67 @@ def _execution():
         config={},
         workers=1,
         cpus_per_worker=1,
+    )
+
+
+def test_prediction_submits_through_existing_probe_client(monkeypatch):
+    training_execution = _execution()
+    identity = training_execution.model_dump(
+        include={
+            "project",
+            "run_id",
+            "attempt_id",
+            "submission_id",
+            "request_digest",
+            "cluster_id",
+            "profile",
+        }
+    )
+    execution = prediction.PredictionExecution.model_validate(
+        {
+            **identity,
+            "model_version": uuid4(),
+            "bundle_id": "bundle-id",
+            "request": {
+                "model": {"kind": "bundle", "uri": "/demo/bundle"},
+                "input": {
+                    "engine": "tributo.ray_data",
+                    "source": {"type": "parquet", "path": "/demo/test.parquet"},
+                },
+                "input_binding": {
+                    "tensors": [{"tensor_name": "features", "columns": ["signal"]}]
+                },
+                "output_binding": {
+                    "tensors": [
+                        {
+                            "tensor_name": "output",
+                            "column": "score",
+                            "semantic": "score",
+                        }
+                    ]
+                },
+                "result_sink": {"sink_id": "parquet-v1", "uri": "/demo/predictions"},
+            },
+        }
+    )
+    monkeypatch.setattr(
+        training_controller,
+        "build_runtime_env",
+        lambda **kwargs: {"env_vars": kwargs["env_vars"]},
+    )
+    client = Mock(spec=ProbeClient)
+    client.submit_job.side_effect = TimeoutError("Ray submission timed out")
+    client.get_job_status.return_value = None
+
+    with pytest.raises(TimeoutError, match="Ray submission timed out"):
+        TrainingController._submit(client, execution)
+
+    client.get_job_status.assert_called_once_with(execution.submission_id)
+    submitted = client.submit_job.call_args.kwargs
+    assert submitted["submission_id"] == execution.submission_id
+    assert submitted["metadata"]["tributo.request_digest"] == execution.request_digest
+    assert submitted["runtime_env"]["env_vars"]["TRIBUTO_ATTEMPT_ID"] == str(
+        execution.attempt_id
     )
 
 

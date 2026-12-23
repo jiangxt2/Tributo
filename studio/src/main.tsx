@@ -5,7 +5,7 @@ import { api } from "./api";
 import type { Algorithm, AlgorithmDetail, Capabilities } from "./api";
 import { ConfigEditor } from "./editor";
 import type { ConfigurationDraft } from "./editor";
-import { DataWorkspace, RuntimeWorkspace, TrainingInputs, TrainingRuns } from "./platform";
+import { DataWorkspace, ModelWorkspace, PredictionWorkspace, RuntimeWorkspace, TrainingInputs, TrainingRuns } from "./platform";
 import type { BindingDraft, TrainingSession } from "./platform";
 import "./styles.css";
 
@@ -72,7 +72,7 @@ function AlgorithmPanel({ name, token, validationAvailable, platformAvailable, d
 export function Studio() {
   const [token, setToken] = useState("");
   const [session, setSession] = useState<{ capabilities: Capabilities; algorithms: Algorithm[]; training: TrainingSession }>();
-  const [workspace, setWorkspace] = useState<"algorithms" | "data" | "runtime" | "runs">("algorithms");
+  const [workspace, setWorkspace] = useState<"algorithms" | "data" | "runtime" | "runs" | "models" | "predictions">("algorithms");
   const [run, setRun] = useState("");
   const [selected, setSelected] = useState("");
   const [drafts, setDrafts] = useState<Record<string, AlgorithmDraft>>({});
@@ -107,6 +107,8 @@ export function Studio() {
               <button aria-pressed={workspace === "data"} onClick={() => setWorkspace("data")}>Data</button>
               <button aria-pressed={workspace === "runtime"} onClick={() => setWorkspace("runtime")}>Runtime</button>
               {session.capabilities.submit && <button aria-pressed={workspace === "runs"} onClick={() => setWorkspace("runs")}>Runs</button>}
+              <button aria-pressed={workspace === "models"} onClick={() => setWorkspace("models")}>Models</button>
+              {session.capabilities.batch_prediction && <button aria-pressed={workspace === "predictions"} onClick={() => setWorkspace("predictions")}>Predictions</button>}
             </nav> : <span className="muted">Runtime unchecked</span>}
             <button onClick={() => {
               session.training.abort.abort();
@@ -121,6 +123,10 @@ export function Studio() {
           {workspace === "data" && <DataWorkspace token={token} />}
           {workspace === "runtime" && <RuntimeWorkspace token={token} />}
           {workspace === "runs" && <TrainingRuns token={token} run={run} select={setRun} />}
+          {workspace === "models" && <ModelWorkspace token={token} openRun={(id) => {
+            setRun(id); setWorkspace("runs");
+          }} />}
+          {workspace === "predictions" && <PredictionWorkspace token={token} />}
         </main>
       ) : session ? (
         <main className="workspace">

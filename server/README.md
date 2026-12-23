@@ -145,6 +145,18 @@ PYTHONPATH=server/src uv run --no-sync pytest \
   server/integration/test_training_ray.py
 ```
 
+## Model versions and local batch prediction
+
+Register the verified Bundle from a successful training attempt. Select its
+version in **Models** to inspect training lineage or assign an alias.
+
+To enable **Predictions**, set `prediction_output` in the deployment JSON to
+an absolute local directory writable by the Ray job. Use a loopback Ray Jobs
+profile and an independent local Parquet test set. Select a model version or alias
+and supply the SDK input and output bindings. The platform fixes the version
+when the run is submitted, and every retry writes to a new attempt directory.
+Use the listed Parquet files for the completed result.
+
 ## Targeted verification
 
 ```sh
