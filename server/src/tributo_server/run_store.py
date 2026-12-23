@@ -264,8 +264,10 @@ class RunStore:
         with self.engine.begin() as connection:
             return (
                 connection.scalar(
-                    self._unconfirmed_submission(claim)
+                    self._claimed_update(claim)
                     .where(
+                        attempts.c.state == "submitting",
+                        attempts.c.submission_confirmed.is_(False),
                         attempts.c.recovery_submitted.is_(False),
                         attempts.c.cancel_requested_at.is_(None),
                     )
@@ -274,27 +276,6 @@ class RunStore:
                 )
                 is not None
             )
-
-    def cancel_missing_submission(self, claim: Mapping[str, Any]) -> bool:
-        with self.engine.begin() as connection:
-            return (
-                connection.scalar(
-                    self._unconfirmed_submission(claim)
-                    .where(attempts.c.cancel_requested_at.is_not(None))
-                    .values(
-                        state="cancelled",
-                        lease_until=None,
-                        stages=_record_stage("cancelled"),
-                    )
-                    .returning(attempts.c.id)
-                )
-                is not None
-            )
-
-    def _unconfirmed_submission(self, claim: Mapping[str, Any]) -> sa.Update:
-        return self._claimed_update(claim).where(
-            attempts.c.state == "submitting", attempts.c.submission_confirmed.is_(False)
-        )
 
     def mark_confirming(self, claim: Mapping[str, Any]) -> datetime | None:
         with self.engine.begin() as connection:

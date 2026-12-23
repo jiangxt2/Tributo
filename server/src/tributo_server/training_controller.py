@@ -181,6 +181,7 @@ class TrainingController:
             if (
                 claim["state"] == "submitting"
                 and not claim["submission_confirmed"]
+                and claim["cancel_requested_at"] is None
                 and target.retain_training_jobs
             ):
                 self._recover_missing(client, claim, execution)
@@ -199,8 +200,6 @@ class TrainingController:
         try:
             if client.cluster_id() != execution.cluster_id:
                 self._unavailable(claim, "submitting")
-                return
-            if self.store.cancel_missing_submission(claim):
                 return
             if self.store.reserve_recovery(claim) and self.store.holds_claim(claim):
                 self._submit(client, execution)
@@ -221,15 +220,20 @@ class TrainingController:
 
     def _unavailable(self, claim: Mapping[str, Any], state: str) -> None:
         next_state = self._unavailable_state(claim, state)
+        diagnostic = (
+            "Ray job ownership or status could not be confirmed. Verification pending."
+        )
+        if next_state == "result_unconfirmed":
+            diagnostic = "Ray completed the job. The SDK result is unavailable."
+        elif state == "submitting" and claim.get("cancel_requested_at") is not None:
+            diagnostic = (
+                "Waiting to confirm cancellation of the original Ray submission."
+            )
         self.store.complete_check(
             claim,
             next_state,
             delay=_POLL,
-            diagnostic=(
-                "Ray completed the job. The SDK result is unavailable."
-                if next_state == "result_unconfirmed"
-                else "Ray job ownership or status could not be confirmed. Verification pending."
-            ),
+            diagnostic=diagnostic,
         )
 
     @staticmethod

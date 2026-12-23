@@ -127,7 +127,10 @@ training failure or cancellation.
 On a managed Ray cluster, set `retain_training_jobs` on the cluster entry
 only when Ray Job records are kept until the Controller observes the job.
 The Controller can then recover a definitively absent, previously unconfirmed
-submission once with its original ID, or complete a pending cancellation.
+submission once with its original ID. A cancellation requested while a
+submission is unconfirmed stays pending while the Controller checks the
+original ID. If the job appears later, the Controller verifies ownership and
+requests a stop.
 Network failures and previously confirmed jobs with missing records remain
 available for operator review.
 

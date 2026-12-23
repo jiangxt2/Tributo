@@ -8,18 +8,22 @@ from uuid import uuid4
 
 import pytest
 from ray.cluster_utils import Cluster
-from tributo_server.platform_probe import ProbeClient
+from tributo_server.platform_probe import ProbeClient, RayJobNotFound
 from tributo_server.platform_store import PlatformStore, migrate, postgres_engine
 from tributo_server.run_store import AttemptSpec, RunStore
 from tributo_server.training_controller import TrainingController
-from tributo_server.tributo_platform_worker.contracts import Deployment, RuntimeProfile
+from tributo_server.tributo_platform_worker.contracts import (
+    Deployment,
+    PlatformError,
+    RuntimeProfile,
+)
 from tributo_server.tributo_platform_worker.training import TrainingExecution
 
 
-@pytest.mark.parametrize("lost_after_acceptance", [False, True])
-def test_lost_ray_submission_response_recovers_original_job(
-    monkeypatch, lost_after_acceptance
-):
+@pytest.mark.parametrize(
+    "scenario", ["before_acceptance", "after_acceptance", "cancel_in_flight"]
+)
+def test_lost_ray_submission_response_recovers_original_job(monkeypatch, scenario):
     url = os.environ["TRIBUTO_TEST_PLATFORM_POSTGRES"]
     ray_dir = os.environ["TRIBUTO_TEST_RAY_TMPDIR"]
     monkeypatch.setenv("RAY_TMPDIR", ray_dir)
@@ -89,13 +93,7 @@ def test_lost_ray_submission_response_recovers_original_job(
         submitted = []
         first = True
 
-        def lose_response(ray_client, attempt):
-            nonlocal first
-            if first and not lost_after_acceptance:
-                first = False
-                raise TimeoutError("Test interruption before the request reached Ray.")
-            lose_acknowledgement = first
-            first = False
+        def register_job(ray_client, attempt):
             submitted.append(attempt.submission_id)
             ray_client.submit_job(
                 entrypoint="python -c 'import time; time.sleep(90)'",
@@ -106,6 +104,16 @@ def test_lost_ray_submission_response_recovers_original_job(
                     "tributo.request_digest": attempt.request_digest,
                 },
             )
+
+        def lose_response(ray_client, attempt):
+            nonlocal first
+            lose_acknowledgement = first
+            first = False
+            if lose_acknowledgement and scenario != "after_acceptance":
+                raise TimeoutError(
+                    "Test interruption before Ray registered the request."
+                )
+            register_job(ray_client, attempt)
             if lose_acknowledgement:
                 raise TimeoutError("Test fault after Ray accepted the request.")
 
@@ -128,9 +136,24 @@ def test_lost_ray_submission_response_recovers_original_job(
                 time.sleep(0.25)
             pytest.fail(f"Ray job did not reach {states}.")
 
-        recovered = wait_state({"running"})
-        assert recovered["id"] == attempt_id
-        assert recovered["submission_id"] == execution.submission_id
+        if scenario == "cancel_in_flight":
+            restarted.cancel(run_id)
+            with pytest.raises(RayJobNotFound):
+                client.get_job_info(execution.submission_id)
+            assert controller.check_one()
+            waiting = restarted.read(run_id)[1][0]
+            assert waiting["state"] == "submitting"
+            assert waiting["cancel_requested_at"] is not None
+            assert submitted == []
+            with pytest.raises(PlatformError, match="Only a failed or cancelled run"):
+                restarted.retry(run_id, AttemptSpec(uuid4(), "retry", {}))
+            # Complete the original POST after the Controller observed the 404.
+            register_job(client, execution)
+        else:
+            recovered = wait_state({"running"})
+            assert recovered["id"] == attempt_id
+            assert recovered["submission_id"] == execution.submission_id
+            restarted.cancel(run_id)
         assert submitted == [execution.submission_id]
         assert (
             sum(
@@ -139,7 +162,6 @@ def test_lost_ray_submission_response_recovers_original_job(
             )
             == 1
         )
-        restarted.cancel(run_id)
         cancelled = wait_state({"cancelled"})
         assert cancelled["id"] == attempt_id
         assert client.get_job_status(execution.submission_id).value == "STOPPED"

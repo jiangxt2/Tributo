@@ -265,11 +265,11 @@ def test_only_recovers_a_definitively_missing_unconfirmed_submission(
         "id": execution.attempt_id,
         "state": "submitting",
         "submission_confirmed": confirmed,
+        "cancel_requested_at": datetime.now(UTC) if cancel else None,
         "execution": execution.model_dump(mode="json"),
     }
     store = Mock()
     store.claim.return_value = claim
-    store.cancel_missing_submission.return_value = cancel
     store.reserve_recovery.return_value = True
     client = Mock()
     client.cluster_id.return_value = execution.cluster_id
@@ -284,8 +284,8 @@ def test_only_recovers_a_definitively_missing_unconfirmed_submission(
     else:
         submitted.assert_not_called()
     if cancel:
-        store.cancel_missing_submission.assert_called_once_with(claim)
         store.reserve_recovery.assert_not_called()
+        assert store.complete_check.call_args.args == (claim, "submitting")
 
 
 def test_result_deadline_survives_ray_lookup_failure(monkeypatch):

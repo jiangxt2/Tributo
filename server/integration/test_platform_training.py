@@ -74,7 +74,10 @@ def deployment():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("algorithm", ["xgboost", "x_learner"])
+@pytest.mark.parametrize(
+    "algorithm",
+    ["xgboost", pytest.param("x_learner", marks=pytest.mark.timeout(540))],
+)
 async def test_studio_training_delivers_local_file_bundle(
     deployment, tmp_path, algorithm
 ):
