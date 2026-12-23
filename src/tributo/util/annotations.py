@@ -1,29 +1,25 @@
-"""API stability annotations.
+"""Mark public APIs and developer extension points.
 
-Provides ``@PublicAPI`` and ``@DeveloperAPI`` decorators for documenting
-the stability contract of public symbols, inspired by Ray's
-``ray.util.annotations`` module.
+The public API reference includes symbols marked with ``@PublicAPI``.
+Document supported behavior and compatibility commitments in the relevant API
+or task guide. Existing callers can still read legacy annotation metadata.
 
 Usage::
 
-    from tributo.util.annotations import PublicAPI, DeveloperAPI, Stability
+    from tributo.util.annotations import PublicAPI, DeveloperAPI
 
-    @PublicAPI(stability=Stability.STABLE)
-    def my_func():
-        ...
-
-    @PublicAPI  # equivalent to @PublicAPI(stability=Stability.BETA)
-    def beta_func():
+    @PublicAPI
+    def public_func():
         ...
 
     @DeveloperAPI
     def _internal_func():
         ...
 
-Runtime query::
+Legacy metadata lookup::
 
     from tributo.util.annotations import get_stability
-    level = get_stability(SomeClass)  # → "stable" | "beta" | "alpha" | None
+    metadata = get_stability(public_func)
 """
 
 from __future__ import annotations
@@ -37,12 +33,7 @@ _STABILITY_ATTR = "_tributo_stability"
 
 
 class Stability:
-    """Stability levels for Tributo public API.
-
-    - ``STABLE``: Backward-compatible within the same major version.
-    - ``BETA``: API is under active development and may change between releases.
-    - ``ALPHA``: Under active development; may change without notice.
-    """
+    """Historical annotation values retained for existing callers."""
 
     STABLE: str = "stable"
     BETA: str = "beta"
@@ -60,20 +51,20 @@ def PublicAPI(
 
     Can be used with or without parentheses::
 
-        @PublicAPI(stability=Stability.BETA)
+        @PublicAPI()
         def foo(): ...
 
         @PublicAPI
-        def bar(): ...   # equivalent to stability=Stability.BETA
+        def bar(): ...
 
     Args:
-        stability: One of ``Stability.STABLE``, ``Stability.BETA``, or
-            ``Stability.ALPHA``.  When called without parentheses and
-            *stability* is a callable, defaults to ``Stability.BETA``.
+        stability: Optional legacy metadata. Existing calls accept
+            ``Stability.STABLE``, ``Stability.BETA``, and ``Stability.ALPHA``.
+            With no explicit value, the metadata remains ``Stability.BETA``.
 
     Returns:
-        A decorator that tags the object with the given stability level,
-        or the decorated object when used without parentheses.
+        A decorator that marks the object as public, or the marked object
+        when used without parentheses.
     """
     # Support @PublicAPI without parentheses.
     if callable(stability):
@@ -96,8 +87,8 @@ def PublicAPI(
 def DeveloperAPI(obj: _CallableOrClass) -> _CallableOrClass:
     """Mark a function, class, or method as a developer-facing (internal) API.
 
-    Developer API symbols are **not** covered by the Tributo stability
-    contract and may change without notice between patch releases.
+    The public compatibility commitments apply to the documented consumer APIs.
+    Developer APIs may change between patch releases.
 
     Args:
         obj: A function, class, or method to mark as developer API.
@@ -110,7 +101,7 @@ def DeveloperAPI(obj: _CallableOrClass) -> _CallableOrClass:
 
 
 def get_stability(obj: Any) -> Optional[str]:
-    """Return the stability level of *obj*, or ``None`` if unannotated.
+    """Return the legacy annotation metadata of *obj*, or ``None`` if unannotated.
 
     Handles classes, functions, and bound methods.  For bound methods
     the attribute is read from the underlying ``__func__``.
@@ -133,7 +124,7 @@ def get_stability(obj: Any) -> Optional[str]:
 
 
 def is_public_api(obj: Any) -> bool:
-    """Return ``True`` if *obj* carries a public API stability annotation.
+    """Return ``True`` if *obj* carries a public API annotation.
 
     Args:
         obj: A class, function, or bound method to check.

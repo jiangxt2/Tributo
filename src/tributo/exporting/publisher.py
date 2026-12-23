@@ -34,15 +34,14 @@ logger = logging.getLogger(__name__)
 class Publisher:
     """Compatibility facade over assembly and repository ports.
 
-    Storage-specific atomicity, idempotency, and alias compare-and-set
-    behavior belongs to repository adapters.  This facade keeps the existing
-    public method stable while composing those domain contracts.
+    The public publishing contract covers immutable Bundles and alias results
+    for local paths, ``file://``, and S3. Repository adapters define atomicity,
+    idempotency, and alias compare-and-set behavior for each storage backend.
 
-    Stable publication covers local/file/S3 immutable bundles and alias results.
-    The ``explainability`` argument retains its alpha contract and produces the
-    beta Manifest v2 extension. Hook delivery and exporter orchestration are
-    separate contracts. Advanced assembler/router injection remains a developer
-    extension; existing constructor arguments are retained.
+    The optional ``explainability`` argument configures a companion artifact.
+    Bundles that include an explainability descriptor use manifest schema v2.
+    Hook delivery and exporter orchestration follow separate contracts.
+    Assembler and repository router injection are developer extension points.
     """
 
     def __init__(
@@ -55,7 +54,7 @@ class Publisher:
     ) -> None:
         # Compatibility argument. Manifest parsing moved to BundleReader.
         # Keep this constructor surface in the current major version;
-        # removal must follow the Stable API policy and migration guide.
+        # removal must follow the version policy and migration guide.
         del manifest_registry
         self._assembler = assembler or BundleAssembler()
         self._repository_router = repository_router or build_default_repository_router(
