@@ -1,16 +1,12 @@
 import { applyEdits, modify, parseTree } from "jsonc-parser";
 import type { Node } from "jsonc-parser";
 import { useEffect, useRef, useState } from "react";
-import { api } from "./api";
+import { api, isConfigObject } from "./api";
 import type { AlgorithmDetail, FormSchema, Validation } from "./api";
 
-function isConfigObject(raw: string): boolean {
-  try {
-    const value: unknown = JSON.parse(raw);
-    return value !== null && typeof value === "object" && !Array.isArray(value);
-  } catch {
-    return false;
-  }
+export interface ConfigurationDraft {
+  raw: string;
+  lastValidRaw: string;
 }
 
 type ChangeField = (path: string[], value: string | number | undefined) => void;
@@ -61,14 +57,16 @@ function FormFields({ schema, raw, node, path, change }: {
   });
 }
 
-export function ConfigEditor({ algorithm, token, validationAvailable }: {
+export function ConfigEditor({ algorithm, token, validationAvailable, draft, onConfigChange }: {
   algorithm: AlgorithmDetail;
   token: string;
   validationAvailable: boolean;
+  draft?: ConfigurationDraft;
+  onConfigChange?: (draft: ConfigurationDraft) => void;
 }) {
-  const [mode, setMode] = useState<"form" | "json">(algorithm.form_schema ? "form" : "json");
-  const [raw, setRaw] = useState(() => JSON.stringify(algorithm.example, null, 2));
-  const [lastValidRaw, setLastValidRaw] = useState(raw);
+  const [mode, setMode] = useState<"form" | "json">(algorithm.form_schema && (!draft || isConfigObject(draft.raw)) ? "form" : "json");
+  const [raw, setRaw] = useState(() => draft?.raw ?? JSON.stringify(algorithm.example, null, 2));
+  const [lastValidRaw, setLastValidRaw] = useState(draft?.lastValidRaw ?? raw);
   const [result, setResult] = useState<Validation>();
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
@@ -87,7 +85,9 @@ export function ConfigEditor({ algorithm, token, validationAvailable }: {
   function editJson(next: string) {
     clearValidation();
     setRaw(next);
-    if (isConfigObject(next)) setLastValidRaw(next);
+    const valid = isConfigObject(next) ? next : lastValidRaw;
+    setLastValidRaw(valid);
+    onConfigChange?.({ raw: next, lastValidRaw: valid });
   }
 
   async function validate() {

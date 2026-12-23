@@ -35,6 +35,7 @@ export interface Capabilities {
   config_validation: boolean;
   submit: boolean;
   runtime: "unchecked";
+  platform_metadata?: boolean;
 }
 
 export interface Validation {
@@ -54,6 +55,24 @@ export async function api<T>(token: string, path: string, options: RequestInit =
     throw new Error("Studio could not reach the Server. Try again.");
   }
   if (response.status === 401) throw new Error("The access token was rejected.");
-  if (!response.ok) throw new Error("The Server could not complete this request.");
+  if (!response.ok) {
+    const failure: { detail?: unknown } = await response.json().catch(() => ({}));
+    throw new Error(typeof failure.detail === "string" ? failure.detail : "The Server could not complete this request.");
+  }
   return response.json() as Promise<T>;
+}
+
+export function isConfigObject(raw: string): boolean {
+  try {
+    const value: unknown = JSON.parse(raw);
+    return value !== null && typeof value === "object" && !Array.isArray(value);
+  } catch {
+    return false;
+  }
+}
+
+// The native parser checks shape only. Keep the original numeric tokens.
+export function jsonWithObject(fields: JsonObject, key: string, raw: string): string {
+  const prefix = JSON.stringify(fields).slice(0, -1);
+  return `${prefix},${JSON.stringify(key)}:${raw}}`;
 }

@@ -4,12 +4,23 @@ import { createRoot } from "react-dom/client";
 import { api } from "./api";
 import type { Algorithm, AlgorithmDetail, Capabilities } from "./api";
 import { ConfigEditor } from "./editor";
+import type { ConfigurationDraft } from "./editor";
+import { DataWorkspace, RuntimeWorkspace, TrainingInputs } from "./platform";
+import type { BindingDraft } from "./platform";
 import "./styles.css";
 
-function AlgorithmPanel({ name, token, validationAvailable }: {
+interface AlgorithmDraft {
+  configuration?: ConfigurationDraft;
+  binding?: BindingDraft;
+}
+
+function AlgorithmPanel({ name, token, validationAvailable, platformAvailable, draft, editDraft }: {
   name: string;
   token: string;
   validationAvailable: boolean;
+  platformAvailable?: boolean;
+  draft?: AlgorithmDraft;
+  editDraft: (update: AlgorithmDraft) => void;
 }) {
   const [detail, setDetail] = useState<AlgorithmDetail>();
   const [error, setError] = useState("");
@@ -45,15 +56,20 @@ function AlgorithmPanel({ name, token, validationAvailable }: {
         <div><dt>Validated SDK profiles</dt><dd>{detail.validated_profiles.join(", ") || "Undeclared"}</dd></div>
       </dl>
       {detail.limitations.length > 0 && <ul>{detail.limitations.map((item) => <li key={item}>{item}</li>)}</ul>}
-      <ConfigEditor algorithm={detail} token={token} validationAvailable={validationAvailable} />
+      <ConfigEditor algorithm={detail} token={token} validationAvailable={validationAvailable} draft={draft?.configuration} onConfigChange={(configuration) => editDraft({ configuration })} />
+      {platformAvailable && ["xgboost", "x_learner"].includes(detail.name) &&
+        <TrainingInputs token={token} workflow={detail.name} configuration={draft?.configuration?.raw ?? JSON.stringify(detail.example)}
+          draft={draft?.binding} onDraftChange={(binding) => editDraft({ binding })} />}
     </article>
   );
 }
 
-function Studio() {
+export function Studio() {
   const [token, setToken] = useState("");
   const [session, setSession] = useState<{ capabilities: Capabilities; algorithms: Algorithm[] }>();
+  const [workspace, setWorkspace] = useState<"algorithms" | "data" | "runtime">("algorithms");
   const [selected, setSelected] = useState("");
+  const [drafts, setDrafts] = useState<Record<string, AlgorithmDraft>>({});
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
 
@@ -80,12 +96,18 @@ function Studio() {
         <strong>Tributo <span>Studio</span></strong>
         {session && (
           <div>
-            <span className="muted">Runtime unchecked</span>
-            <button onClick={() => { setSession(undefined); setToken(""); }}>Disconnect</button>
+            {session.capabilities.platform_metadata ? <nav aria-label="Workspace" className="workspace-nav">
+              <button aria-pressed={workspace === "algorithms"} onClick={() => setWorkspace("algorithms")}>Algorithms</button>
+              <button aria-pressed={workspace === "data"} onClick={() => setWorkspace("data")}>Data</button>
+              <button aria-pressed={workspace === "runtime"} onClick={() => setWorkspace("runtime")}>Runtime</button>
+            </nav> : <span className="muted">Runtime unchecked</span>}
+            <button onClick={() => { setSession(undefined); setToken(""); setWorkspace("algorithms"); setDrafts({}); }}>Disconnect</button>
           </div>
         )}
       </header>
-      {session ? (
+      {session && workspace !== "algorithms" ? (
+        <main className="details">{workspace === "data" ? <DataWorkspace token={token} /> : <RuntimeWorkspace token={token} />}</main>
+      ) : session ? (
         <main className="workspace">
           <nav aria-label="Algorithms">
             <h2>Algorithms</h2>
@@ -97,7 +119,10 @@ function Studio() {
           </nav>
           <section className="details" aria-label="Algorithm details">
             {selected && <AlgorithmPanel key={selected} name={selected} token={token}
-              validationAvailable={session.capabilities.config_validation} />}
+              validationAvailable={session.capabilities.config_validation} platformAvailable={session.capabilities.platform_metadata}
+              draft={drafts[selected]} editDraft={(update) => setDrafts((current) => ({
+                ...current, [selected]: { ...current[selected], ...update },
+              }))} />}
           </section>
         </main>
       ) : (
@@ -117,4 +142,5 @@ function Studio() {
   );
 }
 
-createRoot(document.getElementById("root")!).render(<Studio />);
+const root = document.getElementById("root");
+if (root) createRoot(root).render(<Studio />);

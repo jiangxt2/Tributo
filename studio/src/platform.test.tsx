@@ -1,0 +1,243 @@
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, expect, test, vi } from "vitest";
+import { DataWorkspace, RuntimeWorkspace, TrainingInputs } from "./platform";
+import { Studio } from "./main";
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+test("saves a dataset with the selected source revision and authorized projection", async () => {
+  const calls: [string, RequestInit][] = [];
+  const responses = {
+    "/api/platform/targets": { sources: ["doris"], clusters: [] },
+    "/api/platform/sources": [{ id: "source", revision: "source-v1", name: "Events", target: "doris" }],
+    "/api/platform/sources/source-v1/tables?prefix=": ["events"],
+    "/api/platform/sources/source-v1/tables/events/columns?prefix=": [{ name: "signal", type: "Int64" }],
+    "/api/platform/datasets": [],
+    "/api/platform/bindings?workflow=prediction": [],
+  };
+  vi.stubGlobal("fetch", vi.fn(async (path: keyof typeof responses, options: RequestInit) => {
+    calls.push([path, options]);
+    return new Response(JSON.stringify(options.method === "POST" ? {} : responses[path]), { status: 200 });
+  }));
+  render(<DataWorkspace token="test-token" />);
+  fireEvent.change(await screen.findByLabelText("Dataset name"), { target: { value: "Signals" } });
+  fireEvent.change(screen.getByLabelText("Connection"), { target: { value: "source-v1" } });
+  await screen.findByRole("option", { name: "events" });
+  fireEvent.change(screen.getByLabelText("Source table"), { target: { value: "events" } });
+  fireEvent.click(await screen.findByRole("checkbox", { name: "signal · Int64" }));
+  const filters = '{"version":1,"steps":[{"type":"filter_eq","column":"signal","value":9007199254740993}]}';
+  fireEvent.change(screen.getByLabelText("Filters"), { target: { value: filters } });
+  fireEvent.click(screen.getByRole("button", { name: "Save dataset revision" }));
+  await screen.findByText("Dataset revision saved.");
+  expect(calls.find(([path, options]) => path.endsWith("/datasets") && options.method === "POST")?.[1].body)
+    .toBe(`{"name":"Signals","source_revision":"source-v1","table":"events","columns":["signal"],"filters":${filters}}`);
+});
+
+test("removes a Worker result when the selected Ray profile changes", async () => {
+  const profiles = [
+    { id: "one", revision: "one-v1", name: "Old", target: "old", instance: "ray-a", environment: "cpu-a" },
+    { id: "two", revision: "two-v1", name: "New", target: "new", instance: "ray-a", environment: "cpu-b" },
+  ];
+  vi.stubGlobal("fetch", vi.fn(async (path: string) => {
+    const payload = path.endsWith("/profiles") ? profiles
+      : path.endsWith("/targets") ? { sources: [], clusters: ["old", "new"] }
+      : path.endsWith("/datasets") ? [{ revision: "dataset-v1", name: "Events" }]
+      : { resources: "sufficient_capacity", evidence: {
+        read: true, reason: "Worker read completed.", algorithm_dependency: "verified", packages: {},
+      } };
+    return new Response(JSON.stringify(payload), { status: 200 });
+  }));
+  render(<RuntimeWorkspace token="test-token" />);
+  const profile = await screen.findByLabelText("Existing profile");
+  fireEvent.change(profile, { target: { value: "one" } });
+  fireEvent.change(screen.getByLabelText("Probe dataset"), { target: { value: "dataset-v1" } });
+  fireEvent.click(screen.getByRole("button", { name: "Check Worker read" }));
+  await screen.findAllByText(/verified/i);
+  fireEvent.change(profile, { target: { value: "two" } });
+  await waitFor(() => expect(screen.queryByText("sufficient capacity")).toBeNull());
+  expect(screen.getByText("ray-a · cpu-b")).toBeTruthy();
+});
+
+test("refines wide metadata and resaves a fetched filter without rounding", async () => {
+  const filter = '{"version":1,"steps":[{"type":"filter_eq","column":"row_id","value":{"kind":"int","value":9007199254740993}}]}';
+  const requests: string[] = [];
+  const bodies: string[] = [];
+  const dataset = {
+    id: "data", revision: "data-v1", name: "Existing", source_revision: "source-v1",
+    table: "events", columns: ["row_id"], filters_json: filter,
+  };
+  vi.stubGlobal("fetch", vi.fn(async (path: string, options: RequestInit) => {
+    requests.push(path);
+    if (options.method === "PUT") {
+      bodies.push(String(options.body));
+      return Response.json(dataset);
+    }
+    if (path.endsWith("/targets")) return Response.json({ sources: ["doris"], clusters: [] });
+    if (path.endsWith("/sources")) return Response.json([{ id: "source", revision: "source-v1", name: "Source", target: "doris" }]);
+    if (path.endsWith("/datasets")) return Response.json([dataset]);
+    if (path.includes("/bindings")) return Response.json([]);
+    if (path.endsWith("/tables?prefix=ev")) return Response.json(["events"]);
+    if (path.endsWith("/columns?prefix=row")) return Response.json([{ name: "row_id", type: "Int64" }]);
+    return Response.json({ detail: "Too many results. Narrow the search by name." }, { status: 409 });
+  }));
+  render(<DataWorkspace token="test-token" />);
+  fireEvent.change(await screen.findByLabelText("Existing dataset"), { target: { value: "data" } });
+  await screen.findAllByText("Too many results. Narrow the search by name.");
+  fireEvent.change(screen.getByLabelText("Table name prefix"), { target: { value: "ev" } });
+  fireEvent.change(screen.getByLabelText("Column name prefix"), { target: { value: "row" } });
+  expect((await screen.findByRole("checkbox", { name: "row_id · Int64" }) as HTMLInputElement).checked).toBe(true);
+  expect((screen.getByLabelText("Filters") as HTMLTextAreaElement).value).toBe(filter);
+  fireEvent.click(screen.getByRole("button", { name: "Save dataset revision" }));
+  await screen.findByText("Dataset revision saved.");
+  expect(requests).toContain("/api/platform/sources/source-v1/tables?prefix=ev");
+  expect(bodies[0]).toContain(`"filters":${filter}`);
+});
+
+test("reloads a saved input binding and submits configuration with original number tokens", async () => {
+  const configuration = '{"training":{"num_rounds":2.0},"model":{"seed":9007199254740993}}';
+  const binding = { revision: "binding-v1", roles: {
+    train: { revision: "dataset-v1", features: ["second", "first"], label: "label" },
+  } };
+  const bodies: string[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (path: string, options: RequestInit) => {
+    if (options.method === "POST") {
+      bodies.push(String(options.body));
+      return Response.json(binding);
+    }
+    if (path.endsWith("/datasets")) return Response.json([{
+      revision: "dataset-v1", name: "Events", columns: ["first", "second", "label"],
+    }]);
+    if (path.endsWith("/profiles")) return Response.json([]);
+    if (path.endsWith("/binding-v1")) return Response.json(binding);
+    return Response.json([binding]);
+  }));
+  render(<TrainingInputs token="test-token" workflow="xgboost" configuration={configuration} />);
+  fireEvent.change(await screen.findByLabelText("Saved input binding"), { target: { value: "binding-v1" } });
+  fireEvent.click(screen.getByRole("button", { name: "Load input binding" }));
+  await screen.findByDisplayValue("second, first");
+  expect((screen.getByLabelText("train label") as HTMLSelectElement).value).toBe("label");
+  fireEvent.click(screen.getByRole("button", { name: "Save input binding" }));
+  await screen.findByText("Dataset binding saved.");
+  expect(bodies[0]).toContain(`"configuration":${configuration}`);
+  expect(JSON.parse(bodies[0]).roles.train.features).toEqual(["second", "first"]);
+});
+
+test("keeps algorithm JSON across workspaces and clears it on disconnect", async () => {
+  const algorithm = {
+    name: "xgboost", registered: true, stability: "stable", capabilities: [], input_views: [],
+    problem_types: [], validated_profiles: [], limitations: [], can_validate: true,
+    example: { training: { num_rounds: 3 } },
+  };
+  vi.stubGlobal("fetch", vi.fn(async (path: string) => {
+    if (path.endsWith("/capabilities")) return Response.json({ catalog: true, config_validation: true, platform_metadata: true });
+    if (path.endsWith("/algorithms")) return Response.json([algorithm]);
+    if (path.endsWith("/algorithms/xgboost")) return Response.json(algorithm);
+    if (path.endsWith("/targets")) return Response.json({ sources: [], clusters: [] });
+    return Response.json([]);
+  }));
+  render(<Studio />);
+  function connect() {
+    fireEvent.change(screen.getByLabelText("Local access token"), { target: { value: "local-token" } });
+    fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+  }
+  const raw = '{"training":{"num_rounds":2.0},"model":{"seed":9007199254740993}}';
+  connect();
+  fireEvent.change(await screen.findByLabelText("Configuration JSON"), { target: { value: raw } });
+  fireEvent.click(screen.getByRole("button", { name: "Data" }));
+  await screen.findByRole("heading", { name: "Datasets" });
+  fireEvent.click(screen.getByRole("button", { name: "Algorithms" }));
+  expect((await screen.findByLabelText("Configuration JSON") as HTMLTextAreaElement).value).toBe(raw);
+  fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
+  connect();
+  expect(JSON.parse((await screen.findByLabelText("Configuration JSON") as HTMLTextAreaElement).value))
+    .toEqual(algorithm.example);
+});
+
+test("probes the historical revision from a loaded training binding", async () => {
+  const historical = { revision: "a1111111-dataset", name: "Events", columns: ["first", "label"] };
+  const current = { ...historical, revision: "b2222222-dataset" };
+  const binding = { revision: "binding-v1", roles: {
+    train: { revision: historical.revision, features: ["first"], label: "label" },
+  } };
+  const bodies: string[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (path: string, options: RequestInit) => {
+    if (path.endsWith("/profiles")) return Response.json([{
+      revision: "profile-v1", name: "Training", instance: "ray-a", environment: "worker-v1",
+    }]);
+    if (path.endsWith("/datasets")) return Response.json([current]);
+    if (path.endsWith(`/datasets/${historical.revision}`)) return Response.json(historical);
+    if (path.endsWith("/binding-v1")) return Response.json(binding);
+    if (path.includes("/bindings?")) return Response.json([binding]);
+    if (path.endsWith("/check")) {
+      bodies.push(String(options.body));
+      return Response.json({ resources: "sufficient_capacity", evidence: {
+        read: true, reason: "Worker read completed.", algorithm_dependency: "verified", packages: {},
+      } });
+    }
+    throw new Error(`Unexpected request ${path}`);
+  }));
+
+  render(<TrainingInputs token="test-token" workflow="xgboost" configuration="{}" />);
+  fireEvent.change(await screen.findByLabelText("Saved input binding"), { target: { value: binding.revision } });
+  fireEvent.click(screen.getByRole("button", { name: "Load input binding" }));
+  await screen.findByDisplayValue("first");
+  fireEvent.change(screen.getByLabelText("Runtime profile"), { target: { value: "profile-v1" } });
+
+  expect(screen.getByRole("option", { name: "Events · a1111111" })).toBeTruthy();
+  expect(screen.getByRole("option", { name: "Events · b2222222" })).toBeTruthy();
+  expect((screen.getByLabelText("Probe dataset") as HTMLSelectElement).value).toBe(historical.revision);
+  fireEvent.click(screen.getByRole("button", { name: "Check Worker read" }));
+  await screen.findByText("Worker read completed.");
+  expect(JSON.parse(bodies[0]).dataset_revision).toBe(historical.revision);
+});
+
+test("ignores a delayed binding response after disconnecting and reconnecting", async () => {
+  const algorithm = {
+    name: "xgboost", registered: true, stability: "stable", capabilities: [], input_views: [],
+    problem_types: [], validated_profiles: [], limitations: [], can_validate: true,
+    example: {},
+  };
+  const dataset = { revision: "dataset-v1", name: "Events", columns: ["first", "label"] };
+  const binding = { revision: "binding-v1", roles: {
+    train: { revision: dataset.revision, features: ["first"], label: "label" },
+  } };
+  let requestSignal: AbortSignal | null | undefined;
+  let resolveBinding!: (response: Response) => void;
+  const delayedBinding = new Promise<Response>((resolve) => { resolveBinding = resolve; });
+  vi.stubGlobal("fetch", vi.fn(async (path: string, options: RequestInit) => {
+    if (path.endsWith("/capabilities")) return Response.json({ catalog: true, config_validation: true, platform_metadata: true });
+    if (path.endsWith("/algorithms")) return Response.json([algorithm]);
+    if (path.endsWith("/algorithms/xgboost")) return Response.json(algorithm);
+    if (path.endsWith("/datasets")) return Response.json([dataset]);
+    if (path.endsWith("/profiles")) return Response.json([]);
+    if (path.includes("/bindings?")) return Response.json([binding]);
+    if (path.endsWith("/binding-v1")) {
+      requestSignal = options.signal;
+      // Simulate a response that was already in flight when cancellation occurred.
+      return delayedBinding;
+    }
+    throw new Error(`Unexpected request ${path}`);
+  }));
+
+  render(<Studio />);
+  function connect(token: string) {
+    fireEvent.change(screen.getByLabelText("Local access token"), { target: { value: token } });
+    fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+  }
+
+  connect("first-token");
+  fireEvent.change(await screen.findByLabelText("Saved input binding"), { target: { value: binding.revision } });
+  fireEvent.click(screen.getByRole("button", { name: "Load input binding" }));
+  expect(requestSignal?.aborted).toBe(false);
+  fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
+  expect(requestSignal?.aborted).toBe(true);
+
+  connect("second-token");
+  await screen.findByLabelText("train dataset");
+  await act(async () => { resolveBinding(Response.json(binding)); });
+  expect((screen.getByLabelText("train dataset") as HTMLSelectElement).value).toBe("");
+  expect(screen.queryByLabelText("Ordered features")).toBeNull();
+});

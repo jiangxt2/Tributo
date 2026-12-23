@@ -73,3 +73,11 @@ label { display: grid; gap: 5px; margin-bottom: 12px; }
   nav h2 { flex-basis: 100%; }
   .connect { margin: 24px 12px 0; }
 }
+
+.workspace-nav { display: inline-flex; gap: .375rem; }
+.platform { display: grid; gap: 1.5rem; max-width: 54rem; margin: 0 auto; }
+.platform section { border-bottom: 1px solid #dce3e8; padding-bottom: 1.25rem; }
+.platform select { width: 100%; padding: .55rem; font: inherit; }
+.platform textarea { width: 100%; }
+.platform input[type="checkbox"] { width: auto; margin-right: .5rem; }
+.platform form + button { margin-top: .75rem; }

@@ -3,6 +3,11 @@ name = "tributo-server"
 version = "0.1.0"
 requires-python = ">=3.12,<3.14"
 dependencies = [
+    "alembic>=1.16,<2",
+    "clickhouse-connect>=1.5,<1.6",
+    "psycopg[binary]>=3.2,<4",
+    "pymysql>=1.1,<2",
+    "sqlalchemy>=2.0,<3",
     "fastapi>=0.141,<1",
     "pydantic>=2,<3",
     "tributo==2.4.0.dev0",
