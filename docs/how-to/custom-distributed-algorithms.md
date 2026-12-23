@@ -268,13 +268,16 @@ execution plan for both integration paths.
 ```python
 from tributo.algorithms import (
     TorchArtifactPlan,
-    TorchBatch,
-    TorchLossContribution,
     TorchMetricPlan,
     TorchModuleSet,
     TorchOptimizationPlan,
     TorchRecipe,
     TorchStepResult,
+)
+from tributo.algorithms.torch_components import (
+    binary_accuracy,
+    binary_cross_entropy_loss,
+    dense_column_batch,
 )
 
 
@@ -289,20 +292,16 @@ class BinaryLinearRecipe(TorchRecipe):
     def adapt_batch(self, batch, context):
         import torch
 
-        features = torch.as_tensor(batch["features"])
-        targets = torch.as_tensor(batch["label"]).reshape(-1, 1)
-        return TorchBatch(positional=(features,), targets=targets, local_rows=len(targets))
+        return dense_column_batch(
+            batch, context, feature_dtype=torch.float32, target_dtype=torch.float32
+        )
 
     def training_step(self, modules, batch, context):
-        import torch
-
         predictions = modules["model"](batch.positional[0])
-        numerator = torch.nn.functional.binary_cross_entropy_with_logits(
-            predictions, batch.targets.float(), reduction="sum"
-        )
         return TorchStepResult(
             outputs={"prediction": predictions},
-            loss=TorchLossContribution(numerator, batch.local_rows),
+            loss=binary_cross_entropy_loss(predictions, batch.targets),
+            metrics={"accuracy": binary_accuracy(predictions, batch.targets)},
         )
 
     def configure_optimizers(self, modules, context):
@@ -311,7 +310,7 @@ class BinaryLinearRecipe(TorchRecipe):
         return TorchOptimizationPlan(torch.optim.Adam(modules["model"].parameters(), lr=1e-3))
 
     def metric_plan(self, context):
-        return TorchMetricPlan({"train_loss": "sum_count"})
+        return TorchMetricPlan({"accuracy": "sum_count", "train_loss": "sum_count"})
 
     def artifact_plan(self, context):
         return TorchArtifactPlan(
@@ -333,8 +332,15 @@ class BinaryLinearRecipe(TorchRecipe):
         )
 ```
 
+This example binds two scalar feature columns and a binary label. The batch
+helper stacks the features in binding order. The loss and accuracy helpers
+return sums and row counts for Core to reduce. Each helper can be used
+independently. Use a custom adapter for weighted batches or different input
+layouts.
+
 Use `AlgorithmBuilder.from_torch()` to register a Recipe. For the example
-above, the builder supplies the `train_loss` reducer by default. When passing
+above, declare `accuracy` with the `sum_count` reducer. The builder supplies
+the `train_loss` reducer by default. When passing
 an explicit `TorchPolicy`, you can omit the builder's `metric_reducers` and
 use the policy's values. The recipe's `metric_plan()` must agree with the
 policy. Existing plugins can keep passing explicit reducers. Tune objective
