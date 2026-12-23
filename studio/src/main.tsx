@@ -5,22 +5,26 @@ import { api } from "./api";
 import type { Algorithm, AlgorithmDetail, Capabilities } from "./api";
 import { ConfigEditor } from "./editor";
 import type { ConfigurationDraft } from "./editor";
-import { DataWorkspace, RuntimeWorkspace, TrainingInputs } from "./platform";
-import type { BindingDraft } from "./platform";
+import { DataWorkspace, RuntimeWorkspace, TrainingInputs, TrainingRuns } from "./platform";
+import type { BindingDraft, TrainingSession } from "./platform";
 import "./styles.css";
 
 interface AlgorithmDraft {
   configuration?: ConfigurationDraft;
   binding?: BindingDraft;
+  sdkInputs?: string;
 }
 
-function AlgorithmPanel({ name, token, validationAvailable, platformAvailable, draft, editDraft }: {
+function AlgorithmPanel({ name, token, validationAvailable, platformAvailable, draft, editDraft, openRun,
+  trainingSession }: {
   name: string;
   token: string;
   validationAvailable: boolean;
   platformAvailable?: boolean;
   draft?: AlgorithmDraft;
   editDraft: (update: AlgorithmDraft) => void;
+  openRun?: (id: string) => void;
+  trainingSession: TrainingSession;
 }) {
   const [detail, setDetail] = useState<AlgorithmDetail>();
   const [error, setError] = useState("");
@@ -59,15 +63,17 @@ function AlgorithmPanel({ name, token, validationAvailable, platformAvailable, d
       <ConfigEditor algorithm={detail} token={token} validationAvailable={validationAvailable} draft={draft?.configuration} onConfigChange={(configuration) => editDraft({ configuration })} />
       {platformAvailable && ["xgboost", "x_learner"].includes(detail.name) &&
         <TrainingInputs token={token} workflow={detail.name} configuration={draft?.configuration?.raw ?? JSON.stringify(detail.example)}
-          draft={draft?.binding} onDraftChange={(binding) => editDraft({ binding })} />}
+          draft={draft?.binding} onDraftChange={(binding) => editDraft({ binding })} openRun={openRun}
+          session={trainingSession} sdkDraft={draft?.sdkInputs} onSdkDraftChange={(sdkInputs) => editDraft({ sdkInputs })} />}
     </article>
   );
 }
 
 export function Studio() {
   const [token, setToken] = useState("");
-  const [session, setSession] = useState<{ capabilities: Capabilities; algorithms: Algorithm[] }>();
-  const [workspace, setWorkspace] = useState<"algorithms" | "data" | "runtime">("algorithms");
+  const [session, setSession] = useState<{ capabilities: Capabilities; algorithms: Algorithm[]; training: TrainingSession }>();
+  const [workspace, setWorkspace] = useState<"algorithms" | "data" | "runtime" | "runs">("algorithms");
+  const [run, setRun] = useState("");
   const [selected, setSelected] = useState("");
   const [drafts, setDrafts] = useState<Record<string, AlgorithmDraft>>({});
   const [pending, setPending] = useState(false);
@@ -82,7 +88,7 @@ export function Studio() {
       const algorithms = capabilities.catalog ? await api<Algorithm[]>(token, "/algorithms") : [];
       const initial = algorithms.find(({ name }) => name === "xgboost") ?? algorithms[0];
       setSelected(initial?.name ?? "");
-      setSession({ capabilities, algorithms });
+      setSession({ capabilities, algorithms, training: { requests: new Map(), abort: new AbortController() } });
     } catch (failure) {
       setError((failure as Error).message);
     } finally {
@@ -100,13 +106,22 @@ export function Studio() {
               <button aria-pressed={workspace === "algorithms"} onClick={() => setWorkspace("algorithms")}>Algorithms</button>
               <button aria-pressed={workspace === "data"} onClick={() => setWorkspace("data")}>Data</button>
               <button aria-pressed={workspace === "runtime"} onClick={() => setWorkspace("runtime")}>Runtime</button>
+              {session.capabilities.submit && <button aria-pressed={workspace === "runs"} onClick={() => setWorkspace("runs")}>Runs</button>}
             </nav> : <span className="muted">Runtime unchecked</span>}
-            <button onClick={() => { setSession(undefined); setToken(""); setWorkspace("algorithms"); setDrafts({}); }}>Disconnect</button>
+            <button onClick={() => {
+              session.training.abort.abort();
+              session.training.requests.clear();
+              setSession(undefined); setToken(""); setRun(""); setWorkspace("algorithms"); setDrafts({});
+            }}>Disconnect</button>
           </div>
         )}
       </header>
       {session && workspace !== "algorithms" ? (
-        <main className="details">{workspace === "data" ? <DataWorkspace token={token} /> : <RuntimeWorkspace token={token} />}</main>
+        <main className="details">
+          {workspace === "data" && <DataWorkspace token={token} />}
+          {workspace === "runtime" && <RuntimeWorkspace token={token} />}
+          {workspace === "runs" && <TrainingRuns token={token} run={run} select={setRun} />}
+        </main>
       ) : session ? (
         <main className="workspace">
           <nav aria-label="Algorithms">
@@ -120,6 +135,8 @@ export function Studio() {
           <section className="details" aria-label="Algorithm details">
             {selected && <AlgorithmPanel key={selected} name={selected} token={token}
               validationAvailable={session.capabilities.config_validation} platformAvailable={session.capabilities.platform_metadata}
+              trainingSession={session.training}
+              openRun={session.capabilities.submit ? (id) => { setRun(id); setWorkspace("runs"); } : undefined}
               draft={drafts[selected]} editDraft={(update) => setDrafts((current) => ({
                 ...current, [selected]: { ...current[selected], ...update },
               }))} />}

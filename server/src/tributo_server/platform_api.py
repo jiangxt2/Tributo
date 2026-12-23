@@ -1,6 +1,6 @@
 """Authenticated metadata routes shared by Studio and downstream workflows."""
 
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Query
@@ -10,7 +10,7 @@ from . import source_metadata
 from .bindings import validate_binding
 from .platform_probe import ProbeEvidence, ProbeRequest, probe
 from .platform_store import PlatformStore
-from .tributo_platform_worker.__main__ import source_target
+from .training_api import training_routes
 from .tributo_platform_worker.contracts import (
     BindingInput,
     BindingWorkflow,
@@ -25,6 +25,7 @@ from .tributo_platform_worker.contracts import (
     RuntimeProfile,
     SourceInput,
     SourceRevision,
+    source_target,
 )
 
 
@@ -49,6 +50,7 @@ class DatasetRecord(DatasetRevision):
 
 class RuntimeCheck(PlatformModel):
     dataset_revision: UUID
+    algorithm: Literal["xgboost", "x_learner"] = "xgboost"
     workers: int = Field(default=1, gt=0, le=1024)
     cpus_per_worker: float = Field(default=1, gt=0, le=1024)
 
@@ -265,6 +267,7 @@ def platform_routes(store: PlatformStore, deployment: Deployment) -> APIRouter:
                 instance=target.instance,
                 environment=target.environment,
                 source=pinned,
+                algorithm=body.algorithm,
                 dataset=DatasetInput.model_validate(
                     selected.model_dump(include=set(DatasetInput.model_fields))
                 ),
@@ -279,6 +282,10 @@ def platform_routes(store: PlatformStore, deployment: Deployment) -> APIRouter:
             "resources": capacity(result, body),
         }
 
+    if deployment.clusters:
+        router.include_router(
+            training_routes(store, deployment, source, dataset, resolve_profile)
+        )
     return router
 
 

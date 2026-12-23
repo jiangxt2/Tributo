@@ -2,7 +2,7 @@
 
 import json
 import os
-from typing import Annotated, Any, Literal, Self
+from typing import TYPE_CHECKING, Annotated, Any, Literal, Self
 from uuid import UUID
 
 from pydantic import (
@@ -16,6 +16,9 @@ from pydantic import (
 )
 
 from tributo.data.transform_ir import TransformPipeline
+
+if TYPE_CHECKING:
+    from tributo.data.source_config import SqlSourceConfig
 
 Identifier = Annotated[
     str, StringConstraints(pattern=r"^[A-Za-z_][A-Za-z0-9_]{0,127}$")
@@ -63,6 +66,7 @@ class ClusterTarget(PlatformModel):
     dashboard: str
     instance: Name
     environment: Name
+    retain_training_jobs: bool = False
 
 
 class Deployment(PlatformModel):
@@ -104,6 +108,38 @@ class SourceRevision(SourceInput):
     target_config: SourceTarget
     id: UUID
     revision: UUID
+
+
+def source_target(deployment: Deployment, source: SourceRevision) -> SourceTarget:
+    active = deployment.sources.get(source.target)
+    if active is None or active != source.target_config:
+        raise PlatformError("The pinned source target is no longer authorized.")
+    return active
+
+
+def worker_source(
+    deployment: Deployment,
+    source: SourceRevision,
+    dataset: "DatasetInput",
+) -> "SqlSourceConfig":
+    from tributo.data.source_config import SqlPartitioning, SqlSourceConfig
+
+    target = source_target(deployment, source)
+    identity = credentials(target.worker_ref)
+    return SqlSourceConfig(
+        dialect=target.dialect,
+        host=target.host,
+        port=target.port,
+        http_port=target.http_port,
+        database=target.database,
+        table=dataset.table,
+        columns=list(dataset.columns),
+        partitioning=SqlPartitioning(mode="single")
+        if target.dialect == "clickhouse"
+        else None,
+        user=identity.username,
+        password=identity.password.get_secret_value(),
+    )
 
 
 class Column(PlatformModel):

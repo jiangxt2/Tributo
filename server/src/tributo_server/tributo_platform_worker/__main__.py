@@ -14,9 +14,9 @@ from .contracts import (
     PlatformError,
     PlatformModel,
     SourceRevision,
-    SourceTarget,
-    credentials,
     read_deployment,
+    source_target,
+    worker_source,
 )
 
 _RECEIPT = "TRIBUTO_PLATFORM_PROBE "
@@ -29,6 +29,7 @@ class ProbeRequest(PlatformModel):
     environment: Name
     source: SourceRevision
     dataset: DatasetInput
+    algorithm: Literal["xgboost", "x_learner"] = "xgboost"
 
 
 class ProbeEvidence(PlatformModel):
@@ -42,37 +43,45 @@ class ProbeEvidence(PlatformModel):
     reason: str
 
 
-def source_target(deployment: Deployment, source: SourceRevision) -> SourceTarget:
-    active = deployment.sources.get(source.target)
-    if active is None or active != source.target_config:
-        raise PlatformError("The pinned source target is no longer authorized.")
-    return active
-
-
 def _xgboost_environment() -> dict[str, str] | None:
-    from tributo.algorithms import validate_worker_environment
-    from tributo.algorithms.api import AlgorithmDependencyError
     from tributo.algorithms.builtin.xgboost.descriptor import XGBOOST_DESCRIPTOR
 
+    return _algorithm_environment(XGBOOST_DESCRIPTOR.registration.environment)
+
+
+def _xlearner_environment() -> dict[str, str] | None:
+    from tributo.algorithms.builtin.xlearner.descriptor import X_LEARNER_DESCRIPTOR
+
+    return _algorithm_environment(X_LEARNER_DESCRIPTOR.registration.environment)
+
+
+def _algorithm_environment(environment):
+    from tributo.algorithms import validate_worker_environment
+    from tributo.algorithms.api import AlgorithmDependencyError
+
     try:
-        return validate_worker_environment(XGBOOST_DESCRIPTOR.registration.environment)
+        return validate_worker_environment(environment)
     except AlgorithmDependencyError:
         return None
 
 
 def _worker_algorithm_dependency(
     node_ids: tuple[str, ...],
+    algorithm: Literal["xgboost", "x_learner"] = "xgboost",
 ) -> Literal["verified", "missing_or_incompatible", "unknown"]:
     import ray
     from ray.util.scheduling_strategies import NodeAffinitySchedulingStrategy
 
-    expected = _xgboost_environment()
+    check_environment = (
+        _xlearner_environment if algorithm == "x_learner" else _xgboost_environment
+    )
+    expected = check_environment()
     if expected is None:
         return "missing_or_incompatible"
     if not node_ids:
         return "unknown"
 
-    check = ray.remote(num_cpus=0)(_xgboost_environment)
+    check = ray.remote(num_cpus=0)(check_environment)
     checks = [
         check.options(
             scheduling_strategy=NodeAffinitySchedulingStrategy(
@@ -105,7 +114,6 @@ def inspect_worker(request: ProbeRequest, deployment: Deployment) -> ProbeEviden
         open_ingestion,
         ray_worker_distribution_probe,
     )
-    from tributo.data.source_config import SqlPartitioning, SqlSourceConfig
 
     now = datetime.now(UTC)
     if deployment.project != request.project or (
@@ -117,7 +125,6 @@ def inspect_worker(request: ProbeRequest, deployment: Deployment) -> ProbeEviden
             reason="Worker environment identity differs from the selected target.",
         )
     target = source_target(deployment, request.source)
-    read_identity = credentials(target.worker_ref)
     packages: dict[str, tuple[str, ...]] = {}
     missing = []
     for package in (
@@ -140,7 +147,9 @@ def inspect_worker(request: ProbeRequest, deployment: Deployment) -> ProbeEviden
         observed_at=now,
         packages=packages,
         worker_cpus=tuple(workers.values()),
-        algorithm_dependency=_worker_algorithm_dependency(tuple(workers)),
+        algorithm_dependency=_worker_algorithm_dependency(
+            tuple(workers), request.algorithm
+        ),
         reason="Worker read completed.",
     )
     if any(
@@ -151,24 +160,10 @@ def inspect_worker(request: ProbeRequest, deployment: Deployment) -> ProbeEviden
                 "reason": "Target nodes are missing an SDK or connector dependency."
             }
         )
-    source = SqlSourceConfig(
-        dialect=target.dialect,
-        host=target.host,
-        port=target.port,
-        http_port=target.http_port,
-        database=target.database,
-        table=request.dataset.table,
-        columns=list(request.dataset.columns),
-        partitioning=SqlPartitioning(mode="single")
-        if target.dialect == "clickhouse"
-        else None,
-        user=read_identity.username,
-        password=read_identity.password.get_secret_value(),
-    )
     try:
         with open_ingestion(
             IngestionRequest(
-                source=source,
+                source=worker_source(deployment, request.source, request.dataset),
                 engine="tributo.ray_data",
                 transforms=request.dataset.filters,
                 read_options=ReadOptions(

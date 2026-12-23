@@ -8,6 +8,105 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+test("submits SDK input and output paths with the original JSON numbers", async () => {
+  const config = '{"output":{"bundle_uri":"/demo/bundle"},"ray":{"storage_path":"/demo/train"},"model":{"seed":9007199254740993}}';
+  const inputs = '{"train":{"ingestion":{"source":{"type":"parquet","path":"/demo/train.parquet"},"engine":"tributo.ray_data"},"features":["signal"],"label":"label"}}';
+  const openRun = vi.fn();
+  const bodies: string[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (path: string, options: RequestInit) => {
+    if (path.endsWith("/profiles")) return Response.json([
+      { id: "cpu", revision: "cpu-v1", name: "CPU", instance: "local", environment: "host" },
+    ]);
+    if (path.endsWith("/runs") && options.method === "POST") {
+      bodies.push(String(options.body));
+      return Response.json({ id: "run-1" });
+    }
+    return Response.json([]);
+  }));
+  render(<TrainingInputs token="test-token" workflow="xgboost" configuration={config} openRun={openRun} />);
+  fireEvent.change(await screen.findByLabelText("Runtime profile"), { target: { value: "cpu-v1" } });
+  fireEvent.change(screen.getByLabelText("SDK inputs"), { target: { value: inputs } });
+  fireEvent.click(screen.getByRole("button", { name: "Submit training" }));
+  await waitFor(() => expect(openRun).toHaveBeenCalledWith("run-1"));
+  expect(bodies[0]).toContain(`"config":${config}`);
+  expect(bodies[0]).toContain(`"sdk_inputs":${inputs}`);
+});
+
+test("loaded binding must match the visible mapping before submission", async () => {
+  const saved = ["a", "b"].map((revision) => ({
+    revision: `binding-${revision}`,
+    roles: { train: { revision, features: ["signal"], label: "label" } },
+  }));
+  const submitted: string[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (path: string, options: RequestInit) => {
+    if (path.endsWith("/profiles")) return Response.json([
+      { revision: "profile", name: "CPU", instance: "local", environment: "host" },
+    ]);
+    if (path.endsWith("/datasets")) return Response.json(["a", "b"].map((revision) => ({
+      revision, name: revision, columns: ["signal", "label"],
+    })));
+    if (path.endsWith("/binding-a")) return Response.json(saved[0]);
+    if (path.endsWith("/binding-b")) return Response.json(saved[1]);
+    if (path.endsWith("/bindings") && options.method === "POST") return Response.json(saved[1]);
+    if (path.endsWith("/runs")) {
+      submitted.push(JSON.parse(String(options.body)).binding_revision);
+      return Response.json({ id: "run-b" });
+    }
+    return Response.json(saved);
+  }));
+  render(<TrainingInputs token="test-token" workflow="xgboost" configuration="{}" openRun={vi.fn()} />);
+  fireEvent.change(await screen.findByLabelText("Runtime profile"), { target: { value: "profile" } });
+  fireEvent.change(screen.getByLabelText("Training input"), { target: { value: "binding" } });
+  const submit = () => screen.getByRole<HTMLButtonElement>("button", { name: "Submit training" });
+  const selector = await screen.findByLabelText("Saved input binding");
+  fireEvent.change(selector, { target: { value: "binding-a" } });
+  expect(submit().disabled).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "Load input binding" }));
+  await waitFor(() => expect(submit().disabled).toBe(false));
+  fireEvent.change(screen.getByLabelText("train dataset"), { target: { value: "b" } });
+  expect(submit().disabled).toBe(true);
+  expect(submitted).toEqual([]);
+  fireEvent.change(screen.getByLabelText(/^Ordered features/), { target: { value: "signal" } });
+  fireEvent.change(screen.getByLabelText("train label"), { target: { value: "label" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save input binding" }));
+  await waitFor(() => expect(submit().disabled).toBe(false));
+  fireEvent.click(submit());
+  await waitFor(() => expect(submitted).toEqual(["binding-b"]));
+  fireEvent.change(selector, { target: { value: "binding-a" } });
+  expect(submit().disabled).toBe(true);
+});
+
+test("reuses a pending submission key after remounting inside the same session", async () => {
+  const session = { requests: new Map<string, string>(), abort: new AbortController() };
+  const keys: string[] = [];
+  const openRun = vi.fn();
+  vi.stubGlobal("fetch", vi.fn(async (path: string, options: RequestInit) => {
+    if (path.endsWith("/profiles")) return Response.json([
+      { revision: "profile", name: "CPU", instance: "local", environment: "host" },
+    ]);
+    if (path.endsWith("/runs")) {
+      keys.push(JSON.parse(String(options.body)).request_key);
+      if (keys.length === 1) throw new Error("Response lost");
+      return Response.json({ id: "run-1" });
+    }
+    return Response.json([]);
+  }));
+  const panel = () => (
+    <TrainingInputs token="test-token" workflow="xgboost" configuration="{}" openRun={openRun}
+      session={session} sdkDraft='{"train":{"fixture":true}}' />
+  );
+  const first = render(panel());
+  fireEvent.change(await screen.findByLabelText("Runtime profile"), { target: { value: "profile" } });
+  fireEvent.click(screen.getByRole("button", { name: "Submit training" }));
+  await screen.findByRole("alert");
+  first.unmount();
+  render(panel());
+  fireEvent.change(await screen.findByLabelText("Runtime profile"), { target: { value: "profile" } });
+  fireEvent.click(screen.getByRole("button", { name: "Submit training" }));
+  await waitFor(() => expect(openRun).toHaveBeenCalledWith("run-1"));
+  expect(keys).toEqual([keys[0], keys[0]]);
+});
+
 test("saves a dataset with the selected source revision and authorized projection", async () => {
   const calls: [string, RequestInit][] = [];
   const responses = {
@@ -156,7 +255,7 @@ test("keeps algorithm JSON across workspaces and clears it on disconnect", async
     .toEqual(algorithm.example);
 });
 
-test("probes the historical revision from a loaded training binding", async () => {
+test("probes the historical revision and the selected X-Learner dependencies", async () => {
   const historical = { revision: "a1111111-dataset", name: "Events", columns: ["first", "label"] };
   const current = { ...historical, revision: "b2222222-dataset" };
   const binding = { revision: "binding-v1", roles: {
@@ -180,7 +279,7 @@ test("probes the historical revision from a loaded training binding", async () =
     throw new Error(`Unexpected request ${path}`);
   }));
 
-  render(<TrainingInputs token="test-token" workflow="xgboost" configuration="{}" />);
+  render(<TrainingInputs token="test-token" workflow="x_learner" configuration="{}" />);
   fireEvent.change(await screen.findByLabelText("Saved input binding"), { target: { value: binding.revision } });
   fireEvent.click(screen.getByRole("button", { name: "Load input binding" }));
   await screen.findByDisplayValue("first");
@@ -192,6 +291,8 @@ test("probes the historical revision from a loaded training binding", async () =
   fireEvent.click(screen.getByRole("button", { name: "Check Worker read" }));
   await screen.findByText("Worker read completed.");
   expect(JSON.parse(bodies[0]).dataset_revision).toBe(historical.revision);
+  expect(JSON.parse(bodies[0]).algorithm).toBe("x_learner");
+  expect(screen.getByText("X-Learner dependency")).toBeTruthy();
 });
 
 test("ignores a delayed binding response after disconnecting and reconnecting", async () => {

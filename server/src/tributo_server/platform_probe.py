@@ -16,12 +16,35 @@ _TIMEOUT = 30
 _WORKER_PACKAGE = Path(__file__).with_name("tributo_platform_worker")
 
 
+class RayJobNotFound(RuntimeError):
+    """The Ray Jobs endpoint explicitly reported a missing submission."""
+
+
 class ProbeClient(JobSubmissionClient):
     """Use Ray's client with an HTTP deadline on each API call."""
 
     def _do_request(self, method: str, endpoint: str, **kwargs: Any) -> Response:
         kwargs.setdefault("timeout", (3, 5))
-        return cast(Response, super()._do_request(method, endpoint, **kwargs))
+        response = cast(Response, super()._do_request(method, endpoint, **kwargs))
+        submission = endpoint.removeprefix("/api/jobs/")
+        if (
+            method == "GET"
+            and endpoint.startswith("/api/jobs/")
+            and submission
+            and "/" not in submission
+            and response.status_code == 404
+            and response.text.strip() == f"Job {submission} does not exist"
+        ):
+            raise RayJobNotFound("Ray does not have a record for this submission.")
+        return response
+
+    def cluster_id(self) -> str:
+        response = self._do_request("GET", "/cluster_id")
+        response.raise_for_status()
+        value = response.json()["data"]["clusterId"]
+        if not isinstance(value, str) or not value:
+            raise ValueError("Ray did not report a cluster identity.")
+        return value
 
 
 def probe(dashboard: str, payload: ProbeRequest) -> ProbeEvidence:
