@@ -37,9 +37,10 @@ body:
 
   - type: textarea
     attributes:
-      label: Reproduction script
+      label: Steps to reproduce
       description: >
-        Provide a narrow, reproducible script or command sequence. For algorithm issues,
+        Describe the steps that trigger the issue. You can list actions in Studio,
+        provide a sequence of commands, or share a minimal script. For algorithm issues,
         include input shape, relevant configuration, execution profile, and worker count
         when applicable. Remove credentials and sensitive data.
       placeholder: Include any setup steps or fixtures needed to reproduce the issue.
