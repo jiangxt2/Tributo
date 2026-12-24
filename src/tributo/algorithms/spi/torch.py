@@ -556,15 +556,17 @@ class RayTorchAdapter(ABC):
     @abstractmethod
     def validate_environment(self, context: TorchRuntimeContext) -> None: ...
 
-    @abstractmethod
     def bind_datasets(
         self,
         datasets: Mapping[str, object],
         context: TorchStageContext,
-    ) -> Mapping[str, object]: ...
+    ) -> Mapping[str, object]:
+        """Use Core's stage datasets as supplied unless custom binding is needed."""
+        return datasets
 
-    @abstractmethod
-    def worker_config(self, context: TorchStageContext) -> Mapping[str, object]: ...
+    def worker_config(self, context: TorchStageContext) -> Mapping[str, object]:
+        """Supply optional adapter settings to the worker loop."""
+        return {}
 
     @abstractmethod
     def train_loop_per_worker(

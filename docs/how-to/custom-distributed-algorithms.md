@@ -345,11 +345,26 @@ an explicit `TorchPolicy`, you can omit the builder's `metric_reducers` and
 use the policy's values. The recipe's `metric_plan()` must agree with the
 policy. Existing plugins can keep passing explicit reducers. Tune objective
 direction, required dataset roles, and intermediate reporting are separate
-from distributed reduction.
+from distributed reduction. Recipe losses provide explicit numerators and
+normalizers. The algorithm package defines any composite reducer, and Core
+owns the collectives and scaling for Recipes.
 
-Use `AlgorithmBuilder.from_torch_adapter()` to register a framework Adapter.
-Losses provide explicit numerators and normalizers. The algorithm package
-defines any composite reducer, and Core owns the collectives and scaling.
+Use `AlgorithmBuilder.from_torch_adapter()` with a `TorchPolicy` whose
+`loop_owner` is `"adapter"`. Omit the builder's `metric_reducers` to inherit
+the policy's values. Explicit reducers must still agree with the policy after
+normalization, and the Adapter's `metric_plan()` must agree at runtime.
+
+By default, `bind_datasets()` returns the role datasets supplied by Core and
+`worker_config()` returns an empty mapping. Override these hooks for custom
+data binding or Worker settings such as sampling parameters. Core validates
+the returned datasets and Worker settings. The Adapter supplies environment
+validation, the Worker training loop, and the metric plan.
+
+Use `report_torch_checkpoint()` or, for partitioned graph input,
+`report_torch_graph_checkpoint()` to report checkpoints from the Worker loop.
+For model delivery, use `checkpoint_source()` to select the checkpoint and
+`artifact_plan()` and `open_export_source()` to describe and open the model
+source. A training-only run does not publish a Bundle.
 
 The complete independent package used by conformance lives under
 the installed algorithm Wheel. It contains no Tributo private Runtime import,

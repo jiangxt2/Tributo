@@ -363,7 +363,7 @@ class AlgorithmBuilder:
         implementation_version: str,
         adapter: str,
         environment: EnvironmentSpec,
-        metric_reducers: Mapping[str, MetricReduction],
+        metric_reducers: Mapping[str, MetricReduction] | None = None,
         supported_worker_range: WorkerRange,
         supported_execution_profiles: tuple[ExecutionProfile, ...],
         resources_per_worker: WorkerResources,
@@ -382,7 +382,11 @@ class AlgorithmBuilder:
         contract_bindings: ContractBindingSet | None = None,
         descriptor_api_version: int = 2,
     ) -> DistributedAlgorithmDescriptor:
-        """Build a registration for a framework-owned ``RayTorchAdapter``."""
+        """Build a registration for a framework-owned ``RayTorchAdapter``.
+
+        When omitted, metric reducers come from the adapter's Torch policy.
+        Explicit reducers must agree with the policy after normalization.
+        """
         if policy.loop_owner != "adapter":
             raise AlgorithmConfigurationError(
                 "Torch adapter registrations require policy.loop_owner='adapter'"
