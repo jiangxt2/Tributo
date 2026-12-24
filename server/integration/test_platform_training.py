@@ -2,6 +2,7 @@
 
 import asyncio
 import os
+import socket
 import sys
 import time
 from pathlib import Path
@@ -22,6 +23,12 @@ from tributo_server.tributo_platform_worker.contracts import Deployment, Profile
 from tributo.exporting.bundle_reader import BundleReader
 from tributo.exporting.models import BundleRef
 from tributo.exporting.runtime import BundleModelLoader
+
+
+def _free_port() -> int:
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        return listener.getsockname()[1]
 
 
 @pytest.fixture(scope="module")
@@ -47,6 +54,7 @@ def deployment(tmp_path_factory):
                     "dashboard": "http://127.0.0.1",
                     "instance": "local-demo",
                     "environment": "host-cpu",
+                    "kind": "local",
                 }
             },
         }
@@ -54,6 +62,7 @@ def deployment(tmp_path_factory):
     ray_dir = os.environ["TRIBUTO_TEST_RAY_TMPDIR"]
     with pytest.MonkeyPatch.context() as env:
         env.setenv("RAY_TMPDIR", ray_dir)
+        env.setenv("RAY_USAGE_STATS_ENABLED", "0")
         env.setenv("PATH", str(Path(sys.executable).parent), prepend=os.pathsep)
         env.setenv("TRIBUTO_PLATFORM_CONFIG", original.model_dump_json())
         env.setenv("TRIBUTO_PLATFORM_INSTANCE", "local-demo")
@@ -64,6 +73,7 @@ def deployment(tmp_path_factory):
                 num_cpus=3,
                 include_dashboard=True,
                 dashboard_port=0,
+                dashboard_agent_listen_port=_free_port(),
                 dashboard_host="127.0.0.1",
                 node_ip_address="127.0.0.1",
                 temp_dir=str(Path(ray_dir) / "ray"),
@@ -126,6 +136,8 @@ async def test_studio_training_delivers_local_file_bundle(
                 .raise_for_status()
                 .json()
             )
+            assert profile["kind"] == "local"
+            assert profile["prediction_available"] is True
             config = {
                 "data": {"label_col": "label"},
                 "model": {"objective": "binary:logistic"},

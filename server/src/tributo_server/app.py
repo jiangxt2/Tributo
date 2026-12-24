@@ -1,10 +1,10 @@
-"""Serve Studio and the authenticated catalog API on a local origin."""
+"""Serve Studio and its API on a local origin."""
 
 import argparse
 import hmac
 import os
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, get_args
 
 import uvicorn
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
@@ -22,9 +22,26 @@ from .platform_api import platform_routes
 from .platform_store import PlatformStore, migrate, postgres_engine
 from .tributo_platform_worker.contracts import (
     Deployment,
+    Dialect,
     PlatformError,
     read_deployment,
 )
+
+
+def require_local_preview_request(request: Request) -> None:
+    client = request.client
+    if client is None or client.host not in {"127.0.0.1", "::1"}:
+        raise HTTPException(403, "Local preview requires a loopback connection.")
+
+    origin = request.headers.get("origin")
+    own_origin = f"{request.url.scheme}://{request.url.netloc}"
+    fetch_site = request.headers.get("sec-fetch-site")
+    if (origin is not None and origin != own_origin) or fetch_site not in {
+        None,
+        "none",
+        "same-origin",
+    }:
+        raise HTTPException(403, "Local preview requires a same-origin request.")
 
 
 def create_app(
@@ -33,8 +50,9 @@ def create_app(
     *,
     store: PlatformStore | None = None,
     deployment: Deployment | None = None,
+    local_preview: bool = False,
 ) -> FastAPI:
-    if (
+    if not local_preview and (
         not access_token
         or not access_token.isascii()
         or any(char.isspace() for char in access_token)
@@ -54,7 +72,19 @@ def create_app(
 
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1"])
-    api = APIRouter(prefix="/api", dependencies=[Depends(require_token)])
+    preview_dependencies = (
+        [Depends(require_local_preview_request)] if local_preview else []
+    )
+    api = APIRouter(
+        prefix="/api",
+        dependencies=preview_dependencies
+        if local_preview
+        else [Depends(require_token)],
+    )
+
+    @app.get("/api/session", dependencies=preview_dependencies)
+    def session() -> dict[str, bool]:
+        return {"local_preview": local_preview}
 
     @app.exception_handler(RequestValidationError)
     async def invalid_body(
@@ -78,15 +108,18 @@ def create_app(
             raise HTTPException(404, "Algorithm not found.") from exc
 
     @api.get("/capabilities")
-    def capabilities() -> dict[str, bool | str]:
+    def capabilities() -> dict[str, bool | str | tuple[str, ...]]:
         return {
             **(
-                {"platform_metadata": True}
+                {"platform_metadata": True, "managed_source_types": get_args(Dialect)}
                 if store is not None and deployment is not None
                 else {}
             ),
             "catalog": True,
             "config_validation": True,
+            "preferences_storage": "project"
+            if store is not None and deployment is not None
+            else "browser",
             "submit": store is not None
             and deployment is not None
             and bool(deployment.clusters),
@@ -94,7 +127,10 @@ def create_app(
                 {"batch_prediction": True}
                 if store is not None
                 and deployment is not None
-                and deployment.clusters
+                and any(
+                    target.supports_local_prediction
+                    for target in deployment.clusters.values()
+                )
                 and deployment.prediction_output is not None
                 else {}
             ),
@@ -134,6 +170,11 @@ def main() -> None:
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--migrate", action="store_true")
     mode.add_argument("--controller", action="store_true")
+    mode.add_argument(
+        "--local-preview",
+        action="store_true",
+        help="Allow same-origin access on loopback without a token.",
+    )
     parser.add_argument("--port", type=int, default=8080)
     args = parser.parse_args()
     url = os.environ.get("TRIBUTO_PLATFORM_DATABASE_URL")
@@ -174,6 +215,7 @@ def main() -> None:
             args.studio_dist,
             store=store,
             deployment=deployment,
+            local_preview=args.local_preview,
         )
     except ValueError as exc:
         parser.error(str(exc))

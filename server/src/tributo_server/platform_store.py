@@ -7,7 +7,7 @@ from uuid import UUID, uuid4
 import sqlalchemy as sa
 from alembic import command
 from alembic.config import Config
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import JSONB, insert
 
 from .tributo_platform_worker.contracts import PlatformError
 
@@ -28,6 +28,12 @@ revisions = sa.Table(
     sa.Column("revision", sa.Uuid, primary_key=True),
     sa.Column("entity", sa.Uuid, nullable=False),
     sa.Column("payload", JSONB, nullable=False),
+)
+preferences = sa.Table(
+    "platform_preferences",
+    metadata,
+    sa.Column("project", sa.String(128), primary_key=True),
+    sa.Column("settings", JSONB, nullable=False),
 )
 
 
@@ -56,6 +62,30 @@ class PlatformStore:
     def __init__(self, engine: sa.Engine, project: str) -> None:
         self.engine = engine
         self.project = project
+
+    def read_preferences(self) -> dict[str, Any]:
+        with self.engine.connect() as connection:
+            return (
+                connection.scalar(
+                    sa.select(preferences.c.settings).where(
+                        preferences.c.project == self.project
+                    )
+                )
+                or {}
+            )
+
+    def update_preferences(self, changes: dict[str, Any]) -> dict[str, Any]:
+        if not changes:
+            return self.read_preferences()
+        statement = insert(preferences).values(project=self.project, settings=changes)
+        statement = statement.on_conflict_do_update(
+            index_elements=[preferences.c.project],
+            set_={
+                "settings": preferences.c.settings.op("||")(statement.excluded.settings)
+            },
+        ).returning(preferences.c.settings)
+        with self.engine.begin() as connection:
+            return connection.execute(statement).scalar_one()
 
     def save(
         self, kind: str, payload: dict[str, Any], *, entity: UUID | None = None
@@ -107,6 +137,31 @@ class PlatformStore:
         if row is None:
             raise PlatformError("The selected revision was not found.", 404)
         return {**row.payload, "id": row.entity, "revision": row.revision}
+
+    def revision_ids(self, kind: str, entity: UUID) -> list[UUID]:
+        with self.engine.connect() as connection:
+            return list(
+                connection.scalars(
+                    sa.select(revisions.c.revision)
+                    .join(
+                        entities,
+                        sa.and_(
+                            entities.c.project == revisions.c.project,
+                            entities.c.kind == revisions.c.kind,
+                            entities.c.id == revisions.c.entity,
+                        ),
+                    )
+                    .where(
+                        revisions.c.project == self.project,
+                        revisions.c.kind == kind,
+                        revisions.c.entity == entity,
+                    )
+                    .order_by(
+                        (revisions.c.revision == entities.c.head).desc(),
+                        revisions.c.revision,
+                    )
+                )
+            )
 
     def list(self, kind: str) -> list[dict[str, Any]]:
         with self.engine.connect() as connection:

@@ -136,7 +136,7 @@ class RunStore:
             )
         return run, list(history)
 
-    def list(self) -> list[Mapping[str, Any]]:
+    def list(self, *, dataset_revision: UUID | None = None) -> list[Mapping[str, Any]]:
         latest = (
             self._select_attempts(runs.c.id)
             .with_only_columns(attempts.c.state)
@@ -144,13 +144,27 @@ class RunStore:
             .limit(1)
             .scalar_subquery()
         )
+        query = sa.select(runs, latest.label("state")).where(
+            runs.c.project == self.project, self._kind()
+        )
+        if dataset_revision is not None:
+            revision = str(dataset_revision)
+            related = sa.or_(
+                *(
+                    attempts.c.execution["inputs"][role]["mapping"]["revision"].astext
+                    == revision
+                    for role in ("train", "validation")
+                )
+            )
+            query = query.where(
+                self._select_attempts(runs.c.id).where(related).exists()
+            )
         with self.engine.connect() as connection:
             return list(
                 connection.execute(
-                    sa.select(runs, latest.label("state"))
-                    .where(runs.c.project == self.project, self._kind())
-                    .order_by(runs.c.created_at.desc(), runs.c.id.desc())
-                    .limit(100)
+                    query.order_by(runs.c.created_at.desc(), runs.c.id.desc()).limit(
+                        100
+                    )
                 ).mappings()
             )
 

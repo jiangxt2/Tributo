@@ -57,10 +57,57 @@ async def test_catalog_and_studio_share_the_local_origin(tmp_path: Path) -> None
         base_url="http://127.0.0.1",
     ) as client:
         assert (await client.get("/")).text == "<h1>Studio</h1>"
+        assert (await client.get("/api/session")).json() == {"local_preview": False}
         assert (await client.get("/api/algorithms")).status_code == 401
         assert (
             await client.get("/", headers={"Host": "example.org"})
         ).status_code == 400
+
+
+async def test_local_preview_accepts_only_loopback_and_same_origin() -> None:
+    app = create_app("", local_preview=True)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app, client=("127.0.0.1", 9000)),
+        base_url="http://127.0.0.1:8080",
+    ) as client:
+        assert (await client.get("/api/session")).json() == {"local_preview": True}
+        assert (await client.get("/api/capabilities")).status_code == 200
+        assert (
+            await client.get(
+                "/api/algorithms",
+                headers={
+                    "Origin": "http://127.0.0.1:8080",
+                    "Sec-Fetch-Site": "same-origin",
+                },
+            )
+        ).status_code == 200
+        for headers in (
+            {"Origin": "http://127.0.0.1:9000"},
+            {"Origin": "null"},
+            {"Sec-Fetch-Site": "cross-site"},
+        ):
+            assert (
+                await client.get("/api/capabilities", headers=headers)
+            ).status_code == 403
+        assert (
+            await client.post(
+                "/api/algorithms/xgboost/validate",
+                json={},
+                headers={"Origin": "http://127.0.0.1:9000"},
+            )
+        ).status_code == 403
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app, client=("192.0.2.10", 9000)),
+        base_url="http://127.0.0.1:8080",
+    ) as client:
+        assert (await client.get("/api/session")).status_code == 403
+        assert (await client.get("/api/capabilities")).status_code == 403
+
+
+def test_token_is_required_unless_local_preview_is_explicit() -> None:
+    with pytest.raises(ValueError, match="TRIBUTO_STUDIO_TOKEN"):
+        create_app("")
 
 
 async def test_catalog_projects_sdk_facts_without_a_running_cluster(
@@ -81,6 +128,7 @@ async def test_catalog_projects_sdk_facts_without_a_running_cluster(
     assert (await client.get("/api/capabilities")).json() == {
         "catalog": True,
         "config_validation": True,
+        "preferences_storage": "browser",
         "submit": False,
         "runtime": "unchecked",
     }

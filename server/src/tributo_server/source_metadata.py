@@ -115,7 +115,7 @@ def list_columns(
     rows = _bounded(
         _query(
             target,
-            "SELECT COLUMN_NAME, COLUMN_TYPE FROM information_schema.COLUMNS "
+            "SELECT COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE FROM information_schema.COLUMNS "
             f"WHERE TABLE_SCHEMA = %s AND TABLE_NAME = %s AND {doris_filter} "
             "ORDER BY ORDINAL_POSITION LIMIT 257",
             "SELECT name, type FROM system.columns "
@@ -129,9 +129,20 @@ def list_columns(
             return ()
         raise PlatformError("No visible columns for the selected table.", 404)
     columns = []
-    for name, kind in rows:
+    for name, kind, *flags in rows:
+        nullable = None
+        if target.dialect == "doris" and flags:
+            nullable = {"YES": True, "NO": False}.get(str(flags[0]).upper())
+        elif target.dialect == "clickhouse":
+            data_type = str(kind).strip()
+            if data_type.startswith("LowCardinality("):
+                data_type = data_type[len("LowCardinality(") :].lstrip()
+            if data_type.startswith("Nullable("):
+                nullable = True
+            elif not data_type.startswith("SimpleAggregateFunction("):
+                nullable = False
         with suppress(ValidationError):
-            columns.append(Column(name=name, type=kind))
+            columns.append(Column(name=name, type=kind, nullable=nullable))
     if not columns and not (prefix or selected):
         raise PlatformError("The selected table has no supported column names.", 422)
     return tuple(columns)

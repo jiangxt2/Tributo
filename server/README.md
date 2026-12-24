@@ -24,6 +24,15 @@ trusted users and install only trusted SDK algorithm packages. The four
 catalog and validation endpoints require the local access token. Studio keeps
 the token in memory for the connection.
 
+For a trusted preview on your own machine, start Studio on loopback with
+`--local-preview`. The page connects automatically at
+<http://127.0.0.1:8080>. The preview API accepts loopback clients and
+same-origin browser requests. Use this mode for a local workspace you control.
+
+```sh
+server/.venv/bin/tributo-server --studio-dist studio/dist --local-preview
+```
+
 The SDK and CLI can be installed independently using the SDK wheel. Studio
 uses the SDK registry and configuration contracts to browse algorithms and
 validate configurations. The XGBoost example's Bundle and Ray storage paths
@@ -156,6 +165,24 @@ profile and an independent local Parquet test set. Select a model version or ali
 and supply the SDK input and output bindings. The platform fixes the version
 when the run is submitted, and every retry writes to a new attempt directory.
 Use the listed Parquet files for the completed result.
+
+## Studio execution targets
+
+Set `kind` to `local` or `ray_cluster` on a deployment-owned entry in
+`clusters`. Both use the configured Ray Jobs `dashboard`. An existing Jobs
+endpoint hosted on Kubernetes uses `ray_cluster`. Older Jobs configurations
+remain usable. Runtime displays the configured target types. The Predictions
+page lists profiles with a loopback Jobs endpoint when `prediction_output`
+is configured. See [the SDK guide](../docs/how-to/kuberay-submission.md) for
+native RayJob submission.
+
+## Studio preferences
+
+Use the fixed language and theme controls in the Studio header. Studio defaults
+to English and the system theme. In a platform deployment, preferences are shared by the
+project and restored when Studio reconnects. Run `tributo-server --migrate`
+before using this feature. Catalog-only deployments store preferences in the
+current browser.
 
 ## Targeted verification
 

@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
-import { DataWorkspace, PredictionWorkspace, RuntimeWorkspace, TrainingInputs } from "./platform";
+import { DataWorkspace, PredictionWorkspace, RuntimeWorkspace, TrainingInputs, TrainingRuns } from "./platform";
 import { Studio } from "./main";
 
 afterEach(() => {
@@ -21,7 +21,10 @@ test("shows a slow prediction result without restarting the detail request", asy
       versions: [{ id: "version-1", algorithm: "xgboost", batch_supported: true }],
       aliases: { current: "version-1" },
     });
-    if (path.endsWith("/profiles")) return Response.json([{ revision: "profile-1", name: "Local" }]);
+    if (path.endsWith("/profiles")) return Response.json([
+      { revision: "profile-1", name: "Local", prediction_available: true },
+      { revision: "profile-2", name: "Remote", prediction_available: false },
+    ]);
     if (path.endsWith("/predictions") && options.method === "POST") {
       submitted.push(JSON.parse(String(options.body)));
       return Response.json({ id: "run-1" });
@@ -40,6 +43,7 @@ test("shows a slow prediction result without restarting the detail request", asy
   render(<PredictionWorkspace token="test-token" session={{ requests: new Map(), abort: new AbortController() }} />);
   await screen.findByRole("option", { name: "Alias · current" });
   await screen.findByRole("option", { name: "Local" });
+  expect(screen.queryByRole("option", { name: "Remote" })).toBeNull();
   fireEvent.change(screen.getByLabelText("Model or alias"), { target: { value: "current" } });
   fireEvent.change(screen.getByLabelText("Runtime profile"), { target: { value: "profile-1" } });
   fireEvent.change(screen.getByLabelText("Local test Parquet path"), { target: { value: "/tmp/test.parquet" } });
@@ -97,11 +101,12 @@ test("reuses an accepted prediction key after reopening the page and reformattin
   }));
 
   render(<Studio />);
-  fireEvent.change(screen.getByLabelText("Local access token"), { target: { value: "test-token" } });
+  fireEvent.change(await screen.findByLabelText("Local access token"), { target: { value: "test-token" } });
   fireEvent.click(screen.getByRole("button", { name: "Connect" }));
 
   async function submitPrediction(input: string) {
-    fireEvent.click(await screen.findByRole("button", { name: "Predictions" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Models" }));
+    fireEvent.click(await screen.findByRole("tab", { name: "Predictions" }));
     await screen.findByRole("option", { name: /xgboost/ });
     await screen.findByRole("option", { name: "Local" });
     fireEvent.change(screen.getByLabelText("Model or alias"), { target: { value: "version-1" } });
@@ -228,17 +233,21 @@ test("reuses a pending submission key after remounting inside the same session",
 
 test("saves a dataset with the selected source revision and authorized projection", async () => {
   const calls: [string, RequestInit][] = [];
+  const saved = { id: "signals", revision: "signals-v1", name: "Signals",
+    source_revision: "source-v1", table: "events", columns: ["signal"] };
   const responses = {
     "/api/platform/targets": { sources: ["doris"], clusters: [] },
     "/api/platform/sources": [{ id: "source", revision: "source-v1", name: "Events", target: "doris" }],
     "/api/platform/sources/source-v1/tables?prefix=": ["events"],
     "/api/platform/sources/source-v1/tables/events/columns?prefix=": [{ name: "signal", type: "Int64" }],
     "/api/platform/datasets": [],
+    "/api/platform/datasets/signals-v1": saved,
+    "/api/platform/datasets/signals-v1/revisions": ["signals-v1"],
     "/api/platform/bindings?workflow=prediction": [],
   };
   vi.stubGlobal("fetch", vi.fn(async (path: keyof typeof responses, options: RequestInit) => {
     calls.push([path, options]);
-    return new Response(JSON.stringify(options.method === "POST" ? {} : responses[path]), { status: 200 });
+    return new Response(JSON.stringify(options.method === "POST" ? saved : responses[path]), { status: 200 });
   }));
   render(<DataWorkspace token="test-token" />);
   fireEvent.change(await screen.findByLabelText("Dataset name"), { target: { value: "Signals" } });
@@ -296,13 +305,16 @@ test("refines wide metadata and resaves a fetched filter without rounding", asyn
     if (path.endsWith("/targets")) return Response.json({ sources: ["doris"], clusters: [] });
     if (path.endsWith("/sources")) return Response.json([{ id: "source", revision: "source-v1", name: "Source", target: "doris" }]);
     if (path.endsWith("/datasets")) return Response.json([dataset]);
+    if (path.endsWith("/datasets/data-v1")) return Response.json(dataset);
+    if (path.endsWith("/datasets/data-v1/revisions")) return Response.json(["data-v1"]);
     if (path.includes("/bindings")) return Response.json([]);
     if (path.endsWith("/tables?prefix=ev")) return Response.json(["events"]);
     if (path.endsWith("/columns?prefix=row")) return Response.json([{ name: "row_id", type: "Int64" }]);
     return Response.json({ detail: "Too many results. Narrow the search by name." }, { status: 409 });
   }));
   render(<DataWorkspace token="test-token" />);
-  fireEvent.change(await screen.findByLabelText("Existing dataset"), { target: { value: "data" } });
+  fireEvent.click(await screen.findByRole("button", { name: "Existing" }));
+  fireEvent.click(screen.getByRole("button", { name: "Edit dataset" }));
   await screen.findAllByText("Too many results. Narrow the search by name.");
   fireEvent.change(screen.getByLabelText("Table name prefix"), { target: { value: "ev" } });
   fireEvent.change(screen.getByLabelText("Column name prefix"), { target: { value: "row" } });
@@ -362,17 +374,118 @@ test("keeps algorithm JSON across workspaces and clears it on disconnect", async
     fireEvent.click(screen.getByRole("button", { name: "Connect" }));
   }
   const raw = '{"training":{"num_rounds":2.0},"model":{"seed":9007199254740993}}';
+  await screen.findByLabelText("Local access token");
   connect();
+  await screen.findByRole("heading", { name: "Workspace" });
+  fireEvent.click(screen.getByRole("button", { name: "Algorithms" }));
   await screen.findByText("Registered", { exact: true });
+  fireEvent.click(screen.getByRole("button", { name: "Configure" }));
   fireEvent.change(await screen.findByLabelText("Configuration JSON"), { target: { value: raw } });
   fireEvent.click(screen.getByRole("button", { name: "Data" }));
-  await screen.findByRole("heading", { name: "Datasets" });
+  fireEvent.click(await screen.findByRole("tab", { name: "Sources" }));
+  fireEvent.change(screen.getByLabelText("Connection name"), { target: { value: "Local events" } });
   fireEvent.click(screen.getByRole("button", { name: "Algorithms" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Configure" }));
   expect((await screen.findByLabelText("Configuration JSON") as HTMLTextAreaElement).value).toBe(raw);
-  fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
+  fireEvent.click(screen.getByRole("button", { name: "Data" }));
+  expect((screen.getByLabelText("Connection name") as HTMLInputElement).value).toBe("Local events");
+  fireEvent.click(screen.getByRole("button", { name: "End session" }));
   connect();
+  await screen.findByRole("heading", { name: "Workspace" });
+  fireEvent.click(screen.getByRole("button", { name: "Algorithms" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Configure" }));
   expect(JSON.parse((await screen.findByLabelText("Configuration JSON") as HTMLTextAreaElement).value))
     .toEqual(algorithm.example);
+});
+
+test("opens a recent run from the overview and filters loaded runs by status and ID", async () => {
+  vi.stubGlobal("fetch", vi.fn(async (path: string) => {
+    if (path.endsWith("/capabilities")) return Response.json({ platform_metadata: true, submit: true });
+    if (path.endsWith("/runs")) return Response.json([
+      { id: "finished-1", state: "succeeded", created_at: "2026-12-22T10:00:00Z" },
+      { id: "running-2", state: "running", created_at: "2026-12-21T10:00:00Z" },
+    ]);
+    if (path.endsWith("/runs/finished-1")) return Response.json({ attempts: [] });
+    throw new Error(`Unexpected request ${path}`);
+  }));
+  render(<Studio />);
+  fireEvent.change(await screen.findByLabelText("Local access token"), { target: { value: "local-token" } });
+  fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Open run finished-1" }));
+  await screen.findByRole("heading", { name: "Training run finished" });
+  fireEvent.click(screen.getByRole("button", { name: "Back to runs" }));
+  fireEvent.change(await screen.findByLabelText("Run status"), { target: { value: "running" } });
+  expect(screen.queryByRole("button", { name: "Open run finished-1" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Open run running-2" })).toBeTruthy();
+  fireEvent.change(screen.getByLabelText("Search loaded runs"), { target: { value: "other" } });
+  expect(screen.getByText("No matching runs.")).toBeTruthy();
+});
+
+test("loads only selected completed runs and compares their recorded parameters and metrics", async () => {
+  const requests: string[] = [];
+  const finished = ["first-run", "second-run"];
+  vi.stubGlobal("fetch", vi.fn(async (path: string) => {
+    const created_at = "2026-12-23T10:00:00Z";
+    if (path.endsWith("/runs")) return Response.json([
+      ...finished.map((id) => ({ id, state: "succeeded", created_at })),
+      { id: "running-run", state: "running", created_at },
+    ]);
+    requests.push(path);
+    const rounds = path.endsWith("first-run") ? 3 : 5;
+    return Response.json({ attempts: [{
+      state: "succeeded",
+      comparison: { algorithm: "xgboost", objective: "binary:logistic", rounds, workers: 1,
+        cpus_per_worker: 1, input_revisions: { train: "dataset-v1" } },
+      receipt: { metrics: { "train-logloss": rounds / 10 } },
+    }] });
+  }));
+  render(<TrainingRuns token="test-token" run="" select={() => {}} />);
+  fireEvent.click(await screen.findByRole("checkbox", { name: "Select run first-run" }));
+  expect(screen.queryByRole("checkbox", { name: "Select run running-run" })).toBeNull();
+  expect(requests).toEqual([]);
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select run second-run" }));
+  fireEvent.click(screen.getByRole("button", { name: "Compare selected runs" }));
+  await screen.findByRole("heading", { name: "Run comparison" });
+  expect(screen.getByRole("row", { name: "train-logloss 0.3 0.5" })).toBeTruthy();
+  expect(requests).toEqual(["/api/platform/runs/first-run", "/api/platform/runs/second-run"]);
+});
+
+test("carries a selected dataset into training and a fixed model version into prediction", async () => {
+  const dataset = {
+    id: "dataset", revision: "dataset-v1", name: "Dataset", source_revision: "source-v1",
+    table: "events", columns: ["signal", "label"],
+  };
+  const algorithm = {
+    name: "xgboost", registered: true, capabilities: [], input_views: [],
+    problem_types: [], validated_profiles: [], limitations: [], example: {},
+  };
+  vi.stubGlobal("fetch", vi.fn(async (path: string) => {
+    if (path.endsWith("/session")) return Response.json({ local_preview: true });
+    if (path.endsWith("/capabilities")) return Response.json({
+      catalog: true, platform_metadata: true, submit: true, batch_prediction: true,
+    });
+    if (path.endsWith("/algorithms")) return Response.json([algorithm]);
+    if (path.endsWith("/algorithms/xgboost")) return Response.json(algorithm);
+    if (path.endsWith("/targets")) return Response.json({ sources: [], clusters: [] });
+    if (path.endsWith("/datasets")) return Response.json([dataset]);
+    if (path.endsWith("/datasets/dataset-v1")) return Response.json(dataset);
+    if (path.endsWith("/datasets/dataset-v1/revisions")) return Response.json([dataset.revision]);
+    if (path.endsWith("/models")) return Response.json({ versions: [{
+      id: "version-1", algorithm: "xgboost", batch_supported: true,
+      bundle: { canonical_uri: "/tmp/example" }, metrics: {},
+    }], aliases: {} });
+    return Response.json([]);
+  }));
+  render(<Studio />);
+  fireEvent.click(await screen.findByRole("button", { name: "Data" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Dataset" }));
+  fireEvent.click(screen.getByRole("button", { name: "Train with this dataset" }));
+  expect((await screen.findByLabelText("train dataset") as HTMLSelectElement).value).toBe("dataset-v1");
+  fireEvent.click(screen.getByRole("button", { name: "Models" }));
+  fireEvent.change(await screen.findByLabelText("Model version"), { target: { value: "version-1" } });
+  fireEvent.click(screen.getByRole("button", { name: "Predict with this version" }));
+  await screen.findByRole("option", { name: "xgboost · version-" });
+  expect((screen.getByLabelText("Model or alias") as HTMLSelectElement).value).toBe("version-1");
 });
 
 test("probes the historical revision and the selected X-Learner dependencies", async () => {
@@ -415,6 +528,100 @@ test("probes the historical revision and the selected X-Learner dependencies", a
   expect(screen.getByText("X-Learner dependency")).toBeTruthy();
 });
 
+test("opens the local preview automatically without an authorization header", async () => {
+  const overviewPaths = ["/api/platform/datasets", "/api/platform/profiles", "/api/platform/sources"];
+  const fetch = vi.fn(async (path: string, options: RequestInit) => {
+    if (path.endsWith("/session")) return Response.json({ local_preview: true });
+    if (path.endsWith("/capabilities")) return Response.json({ platform_metadata: true });
+    if (overviewPaths.includes(path)) return Response.json([]);
+    throw new Error(`Unexpected request ${path}`);
+  });
+  vi.stubGlobal("fetch", fetch);
+  render(<Studio />);
+  await screen.findByRole("heading", { name: "Workspace" });
+  expect(screen.queryByLabelText("Local access token")).toBeNull();
+  const paths = fetch.mock.calls.map(([path]) => path);
+  expect(paths.slice(0, 2)).toEqual(["/api/session", "/api/capabilities"]);
+  expect(paths.slice(2).sort()).toEqual(overviewPaths);
+  for (const [, options] of fetch.mock.calls) {
+    expect(new Headers(options.headers).has("Authorization")).toBe(false);
+  }
+});
+
+test("changes language and theme without losing the draft and serializes project preference writes", async () => {
+  const patches: unknown[] = [];
+  let saved = { locale: "en", theme: "system", density: "comfortable", navigation: "expanded" };
+  let releaseFirst!: () => void;
+  const firstResponse = new Promise<void>((resolve) => { releaseFirst = resolve; });
+  const algorithm = {
+    name: "xgboost", registered: true, capabilities: [], input_views: [],
+    problem_types: [], validated_profiles: [], limitations: [], example: {},
+  };
+  vi.stubGlobal("fetch", vi.fn(async (path: string, options: RequestInit) => {
+    if (path.endsWith("/session")) return Response.json({ local_preview: true });
+    if (path.endsWith("/capabilities")) return Response.json({ catalog: true, preferences_storage: "project" });
+    if (path.endsWith("/algorithms")) return Response.json([algorithm]);
+    if (path.endsWith("/algorithms/xgboost")) return Response.json(algorithm);
+    if (path.endsWith("/preferences")) {
+      if (options.method === "PATCH") {
+        const patch = JSON.parse(String(options.body));
+        patches.push(patch);
+        if (patches.length === 1) await firstResponse;
+        saved = { ...saved, ...patch };
+      }
+      return Response.json({ scope: "project", preferences: saved });
+    }
+    throw new Error(`Unexpected request ${path}`);
+  }));
+  const first = render(<Studio />);
+  const raw = '{"model":{"seed":9007199254740993}}';
+  fireEvent.click(await screen.findByRole("button", { name: "Configure" }));
+  fireEvent.change(await screen.findByLabelText("Configuration JSON"), { target: { value: raw } });
+  const chinese = screen.getByRole("button", { name: "简体中文" }) as HTMLButtonElement;
+  await waitFor(() => expect(chinese.disabled).toBe(false));
+  fireEvent.click(chinese);
+  fireEvent.click(screen.getByRole("button", { name: "使用深色主题" }));
+  expect((screen.getByLabelText("配置 JSON") as HTMLTextAreaElement).value).toBe(raw);
+  expect(document.documentElement.lang).toBe("zh-CN");
+  expect(first.container.querySelector(".studio")?.getAttribute("data-theme")).toBe("dark");
+  expect(patches).toEqual([{ locale: "zh-CN" }]);
+  await act(async () => { releaseFirst(); });
+  await waitFor(() => expect(patches).toEqual([{ locale: "zh-CN" }, { theme: "dark" }]));
+  first.unmount();
+  const reopened = render(<Studio />);
+  fireEvent.click(await screen.findByRole("button", { name: "配置" }));
+  await screen.findByLabelText("配置 JSON");
+  expect(reopened.container.querySelector(".studio")?.getAttribute("data-theme")).toBe("dark");
+});
+
+test("restores catalog preferences from the browser without calling the project preferences API", async () => {
+  const key = "tributo.studio.preferences";
+  const storage = new Map([[key, JSON.stringify({
+    locale: "en", theme: "system", density: "compact", navigation: "collapsed",
+  })]]);
+  vi.stubGlobal("localStorage", {
+    getItem: (name: string) => storage.get(name) ?? null,
+    setItem: (name: string, value: string) => storage.set(name, value),
+  });
+  const fetch = vi.fn(async (path: string) => {
+    if (path.endsWith("/session")) return Response.json({ local_preview: true });
+    if (path.endsWith("/capabilities")) return Response.json({ preferences_storage: "browser" });
+    throw new Error(`Unexpected request ${path}`);
+  });
+  vi.stubGlobal("fetch", fetch);
+  const first = render(<Studio />);
+  fireEvent.click(await screen.findByRole("button", { name: "Use light theme" }));
+  expect(JSON.parse(storage.get(key) ?? "{}")).toEqual({ locale: "en", theme: "light" });
+  first.unmount();
+  const reopened = render(<Studio />);
+  const light = await screen.findByRole("button", { name: "Use light theme" });
+  await waitFor(() => expect(light.getAttribute("aria-pressed")).toBe("true"));
+  expect(reopened.container.querySelector(".studio")?.getAttribute("data-theme")).toBe("light");
+  expect(fetch.mock.calls.map(([path]) => path)).toEqual([
+    "/api/session", "/api/capabilities", "/api/session", "/api/capabilities",
+  ]);
+});
+
 test("ignores a delayed binding response after disconnecting and reconnecting", async () => {
   const algorithm = {
     name: "xgboost", registered: true, stability: "stable", capabilities: [], input_views: [],
@@ -449,14 +656,19 @@ test("ignores a delayed binding response after disconnecting and reconnecting", 
     fireEvent.click(screen.getByRole("button", { name: "Connect" }));
   }
 
+  await screen.findByLabelText("Local access token");
   connect("first-token");
+  fireEvent.click(await screen.findByRole("button", { name: "Algorithms" }));
+  fireEvent.click(await screen.findByRole("tab", { name: "Inputs" }));
   fireEvent.change(await screen.findByLabelText("Saved input binding"), { target: { value: binding.revision } });
   fireEvent.click(screen.getByRole("button", { name: "Load input binding" }));
   expect(requestSignal?.aborted).toBe(false);
-  fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
+  fireEvent.click(screen.getByRole("button", { name: "End session" }));
   expect(requestSignal?.aborted).toBe(true);
 
   connect("second-token");
+  fireEvent.click(await screen.findByRole("button", { name: "Algorithms" }));
+  fireEvent.click(await screen.findByRole("tab", { name: "Inputs" }));
   await screen.findByLabelText("train dataset");
   await act(async () => { resolveBinding(Response.json(binding)); });
   expect((screen.getByLabelText("train dataset") as HTMLSelectElement).value).toBe("");

@@ -4,7 +4,6 @@ import hashlib
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
@@ -103,7 +102,7 @@ def prediction_routes(
         model_id, bundle = select_model(body)
         profile = resolve_profile(body.profile_revision)
         target = deployment.clusters[profile.target]
-        if urlsplit(target.dashboard).hostname not in {"localhost", "127.0.0.1", "::1"}:
+        if not target.supports_local_prediction:
             raise PlatformError(
                 "Local predictions require a loopback Ray Jobs target.", 422
             )

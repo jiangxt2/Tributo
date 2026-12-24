@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any, Literal, Self
+from urllib.parse import urlsplit
 from uuid import UUID
 
 from pydantic import (
@@ -63,11 +64,23 @@ class SourceTarget(PlatformModel):
         return self
 
 
+TargetKind = Literal["local", "ray_cluster"]
+
+
 class ClusterTarget(PlatformModel):
     dashboard: str
+    kind: TargetKind | None = None
     instance: Name
     environment: Name
     retain_training_jobs: bool = False
+
+    @property
+    def supports_local_prediction(self) -> bool:
+        return urlsplit(self.dashboard).hostname in {"localhost", "127.0.0.1", "::1"}
+
+    @property
+    def runtime_kind(self) -> TargetKind:
+        return self.kind or "ray_cluster"
 
 
 class Deployment(PlatformModel):
@@ -154,6 +167,7 @@ def worker_source(
 class Column(PlatformModel):
     name: Identifier
     type: str
+    nullable: bool | None = None
 
 
 class DatasetInput(PlatformModel):
@@ -195,6 +209,8 @@ class RuntimeProfile(ProfileInput):
     revision: UUID
     instance: Name
     environment: Name
+    kind: TargetKind | None = None
+    prediction_available: bool | None = None
 
 
 class MappingInput(PlatformModel):

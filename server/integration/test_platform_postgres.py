@@ -1,5 +1,6 @@
 """Integration tests against a disposable PostgreSQL database."""
 
+import asyncio
 import json
 import os
 from concurrent.futures import ThreadPoolExecutor
@@ -12,13 +13,98 @@ import pytest
 import sqlalchemy as sa
 from tributo_server import source_metadata
 from tributo_server.app import create_app
-from tributo_server.platform_store import PlatformStore, migrate, postgres_engine
+from tributo_server.platform_store import (
+    PlatformStore,
+    migrate,
+    postgres_engine,
+    preferences,
+)
 from tributo_server.run_store import AttemptSpec, RunStore, attempts
 from tributo_server.tributo_platform_worker.contracts import (
     Column,
     Deployment,
     PlatformError,
 )
+
+
+@pytest.mark.asyncio
+async def test_studio_preferences_persist_partial_updates_per_project():
+    url = os.environ["TRIBUTO_TEST_PLATFORM_POSTGRES"]
+    project = "preferences_" + uuid4().hex
+    other_project = project + "_other"
+    route = "/api/platform/preferences"
+    defaults = {
+        "locale": "en",
+        "theme": "system",
+        "density": "comfortable",
+        "navigation": "expanded",
+    }
+    token = "test-token"
+    headers = {"Authorization": f"Bearer {token}"}
+
+    def client(engine, name, *, authenticated=True):
+        return httpx.AsyncClient(
+            transport=httpx.ASGITransport(
+                app=create_app(
+                    token,
+                    store=PlatformStore(engine, name),
+                    deployment=Deployment(project=name, sources={}),
+                )
+            ),
+            base_url="http://localhost",
+            headers=headers if authenticated else {},
+        )
+
+    engine = postgres_engine(url)
+    restarted = postgres_engine(url)
+    migrated = False
+    try:
+        migrate(engine)
+        migrated = True
+        async with client(engine, project, authenticated=False) as anonymous:
+            assert (
+                await anonymous.patch(route, json={"theme": "dark"})
+            ).status_code == 401
+
+        async with client(engine, project) as first:
+            initial = (await first.get(route)).raise_for_status().json()
+            assert initial == {"scope": "project", "preferences": defaults}
+            for invalid in (
+                {"theme": "invalid"},
+                {"locale": None},
+                {"token": "ignored"},
+            ):
+                assert (await first.patch(route, json=invalid)).status_code == 422
+            for response in await asyncio.gather(
+                first.patch(route, json={"theme": "dark", "navigation": "collapsed"}),
+                first.patch(route, json={"locale": "zh-CN", "density": "compact"}),
+            ):
+                response.raise_for_status()
+
+        async with client(restarted, project) as second:
+            restored = (await second.get(route)).raise_for_status().json()
+            assert restored == {
+                "scope": "project",
+                "preferences": {
+                    "locale": "zh-CN",
+                    "theme": "dark",
+                    "density": "compact",
+                    "navigation": "collapsed",
+                },
+            }
+
+        async with client(restarted, other_project) as other:
+            assert (await other.get(route)).raise_for_status().json() == initial
+    finally:
+        if migrated:
+            with engine.begin() as connection:
+                connection.execute(
+                    preferences.delete().where(
+                        preferences.c.project.in_([project, other_project])
+                    )
+                )
+        engine.dispose()
+        restarted.dispose()
 
 
 @pytest.mark.asyncio

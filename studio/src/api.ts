@@ -6,6 +6,10 @@ export interface FormSchema {
   title?: string;
   description?: string;
   properties?: Record<string, FormSchema>;
+  suggestions?: string[];
+  minimum?: number;
+  maximum?: number;
+  advanced?: boolean;
 }
 
 export interface Algorithm {
@@ -37,6 +41,8 @@ export interface Capabilities {
   submit: boolean;
   runtime: "unchecked";
   platform_metadata?: boolean;
+  managed_source_types?: string[];
+  preferences_storage?: "project" | "browser";
 }
 
 export interface Validation {
@@ -49,7 +55,10 @@ export async function api<T>(token: string, path: string, options: RequestInit =
   try {
     response = await fetch(`/api${path}`, {
       ...options,
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+      headers: {
+        "Content-Type": "application/json",
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
       cache: "no-store",
     });
   } catch {

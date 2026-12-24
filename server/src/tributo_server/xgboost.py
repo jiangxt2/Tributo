@@ -15,13 +15,61 @@ XGBOOST_FORM: dict[str, Any] = {
         "model": {
             "type": "object",
             "title": "Model",
-            "properties": {"objective": {"type": "string", "title": "Objective"}},
+            "properties": {
+                "objective": {
+                    "type": "string",
+                    "title": "Objective",
+                    "suggestions": [
+                        "binary:logistic",
+                        "multi:softprob",
+                        "reg:squarederror",
+                    ],
+                },
+                "eval_metric": {
+                    "type": "string",
+                    "title": "Evaluation metric",
+                    "suggestions": ["logloss", "mlogloss", "auc", "rmse", "mae"],
+                },
+                "max_depth": {"type": "integer", "title": "Max depth", "minimum": 0},
+                "learning_rate": {
+                    "type": "number",
+                    "title": "Learning rate",
+                    "minimum": 0,
+                    "maximum": 1,
+                },
+                "subsample": {
+                    "type": "number",
+                    "title": "Subsample",
+                    "minimum": 0,
+                    "maximum": 1,
+                },
+            },
         },
         "training": {
             "type": "object",
             "title": "Training",
             "properties": {
-                "num_rounds": {"type": "integer", "title": "Boosting rounds"}
+                "num_rounds": {
+                    "type": "integer",
+                    "title": "Boosting rounds",
+                    "minimum": 1,
+                },
+            },
+        },
+        "output": {
+            "type": "object",
+            "title": "Output",
+            "advanced": True,
+            "properties": {
+                "bundle_uri": {"type": "string", "title": "Bundle location"}
+            },
+        },
+        "ray": {
+            "type": "object",
+            "title": "Ray Train storage",
+            "advanced": True,
+            "properties": {
+                "storage_path": {"type": "string", "title": "Checkpoint path"}
             },
         },
     },

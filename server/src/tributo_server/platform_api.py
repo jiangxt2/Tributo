@@ -20,6 +20,7 @@ from .tributo_platform_worker.contracts import (
     DatasetInput,
     DatasetRevision,
     Deployment,
+    Dialect,
     Identifier,
     PlatformError,
     PlatformModel,
@@ -34,6 +35,7 @@ from .tributo_platform_worker.contracts import (
 class SourceSummary(SourceInput):
     id: UUID
     revision: UUID
+    dialect: Dialect | None = None
 
 
 class DatasetRecord(DatasetRevision):
@@ -57,8 +59,33 @@ class RuntimeCheck(PlatformModel):
     cpus_per_worker: float = Field(default=1, gt=0, le=1024)
 
 
+class StudioPreferences(PlatformModel):
+    locale: Literal["en", "zh-CN"] = "en"
+    theme: Literal["light", "dark", "system"] = "system"
+    density: Literal["compact", "comfortable"] = "comfortable"
+    navigation: Literal["expanded", "collapsed"] = "expanded"
+
+
+class StudioPreferenceResponse(PlatformModel):
+    scope: Literal["project"] = "project"
+    preferences: StudioPreferences
+
+
 def platform_routes(store: PlatformStore, deployment: Deployment) -> APIRouter:
     router = APIRouter(prefix="/platform")
+
+    @router.get("/preferences")
+    def get_preferences() -> StudioPreferenceResponse:
+        return StudioPreferenceResponse(
+            preferences=StudioPreferences.model_validate(store.read_preferences())
+        )
+
+    @router.patch("/preferences")
+    def update_preferences(body: StudioPreferences) -> StudioPreferenceResponse:
+        updated = store.update_preferences(body.model_dump(exclude_unset=True))
+        return StudioPreferenceResponse(
+            preferences=StudioPreferences.model_validate(updated)
+        )
 
     def source(revision: UUID) -> SourceRevision:
         value = SourceRevision.model_validate(store.read("source", revision))
@@ -75,24 +102,50 @@ def platform_routes(store: PlatformStore, deployment: Deployment) -> APIRouter:
             )
         }
         for column in value.schema_columns:
-            if actual.get(column.name) != column:
+            observed = actual.get(column.name)
+            if (
+                observed is None
+                or observed.type != column.type
+                or (
+                    column.nullable is not None
+                    and observed.nullable is not None
+                    and column.nullable != observed.nullable
+                )
+            ):
                 raise PlatformError(
                     f"Column {column.name} is missing or changed. Confirm the schema in a new revision."
                 )
         return value
 
     @router.get("/targets")
-    def targets() -> dict[str, list[str]]:
+    def targets() -> dict[str, Any]:
         return {
             "sources": sorted(deployment.sources),
             "clusters": sorted(deployment.clusters),
+            **(
+                {
+                    "runtime_kinds": {
+                        name: target.runtime_kind
+                        for name, target in deployment.clusters.items()
+                    }
+                }
+                if deployment.clusters
+                else {}
+            ),
         }
 
     @router.get("/sources")
     def sources() -> list[SourceSummary]:
         return [
             SourceSummary.model_validate(
-                {key: value for key, value in row.items() if key != "target_config"}
+                {
+                    **{
+                        key: value
+                        for key, value in row.items()
+                        if key != "target_config"
+                    },
+                    "dialect": (row.get("target_config") or {}).get("dialect"),
+                }
             )
             for row in store.list("source")
         ]
@@ -108,7 +161,10 @@ def platform_routes(store: PlatformStore, deployment: Deployment) -> APIRouter:
             entity=entity,
         )
         return SourceSummary(
-            id=saved["id"], revision=saved["revision"], **body.model_dump()
+            id=saved["id"],
+            revision=saved["revision"],
+            dialect=target.dialect,
+            **body.model_dump(),
         )
 
     @router.post("/sources", status_code=201)
@@ -180,6 +236,11 @@ def platform_routes(store: PlatformStore, deployment: Deployment) -> APIRouter:
     def read_dataset(revision: UUID) -> DatasetRecord:
         return DatasetRecord.from_revision(dataset(revision))
 
+    @router.get("/datasets/{revision}/revisions")
+    def dataset_revisions(revision: UUID) -> list[UUID]:
+        record = DatasetRevision.model_validate(store.read("dataset", revision))
+        return store.revision_ids("dataset", record.id)
+
     @router.post("/bindings", status_code=201)
     def save_binding(body: BindingInput) -> dict[str, Any]:
         revisions = {mapping.revision for mapping in body.roles.values()}
@@ -214,7 +275,27 @@ def platform_routes(store: PlatformStore, deployment: Deployment) -> APIRouter:
 
     @router.get("/profiles")
     def profiles() -> list[RuntimeProfile]:
-        return [RuntimeProfile.model_validate(row) for row in store.list("profile")]
+        return [
+            present_profile(RuntimeProfile.model_validate(row))
+            for row in store.list("profile")
+        ]
+
+    def present_profile(profile: RuntimeProfile) -> RuntimeProfile:
+        target = deployment.clusters.get(profile.target)
+        if (
+            target is None
+            or (profile.instance, profile.environment)
+            != (target.instance, target.environment)
+            or (profile.kind is not None and profile.kind != target.runtime_kind)
+        ):
+            return profile.model_copy(update={"prediction_available": False})
+        return profile.model_copy(
+            update={
+                "kind": target.runtime_kind,
+                "prediction_available": deployment.prediction_output is not None
+                and target.supports_local_prediction,
+            }
+        )
 
     def save_profile(body: ProfileInput, entity: UUID | None = None) -> RuntimeProfile:
         target = deployment.clusters.get(body.target)
@@ -227,6 +308,7 @@ def platform_routes(store: PlatformStore, deployment: Deployment) -> APIRouter:
                     **body.model_dump(),
                     "instance": target.instance,
                     "environment": target.environment,
+                    "kind": target.runtime_kind,
                 },
                 entity=entity,
             )
@@ -234,27 +316,32 @@ def platform_routes(store: PlatformStore, deployment: Deployment) -> APIRouter:
 
     @router.post("/profiles", status_code=201)
     def create_profile(body: ProfileInput) -> RuntimeProfile:
-        return save_profile(body)
+        return present_profile(save_profile(body))
 
     @router.put("/profiles/{entity}")
     def revise_profile(entity: UUID, body: ProfileInput) -> RuntimeProfile:
-        return save_profile(body, entity)
+        return present_profile(save_profile(body, entity))
 
     def resolve_profile(revision: UUID) -> RuntimeProfile:
         profile = RuntimeProfile.model_validate(store.read("profile", revision))
         target = deployment.clusters.get(profile.target)
-        if target is None or (target.instance, target.environment) != (
-            profile.instance,
-            profile.environment,
+        if (
+            target is None
+            or (target.instance, target.environment)
+            != (
+                profile.instance,
+                profile.environment,
+            )
+            or (profile.kind is not None and profile.kind != target.runtime_kind)
         ):
             raise PlatformError(
                 "The Ray target changed. Save a new runtime profile revision."
             )
-        return profile
+        return profile.model_copy(update={"kind": target.runtime_kind})
 
     @router.get("/profiles/{revision}")
     def read_profile(revision: UUID) -> RuntimeProfile:
-        return resolve_profile(revision)
+        return present_profile(resolve_profile(revision))
 
     @router.post("/profiles/{revision}/check")
     def check_profile(revision: UUID, body: RuntimeCheck) -> dict[str, Any]:
