@@ -354,11 +354,12 @@ Use `AlgorithmBuilder.from_torch_adapter()` with a `TorchPolicy` whose
 the policy's values. Explicit reducers must still agree with the policy after
 normalization, and the Adapter's `metric_plan()` must agree at runtime.
 
-By default, `bind_datasets()` returns the role datasets supplied by Core and
-`worker_config()` returns an empty mapping. Override these hooks for custom
-data binding or Worker settings such as sampling parameters. Core validates
-the returned datasets and Worker settings. The Adapter supplies environment
-validation, the Worker training loop, and the metric plan.
+By default, `bind_datasets()` selects the available datasets for roles declared
+by the current stage, and `worker_config()` returns an empty mapping. Override
+these hooks for custom data binding or Worker settings such as sampling
+parameters. Core validates the returned datasets and Worker settings. The
+Adapter supplies environment validation, the Worker training loop, and the
+metric plan.
 
 Use `report_torch_checkpoint()` or, for partitioned graph input,
 `report_torch_graph_checkpoint()` to report checkpoints from the Worker loop.

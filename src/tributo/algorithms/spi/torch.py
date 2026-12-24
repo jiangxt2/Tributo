@@ -561,8 +561,10 @@ class RayTorchAdapter(ABC):
         datasets: Mapping[str, object],
         context: TorchStageContext,
     ) -> Mapping[str, object]:
-        """Use Core's stage datasets as supplied unless custom binding is needed."""
-        return datasets
+        """Select the available datasets declared for this stage."""
+        return {
+            role: datasets[role] for role in context.input_roles if role in datasets
+        }
 
     def worker_config(self, context: TorchStageContext) -> Mapping[str, object]:
         """Supply optional adapter settings to the worker loop."""

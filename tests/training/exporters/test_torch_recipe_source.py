@@ -24,7 +24,11 @@ from tributo.algorithms import (
     TorchStageRunIdentity,
     TorchStepResult,
 )
-from tributo.algorithms.api import AlgorithmConfigurationError
+from tributo.algorithms.api import (
+    AlgorithmConfigurationError,
+    ComponentStageTorchPlan,
+    TorchStageSpec,
+)
 from tributo.algorithms.spi import (
     RayTorchAdapter,
     TorchArtifactContext,
@@ -330,7 +334,9 @@ def test_adapter_stage_defaults_and_graph_overrides() -> None:
     datasets = {"train": seeds}
     adapter = AdapterExportFixture()
 
-    assert adapter.bind_datasets(datasets, context) is datasets
+    bound = adapter.bind_datasets(datasets, context)
+    assert set(bound) == {"train"}
+    assert bound["train"] is seeds
     config = adapter.worker_config(context)
     assert config == {}
     assert adapter.worker_config(context) is not config
@@ -345,6 +351,33 @@ def test_adapter_stage_defaults_and_graph_overrides() -> None:
         "fanouts": [2],
         "random_seed": 17,
     }
+
+
+def test_default_adapter_binding_routes_only_current_stage_datasets() -> None:
+    plan = ComponentStageTorchPlan(
+        stages=(
+            TorchStageSpec("encoder", ("train",)),
+            TorchStageSpec("calibration", ("calibration", "validation"), "encoder"),
+        ),
+        final_stage_id="calibration",
+    )
+    runtime = TorchRuntimeContext({}, "example.adapter", 2, "1" * 64, plan.digest)
+    datasets = {"train": object(), "calibration": object()}
+    adapter = AdapterExportFixture()
+
+    for index, stage in enumerate(plan.stages):
+        context = TorchStageContext(
+            runtime=runtime,
+            stage_id=stage.stage_id,
+            stage_index=index,
+            is_final=stage.stage_id == plan.final_stage_id,
+            input_roles=stage.input_roles,
+            predecessor_stage_id=stage.checkpoint_from_stage,
+        )
+        role = stage.input_roles[0]
+        bound = adapter.bind_datasets(datasets, context)
+        assert set(bound) == {role}
+        assert bound[role] is datasets[role]
 
 
 def test_adapter_source_provider_attaches_typed_artifact_plan(tmp_path: Path) -> None:
