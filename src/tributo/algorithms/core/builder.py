@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Literal
+from typing import Literal, cast
 
 from tributo.algorithms.api import (
     AlgorithmConfigurationError,
@@ -363,7 +363,7 @@ class AlgorithmBuilder:
         implementation_version: str,
         adapter: str,
         environment: EnvironmentSpec,
-        metric_reducers: Mapping[str, MetricReduction],
+        metric_reducers: Mapping[str, MetricReduction] | None = None,
         supported_worker_range: WorkerRange,
         supported_execution_profiles: tuple[ExecutionProfile, ...],
         resources_per_worker: WorkerResources,
@@ -382,11 +382,16 @@ class AlgorithmBuilder:
         contract_bindings: ContractBindingSet | None = None,
         descriptor_api_version: int = 2,
     ) -> DistributedAlgorithmDescriptor:
-        """Build a registration for a framework-owned ``RayTorchAdapter``."""
+        """Build a registration for a framework-owned ``RayTorchAdapter``.
+
+        When omitted, metric reducers come from the adapter's Torch policy.
+        Explicit reducers must agree with the policy after normalization.
+        """
         if policy.loop_owner != "adapter":
             raise AlgorithmConfigurationError(
                 "Torch adapter registrations require policy.loop_owner='adapter'"
             )
+        backend = cast(Literal["auto", "gloo", "nccl"], policy.backend)
         return AlgorithmBuilder.from_torch(
             spec=spec,
             implementation_id=implementation_id,
@@ -401,6 +406,7 @@ class AlgorithmBuilder:
             package_version=package_version,
             tributo_version_spec=tributo_version_spec,
             policy=policy,
+            backend=backend,
             distributed_min_workers=distributed_min_workers,
             stability=stability,
             tested=tested,
