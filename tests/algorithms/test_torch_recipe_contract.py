@@ -162,3 +162,22 @@ def test_adapter_builder_inherits_metric_reducers_and_keeps_validation() -> None
         )
     with pytest.raises(AlgorithmConfigurationError, match="policy.loop_owner"):
         AlgorithmBuilder.from_torch_adapter(**(options | {"policy": recipe_policy}))
+
+
+@pytest.mark.parametrize("backend", ["auto", "gloo", "nccl"])
+def test_adapter_builder_preserves_policy_backend(backend: str) -> None:
+    recipe_distribution = _descriptor().registration.distribution_spec
+    assert recipe_distribution is not None
+    assert isinstance(recipe_distribution.policy, TorchPolicy)
+    policy = replace(recipe_distribution.policy, loop_owner="adapter", backend=backend)
+
+    descriptor = AlgorithmBuilder.from_torch_adapter(
+        adapter="tests.training.jobs.graph_core_gate_job:GraphCoreAdapter",
+        policy=policy,
+        **_builder_options(),
+    )
+
+    distribution = descriptor.registration.distribution_spec
+    assert distribution is not None
+    assert isinstance(distribution.policy, TorchPolicy)
+    assert distribution.policy.backend == backend

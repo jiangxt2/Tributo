@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Literal
+from typing import Literal, cast
 
 from tributo.algorithms.api import (
     AlgorithmConfigurationError,
@@ -391,6 +391,7 @@ class AlgorithmBuilder:
             raise AlgorithmConfigurationError(
                 "Torch adapter registrations require policy.loop_owner='adapter'"
             )
+        backend = cast(Literal["auto", "gloo", "nccl"], policy.backend)
         return AlgorithmBuilder.from_torch(
             spec=spec,
             implementation_id=implementation_id,
@@ -405,6 +406,7 @@ class AlgorithmBuilder:
             package_version=package_version,
             tributo_version_spec=tributo_version_spec,
             policy=policy,
+            backend=backend,
             distributed_min_workers=distributed_min_workers,
             stability=stability,
             tested=tested,
