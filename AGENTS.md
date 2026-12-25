@@ -24,10 +24,10 @@ and supported workflows.
 - Passing focused local tests for the affected workflow is sufficient for routine
   changes. Use the [SDK testing guide](docs/developer/testing.md) or the Server
   and Studio guide to choose local checks. For Studio UI changes, run the relevant
-  frontend tests and include local Server API tests when the API changes. Use the
-  local catalog and configuration editor to verify those workflows, with
-  `--local-preview` where available. For Studio changes to local training or
-  inference, exercise the affected workflow through a local Ray Jobs endpoint.
+  frontend tests and include local Server API tests when the API changes. Verify
+  the algorithm catalog and configuration editor locally without PostgreSQL or
+  a Ray cluster. For Studio changes to local training or inference, exercise the
+  affected workflow through a local Ray Jobs endpoint.
 - Use the combined precheck or an external infrastructure suite when needed for
   a specific validation objective.
 - Use the Ray Jobs API when submitting a managed job directly to an existing Ray
@@ -77,6 +77,9 @@ require a CLI flag for every Python parameter.
 
 ## Architecture boundaries
 
+- Keep the SDK independently installable and releasable. Server and Studio
+  build on the SDK's public contracts, and the SDK must remain independent of
+  platform components.
 - Route bounded reads through `IngestionRequest`, `IngestionGateway`, and the
   provider and binding interfaces. Delegate physical I/O to Ray Data or its native
   integrations. Route writes through `WriteGateway` and inference results through
