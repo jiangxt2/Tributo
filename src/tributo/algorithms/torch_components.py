@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping
 from typing import TYPE_CHECKING
 
@@ -18,8 +19,13 @@ if TYPE_CHECKING:
 __all__ = [
     "binary_accuracy",
     "binary_cross_entropy_loss",
+    "binary_f1",
+    "binary_precision",
+    "binary_recall",
     "dense_column_batch",
+    "huber_loss",
     "mean_absolute_error",
+    "mean_absolute_error_loss",
     "mean_squared_error",
     "mean_squared_error_loss",
     "multiclass_accuracy",
@@ -111,6 +117,75 @@ def binary_accuracy(
     _check_binary_shapes(logits, targets)
     correct = (logits >= 0).eq(targets)
     return TorchMetricContribution(float(correct.sum().item()), logits.shape[0])
+
+
+def _binary_positive_counts(
+    logits: torch.Tensor, targets: torch.Tensor
+) -> tuple[int, int, int]:
+    """Count true positives, predicted positives and actual positives."""
+    import torch
+
+    _check_binary_shapes(logits, targets)
+    if not logits.is_floating_point():
+        raise ValueError("binary logits must be floating-point values")
+    if targets.is_complex():
+        raise ValueError("binary targets must be 0 or 1")
+    predicted = logits >= 0
+    positive = targets == 1
+    # Read validation flags and counts together to synchronize the device once.
+    stats = torch.stack(
+        (
+            logits.isfinite().all(),
+            (positive | (targets == 0)).all(),
+            (predicted & positive).sum(),
+            predicted.sum(),
+            positive.sum(),
+        )
+    )
+    finite, binary, true_positive, predicted_count, actual_count = stats.tolist()
+    if not finite:
+        raise ValueError("binary logits must be finite")
+    if not binary:
+        raise ValueError("binary targets must be 0 or 1")
+    return true_positive, predicted_count, actual_count
+
+
+@PublicAPI(stability="alpha")
+def binary_precision(
+    logits: torch.Tensor, targets: torch.Tensor
+) -> TorchMetricContribution:
+    """Return true positives and predicted positives for sum_count reduction.
+
+    Supply matching (rows,) or (rows, 1) tensors of finite floating-point
+    logits and labels of 0 or 1. A nonnegative logit predicts class 1.
+    A batch with no predicted positives contributes (0, 0).
+    """
+    true_positive, predicted, _ = _binary_positive_counts(logits, targets)
+    return TorchMetricContribution(true_positive, predicted)
+
+
+@PublicAPI(stability="alpha")
+def binary_recall(
+    logits: torch.Tensor, targets: torch.Tensor
+) -> TorchMetricContribution:
+    """Return true positives and actual positives for sum_count reduction.
+
+    Inputs and the decision boundary follow `binary_precision`. A batch
+    with no positive labels contributes (0, 0).
+    """
+    true_positive, _, positive = _binary_positive_counts(logits, targets)
+    return TorchMetricContribution(true_positive, positive)
+
+
+@PublicAPI(stability="alpha")
+def binary_f1(logits: torch.Tensor, targets: torch.Tensor) -> TorchMetricContribution:
+    """Return twice the true positives and the sum of predicted and actual positives.
+
+    Inputs and the decision boundary follow `binary_precision`. Reduce with
+    sum_count. A batch with no predicted or actual positives contributes (0, 0).
+    """
+    true_positive, predicted, positive = _binary_positive_counts(logits, targets)
+    return TorchMetricContribution(2 * true_positive, predicted + positive)
 
 
 def _row_vector(values: torch.Tensor, name: str) -> torch.Tensor:
@@ -214,6 +289,47 @@ def mean_squared_error_loss(
 
     predictions, targets = _regression_inputs(predictions, targets)
     numerator = torch.nn.functional.mse_loss(predictions, targets, reduction="sum")
+    return TorchLossContribution(numerator, predictions.shape[0])
+
+
+@PublicAPI(stability="alpha")
+def mean_absolute_error_loss(
+    predictions: torch.Tensor, targets: torch.Tensor
+) -> TorchLossContribution:
+    """Return the differentiable L1 sum and row count for single-target MAE.
+
+    Inputs follow `mean_squared_error_loss`. Use `mean_absolute_error` for
+    a metric without gradients.
+    """
+    import torch
+
+    predictions, targets = _regression_inputs(predictions, targets)
+    numerator = torch.nn.functional.l1_loss(predictions, targets, reduction="sum")
+    return TorchLossContribution(numerator, predictions.shape[0])
+
+
+@PublicAPI(stability="alpha")
+def huber_loss(
+    predictions: torch.Tensor, targets: torch.Tensor, *, delta: float = 1.0
+) -> TorchLossContribution:
+    """Return the differentiable Huber loss sum and row count for one target.
+
+    Inputs follow `mean_squared_error_loss`. The finite, positive delta sets
+    the absolute error at which the loss changes from quadratic to linear.
+    """
+    import torch
+
+    if (
+        isinstance(delta, bool)
+        or not isinstance(delta, (int, float))
+        or not math.isfinite(delta)
+        or delta <= 0
+    ):
+        raise ValueError("Huber delta must be finite and positive")
+    predictions, targets = _regression_inputs(predictions, targets)
+    numerator = torch.nn.functional.huber_loss(
+        predictions, targets, reduction="sum", delta=delta
+    )
     return TorchLossContribution(numerator, predictions.shape[0])
 
 

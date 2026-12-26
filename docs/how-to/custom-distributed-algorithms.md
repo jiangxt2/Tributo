@@ -345,9 +345,9 @@ an explicit `TorchPolicy`, you can omit the builder's `metric_reducers` and
 use the policy's values. The recipe's `metric_plan()` must agree with the
 policy. Existing plugins can keep passing explicit reducers. Tune objective
 direction, required dataset roles, and intermediate reporting are separate
-from distributed reduction. Recipe losses provide explicit numerators and
-normalizers. The algorithm package defines any composite reducer, and Core
-owns the collectives and scaling for Recipes.
+from distributed reduction. For each ordinary loss, the Recipe supplies a
+numerator and a normalizer. The algorithm package defines any composite
+reducer, and Core owns the collectives and scaling for Recipes.
 
 Use `AlgorithmBuilder.from_torch_adapter()` with a `TorchPolicy` whose
 `loop_owner` is `"adapter"`. Omit the builder's `metric_reducers` to inherit
@@ -373,15 +373,28 @@ Ray worker loop, checkpoint upload, Bundle publisher, or deployment code.
 Default Recipes receive role-routed datasets; the Core Runtime owns sharding,
 checkpoint handling, evidence and Bundle publication.
 
-### Compute multiclass and regression contributions
+### Compute classification and regression contributions
 
 Use these Python helpers inside a Recipe's `training_step`. They operate on
 in-memory tensors and require no job configuration or CLI options. Core
 normalizes the differentiable loss sum across the accumulation window.
-Declare each metric with `sum_count` in both the Recipe and its policy so
-Core combines the sums and row counts across batches and Workers. Return the
-same metric keys for an empty batch. Its loss still supports backward and
-its contributions have zero counts.
+Declare each metric with `sum_count` in both the Recipe and its policy. Core
+sums each numerator and denominator across batches and Workers before
+dividing. Return the same metric keys for an empty batch. Its loss still
+supports backward and its contributions have zero counts.
+
+For binary classification, `binary_precision`, `binary_recall`, and
+`binary_f1` use the same decision rule as `binary_accuracy`. A logit of zero
+or greater predicts class 1. Supply finite floating-point logits and labels of
+0 or 1 with matching shapes. Precision counts true positives over predicted
+positives. Recall counts true positives over actual positives. F1 divides
+twice the true positives by the sum of predicted and actual positives.
+
+A batch with a zero denominator contributes `(0, 0)` for that metric.
+If the global denominator is zero, Core omits the metric from periodic
+reports and raises an error during final reduction. For example, only
+declare precision if you expect at least one positive prediction in each
+evaluated split.
 
 For multiclass classification, pass raw logits with at least two classes
 and zero-based integer labels of shape `(rows,)` or `(rows, 1)`. When you
@@ -408,8 +421,10 @@ def classification_step(logits, labels):
 For single-target regression, predictions and targets can each have shape
 `(rows,)` or `(rows, 1)`. The helpers match them row by row. This example
 optimizes mean squared error (MSE) and reports mean absolute error (MAE).
-When optimizing a different loss, use `mean_squared_error` to report MSE
-as a separate metric.
+To optimize MAE instead, use `mean_absolute_error_loss`. For a quadratic
+loss that becomes linear beyond a positive error threshold, use
+`huber_loss(predictions, targets, delta=1.0)`. With either loss, you can
+report MSE as a separate metric using `mean_squared_error`.
 
 ```python
 from tributo.algorithms import TorchStepResult

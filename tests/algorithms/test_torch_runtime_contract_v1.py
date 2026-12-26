@@ -5,6 +5,7 @@ from __future__ import annotations
 import inspect
 from contextlib import contextmanager
 from types import SimpleNamespace
+from typing import TYPE_CHECKING
 
 import pytest
 
@@ -40,11 +41,17 @@ from tributo.algorithms.spi import (
     TorchStageContext,
 )
 from tributo.algorithms.torch_components import (
+    binary_f1,
+    binary_precision,
+    binary_recall,
     mean_absolute_error,
     mean_squared_error,
     mean_squared_error_loss,
     multiclass_accuracy,
 )
+
+if TYPE_CHECKING:
+    import torch
 
 
 class _Scalar:
@@ -178,10 +185,28 @@ def test_backward_helper_reduces_only_the_accumulation_window_total() -> None:
     assert scales == [2 / 10]
 
 
+def _reduce_sum_count(
+    totals: dict[str, list[float]], *, allow_empty: bool = False
+) -> dict[str, float]:
+    import torch
+
+    from tributo.integrations.algorithm_runtimes.ray_train_torch import (
+        _reduce_metric_totals,
+    )
+
+    return _reduce_metric_totals(
+        totals,
+        dict.fromkeys(totals, "sum_count"),
+        device=torch.device("cpu"),
+        dist=torch.distributed,
+        world_size=1,
+        allow_empty=allow_empty,
+    )
+
+
 def test_sum_count_metrics_match_full_batch_with_uneven_and_empty_shards() -> None:
     from tributo.integrations.algorithm_runtimes.ray_train_torch import (
         _accumulate_metric_totals,
-        _reduce_metric_totals,
     )
 
     torch = pytest.importorskip("torch")
@@ -199,18 +224,66 @@ def test_sum_count_metrics_match_full_batch_with_uneven_and_empty_shards() -> No
                 "mse": mean_squared_error(predictions[shard], targets[shard]),
             },
         )
-    values = _reduce_metric_totals(
-        totals,
-        dict.fromkeys(totals, "sum_count"),
-        device=torch.device("cpu"),
-        dist=torch.distributed,
-        world_size=1,
-    )
-    assert values == {
+    assert _reduce_sum_count(totals) == {
         "accuracy": logits.argmax(dim=1).eq(labels).float().mean().item(),
         "mae": torch.nn.functional.l1_loss(predictions, targets).item(),
         "mse": torch.nn.functional.mse_loss(predictions, targets).item(),
     }
+
+
+def _binary_score_totals(
+    logits: torch.Tensor, labels: torch.Tensor, shards: tuple[slice, ...]
+) -> dict[str, list[float]]:
+    from tributo.integrations.algorithm_runtimes.ray_train_torch import (
+        _accumulate_metric_totals,
+    )
+
+    totals: dict[str, list[float]] = {}
+    for shard in shards:
+        _accumulate_metric_totals(
+            totals,
+            {
+                "precision": binary_precision(logits[shard], labels[shard]),
+                "recall": binary_recall(logits[shard], labels[shard]),
+                "f1": binary_f1(logits[shard], labels[shard]),
+            },
+        )
+    return totals
+
+
+def test_binary_scores_reduce_counts_across_shards_missing_positives() -> None:
+    torch = pytest.importorskip("torch")
+    logits = torch.tensor([-1.0, 1.0, -1.0, 0.5, -0.5, 0.0])
+    labels = torch.tensor([1, 0, 0, 1, 1, 1])
+    # The first shard has no predicted positives, the second no actual positives.
+    shards = (slice(0, 1), slice(1, 3), slice(3, 3), slice(3, 6))
+    totals = _binary_score_totals(logits, labels, shards)
+    # Two true positives, one false positive and two false negatives.
+    assert _reduce_sum_count(totals) == {
+        "precision": 2 / 3,
+        "recall": 2 / 4,
+        "f1": 4 / 7,
+    }
+
+
+@pytest.mark.parametrize(
+    ("logit", "label", "defined"),
+    [
+        pytest.param(-1.0, 0, {}, id="no-positives"),
+        pytest.param(-1.0, 1, {"recall": 0, "f1": 0}, id="no-positive-predictions"),
+        pytest.param(1.0, 0, {"precision": 0, "f1": 0}, id="no-positive-labels"),
+    ],
+)
+def test_binary_scores_preserve_undefined_global_denominators(
+    logit: float, label: int, defined: dict[str, float]
+) -> None:
+    torch = pytest.importorskip("torch")
+    totals = _binary_score_totals(
+        torch.tensor([logit]), torch.tensor([label]), (slice(None),)
+    )
+    assert _reduce_sum_count(totals, allow_empty=True) == defined
+    with pytest.raises(AlgorithmExecutionError, match="zero global normalizer"):
+        _reduce_sum_count(totals)
 
 
 def test_mse_backward_normalizes_once_across_uneven_micro_batches() -> None:
