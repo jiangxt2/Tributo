@@ -228,11 +228,13 @@ def multiclass_cross_entropy_loss(
 
     Supply floating-point logits of shape (rows, classes) with at least two
     classes. Targets of shape (rows,) or (rows, 1) must be zero-based integer
-    class indices. All rows count and no label is ignored.
+    class indices. All rows count and no label is ignored. Cross-entropy and
+    its sum use at least float32 precision, preserving float64 logits.
     """
     import torch
 
     indices = _class_indices(logits, targets)
+    logits = logits.to(torch.promote_types(logits.dtype, torch.float32))
     numerator = torch.nn.functional.cross_entropy(logits, indices, reduction="sum")
     return TorchLossContribution(numerator, logits.shape[0])
 

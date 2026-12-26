@@ -253,6 +253,41 @@ def test_multiclass_components_accept_dense_labels_and_match_pytorch() -> None:
     assert multiclass_accuracy(logits, batch.targets) == TorchMetricContribution(1, 2)
 
 
+@pytest.mark.parametrize(
+    ("dtype_name", "scores", "rows"),
+    [
+        pytest.param("float16", [64.0, 0.0, 0.0], 1024, id="fp16-sum-overflow"),
+        pytest.param("bfloat16", [1.0, 0.0, -1.0], 4, id="bf16-rounding"),
+        pytest.param("float64", [1.0 + 2**-30, 1.0], 2, id="preserve-fp64"),
+    ],
+)
+def test_multiclass_loss_matches_full_and_split_batches_without_autocast(
+    dtype_name: str, scores: list[float], rows: int
+) -> None:
+    torch = pytest.importorskip("torch")
+    logits = torch.tensor(
+        [scores] * rows, dtype=getattr(torch, dtype_name), requires_grad=True
+    )
+    labels = torch.ones(rows, dtype=torch.long)
+    with torch.autocast(device_type="cpu", enabled=False):
+        reference = torch.nn.functional.cross_entropy(
+            logits if dtype_name == "float64" else logits.float(),
+            labels,
+            reduction="sum",
+        )
+        full = multiclass_cross_entropy_loss(logits, labels)
+        shards = [
+            multiclass_cross_entropy_loss(x, y)
+            for x, y in zip(logits.chunk(2), labels.chunk(2), strict=True)
+        ]
+    assert full.normalizer == sum(shard.normalizer for shard in shards) == rows
+    split_sum = torch.stack([shard.numerator for shard in shards]).sum()
+    expected_grad = torch.autograd.grad(reference, logits)
+    for total in (full.numerator, split_sum):
+        torch.testing.assert_close(total, reference)
+        torch.testing.assert_close(torch.autograd.grad(total, logits), expected_grad)
+
+
 def test_multiclass_loss_matches_pytorch_under_autocast() -> None:
     torch = pytest.importorskip("torch")
     logits = torch.tensor([[1.0, 2.0, -3.0]], dtype=torch.bfloat16, requires_grad=True)
