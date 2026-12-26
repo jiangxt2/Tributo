@@ -117,6 +117,39 @@ def main():
 
 @main.command()
 @click.option(
+    "--data-dir",
+    type=click.Path(file_okay=False, path_type=Path),
+    default=Path("~/.tributo/studio"),
+    show_default=True,
+)
+@click.option("--port", type=click.IntRange(1, 65535), default=8080, show_default=True)
+@click.option("--demo", is_flag=True, help="Include the separate 30-day chart example.")
+@click.option(
+    "--no-browser", is_flag=True, help="Print the URL without opening a browser."
+)
+@click.option(
+    "--studio-dist",
+    type=click.Path(exists=True, file_okay=False, path_type=Path),
+    help="Use a local Studio build.",
+)
+def studio(
+    data_dir: Path, port: int, demo: bool, no_browser: bool, studio_dist: Path | None
+) -> None:
+    """Start Studio on loopback with a local SQLite metadata database."""
+    try:
+        from tributo_server.local import launch
+    except ModuleNotFoundError as exc:
+        raise click.ClickException(
+            "Install Studio with pip install 'tributo[studio]'."
+        ) from exc
+    try:
+        launch(data_dir.expanduser().resolve(), port, demo, not no_browser, studio_dist)
+    except (ValueError, OSError) as exc:
+        raise click.ClickException(str(exc)) from exc
+
+
+@main.command()
+@click.option(
     "--address",
     default=None,
     help="Deprecated alias for --master with a Ray Jobs endpoint",

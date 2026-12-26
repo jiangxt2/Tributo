@@ -52,11 +52,32 @@ async def test_catalog_routes_require_local_authentication(
 
 async def test_catalog_and_studio_share_the_local_origin(tmp_path: Path) -> None:
     (tmp_path / "index.html").write_text("<h1>Studio</h1>")
+    (tmp_path / "assets").mkdir()
+    (tmp_path / "assets/app.js").write_text("export {};")
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=create_app("test-token", tmp_path)),
         base_url="http://127.0.0.1",
     ) as client:
-        assert (await client.get("/")).text == "<h1>Studio</h1>"
+        for path in (
+            "/",
+            "/overview",
+            "/algorithms?algorithm=xgboost",
+            "/data?tab=Datasets",
+            "/train?run=a&tab=Logs",
+            "/train/new?algorithm=xgboost",
+            "/models?model=v1",
+            "/inference?run=b",
+            "/inference/new?model=v1",
+        ):
+            response = await client.get(path)
+            assert response.status_code == 200
+            assert response.text == "<h1>Studio</h1>"
+            assert response.headers["content-type"].startswith("text/html")
+        assert (await client.head("/train/new")).status_code == 200
+        assert (await client.post("/data")).status_code == 405
+        assert (await client.get("/assets/app.js")).text == "export {};"
+        for path in ("/api/missing", "/assets/missing.js", "/train/missing", "/other"):
+            assert (await client.get(path)).status_code == 404
         assert (await client.get("/api/session")).json() == {"local_preview": False}
         assert (await client.get("/api/algorithms")).status_code == 401
         assert (
@@ -136,7 +157,7 @@ async def test_catalog_projects_sdk_facts_without_a_running_cluster(
 
 
 @pytest.mark.parametrize("name", ["dnn", "pu"])
-async def test_torch_fit_input_roles_and_json_fallback(
+async def test_torch_fit_input_roles_and_form(
     client: httpx.AsyncClient, name: str
 ) -> None:
     detail = (await client.get(f"/api/algorithms/{name}")).raise_for_status().json()
@@ -145,7 +166,7 @@ async def test_torch_fit_input_roles_and_json_fallback(
         "val": False,
         "test": False,
     }
-    assert detail["form_schema"] is None
+    assert "hidden_units" in detail["form_schema"]["properties"]["model"]["properties"]
 
 
 @pytest.mark.parametrize(

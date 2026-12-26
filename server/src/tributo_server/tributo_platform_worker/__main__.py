@@ -8,6 +8,7 @@ from typing import Literal
 from pydantic import Field
 
 from .contracts import (
+    AlgorithmName,
     DatasetInput,
     Deployment,
     Name,
@@ -29,7 +30,7 @@ class ProbeRequest(PlatformModel):
     environment: Name
     source: SourceRevision
     dataset: DatasetInput
-    algorithm: Literal["xgboost", "x_learner"] = "xgboost"
+    algorithm: AlgorithmName = "xgboost"
 
 
 class ProbeEvidence(PlatformModel):
@@ -43,51 +44,43 @@ class ProbeEvidence(PlatformModel):
     reason: str
 
 
-def _xgboost_environment() -> dict[str, str] | None:
-    from tributo.algorithms.builtin.xgboost.descriptor import XGBOOST_DESCRIPTOR
-
-    return _algorithm_environment(XGBOOST_DESCRIPTOR.registration.environment)
-
-
-def _xlearner_environment() -> dict[str, str] | None:
-    from tributo.algorithms.builtin.xlearner.descriptor import X_LEARNER_DESCRIPTOR
-
-    return _algorithm_environment(X_LEARNER_DESCRIPTOR.registration.environment)
-
-
-def _algorithm_environment(environment):
+def _algorithm_environment(algorithm: str) -> dict[str, str] | None:
     from tributo.algorithms import validate_worker_environment
-    from tributo.algorithms.api import AlgorithmDependencyError
+    from tributo.algorithms.api import AlgorithmOperation
+    from tributo.exceptions import TributoError
+    from tributo.training.registry import get_execution_registry
 
     try:
-        return validate_worker_environment(environment)
-    except AlgorithmDependencyError:
+        registration = get_execution_registry().resolve(
+            algorithm=algorithm,
+            operation=AlgorithmOperation.FIT,
+            implementation_id=None,
+        )
+        return validate_worker_environment(registration.environment)
+    except TributoError:
         return None
 
 
 def _worker_algorithm_dependency(
     node_ids: tuple[str, ...],
-    algorithm: Literal["xgboost", "x_learner"] = "xgboost",
+    algorithm: AlgorithmName = "xgboost",
 ) -> Literal["verified", "missing_or_incompatible", "unknown"]:
     import ray
     from ray.util.scheduling_strategies import NodeAffinitySchedulingStrategy
 
-    check_environment = (
-        _xlearner_environment if algorithm == "x_learner" else _xgboost_environment
-    )
-    expected = check_environment()
+    expected = _algorithm_environment(algorithm)
     if expected is None:
         return "missing_or_incompatible"
     if not node_ids:
         return "unknown"
 
-    check = ray.remote(num_cpus=0)(check_environment)
+    check = ray.remote(num_cpus=0)(_algorithm_environment)
     checks = [
         check.options(
             scheduling_strategy=NodeAffinitySchedulingStrategy(
                 node_id=node_id, soft=False
             )
-        ).remote()
+        ).remote(algorithm)
         for node_id in node_ids
     ]
     try:
@@ -131,8 +124,6 @@ def inspect_worker(request: ProbeRequest, deployment: Deployment) -> ProbeEviden
         "tributo",
         "ray",
         _PACKAGES[target.dialect],
-        "xgboost",
-        "xgboost-cpu",
     ):
         try:
             packages.update(ray_worker_distribution_probe((package,)))

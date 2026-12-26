@@ -66,11 +66,13 @@ The first implementation therefore uses a narrow dynamic alignment protocol:
 - all ranks report once when the Stage completes, and only the checkpoint-owner
   rank attaches the replicated checkpoint.
 
-Optional validation and test roles use the same rank-alignment rule.  When a
-present role has fewer rows than Workers, exhausted ranks execute a typed
-zero-row validation step and contribute zero metrics; all ranks still perform
-the same metric collectives.  A role that is absent remains explicitly absent,
-while an explicitly empty role is rejected by the route contract.
+The Core Recipe worker uses the same active-rank count during training and
+evaluation. The evaluation loop puts the model in evaluation mode and runs
+each validation step with gradients disabled. When a present validation or
+test role has fewer rows than Workers, ranks without rows execute a typed
+zero-row batch and still participate in the metric collectives. The worker
+tracks row counts and losses independently for each role. An absent role is
+omitted from the evidence, and the route contract rejects explicitly empty roles.
 
 This protocol supplements domain correctness. It does not replace Ray Dataset
 sharding, PyTorch DDP, process-group setup, or Ray checkpoint transport. Empty

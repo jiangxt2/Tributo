@@ -9,6 +9,14 @@ second command table.
 :nested: full
 ```
 
+## Local Studio
+
+After [installing Studio](studio.md), run `tributo studio` to open
+`http://127.0.0.1:8080`. Use `--port` to change the port, `--no-browser` to
+print the URL without opening it and `--data-dir` to choose a persistent
+workspace. The default is `~/.tributo/studio`. Add `--demo` for 30 days of
+sample charts. Built-in datasets are available without this flag.
+
 ## Configuration
 
 Commands that accept configuration files use JSON. YAML files are rejected.

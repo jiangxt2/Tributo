@@ -31,6 +31,19 @@ full XGBoost packages share an import namespace. Choose one distribution for
 each environment. Install the same release and task extras on the driver and
 Ray workers.
 
+## Studio from a development checkout
+
+Studio requires the matching SDK and Server from the development tree.
+The 2.3.0 release above predates Studio. Use the `studio` extra with the
+algorithm you plan to run and build the web assets once with npm.
+See [Start Studio](../studio.md) for the commands.
+
+```{toctree}
+:hidden:
+
+../studio
+```
+
 ## Use a source release
 
 Use the 2.3.0 documentation branch for the verified repository examples and

@@ -221,12 +221,15 @@ class MappingInput(PlatformModel):
     treatment: Identifier | None = None
 
 
-BindingWorkflow = Literal["xgboost", "x_learner", "prediction"]
+AlgorithmName = Annotated[
+    str, StringConstraints(pattern=r"^[a-z][a-z0-9_.-]*$", max_length=128)
+]
+TrainingRole = Annotated[str, StringConstraints(min_length=1, max_length=128)]
 
 
 class BindingInput(PlatformModel):
-    workflow: BindingWorkflow
-    roles: dict[Literal["train", "validation", "test"], MappingInput]
+    workflow: AlgorithmName
+    roles: dict[TrainingRole, MappingInput]
     configuration: dict[str, Any] = Field(default_factory=dict)
 
 

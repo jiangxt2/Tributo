@@ -3,14 +3,16 @@
 import argparse
 import hmac
 import os
+from collections.abc import Callable
 from pathlib import Path
 from typing import Annotated, Any, get_args
+from uuid import NAMESPACE_URL, uuid4, uuid5
 
 import uvicorn
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi.staticfiles import StaticFiles
 
@@ -18,8 +20,9 @@ from tributo.exceptions import JobConfigurationError
 from tributo.training.catalog import AlgorithmCatalogRecord, get_algorithm_catalog
 
 from . import catalog
+from .demo import seed_demo
 from .platform_api import platform_routes
-from .platform_store import PlatformStore, migrate, postgres_engine
+from .platform_store import PlatformStore, database_engine, migrate
 from .tributo_platform_worker.contracts import (
     Deployment,
     Dialect,
@@ -51,6 +54,9 @@ def create_app(
     store: PlatformStore | None = None,
     deployment: Deployment | None = None,
     local_preview: bool = False,
+    demo_enabled: bool = False,
+    start_runtime: Callable[[], None] | None = None,
+    local_dir: Path | None = None,
 ) -> FastAPI:
     if not local_preview and (
         not access_token
@@ -90,6 +96,12 @@ def create_app(
     async def invalid_body(
         _request: Request, _error: RequestValidationError
     ) -> JSONResponse:
+        if _request.url.path.endswith(("/runs/validate", "/predictions/validate")):
+            location = _error.errors()[0]["loc"]
+            path = ".".join(str(key) for key in location if key != "body")
+            return JSONResponse(
+                {"detail": "Invalid parameter value.", "path": path}, status_code=422
+            )
         return JSONResponse(
             {"detail": "Expected a JSON configuration object."}, status_code=422
         )
@@ -99,7 +111,15 @@ def create_app(
         return JSONResponse({"detail": str(error)}, status_code=error.status)
 
     if store is not None and deployment is not None:
-        api.include_router(platform_routes(store, deployment))
+        api.include_router(
+            platform_routes(
+                store,
+                deployment,
+                demo_enabled=demo_enabled,
+                manual_connections=local_preview,
+                start_runtime=start_runtime,
+            )
+        )
 
     def find_record(name: str) -> AlgorithmCatalogRecord:
         try:
@@ -111,10 +131,19 @@ def create_app(
     def capabilities() -> dict[str, bool | str | tuple[str, ...]]:
         return {
             **(
-                {"platform_metadata": True, "managed_source_types": get_args(Dialect)}
+                {
+                    "platform_metadata": True,
+                    "managed_source_types": get_args(Dialect),
+                    "task_monitoring": True,
+                    "workspace_scope": uuid5(
+                        NAMESPACE_URL, f"{store.project}:{local_dir or ''}"
+                    ).hex,
+                }
                 if store is not None and deployment is not None
                 else {}
             ),
+            **({"demo_charts": True} if demo_enabled else {}),
+            **({"local_examples": True} if local_dir and local_preview else {}),
             "catalog": True,
             "config_validation": True,
             "preferences_storage": "project"
@@ -146,7 +175,20 @@ def create_app(
 
     @api.get("/algorithms/{name}")
     def algorithm(name: str) -> catalog.AlgorithmDetail:
-        return catalog.describe(find_record(name))
+        detail = catalog.describe(find_record(name))
+        if local_dir and detail.example:
+            example = detail.model_copy(deep=True)
+            output = uuid4().hex
+            if "output" in example.example:
+                example.example["output"]["bundle_uri"] = str(
+                    local_dir / "models" / output
+                )
+            if "ray" in example.example:
+                example.example["ray"]["storage_path"] = str(
+                    local_dir / "checkpoints" / output
+                )
+            return example
+        return detail
 
     @api.post("/algorithms/{name}/validate")
     def validate(name: str, config: dict[str, Any]) -> catalog.ConfigValidation:
@@ -158,9 +200,31 @@ def create_app(
             )
         return catalog.validate(registration, config)
 
+    if local_dir and local_preview:
+        from .examples import example_routes
+
+        api.include_router(example_routes(local_dir, algorithm))
+
     app.include_router(api)
     if studio_dist is not None:
-        app.mount("/", StaticFiles(directory=studio_dist, html=True), name="studio")
+        assets = StaticFiles(directory=studio_dist, html=True)
+
+        async def studio_page(request: Request) -> Response:
+            return await assets.get_response("index.html", request.scope)
+
+        # Keep in sync with studio/src/workspaceState.tsx. Unknown paths stay 404s.
+        for path in (
+            "/overview",
+            "/algorithms",
+            "/data",
+            "/train",
+            "/train/new",
+            "/models",
+            "/inference",
+            "/inference/new",
+        ):
+            app.add_api_route(path, studio_page, methods=["GET", "HEAD"])
+        app.mount("/", assets, name="studio")
     return app
 
 
@@ -176,13 +240,22 @@ def main() -> None:
         help="Allow same-origin access on loopback without a token.",
     )
     parser.add_argument("--port", type=int, default=8080)
+    parser.add_argument(
+        "--demo",
+        action="store_true",
+        help="Seed or show the separate 30-day chart example.",
+    )
     args = parser.parse_args()
+    demo = args.demo or os.environ.get("TRIBUTO_STUDIO_DEMO") == "1"
     url = os.environ.get("TRIBUTO_PLATFORM_DATABASE_URL")
     if args.migrate:
         if not url:
             parser.error("Set TRIBUTO_PLATFORM_DATABASE_URL before running migrations.")
         try:
-            migrate(postgres_engine(url))
+            engine = database_engine(url)
+            migrate(engine)
+            if demo:
+                seed_demo(engine)
         except Exception:
             parser.error(
                 "Platform migration failed. Check the database connection and migration permissions."
@@ -198,7 +271,7 @@ def main() -> None:
             raise ValueError("Set both platform database and deployment configuration.")
         deployment = read_deployment(settings) if settings else None
         store = (
-            PlatformStore(postgres_engine(url), deployment.project)
+            PlatformStore(database_engine(url), deployment.project)
             if url and deployment
             else None
         )
@@ -216,6 +289,7 @@ def main() -> None:
             store=store,
             deployment=deployment,
             local_preview=args.local_preview,
+            demo_enabled=demo and store is not None,
         )
     except ValueError as exc:
         parser.error(str(exc))

@@ -132,3 +132,57 @@ it("preserves unedited number tokens when restoring JSON and editing a form fiel
   fireEvent.click(screen.getByRole("button", { name: "Restore last valid JSON" }));
   expect(jsonEditor().value).toBe(edited);
 });
+
+it("reports nested duplicate JSON keys before contacting the server", () => {
+  const fetch = vi.fn();
+  vi.stubGlobal("fetch", fetch);
+  setup();
+  fireEvent.click(screen.getByRole("button", { name: "JSON" }));
+  fireEvent.change(jsonEditor(), { target: { value: '{"model":{"seed":1,"seed":2}}' } });
+  expect(screen.getByRole("alert").textContent).toContain("model.seed");
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: "Validate configuration" }).disabled).toBe(true);
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it("applies saved storage profiles to the Bundle only, clearing them for mounted paths", async () => {
+  const items = [
+    { name: "MinIO", revision: "s3-v1", location: "s3://tributo-studio", settings: { kind: "s3", storage_profile: "MINIO" } },
+    { name: "NAS", revision: "nas-v1", location: "/mnt/shared", settings: { kind: "local" } },
+  ];
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ items })));
+  render(<ConfigEditor token="" validationAvailable={false} platformAvailable algorithm={{ ...algorithm,
+    form_schema: { properties: { output: { type: "object", properties: { bundle_uri: { type: "string" } } } } } }} />);
+  await screen.findByRole("option", { name: "MinIO · s3" });
+  fireEvent.change(screen.getByLabelText("Model storage"), { target: { value: "s3-v1" } });
+  expect((screen.getByLabelText("Storage profile") as HTMLInputElement).value).toBe("MINIO");
+  fireEvent.click(screen.getByRole("button", { name: "JSON" }));
+  const cloud = JSON.parse(jsonEditor().value);
+  expect(cloud.output.bundle_uri).toMatch(/^s3:\/\/tributo-studio\/models\//);
+  expect(cloud.output.storage_profile).toBe("MINIO");
+  expect(cloud.ray).toEqual(algorithm.example.ray);
+  fireEvent.click(screen.getByRole("button", { name: "Form" }));
+  await screen.findByRole("option", { name: "NAS · local" });
+  fireEvent.change(screen.getByLabelText("Model storage"), { target: { value: "nas-v1" } });
+  fireEvent.click(screen.getByRole("button", { name: "JSON" }));
+  const mounted = JSON.parse(jsonEditor().value);
+  expect(mounted.output.bundle_uri).toMatch(/^\/mnt\/shared\/models\//);
+  expect(mounted.output.storage_profile).toBeUndefined();
+});
+
+it("rejects incomplete S3 model locations in JSON and re-enables validation after correction", async () => {
+  const fetch = vi.fn(async () => Response.json({ valid: true, issues: [] }));
+  vi.stubGlobal("fetch", fetch);
+  setup();
+  fireEvent.click(screen.getByRole("button", { name: "JSON" }));
+  const validate = screen.getByRole<HTMLButtonElement>("button", { name: "Validate configuration" });
+  for (const uri of ["s3://", "s3://bucket", "s3://bucket/", "s3://bucket//", "s3://bucket/../model"]) {
+    fireEvent.change(jsonEditor(), { target: { value: JSON.stringify({ output: { bundle_uri: uri } }) } });
+    expect(screen.getByRole("alert").textContent).toContain("s3://bucket/prefix");
+    expect(validate.disabled).toBe(true);
+  }
+  expect(fetch).not.toHaveBeenCalled();
+  fireEvent.change(jsonEditor(), { target: { value: '{"output":{"bundle_uri":"s3://bucket/models/run"}}' } });
+  expect(screen.queryByRole("alert")).toBeNull();
+  fireEvent.click(validate);
+  expect((await screen.findByRole("status")).textContent).toContain("Configuration valid");
+});

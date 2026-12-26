@@ -249,6 +249,18 @@ async def test_studio_training_delivers_local_file_bundle(
             with reader.open_artifact(ref, role="inference"):
                 pass
             assert Path(train_path).is_dir()
+
+            async def model_assets():
+                response = await client.get(
+                    "/api/platform/models/assets", params={"q": ref.bundle_id}
+                )
+                return response.raise_for_status().json()["items"]
+
+            assets = await model_assets()
+            assert len(assets) == 1
+            assert assets[0]["bundle"] == receipt["bundle"]
+            assert assets[0]["version_id"] is None
+            assert assets[0]["training"] == config["training"]
             model_request = {"run_id": run["id"], "attempt_id": attempt["id"]}
             first, second = await asyncio.gather(
                 create("models", model_request), create("models", model_request)
@@ -260,6 +272,11 @@ async def test_studio_training_delivers_local_file_bundle(
                 "/api/platform/models/aliases/current", json={"version_id": first["id"]}
             )
             assert alias.raise_for_status().json() == {"version_id": first["id"]}
+            assets = await model_assets()
+            assert len(assets) == 1
+            assert assets[0]["version_id"] == first["id"]
+            assert assets[0]["aliases"] == ["current"]
+            assert assets[0]["flavor"] == first["flavor"]
 
             manifest = reader.read_manifest(ref)
             test_path = tmp_path / "test.parquet"

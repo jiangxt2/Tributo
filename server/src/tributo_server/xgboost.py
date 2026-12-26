@@ -59,7 +59,6 @@ XGBOOST_FORM: dict[str, Any] = {
         "output": {
             "type": "object",
             "title": "Output",
-            "advanced": True,
             "properties": {
                 "bundle_uri": {"type": "string", "title": "Bundle location"}
             },
@@ -67,7 +66,6 @@ XGBOOST_FORM: dict[str, Any] = {
         "ray": {
             "type": "object",
             "title": "Ray Train storage",
-            "advanced": True,
             "properties": {
                 "storage_path": {"type": "string", "title": "Checkpoint path"}
             },
@@ -76,7 +74,12 @@ XGBOOST_FORM: dict[str, Any] = {
     "examples": [
         {
             "data": {"label_col": "label"},
-            "model": {"objective": "binary:logistic"},
+            "model": {
+                "objective": "binary:logistic",
+                "max_depth": 6,
+                "learning_rate": 0.3,
+                "subsample": 1.0,
+            },
             "training": {"num_rounds": 10},
             "output": {"bundle_uri": "/tmp/tributo-studio-example/bundle"},
             "ray": {"storage_path": "/tmp/tributo-studio-example/ray"},

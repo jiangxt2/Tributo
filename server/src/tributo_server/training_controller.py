@@ -11,6 +11,7 @@ from ray.dashboard.modules.job.pydantic_models import JobDetails
 from tributo._common.runtime_env import build_runtime_env
 from tributo.ray_jobs import _submit_ray_job_with_client
 
+from .monitoring import snapshot
 from .platform_probe import (
     _WORKER_PACKAGE,
     ProbeClient,
@@ -282,6 +283,7 @@ class TrainingController:
                 extra_py_modules=[_WORKER_PACKAGE],
                 env_vars={
                     "TRIBUTO_JOB_KIND": "inference",
+                    "TRIBUTO_LOG_LEVEL": execution.log_level,
                     "TRIBUTO_RUN_ID": run_id,
                     "TRIBUTO_ATTEMPT_ID": attempt_id,
                     "TRIBUTO_SUBMISSION_ID": execution.submission_id,
@@ -293,7 +295,10 @@ class TrainingController:
             runtime_env = {
                 "py_modules": [str(_WORKER_PACKAGE)],
                 "excludes": ["__pycache__"],
-                "env_vars": {REQUEST_ENV: execution.model_dump_json()},
+                "env_vars": {
+                    REQUEST_ENV: execution.model_dump_json(),
+                    "TRIBUTO_LOG_LEVEL": execution.log_level,
+                },
             }
         _submit_ray_job_with_client(
             client,
@@ -330,13 +335,17 @@ class TrainingController:
             )
             return
         status = info.status.value
-        self.store.mark_submission_confirmed(claim)
+        if (
+            status in ("PENDING", "RUNNING")
+            and claim["cancel_requested_at"] is not None
+            and self.store.holds_claim(claim)
+        ):
+            client.stop_job(execution.submission_id)
+        self.store.mark_submission_confirmed(
+            claim, snapshot(client, execution, claim, info)
+        )
         observation = {"ray_job_id": info.job_id}
         if status in ("PENDING", "RUNNING"):
-            if claim["cancel_requested_at"] is not None and self.store.holds_claim(
-                claim
-            ):
-                client.stop_job(execution.submission_id)
             self.store.complete_check(
                 claim,
                 "queued" if status == "PENDING" else "running",
@@ -403,7 +412,14 @@ class TrainingController:
                     raise ValueError(
                         "The prediction receipt does not match the pinned model."
                     )
-                prediction.read_fragments(execution.output, receipt)
+                manifest = prediction.read_fragments(execution.output, receipt)
+                if execution.destination and (
+                    not receipt.delivery
+                    or receipt.delivery.uri != execution.destination.uri
+                    or receipt.delivery.kind != execution.destination.kind
+                    or receipt.delivery.rows != manifest.rows
+                ):
+                    raise ValueError("External delivery was not confirmed.")
         except (ValueError, FileNotFoundError):
             self.store.complete_check(
                 claim,
@@ -423,9 +439,30 @@ class TrainingController:
                 diagnostic="Ray completed the job. The SDK result is unavailable.",
             )
         else:
-            self.store.complete_check(
+            completed = self.store.complete_check(
                 claim,
                 "succeeded",
                 ray_job_id=ray_job_id,
                 receipt=receipt.model_dump(mode="json"),
             )
+            if (
+                completed
+                and isinstance(execution, TrainingExecution)
+                and execution.example
+            ):
+                from .model_api import ModelRegistration, register_model
+                from .platform_store import PlatformStore
+
+                try:
+                    register_model(
+                        PlatformStore(self.store.engine, self.store.project),
+                        ModelRegistration(
+                            run_id=execution.run_id, attempt_id=execution.attempt_id
+                        ),
+                    )
+                except Exception:
+                    # Keep the verified Bundle available for manual registration.
+                    _LOG.exception(
+                        "Example model registration failed for attempt %s",
+                        execution.attempt_id,
+                    )

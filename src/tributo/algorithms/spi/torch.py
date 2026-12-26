@@ -524,13 +524,14 @@ class TorchRecipe(ABC):
         context: TorchStepContext,
     ) -> TorchStepResult: ...
 
-    @abstractmethod
     def validation_step(
         self,
         modules: TorchModuleSet,
         batch: TorchBatch,
         context: TorchStepContext,
-    ) -> TorchStepResult: ...
+    ) -> TorchStepResult:
+        """Reuse the training computation in the Core evaluation loop."""
+        return self.training_step(modules, batch, context)
 
     @abstractmethod
     def configure_optimizers(
@@ -555,15 +556,19 @@ class RayTorchAdapter(ABC):
     @abstractmethod
     def validate_environment(self, context: TorchRuntimeContext) -> None: ...
 
-    @abstractmethod
     def bind_datasets(
         self,
         datasets: Mapping[str, object],
         context: TorchStageContext,
-    ) -> Mapping[str, object]: ...
+    ) -> Mapping[str, object]:
+        """Select the available datasets declared for this stage."""
+        return {
+            role: datasets[role] for role in context.input_roles if role in datasets
+        }
 
-    @abstractmethod
-    def worker_config(self, context: TorchStageContext) -> Mapping[str, object]: ...
+    def worker_config(self, context: TorchStageContext) -> Mapping[str, object]:
+        """Supply optional adapter settings to the worker loop."""
+        return {}
 
     @abstractmethod
     def train_loop_per_worker(

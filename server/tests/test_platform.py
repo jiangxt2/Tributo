@@ -324,14 +324,16 @@ def test_algorithm_check_compares_each_eligible_worker(
     class Check:
         def options(self, *, scheduling_strategy):
             assert not scheduling_strategy.soft
-            return SimpleNamespace(remote=lambda: scheduling_strategy.node_id)
+            return SimpleNamespace(remote=lambda algorithm: scheduling_strategy.node_id)
 
     def collect(refs, *, timeout):
         assert timeout > 0
         checked.extend(refs)
         return [expected_by_node[node_id] for node_id in refs]
 
-    monkeypatch.setattr(worker, "_xgboost_environment", lambda: {"python": "3.12.12"})
+    monkeypatch.setattr(
+        worker, "_algorithm_environment", lambda algorithm: {"python": "3.12.12"}
+    )
     monkeypatch.setattr(ray, "remote", lambda **kwargs: lambda function: Check())
     monkeypatch.setattr(ray, "get", collect)
     assert worker._worker_algorithm_dependency(node_ids) == expected
@@ -379,6 +381,6 @@ def test_algorithm_check_reuses_full_sdk_worker_environment(
 
     monkeypatch.setattr(metadata, "version", version)
     if conflicting or removed is not None:
-        assert worker._xgboost_environment() is None
+        assert worker._algorithm_environment("xgboost") is None
     else:
-        assert worker._xgboost_environment()["xgboost"] == "2.1.0"
+        assert worker._algorithm_environment("xgboost")["xgboost"] == "2.1.0"

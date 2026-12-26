@@ -113,17 +113,19 @@ function Diagram({ name, step, progress }: { name: string; step: number; progres
   }
 }
 
-export function AlgorithmIllustration({ name, stages, explanation }: {
+export function AlgorithmIllustration({ name, stages, explanation, compact = false }: {
+  compact?: boolean;
   name: string; stages: string[]; explanation: string;
 }) {
   const { t } = useStudioText();
-  const [firstView] = useState(() => !viewedAlgorithms.has(name));
+  const key = compact ? "train/" + name : name;
+  const [firstView] = useState(() => !viewedAlgorithms.has(key));
   const [elapsed, setElapsed] = useState(() =>
     firstView && !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? 0 : duration
   );
 
   useEffect(() => {
-    viewedAlgorithms.add(name);
+    viewedAlgorithms.add(key);
     if (!firstView) return;
 
     const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)");
@@ -154,8 +156,18 @@ export function AlgorithmIllustration({ name, stages, explanation }: {
       window.cancelAnimationFrame(frame);
       reduced?.removeEventListener("change", finish);
     };
-  }, [firstView, name]);
+  }, [firstView, key]);
 
+  if (compact) {
+    const step = Math.min(stages.length - 1, Math.floor(elapsed * stages.length / duration));
+    const progress = elapsed * stages.length / duration - step;
+    return <figure className="training-illustration">
+      <div className="diagram-step" style={{ color: colors[step] }}>
+        <svg viewBox="0 0 180 120" aria-hidden="true"><Diagram name={name} step={step} progress={progress} /></svg>
+      </div>
+      <figcaption>{stages[step]} · {explanation}</figcaption>
+    </figure>;
+  }
   return <figure className="guide-card algorithm-illustration">
     <h3>{t("How it works")}</h3>
     <div className="diagram-steps" aria-hidden="true">

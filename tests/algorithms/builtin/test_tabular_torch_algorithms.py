@@ -80,7 +80,7 @@ def _batch() -> dict[str, torch.Tensor]:
     }
 
 
-@pytest.mark.parametrize("descriptor", [DNN_DESCRIPTOR])
+@pytest.mark.parametrize("descriptor", [DNN_DESCRIPTOR, PU_DESCRIPTOR])
 def test_descriptor_uses_unified_torch_runtime(descriptor: object) -> None:
     registration = descriptor.registration
     assert (
@@ -111,6 +111,32 @@ def test_dnn_recipe_produces_sum_count_contribution() -> None:
         "accuracy": "sum_count",
         "train_loss": "sum_count",
     }
+
+
+@pytest.mark.parametrize(
+    ("descriptor", "recipe", "quality_metric"),
+    [
+        (DNN_DESCRIPTOR, DNNRecipe(), "accuracy"),
+        (PU_DESCRIPTOR, PURecipe(), "observed_positive_recall"),
+    ],
+)
+def test_builtin_recipe_uses_shared_reducers_and_evaluation_step(
+    descriptor: Any, recipe: Any, quality_metric: str
+) -> None:
+    config = {
+        "model": {"input_features": 2, "hidden_units": [4]},
+        "loss": {"class_prior": 0.4},
+    }
+    build, batch_context, step_context = _context(descriptor, config)
+    modules = recipe.build_modules(build)
+    batch = recipe.adapt_batch(_batch(), batch_context)
+    with torch.no_grad():
+        validation = recipe.validation_step(modules, batch, step_context)
+    policy = descriptor.registration.distribution_spec.policy
+    assert recipe.metric_plan(build.runtime).reducers == {
+        name: reducer.value for name, reducer in policy.metric_reducers.items()
+    }
+    assert set(validation.metrics) == {quality_metric}
 
 
 @pytest.mark.parametrize(

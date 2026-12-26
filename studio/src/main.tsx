@@ -1,39 +1,58 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { api } from "./api";
+import { api, isConfigObject } from "./api";
 import type { Algorithm, AlgorithmDetail, Capabilities } from "./api";
 import { ConfigEditor } from "./editor";
 import type { ConfigurationDraft } from "./editor";
-import { DataWorkspace, ModelWorkspace, OverviewWorkspace, PredictionWorkspace, RuntimeWorkspace, TrainingInputs, TrainingRuns } from "./platform";
+import { DatasetLibrary, roleInput, type LibraryDataset } from "./datasetLibrary";
+import { DataWorkspace } from "./connections";
+import { ModelWorkspace, PredictionWorkspace, RuntimeContext, RuntimeSettings, TrainingInputs, TrainingRuns } from "./platform";
 import type { BindingDraft, RunDraft, TrainingSession, TrainingSetup } from "./platform";
 import { PreferencesControls, StudioLocale, studioText, usePreferences, useStudioText } from "./preferences";
-import { AlgorithmIcon, AlgorithmIdentity, orderedAlgorithms, TributoMark, WorkspaceIcon, WorkspaceTabs, algorithmName } from "./workbench";
+import { AlgorithmIcon, AlgorithmIdentity, orderedAlgorithms, TributoMark, WorkspaceIcon, WorkspaceDiscovery, WorkspaceTabs, algorithmName } from "./workbench";
 import { AlgorithmOverview, InputFacts, useAlgorithmGuide } from "./algorithmGuide";
+import { BuiltinTraining, type Example } from "./examples";
+import { OverviewCharts } from "./overviewCharts";
+import { WorkspaceState, clearTab, readRoute, readTab, routeUrl, safeDraft, useRouteField, writeTab, type Route, type Workspace } from "./workspaceState";
+import { DraftPicker, saveDraft, type SavedDraft } from "./drafts";
 import "./styles.css";
 
 interface AlgorithmDraft {
+  savedId?: string;
   configuration?: ConfigurationDraft;
   binding?: BindingDraft;
   sdkInputs?: string;
   setup?: TrainingSetup;
-  needsOutput?: boolean;
 }
 
 const workspacePages = [
   ["overview", "Overview"],
   ["algorithms", "Algorithms"],
   ["data", "Data"],
-  ["runtime", "Runtime"],
-  ["runs", "Runs"],
-  ["comparison", "Run comparison"],
+  ["runs", "Train"],
   ["models", "Models"],
+  ["predictions", "Inference"],
 ] as const;
-type Workspace = typeof workspacePages[number][0] | "new-run" | "predictions";
-const modelTabs = ["Model versions", "Predictions"] as const;
 const algorithmTabs = ["Overview", "Inputs", "Parameters"] as const;
 
+function trainingRoute(route: Route, capabilities: Capabilities, algorithms: Algorithm[]): Route {
+  if (route.page !== "new-run") return route;
+  const builtin = capabilities.local_examples && route.params.dataset?.startsWith("builtin-");
+  return builtin || algorithms.some(item => item.name === route.params.algorithm && item.training)
+    ? route : { page: "runs", params: {} };
+}
+
+function datasetMapping(setup: TrainingSetup) {
+  if (!setup.datasetInputs || !isConfigObject(setup.datasetInputs)) return;
+  const input = JSON.parse(setup.datasetInputs).train;
+  if (!Array.isArray(input?.features)) return;
+  const identity = setup.identity ?? "", treatment = setup.treatment ?? "";
+  return { features: input.features.filter((name: string) => name !== identity && name !== treatment).join(", "),
+    label: input.label ?? "", identity, treatment };
+}
+
 function AlgorithmPanel({ name, token, validationAvailable, platformAvailable, draft, editDraft, openRun,
-  trainingSession, startTraining, parametersOnly }: {
+  trainingSession, startTraining, tryExample, parametersOnly }: {
   name: string;
   token: string;
   validationAvailable: boolean;
@@ -43,6 +62,7 @@ function AlgorithmPanel({ name, token, validationAvailable, platformAvailable, d
   openRun?: (id: string) => void;
   trainingSession?: TrainingSession;
   startTraining?: () => void;
+  tryExample?: () => void;
   parametersOnly?: boolean;
 }) {
   const { t } = useStudioText();
@@ -50,7 +70,7 @@ function AlgorithmPanel({ name, token, validationAvailable, platformAvailable, d
   const [detail, setDetail] = useState<AlgorithmDetail>();
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
-  const [tab, setTab] = useState<typeof algorithmTabs[number]>("Overview");
+  const [tab, setTab] = useRouteField<typeof algorithmTabs[number]>("tab", "Overview", algorithmTabs);
   useEffect(() => {
     const controller = new AbortController();
     api<AlgorithmDetail>(token, `/algorithms/${encodeURIComponent(name)}`, { signal: controller.signal })
@@ -70,9 +90,10 @@ function AlgorithmPanel({ name, token, validationAvailable, platformAvailable, d
     </div>
   );
   if (!detail) return <p role="status">{t("Loading algorithm…")}</p>;
-  if (parametersOnly) return <ConfigEditor algorithm={detail} token={token} validationAvailable={validationAvailable}
+  if (parametersOnly) return <ConfigEditor platformAvailable={platformAvailable} algorithm={detail} token={token} validationAvailable={validationAvailable}
     draft={draft?.configuration} onConfigChange={(configuration) => editDraft({ configuration })}
-    mappedInput={draft?.setup?.inputMode === "binding" ? draft.binding?.train : undefined} />;
+    mappedInput={draft?.setup?.inputMode === "binding" ? draft.binding?.train :
+      draft?.setup?.inputMode === "dataset" && draft.setup.datasetInputs ? datasetMapping(draft.setup) : undefined} />;
   return (
     <article className="algorithm-detail">
       <header className="section-heading algorithm-heading">
@@ -86,7 +107,8 @@ function AlgorithmPanel({ name, token, validationAvailable, platformAvailable, d
         </div>
         <div className="actions">
           <button onClick={() => setTab("Parameters")}>{t("Configure")}</button>
-          {startTraining && detail.registered && <button className="primary" onClick={startTraining}>{t("New run")}</button>}
+          {tryExample && <button onClick={tryExample}>{t("Try example")}</button>}
+          {startTraining && detail.registered && detail.training && <button className="primary" onClick={startTraining}>{t("New run")}</button>}
         </div>
       </header>
       <WorkspaceTabs label="Algorithm details" tabs={algorithmTabs} value={tab} change={setTab} />
@@ -97,8 +119,8 @@ function AlgorithmPanel({ name, token, validationAvailable, platformAvailable, d
             <h3>{t("Data requirements")}</h3>
             <InputFacts detail={detail} />
           </section>
-          {platformAvailable && ["xgboost", "x_learner"].includes(detail.name) &&
-            <TrainingInputs token={token} workflow={detail.name} configuration={draft?.configuration?.raw ?? JSON.stringify(detail.example)}
+          {platformAvailable && detail.training &&
+            <TrainingInputs token={token} workflow={detail.name} spec={detail.training} configuration={draft?.configuration?.raw ?? JSON.stringify(detail.example)}
               draft={draft?.binding} onDraftChange={(binding) => editDraft({ binding })} openRun={openRun}
               session={trainingSession} sdkDraft={draft?.sdkInputs} onSdkDraftChange={(sdkInputs) => editDraft({ sdkInputs })} />}
         </>}
@@ -113,7 +135,7 @@ function AlgorithmPanel({ name, token, validationAvailable, platformAvailable, d
             </table>
           </div>
         </section>}
-        {tab === "Parameters" && <ConfigEditor algorithm={detail} token={token}
+        {tab === "Parameters" && <ConfigEditor platformAvailable={platformAvailable} algorithm={detail} token={token}
           validationAvailable={validationAvailable} draft={draft?.configuration}
           onConfigChange={(configuration) => editDraft({ configuration })} />}
       </section>
@@ -125,18 +147,24 @@ export function Studio() {
   const [token, setToken] = useState("");
   const [localPreview, setLocalPreview] = useState<boolean>();
   const [session, setSession] = useState<{ capabilities: Capabilities; algorithms: Algorithm[]; training: TrainingSession }>();
-  const [workspace, setWorkspace] = useState<Workspace>("algorithms");
-  const [run, setRun] = useState("");
-  const [predictionModel, setPredictionModel] = useState("");
-  const [predictionBinding, setPredictionBinding] = useState("");
-  const [wizardAlgorithm, setWizardAlgorithm] = useState("");
+  const [route, setRoute] = useState<Route>({ page: "algorithms", params: {} });
+  const workspace = route.page;
+  const run = workspace === "runs" ? route.params.run ?? "" : "";
+  const wizardAlgorithm = workspace === "new-run" ? route.params.algorithm ?? "" : "";
+  const scope = session?.capabilities.workspace_scope;
+  const navigation = useRef(0);
   const [dataset, setDataset] = useState("");
-  const [runtime, setRuntime] = useState("");
-  const [recentDatasets, setRecentDatasets] = useState<string[]>([]);
+  const visited = useRef<Partial<Record<Workspace, Route>>>({});
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [profileGeneration, refreshProfiles] = useState(0);
   const [selected, setSelected] = useState("");
   const [algorithmQuery, setAlgorithmQuery] = useState("");
   const [dataVisited, setDataVisited] = useState(false);
   const [runsVisited, setRunsVisited] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [sampleGeneration, refreshSamples] = useState(0);
+  const [preparing, setPreparing] = useState(false);
+  const [exampleError, setExampleError] = useState("");
   const [drafts, setDrafts] = useState<Record<string, AlgorithmDraft>>({});
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
@@ -152,9 +180,14 @@ export function Studio() {
       const algorithms = capabilities.catalog ? await api<Algorithm[]>(accessToken, "/algorithms", { signal }) : [];
       if (signal?.aborted) return;
       const initial = algorithms.find(({ name }) => name === "xgboost") ?? algorithms[0];
-      setSelected(initial?.name ?? "");
-      setWorkspace(capabilities.platform_metadata ? "overview" : "algorithms");
-      setSession({ capabilities, algorithms, training: { requests: new Map(), abort: new AbortController() } });
+      const scope = capabilities.workspace_scope;
+      setDrafts(readTab(scope, "training.drafts", {}));
+      setAlgorithmQuery(readTab(scope, "algorithms.query", ""));
+      const preferred = readTab(scope, "algorithms.selected", "");
+      setSelected(algorithms.find((item) => item.name === preferred)?.name ?? initial?.name ?? "");
+      const next = trainingRoute(readRoute(capabilities), capabilities, algorithms);
+      applyRoute(next, algorithms);
+      setSession({ capabilities, algorithms, training: { scope, requests: new Map(), abort: new AbortController() } });
     } catch (failure) {
       if (!signal?.aborted) setError((failure as Error).message);
     } finally {
@@ -175,51 +208,162 @@ export function Studio() {
     return () => controller.abort();
   }, []);
 
-  function navigate(page: Workspace) {
-    if (page === "data") setDataVisited(true);
-    if (page === "runs" || page === "comparison") setRunsVisited(true);
-    if (page === "comparison") setRun("");
-    setWorkspace(page);
+  function applyRoute(next: Route, algorithms: Algorithm[]) {
+    if (next.page === "data" && next.params.tab === "Examples") {
+      next.params.tab = "Datasets";
+    }
+    const url = routeUrl(next);
+    if (window.location.pathname + window.location.search !== url || window.location.hash.startsWith("#/")) {
+      window.history.replaceState(null, "", url);
+    }
+    navigation.current++;
+    if (next.page === "data") setDataVisited(true);
+    if (next.page === "runs") setRunsVisited(true);
+    if (next.params.algorithm && algorithms.some((item) => item.name === next.params.algorithm)) {
+      setSelected(next.params.algorithm);
+    }
+    setSettingsOpen(false);
+    setExampleError("");
+    visited.current[next.page === "new-run" ? "runs" : next.page] = next;
+    setRoute(next);
   }
 
-  function openRun(id: string) {
-    setRun(id);
-    navigate("runs");
+  useEffect(() => {
+    if (!session) return;
+    const restore = () => {
+      const next = trainingRoute(readRoute(session.capabilities), session.capabilities, session.algorithms);
+      applyRoute(next, session.algorithms);
+    };
+    window.addEventListener("popstate", restore);
+    const restoreLegacy = () => {
+      if (window.location.hash.startsWith("#/")) restore();
+    };
+    window.addEventListener("hashchange", restoreLegacy);
+    return () => {
+      window.removeEventListener("popstate", restore);
+      window.removeEventListener("hashchange", restoreLegacy);
+    };
+  }, [session]);
+
+  useEffect(() => {
+    writeTab(scope, "algorithms.query", algorithmQuery);
+    writeTab(scope, "algorithms.selected", selected);
+  }, [scope, algorithmQuery, selected]);
+  useEffect(() => {
+    const persistent = Object.fromEntries(Object.entries(drafts).filter(([, draft]) => safeDraft(draft)).map(([key, draft]) => [
+      key, { ...draft, configuration: draft.configuration && { raw: draft.configuration.raw, lastValidRaw: draft.configuration.raw } },
+    ]));
+    writeTab(scope, "training.drafts", persistent);
+  }, [scope, drafts]);
+
+  function navigate(page: Workspace, params: Route["params"] = {}, replace = false) {
+    if (!session) return;
+    const next = { page, params };
+    const url = routeUrl(next);
+    if (window.location.pathname + window.location.search !== url) {
+      if (replace) window.history.replaceState(null, "", url);
+      else window.history.pushState(null, "", url);
+    }
+    applyRoute(next, session.algorithms);
   }
 
-  function selectDataset(revision: string) {
-    setDataset(revision);
-    if (revision) setRecentDatasets((recent) => [revision, ...recent.filter((id) => id !== revision)].slice(0, 8));
+  function workspaceDestination(page: Workspace): Route {
+    const previous = visited.current[page];
+    if (previous && activePage !== page) return previous;
+    return { page, params: page === "algorithms" ? { algorithm: selected } : {} };
   }
 
-  function openData(revision?: string) {
-    if (revision) selectDataset(revision);
-    navigate("data");
+  function openRun(id: string, attempt?:string) {
+    navigate("runs", { run: id, attempt });
   }
 
   function editAlgorithm(name: string, update: AlgorithmDraft) {
     setDrafts((current) => ({ ...current, [name]: { ...current[name], ...update } }));
   }
 
-  const trainingAlgorithm = session?.capabilities.submit
-    ? session.algorithms.find(({ name }) => name === selected && ["xgboost", "x_learner"].includes(name))?.name ??
-      session.algorithms.find(({ name }) => name === "xgboost")?.name ??
-      session.algorithms.find(({ name }) => name === "x_learner")?.name
-    : undefined;
+  const trainable = session?.capabilities.submit
+    ? session.algorithms.filter((algorithm) => algorithm.registered && algorithm.training)
+    : [];
+  const selectedTraining = trainable.find(({ name }) => name === selected);
+  const trainingAlgorithm = selectedTraining ?? trainable[0];
+  const builtinTraining = workspace === "new-run" && session?.capabilities.local_examples && route.params.dataset?.startsWith("builtin-")
+    ? route.params.dataset : undefined;
+  const wizardSpec = trainable.find(({ name }) => name === wizardAlgorithm)?.training;
 
-  function startTraining(revision?: string, name = trainingAlgorithm) {
-    if (!name) return;
-    setSelected(name);
-    setWizardAlgorithm(name);
+  const draftKey = route.params.draft || wizardAlgorithm;
+  const exampleMode = !!drafts[draftKey]?.setup?.grid;
+  function resumeTraining(saved: SavedDraft<AlgorithmDraft>) {
+    if (!trainable.some(({ name }) => name === saved.name)) throw new Error("This algorithm is unavailable for training.");
+    const key = "saved." + saved.id;
+    const raw = saved.content.configuration?.raw;
+    setDrafts((current) => ({ ...current, [key]: { ...saved.content, savedId: saved.id,
+      configuration: raw ? { raw, lastValidRaw: raw } : undefined } }));
+    navigate("new-run", { algorithm: saved.name, draft: key });
+  }
+
+  async function persistTraining() {
+    const draft = drafts[draftKey];
+    if (!session || !draft || saving) return;
+    const currentPage = navigation.current;
+    setSaving(true);
+    setExampleError("");
+    try {
+      const raw = draft.configuration?.raw;
+      const saved = await saveDraft(token, "training", wizardAlgorithm,
+        { binding: draft.binding, sdkInputs: draft.sdkInputs, setup: draft.setup, configuration: raw ? { raw } : undefined },
+        draft.savedId);
+      if (session.training.abort.signal.aborted) return;
+      editAlgorithm(draftKey, { savedId: saved.id });
+      if (navigation.current === currentPage) navigate("runs");
+    } catch (err) { if (navigation.current === currentPage) setExampleError((err as Error).message); }
+    finally { setSaving(false); }
+  }
+  async function tryExample(name: string) {
+    const spec = trainable.find((item) => item.name === name)?.training;
+    if (!session || !spec || preparing) return;
+    const signal = session.training.abort.signal;
+    const key = "example." + name;
+    const currentPage = navigation.current;
+    function show() {
+      if (currentPage === navigation.current) navigate("new-run", { algorithm: name, draft: key });
+    }
+    setExampleError("");
+    if (drafts[key]) { show(); return; }
+    setPreparing(true);
+    try {
+      const load = (suffix = "") => api<Example>(token, "/examples/" + encodeURIComponent(name) + suffix,
+        { method: "POST", signal });
+      let sample: Example;
+      try { sample = await load(); } catch (failure) {
+        if ((failure as Error).message !== "Accept the Criteo data license first.") throw failure;
+        if (!window.confirm(t("Download 8 MiB of Criteo Uplift for non-commercial use under CC BY-NC-SA 4.0?") +
+          "\nhttps://creativecommons.org/licenses/by-nc-sa/4.0/")) return;
+        sample = await load("?accept_license=true");
+        refreshSamples((value) => value + 1);
+      }
+      if (signal.aborted) return;
+      const raw = JSON.stringify(sample.config, null, 2);
+      editAlgorithm(key, { configuration: { raw, lastValidRaw: raw }, sdkInputs: JSON.stringify(sample.inputs, null, 2),
+        setup: { profile: "", inputMode: "sdk", binding: "", workers: String(spec.min_workers), cpus: String(spec.min_cpus),
+          step: "Review", grid: sample.grid } });
+      show();
+    } catch (failure) {
+      if (!signal.aborted) setExampleError((failure as Error).message);
+    } finally { setPreparing(false); }
+  }
+
+  function startTraining(revision?: string, name = trainingAlgorithm?.name) {
+    const spec = trainable.find((algorithm) => algorithm.name === name)?.training;
+    if (!name || !spec) return;
     if (revision) {
-      selectDataset(revision);
+      setDataset(revision);
       setDrafts((current) => {
         const previous = current[name] ?? {};
         const train = previous.binding?.train;
         const changed = train?.revision !== revision;
         return { ...current, [name]: {
           ...previous,
-          setup: { profile: runtime, workers: "1", cpus: "1", ...previous.setup,
+          setup: { profile: "", workers: String(spec.min_workers), cpus: String(spec.min_cpus), ...previous.setup,
             inputMode: "binding", binding: changed ? "" : (previous.setup?.binding ?? ""),
             step: changed ? "Data" : previous.setup?.step },
           binding: { ...previous.binding, train: changed ? {
@@ -228,26 +372,74 @@ export function Studio() {
         } };
       });
     }
-    navigate("new-run");
+    navigate("new-run", { algorithm: name });
   }
 
   function duplicateTraining(draft: RunDraft) {
-    setSelected(draft.algorithm);
-    setWizardAlgorithm(draft.algorithm);
-    editAlgorithm(draft.algorithm, {
+    if (!trainable.some(({ name }) => name === draft.algorithm)) {
+      throw new Error("This algorithm is unavailable for training.");
+    }
+    const key = "copy." + crypto.randomUUID();
+    const libraryInput = draft.sdk_inputs_json && JSON.parse(draft.sdk_inputs_json)?.train?.dataset_revision;
+    editAlgorithm(key, {
       configuration: { raw: draft.configuration_json, lastValidRaw: draft.configuration_json },
-      sdkInputs: draft.sdk_inputs_json ?? "",
+      sdkInputs: libraryInput ? "" : draft.sdk_inputs_json ?? "",
       binding: Object.fromEntries(Object.entries(draft.roles).map(([role, mapping]) => [role, {
         revision: mapping.revision, features: mapping.features.join(", "), label: mapping.label ?? "",
         identity: mapping.identity ?? "", treatment: mapping.treatment ?? "",
       }])),
-      setup: { profile: draft.profile_revision, workers: String(draft.workers), cpus: String(draft.cpus_per_worker),
-        inputMode: draft.sdk_inputs_json ? "sdk" : "binding", binding: draft.binding_revision ?? "" },
-      needsOutput: true,
+      setup: { grid: draft.grid ?? undefined, tune: draft.tune, logLevel: draft.log_level, profile: draft.profile_revision, workers: String(draft.workers), cpus: String(draft.cpus_per_worker),
+        datasetInputs: libraryInput ? draft.sdk_inputs_json ?? "" : undefined,
+        ...(libraryInput && draft.algorithm === "x_learner" ? {
+          identity: JSON.parse(draft.configuration_json).data?.identity_col,
+          treatment: JSON.parse(draft.configuration_json).data?.treatment_col,
+        } : {}),
+        inputMode: libraryInput ? "dataset" : draft.sdk_inputs_json ? "sdk" : "binding", binding: draft.binding_revision ?? "" },
     });
-    navigate("new-run");
+    navigate("new-run", { algorithm: draft.algorithm, draft: key });
   }
 
+  function switchTrainingAlgorithm(name: string, datasets: LibraryDataset[]) {
+    const setup = drafts[draftKey]?.setup;
+    if (setup?.inputMode !== "dataset" || !setup.datasetInputs || !isConfigObject(setup.datasetInputs)) {
+      startTraining(drafts[draftKey]?.binding?.train?.revision || dataset || undefined, name);
+      return;
+    }
+    const spec = trainable.find(item => item.name === name)?.training;
+    if (!spec) return;
+    const inputs = JSON.parse(setup.datasetInputs);
+    const key = "copy." + crypto.randomUUID();
+    const roles = spec.roles.flatMap(({ name }) => {
+      const input = inputs[name];
+      if (!input) return [];
+      const item = datasets.find(d => d.revision === input.dataset_revision);
+      if (!item) return [[name, input]];
+      const mapped = roleInput(item, spec);
+      const preserve = spec.column_mapping !== "treatment" && wizardSpec?.column_mapping !== "treatment";
+      return [[name, { ...mapped, ...(preserve ? { features: input.features } : {}),
+        ...(spec.labeled && wizardSpec?.labeled ? { label: input.label, sample_weight: input.sample_weight } : {}) }]];
+    });
+    const mapping = datasets.find(d => d.revision === inputs.train?.dataset_revision)?.definition;
+    editAlgorithm(key, { setup: { ...setup, step: "Data", workers: String(spec.min_workers),
+      cpus: String(spec.min_cpus), datasetInputs: JSON.stringify(Object.fromEntries(roles)),
+      identity: spec.column_mapping === "treatment" ? mapping?.identity : undefined,
+      treatment: spec.column_mapping === "treatment" ? mapping?.treatment : undefined } });
+    navigate("new-run", { algorithm: name, draft: key });
+  }
+
+  function trainDataset(item: LibraryDataset, name = trainingAlgorithm?.name) {
+    const spec = trainable.find(a => a.name === name)?.training;
+    if (!name || !spec) return;
+    const key = "copy." + crypto.randomUUID();
+    editAlgorithm(key, { setup: { profile: "", workers: String(spec.min_workers), cpus: String(spec.min_cpus),
+      inputMode: "dataset", identity: spec.column_mapping === "treatment" ? item.definition.identity : undefined,
+      treatment: spec.column_mapping === "treatment" ? item.definition.treatment : undefined, binding: "", datasetInputs: JSON.stringify({ train: roleInput(item, spec) }) } });
+    navigate("new-run", { algorithm: name, draft: key });
+  }
+  const dataTabs = ["Connections", "Datasets"];
+  const dataTab = workspace === "data" && route.params.tab && dataTabs.includes(route.params.tab) ? route.params.tab : "Connections";
+  const activePage = workspace === "new-run" ? "runs" : workspace;
+  const pageLabel = workspacePages.find(([page]) => page === activePage)![1];
   const query = algorithmQuery.trim().toLowerCase();
   const visibleAlgorithms = orderedAlgorithms(session?.algorithms.map(({ name }) => name) ?? [])
     .filter((name) => name.toLowerCase().includes(query) || algorithmName(name).toLowerCase().includes(query));
@@ -262,22 +454,41 @@ export function Studio() {
             </div>
             {session?.capabilities.platform_metadata && <nav aria-label={t("Workspace")} className="workspace-nav">
               {workspacePages.filter(([page]) => (
-                (page !== "runs" && page !== "comparison") || session.capabilities.submit
-              )).map(([page, label]) => <button key={page} aria-pressed={workspace === page ||
-                  (page === "runs" && workspace === "new-run") || (page === "models" && workspace === "predictions")}
-                onClick={() => navigate(page)}><WorkspaceIcon page={page} /><span>{t(label)}</span></button>)}
+                (page !== "runs" || session.capabilities.submit) &&
+                (page !== "predictions" || session.capabilities.batch_prediction)
+              )).map(([page, label]) => {
+                const destination = workspaceDestination(page);
+                return <a key={page} href={routeUrl(destination)} aria-current={activePage === page ? "page" : undefined}
+                  onClick={event => {
+                    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey ||
+                        event.shiftKey || event.altKey) return;
+                    event.preventDefault();
+                    navigate(destination.page, destination.params);
+                  }}>
+                  <WorkspaceIcon page={page} /><span>{t(label)}</span>
+                </a>;
+              })}
             </nav>}
             {session && <div className="workspace-controls">
               <PreferencesControls {...preferences} />
+              {session.capabilities.platform_metadata && <button className="settings-button" aria-haspopup="dialog"
+                aria-label={t("Settings")} title={t("Settings")} onClick={() => setSettingsOpen(true)}>
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M10 2h4l.6 2.6 1.8 1 2.6-.8 2 3.5-2 1.9v3.6l2 1.9-2 3.5-2.6-.8-1.8 1L14 22h-4l-.6-2.6-1.8-1-2.6.8-2-3.5 2-1.9v-3.6l-2-1.9 2-3.5 2.6.8 1.8-1Z" />
+                  <circle cx="12" cy="12" r="3.4" />
+                </svg>
+              </button>}
               {localPreview === false && <button className="session-end" aria-label={t("End session")}
                 title={t("End session")} onClick={() => {
                   session.training.abort.abort();
                   session.training.requests.clear();
-                  setSession(undefined); setToken(""); setRun(""); setWorkspace("algorithms"); setDrafts({});
+                  visited.current = {};
+                  clearTab(scope);
+                  window.history.replaceState(null, "", "/");
+                  setSession(undefined); setToken(""); setRoute({ page: "algorithms", params: {} }); setDrafts({});
                   setDataVisited(false); setAlgorithmQuery("");
-                  setPredictionModel("");
-                  setPredictionBinding(""); setWizardAlgorithm(""); setDataset(""); setRuntime("");
-                  setRecentDatasets([]); setRunsVisited(false);
+                  setDataset(""); setSettingsOpen(false);
+                  setRunsVisited(false);
                 }}>
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 4H5v16h6M9 12h11m-4-4 4 4-4 4" /></svg>
               </button>}
@@ -285,70 +496,66 @@ export function Studio() {
           </div>
         </header>
         {session ? (
-          <main className="workbench">
+          <WorkspaceState.Provider value={{ scope, route, navigate }}>
+          <RuntimeContext.Provider value={{ defaultId: preferences.values.default_profile_id, generation: profileGeneration }}>
+          <main className="workbench" aria-label={t(pageLabel)}>
+            {preparing && <p role="status">{t("Preparing example data…")}</p>}
+            {exampleError && <p role="alert">{t(exampleError)}</p>}
             {dataVisited && <div hidden={workspace !== "data"}>
-              <DataWorkspace token={token} train={trainingAlgorithm ? startTraining : undefined}
-                dataset={dataset} selectDataset={selectDataset} openRun={session.capabilities.submit ? openRun : undefined}
-                runtime={runtime}
-                canPredict={session.capabilities.batch_prediction} predict={(binding) => {
-                  setPredictionBinding(binding);
-                  setPredictionModel("");
-                  navigate("predictions");
-                }} />
+              {workspace === "data" && <WorkspaceTabs label="Data" tabs={dataTabs} value={dataTab} change={tab => navigate("data", { tab })} />}
+              <div hidden={dataTab !== "Connections"}><DataWorkspace token={token} /></div>
+              {dataTab === "Datasets" && <DatasetLibrary key={route.params.connection} token={token} train={trainingAlgorithm ? trainDataset : undefined}
+                examples={session.capabilities.local_examples ? { generation: sampleGeneration } : undefined}
+                predict={session.capabilities.batch_prediction ? item => navigate("predictions", { dataset: item.revision }) : undefined} />}
             </div>}
-            {workspace === "overview" && <OverviewWorkspace token={token} canSubmit={session.capabilities.submit}
-              openRun={openRun} openData={openData}
-              openRuntime={() => navigate("runtime")} openRuns={() => { setRun(""); navigate("runs"); }}
-              start={trainingAlgorithm ? startTraining : undefined} dataset={dataset} runtime={runtime}
-              recentDatasets={recentDatasets}
-              sourceTypes={session.capabilities.managed_source_types ?? []}
-              catalog={session.algorithms.filter(({ registered }) => registered).map(({ name }) => name)} />}
-            {workspace === "runtime" && <RuntimeWorkspace token={token} initialProfile={runtime} selectProfile={setRuntime} />}
-            {runsVisited && <div hidden={workspace !== "runs" && workspace !== "comparison"}><TrainingRuns token={token} run={run}
-              select={openRun} comparisonView={workspace === "comparison"}
-              duplicate={trainingAlgorithm ? duplicateTraining : undefined} visible={workspace === "runs" || workspace === "comparison"}
-              start={trainingAlgorithm ? () => startTraining() : undefined} /></div>}
-            {workspace === "new-run" && wizardAlgorithm && <TrainingInputs key={wizardAlgorithm} token={token}
-              workflow={wizardAlgorithm} configuration={drafts[wizardAlgorithm]?.configuration?.raw ?? "{}"}
-              draft={drafts[wizardAlgorithm]?.binding} onDraftChange={(binding) => editAlgorithm(wizardAlgorithm, { binding })}
+            {workspace === "overview" && <>
+              <WorkspaceDiscovery
+                algorithms={session.algorithms.filter(({ registered }) => registered).map(({ name }) => name)}
+                openAlgorithm={(name) => {
+                  setAlgorithmQuery("");
+                  navigate("algorithms", { algorithm: name });
+                }} />
+              <OverviewCharts token={token} demoEnabled={session.capabilities.demo_charts} />
+            </>}
+            {runsVisited && <div hidden={workspace !== "runs"}>
+              {scope && workspace === "runs" && !run && <DraftPicker<AlgorithmDraft> token={token} kind="training" restore={resumeTraining} />}
+              <TrainingRuns monitoring={session.capabilities.task_monitoring} token={token} run={run} select={openRun}
+                duplicate={trainingAlgorithm ? duplicateTraining : undefined} visible={workspace === "runs"}
+                start={trainingAlgorithm ? () => startTraining() : undefined} />
+            </div>}
+            {builtinTraining && <BuiltinTraining key={builtinTraining} token={token} dataset={builtinTraining}
+              available={trainable.map(({ name }) => name)} busy={preparing} launch={tryExample}
+              back={() => navigate("data", { tab: "Datasets" })} />}
+            {workspace === "new-run" && !builtinTraining && wizardSpec && <TrainingInputs key={draftKey} token={token}
+              workflow={wizardAlgorithm} spec={wizardSpec} configuration={drafts[draftKey]?.configuration?.raw ?? "{}"}
+              draft={drafts[draftKey]?.binding} onDraftChange={(binding) => editAlgorithm(draftKey, { binding })}
               openRun={(id) => {
-                setDrafts((current) => Object.fromEntries(Object.entries(current).filter(([name]) => name !== wizardAlgorithm)));
+                setDrafts((current) => Object.fromEntries(Object.entries(current).filter(([name]) => name !== draftKey)));
                 openRun(id);
-              }} session={session.training} sdkDraft={drafts[wizardAlgorithm]?.sdkInputs}
-              onSdkDraftChange={(sdkInputs) => editAlgorithm(wizardAlgorithm, { sdkInputs })}
+              }} session={session.training} sdkDraft={drafts[draftKey]?.sdkInputs}
+              onSdkDraftChange={(sdkInputs) => editAlgorithm(draftKey, { sdkInputs })}
               guided={{
-                setup: drafts[wizardAlgorithm]?.setup, defaultProfile: runtime,
-                needsOutput: drafts[wizardAlgorithm]?.needsOutput,
-                configurationValidated: drafts[wizardAlgorithm]?.configuration?.validated,
-                updateSetup: (setup) => { setRuntime(setup.profile); editAlgorithm(wizardAlgorithm, { setup }); },
-                saveDraft: () => { setRun(""); navigate("runs"); },
-                chooseAlgorithm: <label>{t("Algorithm")}
-                  <select value={wizardAlgorithm} onChange={(event) => startTraining(
-                    drafts[wizardAlgorithm]?.binding?.train?.revision || dataset || undefined, event.target.value,
-                  )}>
-                    {session.algorithms.filter(({ name }) => ["xgboost", "x_learner"].includes(name)).map(({ name }) =>
-                      <option key={name} value={name}>{name}</option>)}
+                setup: drafts[draftKey]?.setup,
+                configurationValidated: drafts[draftKey]?.configuration?.validated,
+                updateSetup: (setup) => editAlgorithm(draftKey, { setup }),
+                saving: saving || !drafts[draftKey], saveDraft: () => void persistTraining(),
+                chooseAlgorithm: datasets => exampleMode ? <h3>{algorithmName(wizardAlgorithm)}</h3> : <label>{t("Algorithm")}
+                  <select value={wizardAlgorithm} onChange={event => switchTrainingAlgorithm(event.target.value, datasets)}>
+                    {trainable.map(({ name }) =>
+                      <option key={name} value={name}>{algorithmName(name)}</option>)}
                   </select>
                 </label>,
-                parameters: <AlgorithmPanel key={wizardAlgorithm} name={wizardAlgorithm} token={token} parametersOnly
-                  validationAvailable={session.capabilities.config_validation} draft={drafts[wizardAlgorithm]}
-                  editDraft={(update) => editAlgorithm(wizardAlgorithm, update)} />,
+                parameters: <AlgorithmPanel key={wizardAlgorithm} name={wizardAlgorithm} token={token} platformAvailable parametersOnly
+                  validationAvailable={session.capabilities.config_validation} draft={drafts[draftKey]}
+                  editDraft={(update) => editAlgorithm(draftKey, update)} />,
               }} />}
-            {(workspace === "models" || workspace === "predictions") && session.capabilities.batch_prediction &&
-              <WorkspaceTabs label="Models" tabs={modelTabs} value={workspace === "models" ? "Model versions" : "Predictions"}
-                change={(tab) => navigate(tab === "Model versions" ? "models" : "predictions")} />}
-            {workspace === "models" && <ModelWorkspace token={token} openRun={openRun}
+            {workspace === "models" && <ModelWorkspace token={token} openRun={session.capabilities.submit ? openRun : undefined}
               predict={session.capabilities.batch_prediction ? (version) => {
-                setPredictionModel(version);
-                setPredictionBinding("");
-                navigate("predictions");
+                navigate("predictions", { model: version });
               } : undefined} />}
-            {workspace === "predictions" && <PredictionWorkspace token={token} session={session.training}
-              initialModel={predictionModel} initialBinding={predictionBinding} />}
+            {workspace === "predictions" && <PredictionWorkspace monitoring={session.capabilities.task_monitoring} token={token} session={session.training}
+              localExamples={session.capabilities.local_examples} initialModel={route.params.model} initialDataset={route.params.dataset} />}
             {workspace === "algorithms" && <article className="algorithm-workspace">
-              <header className="section-heading page-heading">
-                <h1>{t("Algorithm library")}</h1>
-              </header>
               <div className="algorithm-layout">
                 <nav aria-label={t("Algorithms")} className="algorithm-catalog">
                   {session.algorithms.length > 0 && <div className="algorithm-search">
@@ -357,7 +564,7 @@ export function Studio() {
                   </div>}
                   {visibleAlgorithms.map((name) => (
                     <button key={name} aria-current={name === selected ? "true" : undefined}
-                      aria-label={algorithmName(name)} onClick={() => setSelected(name)}>
+                      aria-label={algorithmName(name)} onClick={() => navigate("algorithms", { algorithm: name })}>
                       <AlgorithmIdentity name={name} />
                     </button>
                   ))}
@@ -369,13 +576,20 @@ export function Studio() {
                     validationAvailable={session.capabilities.config_validation} platformAvailable={session.capabilities.platform_metadata}
                     trainingSession={session.training}
                     openRun={session.capabilities.submit ? openRun : undefined}
-                    startTraining={session.capabilities.submit && ["xgboost", "x_learner"].includes(selected)
+                    tryExample={session.capabilities.local_examples && selectedTraining ? () => tryExample(selected) : undefined}
+                    startTraining={selectedTraining
                       ? () => startTraining(undefined, selected) : undefined}
                     draft={drafts[selected]} editDraft={(update) => editAlgorithm(selected, update)} />}
                 </section>
               </div>
             </article>}
           </main>
+          {settingsOpen && <RuntimeSettings token={token} close={() => setSettingsOpen(false)}
+            saved={() => refreshProfiles((current) => current + 1)}
+            disabled={preferences.status === "loading" || preferences.status === "load-error"}
+            setDefault={(id) => preferences.update({ default_profile_id: id })} />}
+          </RuntimeContext.Provider>
+          </WorkspaceState.Provider>
         ) : (
           <main className="connect">
             <h1>{t("Connect to Tributo Studio")}</h1>

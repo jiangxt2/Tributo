@@ -1,11 +1,26 @@
+import { DatasetSelect, DatasetTraining, useLibrary, type LibraryDataset } from "./datasetLibrary";
+import { WorkspaceState, submissionKey, useRouteField, useTabState, writeTab } from "./workspaceState";
+import { DraftPicker, saveDraft } from "./drafts";
+import { LogLevel, RunningTasks } from "./monitoring";
+import { JobLogs, RunHeading, RunFacts, activeState, elapsed } from "./runConsole";
+import { lazy, Suspense } from "react";
+import { builtinId, TrialResults, useBuiltinDatasets, type SearchResult } from "./examples";
+import { useConnections } from "./connections";
+import { ConnectionPicker, type Choice } from "./connectionPicker";
+import { PredictionBindings, signatureBindings, TrainingSourceEditor } from "./bindingForms";
+import { DatasetLocation } from "./datasetLocation";
+import { Dashboard, MetricHistory, MetricNumber, MetricValue, Plot, primaryMetric, useReport } from "./analytics";
+import { FeatureReport, ModelComparison, ModelEvaluation, PredictionLineage, analysisPath, type ModelAnalysis } from "./modelAnalytics";
+import { AlgorithmIllustration } from "./algorithmIllustration";
+import { useAlgorithmGuide } from "./algorithmGuide";
 import { useStudioText } from "./preferences";
-import { useEffect, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import type { ReactNode } from "react";
 import { findNodeAtLocation, parseTree } from "jsonc-parser";
-import { api, isConfigObject, jsonWithObject, jsonWithObjects } from "./api";
-import type { Json, JsonObject } from "./api";
-import { ScientificFigure, WorkspaceDiscovery, WorkspaceTabs, algorithmName } from "./workbench";
+import { api, isConfigObject, jsonWithObject, jsonWithObjects, modelDestinationIssue } from "./api";
+import type { Json, JsonObject, TrainingSpec } from "./api";
+import { AlgorithmIcon, ScientificFigure, WorkspaceTabs, algorithmName } from "./workbench";
 
 interface RecordRevision {
   id: string;
@@ -26,6 +41,17 @@ const runtimeNames: Record<TargetKind, string> = { local: "Local", ray_cluster: 
 interface Profile extends Source {
   instance: string; environment: string; kind?: TargetKind; prediction_available?: boolean;
 }
+export const RuntimeContext = createContext<{ defaultId?: string | null; generation: number }>({ generation: 0 });
+
+function useTaskProfiles(token: string, prediction = false) {
+  const { defaultId, generation } = useContext(RuntimeContext);
+  const profiles = usePlatformList<Profile[]>(token, "profiles", generation);
+  const items = prediction ? profiles.items?.filter((item) => item.prediction_available !== false) : profiles.items;
+  const preferred = items?.find((item) => defaultId && item.id === defaultId)
+    ?? items?.find((item) => item.kind === "local");
+  return { ...profiles, items, preferred };
+}
+
 interface Targets { sources: string[]; clusters: string[]; runtime_kinds?: Record<string, TargetKind> }
 interface RuntimeResult {
   resources: "unknown" | "sufficient_capacity" | "insufficient_capacity";
@@ -38,7 +64,7 @@ function save<T>(token: string, path: string, body: string, replacement = "") {
   });
 }
 
-function usePlatformList<T>(token: string, name: string, generation = 0, poll?: (data: T) => boolean) {
+export function usePlatformList<T>(token: string, name: string, generation = 0, poll?: (data: T) => boolean) {
   const [snapshot, setSnapshot] = useState<{ name: string; data: T }>();
   const [failure, setFailure] = useState<{ name: string; error: string }>();
   useEffect(() => {
@@ -85,7 +111,11 @@ function useAction() {
       setPending(false);
     }
   }
-  return { run, pending, feedback: <>
+  function clear() {
+    setStatus("");
+    setError("");
+  }
+  return { run, pending, clear, feedback: <>
     {status && <p role="status">{t(status)}</p>}
     {error && <p role="alert">{t(error)}</p>}
   </> };
@@ -110,47 +140,6 @@ function Selector({ label, displayLabel, values, value, update, optional = false
       <Options values={values} />
     </select>
   </label>;
-}
-
-function SourceEditor({ token, sources, targets, onSave }: {
-  token: string; sources: Source[]; targets: string[]; onSave: () => void;
-}) {
-  const { t } = useStudioText();
-  const [selected, setSelected] = useState("");
-  const source = sources.find(({ id }) => id === selected);
-  const action = useAction();
-
-  function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const fields = new FormData(event.currentTarget);
-    void action.run(async () => {
-      await save<Source>(token, "sources", JSON.stringify({
-        name: fields.get("Connection name"), target: fields.get("Source target"),
-      }), selected);
-      onSave();
-      return "Connection checked and saved.";
-    });
-  }
-
-  return <section>
-    <h2>{t("Data sources")}</h2>
-    <Selector label="Existing connection" values={sources.map((item) => [item.id, item.name])}
-      value={selected} update={setSelected} optional />
-    <form key={source?.revision ?? "new"} onSubmit={submit}>
-      <fieldset disabled={action.pending}>
-        <label>{t("Connection name")}<input name="Connection name" required maxLength={128} defaultValue={source?.name} /></label>
-        <label>{t("Source target")}<select required name="Source target" defaultValue={source?.target ?? ""}>
-          <option value="">{t("Select…")}</option><Options values={targets} />
-        </select></label>
-        <button className="primary">{selected ? t("Save connection revision") : t("Test and save connection")}</button>
-      </fieldset>
-    </form>
-    {source && <button disabled={action.pending} onClick={() => void action.run(async () => {
-      await api(token, `/platform/sources/${source.revision}/check`, { method: "POST" });
-      return "Server connection succeeded.";
-    })}>{t("Test saved connection")}</button>}
-    {action.feedback}
-  </section>;
 }
 
 const datasetTabs = ["Schema", "Filters", "Revisions", "Related runs"] as const;
@@ -241,13 +230,12 @@ function DatasetEditor({ token, sources, datasets, onSave, train, revision, sele
     </section>;
   }
   if (!revision) return <section>
-    <header className="section-heading">
-      <h1>{t("Datasets")}</h1>
+    <div className="dataset-toolbar">
+      <label className="compact-search">{t("Search datasets")}
+        <input type="search" value={datasetQuery} onChange={(event) => setDatasetQuery(event.target.value)} />
+      </label>
       <button className="primary" onClick={() => setMode("create")}>{t("Create dataset")}</button>
-    </header>
-    <label className="compact-search">{t("Search datasets")}
-      <input type="search" value={datasetQuery} onChange={(event) => setDatasetQuery(event.target.value)} />
-    </label>
+    </div>
     <div className="table-scroll"><table className="record-table"><thead><tr>
       <th scope="col">{t("Dataset name")}</th><th scope="col">{t("Source table")}</th><th scope="col">{t("Columns")}</th>
     </tr></thead><tbody>{datasets.filter(({ name, table }) =>
@@ -301,9 +289,8 @@ function DatasetEditor({ token, sources, datasets, onSave, train, revision, sele
             {filters.map((filter, index) => <code key={index}>{filter}</code>)}
           </div>}
         </>}
-        {section === "Filters" && <><h2>{t("Filters")}</h2><pre>{current.filters_json ?? "—"}</pre></>}
+        {section === "Filters" && <pre>{current.filters_json ?? "—"}</pre>}
         {section === "Revisions" && <>
-          <h2>{t("Revisions")}</h2>
           {history.error && <p role="alert">{t(history.error)}</p>}
           <ul className="object-list">{revisionIds.map((id) => <li key={id}>
             <button aria-current={id === revision ? "true" : undefined} onClick={() => {
@@ -314,7 +301,6 @@ function DatasetEditor({ token, sources, datasets, onSave, train, revision, sele
           </li>)}</ul>
         </>}
         {section === "Related runs" && <>
-          <h2>{t("Related runs")}</h2>
           {!openRun && <p>{t("Training submission is unavailable for this connection.")}</p>}
           {related.error && <p role="alert">{t(related.error)}</p>}
           {openRun && !related.items && !related.error && <p role="status">{t("Loading training runs…")}</p>}
@@ -417,49 +403,15 @@ function DatasetForm({ token, sources, current, onSave }: {
   </form>;
 }
 
-const dataTabs = ["Sources", "Datasets", "Bindings"] as const;
-
-export function DataWorkspace({ token, train, dataset, selectDataset, openRun, canPredict, predict, runtime }: {
-  token: string; train?: (revision: string) => void; dataset?: string; selectDataset?: (revision: string) => void;
-  openRun?: (id: string) => void; canPredict?: boolean; predict?: (binding: string) => void;
-  runtime?: string;
-}) {
-  const { t } = useStudioText();
+export function TaskDatasets({ token, choose }: { token: string; choose?: (revision: string) => void }) {
   const [generation, setGeneration] = useState(0);
-  const [predictionDraft, setPredictionDraft] = useState<BindingDraft>({});
-  const [tab, setTab] = useState<typeof dataTabs[number]>("Datasets");
-  const [localDataset, setLocalDataset] = useState("");
-  const [predictionBinding, setPredictionBinding] = useState("");
-  const targets = usePlatformList<Targets>(token, "targets");
+  const [revision, setRevision] = useState("");
   const sources = usePlatformList<Source[]>(token, "sources", generation);
   const datasets = usePlatformList<Dataset[]>(token, "datasets", generation);
-  const { choices, historyError } = useBindingDatasets(token, datasets.items ?? [], predictionDraft);
-  const refresh = () => setGeneration((value) => value + 1);
-  const error = targets.error || sources.error || datasets.error;
-  useEffect(() => { if (dataset) setTab("Datasets"); }, [dataset]);
-  if (error) return <p role="alert">{error}</p>;
-  if (!targets.items || !sources.items || !datasets.items) return <p role="status">{t("Loading data sources…")}</p>;
-  return <article className="platform">
-    <WorkspaceTabs label="Data" tabs={dataTabs} value={tab} change={setTab} />
-    <div hidden={tab !== "Sources"} role="tabpanel" aria-label={t("Sources")}>
-      <SourceEditor token={token} targets={targets.items.sources} sources={sources.items} onSave={refresh} />
-    </div>
-    <div hidden={tab !== "Datasets"} role="tabpanel" aria-label={t("Datasets")}>
-      <DatasetEditor token={token} sources={sources.items} datasets={datasets.items} onSave={refresh} train={train}
-        revision={dataset ?? localDataset} select={selectDataset ?? setLocalDataset} openRun={openRun} runtime={runtime} predict={canPredict ? (revision) => {
-          setPredictionDraft({ test: { ...EMPTY_ROLE, revision } });
-          setPredictionBinding("");
-          setTab("Bindings");
-        } : undefined} />
-    </div>
-    {tab === "Bindings" && <div role="tabpanel" aria-label={t("Bindings")}>
-      <BindingEditor token={token} workflow="prediction" datasets={choices}
-        mappings={predictionDraft} update={setPredictionDraft} historyError={historyError} onSavedSelection={setPredictionBinding} />
-      {canPredict && predictionBinding && predict && <button className="primary" onClick={() => predict(predictionBinding)}>
-        {t("Use binding in prediction")}
-      </button>}
-    </div>}
-  </article>;
+  if (sources.error || datasets.error) return <p role="alert">{sources.error || datasets.error}</p>;
+  if (!sources.items || !datasets.items) return null;
+  return <DatasetEditor token={token} sources={sources.items} datasets={datasets.items}
+    revision={revision} select={setRevision} train={choose} onSave={() => setGeneration((v) => v + 1)} />;
 }
 
 interface RoleDraft {
@@ -477,8 +429,9 @@ interface SavedBinding {
 
 const EMPTY_ROLE: RoleDraft = { revision: "", features: "", label: "", identity: "", treatment: "" };
 
-function RoleMapping({ role, datasets, workflow, mapping, update }: {
-  role: string; datasets: Dataset[]; workflow: string; mapping: RoleDraft;
+function RoleMapping({ role, required, datasets, spec, mapping, update }: {
+  required: boolean; spec?: TrainingSpec;
+  role: string; datasets: Dataset[]; mapping: RoleDraft;
   update: (mapping: RoleDraft) => void;
 }) {
   const { t } = useStudioText();
@@ -488,18 +441,18 @@ function RoleMapping({ role, datasets, workflow, mapping, update }: {
   return <fieldset>
     <legend>{t(role)}</legend>
     <Selector label={`${role} dataset`} displayLabel={fieldLabel("dataset")} values={datasets.map(({ revision, name }) => [revision, name])}
-      value={mapping.revision} update={(revision) => update({ ...EMPTY_ROLE, revision })} optional={role === "validation"} />
+      value={mapping.revision} update={(revision) => update({ ...EMPTY_ROLE, revision })} optional={!required} />
     {dataset && <>
       <label>{t("Ordered features")}
         <input name={`${role} features`} required aria-describedby={`${role}-columns`}
           value={mapping.features} onChange={(event) => update({ ...mapping, features: event.target.value })} />
         <small id={`${role}-columns`}>{t("Comma-separated. Available:")} {columns.join(", ")}</small>
       </label>
-      {workflow !== "prediction" && <Selector label={`${role} label`} displayLabel={fieldLabel("label")} values={columns}
+      {spec?.labeled && <Selector label={`${role} label`} displayLabel={fieldLabel("label")} values={columns}
         value={mapping.label} update={(label) => update({ ...mapping, label })} />}
-      {workflow !== "xgboost" && <Selector label={`${role} identity`} displayLabel={fieldLabel("identity")} values={columns}
+      {(!spec || spec.column_mapping === "treatment") && <Selector label={`${role} identity`} displayLabel={fieldLabel("identity")} values={columns}
         value={mapping.identity} update={(identity) => update({ ...mapping, identity })} />}
-      {workflow === "x_learner" && <Selector label={`${role} treatment`} displayLabel={fieldLabel("treatment")} values={columns}
+      {spec?.column_mapping === "treatment" && <Selector label={`${role} treatment`} displayLabel={fieldLabel("treatment")} values={columns}
         value={mapping.treatment} update={(treatment) => update({ ...mapping, treatment })} />}
     </>}
   </fieldset>;
@@ -527,8 +480,8 @@ function useBindingDatasets(token: string, datasets: Dataset[], mappings: Bindin
   return { choices: [...datasets, ...historical.filter(({ revision }) => missing.has(revision))], historyError };
 }
 
-function BindingEditor({ token, workflow, datasets, configuration, mappings, update, historyError, onSavedSelection, initialBinding }: {
-  token: string; workflow: string; datasets: Dataset[]; configuration?: string;
+function BindingEditor({ token, workflow, spec, datasets, configuration, mappings, update, historyError, onSavedSelection, initialBinding }: {
+  token: string; workflow: string; spec?: TrainingSpec; datasets: Dataset[]; configuration?: string;
   mappings: BindingDraft; update: (mapping: BindingDraft) => void; historyError: string;
   onSavedSelection?: (revision: string) => void;
   initialBinding?: string;
@@ -539,7 +492,7 @@ function BindingEditor({ token, workflow, datasets, configuration, mappings, upd
   const loadRequest = useRef<AbortController | null>(null);
   const saved = usePlatformList<SavedBinding[]>(token, `bindings?workflow=${encodeURIComponent(workflow)}`, generation);
   const action = useAction();
-  const roles = workflow === "prediction" ? ["test"] : workflow === "xgboost" ? ["train", "validation"] : ["train"];
+  const roles = spec?.roles ?? [{ name: "test", required: true }];
 
   useEffect(() => () => loadRequest.current?.abort(), [token, workflow]);
 
@@ -567,7 +520,7 @@ function BindingEditor({ token, workflow, datasets, configuration, mappings, upd
     void action.run(async () => {
       const raw = configuration ?? "{}";
       if (!isConfigObject(raw)) throw new Error("Enter a valid JSON configuration object.");
-      const bindings: JsonObject = Object.fromEntries(roles.flatMap((role) => {
+      const bindings: JsonObject = Object.fromEntries(roles.flatMap(({ name: role }) => {
         const mapping = mappings[role];
         if (!mapping?.revision) return [];
         return [[role, {
@@ -601,7 +554,7 @@ function BindingEditor({ token, workflow, datasets, configuration, mappings, upd
     </fieldset>}
     {datasets.length === 0 ? <p>{t("Save a dataset to map its columns.")}</p> : <form onSubmit={submit}>
       <fieldset disabled={action.pending}>
-        {roles.map((role) => <RoleMapping key={role} role={role} datasets={datasets} workflow={workflow}
+        {roles.map(({ name: role, required }) => <RoleMapping key={role} role={role} required={required} spec={spec} datasets={datasets}
           mapping={mappings[role] ?? EMPTY_ROLE} update={(mapping) => {
             onSavedSelection?.("");
             update({ ...mappings, [role]: mapping });
@@ -614,34 +567,55 @@ function BindingEditor({ token, workflow, datasets, configuration, mappings, upd
 }
 
 export interface TrainingSession {
+  scope?: string;
   requests: Map<string, string>;
   abort: AbortController;
 }
 
-interface TrainingResources { workers: string; cpus: string }
+interface TrainingResources { logLevel?: string; workers: string; cpus: string }
 export interface TrainingSetup extends TrainingResources {
-  profile: string; binding: string; inputMode: "sdk" | "binding";
+  profile: string; binding: string; inputMode: "sdk" | "binding" | "dataset";
+  datasetInputs?: string; identity?: string; treatment?: string;
   step?: typeof trainingSteps[number];
+  grid?: [string, number[]];
+  tune?: boolean;
 }
 
 interface GuidedTraining {
   setup?: TrainingSetup;
-  defaultProfile: string;
   parameters: ReactNode;
-  chooseAlgorithm: ReactNode;
+  chooseAlgorithm: ((datasets: LibraryDataset[]) => ReactNode) | null;
   updateSetup: (setup: TrainingSetup) => void;
   saveDraft: () => void;
-  needsOutput?: boolean;
+  saving?: boolean;
   configurationValidated?: boolean;
 }
 
 const trainingSteps = ["Data", "Algorithm", "Runtime", "Review"] as const;
 
-function sdkInputSummary(raw: string, role: "train" | "validation") {
-  if (!isConfigObject(raw)) return undefined;
-  const inputs: JsonObject = JSON.parse(raw);
+function sdkInputExample(spec: TrainingSpec) {
+  const features = ["signal", "secondary"];
+  if (spec.column_mapping === "treatment") features.push("row_id", "treatment");
+  return JSON.stringify({
+    train: {
+      ingestion: { engine: "tributo.ray_data", source: { type: "parquet", path: "/path/train.parquet" } },
+      features,
+      ...(spec.labeled ? { label: "label" } : {}),
+    },
+  }, null, 2);
+}
+
+function sdkInputSummary(inputs: JsonObject, role: string) {
   const input = inputs[role];
   if (!input || typeof input !== "object" || Array.isArray(input)) return undefined;
+  if (typeof input.dataset_revision === "string" && input.dataset_revision && Array.isArray(input.features) && input.features.length) {
+    return { source: input.dataset_revision, features: input.features.length, label: typeof input.label === "string" ? input.label : undefined };
+  }
+  if (input.connection && typeof input.connection === "object" && !Array.isArray(input.connection)) {
+    const choice = input.connection;
+    if (!choice.resource || !choice.revision || !Array.isArray(input.features) || !input.features.length) return undefined;
+    return { source: String(choice.resource), features: input.features.length, label: typeof input.label === "string" ? input.label : undefined };
+  }
   const ingestion = input.ingestion;
   const features = input.features;
   if (!ingestion || typeof ingestion !== "object" || Array.isArray(ingestion) ||
@@ -649,6 +623,12 @@ function sdkInputSummary(raw: string, role: "train" | "validation") {
     return undefined;
   }
   const source = ingestion.source;
+  if (!source || typeof source !== "object" || Array.isArray(source)) return undefined;
+  if (source.type === "parquet" || source.type === "csv") {
+    if (typeof source.path !== "string" || !source.path.trim() || /^(s3|hdfs):\/\/$/.test(source.path)) return undefined;
+  }
+  if (source.type === "sql" && !source.table && !source.sql) return undefined;
+  if (source.type === "iceberg" && (!source.catalog || !source.table)) return undefined;
   return {
     source: source && typeof source === "object" && !Array.isArray(source) && typeof source.type === "string"
       ? source.type : undefined,
@@ -657,9 +637,9 @@ function sdkInputSummary(raw: string, role: "train" | "validation") {
   };
 }
 
-export function TrainingInputs({ token, workflow, configuration, draft, onDraftChange, openRun, session,
+export function TrainingInputs({ token, workflow, spec, configuration, draft, onDraftChange, openRun, session,
   sdkDraft, onSdkDraftChange, guided }: {
-  token: string; workflow: string; configuration: string;
+  token: string; workflow: string; spec: TrainingSpec; configuration: string;
   draft?: BindingDraft; onDraftChange?: (draft: BindingDraft) => void;
   openRun?: (id: string) => void;
   session?: TrainingSession;
@@ -668,29 +648,37 @@ export function TrainingInputs({ token, workflow, configuration, draft, onDraftC
 }) {
   const { t } = useStudioText();
   const datasets = usePlatformList<Dataset[]>(token, "datasets");
-  const profiles = usePlatformList<Profile[]>(token, "profiles");
-  const [profile, setProfile] = useState("");
-  const [savedBinding, setSavedBinding] = useState("");
-  const [inputMode, setInputMode] = useState(draft?.train?.revision ? "binding" : "sdk");
+  const profiles = useTaskProfiles(token);
+  const [profile, setProfile] = useTabState(workflow + ".profile", "");
+  const [savedBinding, setSavedBinding] = useTabState(workflow + ".binding", "");
+  const [inputMode, setInputMode] = useTabState(workflow + ".mode", draft?.train?.revision ? "binding" : "sdk");
   const [busy, setBusy] = useState(false);
+  const [preflightFailed, setPreflightFailed] = useState(false);
+  const guide = useAlgorithmGuide(workflow);
   const [localDraft, setLocalDraft] = useState<BindingDraft>({});
   const [localSdkDraft, setLocalSdkDraft] = useState("");
   const [localSession] = useState<TrainingSession>(() => ({ requests: new Map(), abort: new AbortController() }));
+  const savedInputs = guided?.setup?.inputMode === "dataset" ? guided.setup.datasetInputs : undefined;
+  const pinned = savedInputs && isConfigObject(savedInputs) ?
+    Object.values(JSON.parse(savedInputs)).flatMap(item=>item && typeof item==="object" && "dataset_revision" in item &&
+      typeof item.dataset_revision==="string" ? [item.dataset_revision] : []) : [];
+  const library = useLibrary(token, !!guided && !!session?.scope, pinned);
   const mappings = draft ?? localDraft;
   const { choices, historyError } = useBindingDatasets(token, datasets.items ?? [], mappings);
   const trainRevision = mappings.train?.revision || "";
   const setup = guided?.setup ?? {
-    profile: guided?.defaultProfile ?? profile, binding: savedBinding,
-    inputMode: (inputMode === "binding" ? "binding" : "sdk") as TrainingSetup["inputMode"],
-    workers: "1", cpus: "1",
+    profile, binding: savedBinding,
+    inputMode: (library.items.length && !sdkDraft && !trainRevision ? "dataset" : inputMode === "binding" ? "binding" : "sdk") as TrainingSetup["inputMode"],
+    workers: String(spec.min_workers), cpus: String(spec.min_cpus),
   };
   const step = guided?.setup?.step ?? "Data";
   const setStep = (step: typeof trainingSteps[number]) => guided?.updateSetup({ ...setup, step });
-  const selected = profiles.items?.find(({ revision }) => revision === setup.profile);
-  const sdkInputs = sdkDraft ?? localSdkDraft;
+  const selected = setup.profile ? profiles.items?.find(({ revision }) => revision === setup.profile)
+    : setup.grid ? profiles.items?.find((item) => item.kind === "local") : profiles.preferred;
+  const sdkInputs = setup.inputMode === "dataset" ? setup.datasetInputs ?? "" : sdkDraft ?? localSdkDraft;
   const setSdkInputs = onSdkDraftChange ?? setLocalSdkDraft;
   const updateSetup = (changes: Partial<TrainingSetup>) => guided?.updateSetup({ ...setup, ...changes });
-  const bindingEditor = <BindingEditor key={workflow} token={token} workflow={workflow} datasets={choices}
+  const bindingEditor = <BindingEditor key={workflow} token={token} workflow={workflow} spec={spec} datasets={choices}
     configuration={guided ? undefined : configuration} mappings={mappings} update={onDraftChange ?? setLocalDraft}
     initialBinding={guided?.setup?.binding} historyError={historyError}
     onSavedSelection={guided ? (binding) => updateSetup({ binding }) : setSavedBinding} />;
@@ -699,27 +687,48 @@ export function TrainingInputs({ token, workflow, configuration, draft, onDraftC
   if (!datasets.items || !profiles.items) return <p role="status">{t("Loading training inputs…")}</p>;
   if (guided) {
     const train = choices.find(({ revision }) => revision === trainRevision);
-    const validation = choices.find(({ revision }) => revision === mappings.validation?.revision);
     const stage = trainingSteps.indexOf(step);
-    const usesSDKInputs = setup.inputMode === "sdk";
-    const sdkTrain = usesSDKInputs ? sdkInputSummary(sdkInputs, "train") : undefined;
-    const sdkValidation = usesSDKInputs ? sdkInputSummary(sdkInputs, "validation") : undefined;
-    const validInput = usesSDKInputs ? Boolean(sdkTrain) : Boolean(setup.binding);
+    const usesSDKInputs = setup.inputMode !== "binding";
+    const inputs: JsonObject = usesSDKInputs && isConfigObject(sdkInputs) ? JSON.parse(sdkInputs) : {};
+    const sdkTrain = sdkInputSummary(inputs, "train");
+    function describe(source?: string) {
+      const row = library.items.find(d => d.revision === source);
+      return row ? row.name + " · v" + row.version : source ?? "—";
+    }
+    const validInput = usesSDKInputs
+      ? Object.keys(inputs).every((key) => spec.roles.some(({ name }) => name === key)) &&
+        spec.roles.every(({ name, required }) => {
+          if (!required && !Object.hasOwn(inputs, name)) return true;
+          const input = sdkInputSummary(inputs, name);
+          return input && Boolean(input.label) === spec.labeled &&
+            (setup.inputMode !== "dataset" || (spec.column_mapping !== "treatment" || !!(setup.identity && setup.treatment && setup.identity !== setup.treatment)));
+        })
+      : Boolean(setup.binding);
     const featureCount = usesSDKInputs ? sdkTrain?.features :
       mappings.train?.features.split(",").filter((value) => value.trim()).length;
     const workers = Number(setup.workers);
     const cpus = Number(setup.cpus);
-    const validRuntime = Boolean(selected) && Number.isInteger(workers) && workers >= 1 &&
-      workers <= 1024 && Number.isFinite(cpus) && cpus >= .1 && cpus <= 1024;
-    const validConfig = isConfigObject(configuration);
+    const validRuntime = Boolean(selected) && Number.isInteger(workers) && workers >= spec.min_workers &&
+      workers <= spec.max_workers && Number.isFinite(cpus) && cpus >= spec.min_cpus && cpus <= 1024;
+    const parsed = isConfigObject(configuration);
     const config: { output?: { bundle_uri?: unknown }; ray?: { storage_path?: unknown } } =
-      validConfig ? JSON.parse(configuration) : {};
+      parsed ? JSON.parse(configuration) : {};
+    const destinationIssue = modelDestinationIssue(config.output?.bundle_uri);
+    const validConfig = parsed && !destinationIssue && guided.configurationValidated !== false;
     const output = typeof config.output?.bundle_uri === "string" ? config.output.bundle_uri : "—";
     const storage = typeof config.ray?.storage_path === "string" ? config.ray.storage_path : "—";
+    const missingPath = (value: string) => !value.trim() || value === "—" || /^(s3|file):\/\/\/?$/.test(value);
+    const missingOutput = missingPath(output) || (spec.requires_storage && missingPath(storage));
     return <article className="platform">
       <header className="section-heading page-heading">
-        <h1>{t("Create training run")}</h1><button onClick={guided.saveDraft}>{t("Save draft")}</button>
+        <h1>{t("Create training run")}</h1><button disabled={guided.saving || busy} onClick={guided.saveDraft}>{t("Save draft")}</button>
       </header>
+      {setup.grid && <section className="dashboard-panel">
+        <strong>{algorithmName(workflow)} · {workflow === "x_learner" ? "Criteo Uplift" : "Covertype"} · 100,000 {t("Training rows")}</strong>
+        <label className="example-tune"><input type="checkbox" disabled={busy} checked={!!setup.tune}
+          onChange={(event) => updateSetup({ tune: event.target.checked })} />{t("Hyperparameter tuning")}</label>
+        {setup.tune && <p>{t("Grid search")} · <code>{setup.grid[0]} = [{setup.grid[1].join(", ")}]</code> · {t("3 serial trials, then train with the best parameters.")}</p>}
+      </section>}
       <ol className="wizard-steps" aria-label={t("Training setup")}>
         {trainingSteps.map((item, index) => <li key={item}>
           <button type="button" aria-current={step === item ? "step" : undefined}
@@ -732,18 +741,31 @@ export function TrainingInputs({ token, workflow, configuration, draft, onDraftC
         <div>
           <section hidden={step !== "Data"}>
             <h2>{t("Training input")}</h2>
-            {step === "Data" && guided.chooseAlgorithm}
+            {step === "Data" && guided.chooseAlgorithm?.(library.items)}
+            {setup.grid ? <pre className="example-inputs">{sdkInputs}</pre> : <>
             <Selector label="Training input"
-              values={[["sdk", t("SDK inputs (JSON)")], ["binding", t("Saved dataset binding")]]}
-              value={setup.inputMode} update={(mode) => updateSetup({ inputMode: mode === "binding" ? "binding" : "sdk" })} />
-            {setup.inputMode === "binding" ? bindingEditor : <label>{t("SDK inputs")}
-              <textarea value={sdkInputs} rows={8} onChange={(event) => setSdkInputs(event.target.value)} />
-            </label>}
-            {usesSDKInputs && sdkInputs.trim() && !sdkTrain &&
-              <p role="status">{t("Provide a train input with ingestion and ordered features.")}</p>}
+              values={[["dataset", t("Dataset")], ["sdk", t("SDK inputs")], ["binding", t("Saved dataset binding")]]}
+              value={setup.inputMode} update={(mode) => updateSetup({ inputMode: mode === "dataset" ? "dataset" : mode === "binding" ? "binding" : "sdk" })} />
+            {library.error && <p role="alert">{t(library.error)}</p>}
+            {setup.inputMode === "binding" && <details>
+              <summary>{t("Datasets")}</summary>
+              <TaskDatasets token={token} choose={(revision) => {
+                (onDraftChange ?? setLocalDraft)({ train: { ...EMPTY_ROLE, revision } });
+                updateSetup({ binding: "" });
+              }} />
+            </details>}
+            {setup.inputMode === "binding" ? bindingEditor : setup.inputMode === "dataset" ?
+              <DatasetTraining items={library.items} spec={spec} value={sdkInputs} identity={setup.identity} treatment={setup.treatment}
+                change={(datasetInputs,extra) => updateSetup({datasetInputs,...extra})} /> :
+              <TrainingSourceEditor token={token} spec={spec} value={sdkInputs} change={setSdkInputs} example={sdkInputExample(spec)} />}
+            {usesSDKInputs && <p className="muted">{t("Input roles")} · {spec.roles.map(({ name, required }) =>
+              name + " (" + t(required ? "required" : "optional") + ")").join(", ")} · {t(spec.labeled ? "Label required" : "Features only")}</p>}
+            {usesSDKInputs && sdkInputs.trim() && !validInput &&
+              <p role="status">{t("Check input roles, ingestion, ordered features and labels.")}</p>}
+            </>}
           </section>
           <section className="model-parameters" hidden={step !== "Algorithm"}>
-            {step === "Algorithm" && guided.chooseAlgorithm}
+            {step === "Algorithm" && guided.chooseAlgorithm?.(library.items)}
             {guided.parameters}
           </section>
           <section hidden={step !== "Runtime"}>
@@ -751,54 +773,60 @@ export function TrainingInputs({ token, workflow, configuration, draft, onDraftC
             <Selector label="Runtime profile"
               values={profiles.items.map(({ revision, name, kind }) =>
                 [revision, kind ? `${name} · ${t(runtimeNames[kind])}` : name])}
-              value={setup.profile} update={(revision) => updateSetup({ profile: revision })} optional />
-            {!profiles.items.length && <p>{t("Save a profile in Runtime to check the target environment.")}</p>}
+              value={selected?.revision ?? ""} update={(revision) => updateSetup({ profile: revision })} optional />
+            {!profiles.items.length && <p>{t("Save a profile in Settings → Runtime to check the target environment.")}</p>}
           </section>
           {selected && <div hidden={step !== "Runtime" && step !== "Review"}>
             <RuntimeCheckPanel key={`${workflow}/${selected.revision}/${trainRevision}`} token={token}
-              profile={selected} datasets={choices} initialDatasetRevision={trainRevision} algorithm={workflow}
-              guided={{ formId: "training-runtime", resources: setup, update: updateSetup, busy: setBusy,
+              profile={selected} datasets={choices} initialDatasetRevision={trainRevision} algorithm={workflow} spec={spec}
+              guided={{ formId: "training-runtime", resources: setup, update: updateSetup, busy: setBusy, failed: setPreflightFailed,
                 showControls: step === "Runtime" }}
               training={openRun ? { binding: setup.binding, configuration, openRun, session: session ?? localSession,
                 sdkInputs, setSdkInputs, inputMode: setup.inputMode, setInputMode } : undefined} />
           </div>}
           <section hidden={step !== "Review"}>
             <h2>{t("Review")}</h2>
+            <LogLevel value={setup.logLevel} change={(logLevel) => updateSetup({ logLevel })} />
             <dl className="facts">
               <div><dt>{t("Bundle location")}</dt><dd><code>{output}</code></dd></div>
-              <div><dt>{t("Ray Train storage")}</dt><dd><code>{storage}</code></dd></div>
+              {(spec.requires_storage || storage !== "—") && <div><dt>{t("Ray Train storage")}</dt><dd><code>{storage}</code></dd></div>}
               <div><dt>{t("Workers")}</dt><dd>{setup.workers || "—"}</dd></div>
               <div><dt>{t("CPUs per worker")}</dt><dd>{setup.cpus || "—"}</dd></div>
             </dl>
             <p className="muted">{t("Submitting uses the selected runtime. Review the input and output paths before proceeding.")}</p>
-            {guided.needsOutput && (output === "—" || storage === "—") &&
-              <p role="status">{t("Set new Bundle and checkpoint paths in the algorithm configuration.")}</p>}
+            {destinationIssue && <p role="alert">{t(destinationIssue)}</p>}
+            {!destinationIssue && missingOutput &&
+              <p role="status">{t(spec.requires_storage ? "Set new Bundle and checkpoint paths in the algorithm configuration." : "Set the Bundle path in the algorithm configuration.")}</p>}
           </section>
         </div>
         <aside className="summary-panel">
           <h2>{t("Run summary")}</h2>
           <dl>
-            <div><dt>{t("Algorithms")}</dt><dd>{workflow}</dd></div>
+            <div><dt>{t("Algorithm")}</dt><dd>{algorithmName(workflow)}</dd></div>
             <div><dt>{t("Training input")}</dt><dd>{usesSDKInputs
-              ? (sdkTrain?.source ?? t("SDK inputs (JSON)")) : train?.name ?? "—"}</dd></div>
-            <div><dt>{t("Label")}</dt><dd>{(usesSDKInputs ? sdkTrain?.label : mappings.train?.label) || "—"}</dd></div>
+              ? describe(sdkTrain?.source ?? t("SDK inputs")) : train?.name ?? "—"}</dd></div>
+            {spec.labeled && <div><dt>{t("Label")}</dt><dd>{(usesSDKInputs ? sdkTrain?.label : mappings.train?.label) || "—"}</dd></div>}
             <div><dt>{t("Features")}</dt><dd>{featureCount ?? "—"}</dd></div>
-            <div><dt>{t("Validation")}</dt><dd>{usesSDKInputs
-              ? sdkValidation?.source ?? (sdkValidation ? t("SDK validation input") : "—")
-              : validation?.name ?? "—"}</dd></div>
+            {spec.roles.filter(({ name }) => name !== "train").map(({ name }) =>
+              <div key={name}><dt>{t(name)}</dt><dd>{usesSDKInputs
+                ? describe(sdkInputSummary(inputs, name)?.source)
+                : choices.find(({ revision }) => revision === mappings[name]?.revision)?.name ?? "—"}</dd></div>)}
             <div><dt>{t("Runtime profile")}</dt><dd>{selected?.name ?? "—"}</dd></div>
-            <div><dt>{t("Configuration")}</dt><dd>{t(guided.configurationValidated === undefined
-              ? "Unchecked" : guided.configurationValidated ? "Verified" : "Unverified")}</dd></div>
+            <div><dt>{t("Configuration")}</dt><dd>{t(!validConfig || preflightFailed
+              ? "Unverified" : guided.configurationValidated ? "Verified" : "Unchecked")}</dd></div>
           </dl>
-          <ScientificFigure compact />
+          {guide && <AlgorithmIllustration key={workflow} compact name={workflow}
+            stages={guide.stages} explanation={guide.explanation} />}
         </aside>
       </div>
       <footer className="section-heading wizard-footer">
         <button disabled={stage === 0 || busy} onClick={() => setStep(trainingSteps[stage - 1])}>{t("Back")}</button>
         {step === "Review"
-          ? <button className="primary" type="submit" form="training-runtime" value="train"
-              disabled={busy || !validInput || !validConfig || !validRuntime ||
-                Boolean(guided.needsOutput && (output === "—" || storage === "—"))}>{t("Submit training")}</button>
+          ? <div className="actions">
+            <button type="submit" form="training-runtime" value="validate" disabled={busy || !validInput || !validRuntime || !validConfig}>
+              {t("Check parameters")}</button>
+            <button className="primary" type="submit" form="training-runtime" value="train"
+              disabled={busy || !validInput || !validConfig || !validRuntime || preflightFailed || missingOutput}>{t("Submit training")}</button></div>
           : <button className="primary" disabled={busy || !(step === "Data" ? validInput : step === "Algorithm" ? validConfig : validRuntime)}
               onClick={() => setStep(trainingSteps[stage + 1])}>{t("Next")} · {t(trainingSteps[stage + 1])}</button>}
       </footer>
@@ -810,10 +838,10 @@ export function TrainingInputs({ token, workflow, configuration, draft, onDraftC
       <h2>{t("Training environment")}</h2>
       {profiles.items.length > 0
         ? <Selector label="Runtime profile" values={profiles.items.map(({ revision, name }) => [revision, name])}
-            value={profile} update={setProfile} optional />
-        : <p>{t("Save a profile in Runtime to check the target environment.")}</p>}
+            value={selected?.revision ?? ""} update={setProfile} optional />
+        : <p>{t("Save a profile in Settings → Runtime to check the target environment.")}</p>}
       {selected && <RuntimeCheckPanel key={`${selected.revision}/${trainRevision}`} token={token}
-        profile={selected} datasets={choices} initialDatasetRevision={trainRevision} algorithm={workflow}
+        profile={selected} datasets={choices} initialDatasetRevision={trainRevision} algorithm={workflow} spec={spec}
         training={openRun ? { binding: savedBinding, configuration, openRun, session: session ?? localSession,
           sdkInputs, setSdkInputs,
           inputMode, setInputMode } : undefined} />}
@@ -822,20 +850,27 @@ export function TrainingInputs({ token, workflow, configuration, draft, onDraftC
 }
 
 function RuntimeCheckPanel({ token, profile, datasets, initialDatasetRevision = "", disabled = false, training,
-  algorithm = "xgboost", guided }: {
+  algorithm = "xgboost", spec, guided }: {
   token: string; profile: Profile; datasets: Dataset[]; initialDatasetRevision?: string; disabled?: boolean;
   training?: { binding: string; configuration: string; openRun: (id: string) => void; session: TrainingSession;
     sdkInputs: string; setSdkInputs: (value: string) => void; inputMode: string; setInputMode: (value: string) => void };
-  algorithm?: string;
-  guided?: { formId: string; resources: TrainingResources; update: (changes: Partial<TrainingResources>) => void;
-    busy: (pending: boolean) => void; showControls: boolean };
+  algorithm?: string; spec?: TrainingSpec;
+  guided?: { formId: string; resources: TrainingSetup; update: (changes: Partial<TrainingResources>) => void;
+    busy: (pending: boolean) => void; failed: (value: boolean) => void; showControls: boolean };
 }) {
   const { t } = useStudioText();
   const [datasetRevision, setDatasetRevision] = useState(initialDatasetRevision);
+  const [defaults, setDefaults] = useTabState<Partial<TrainingResources>>("inputs." + algorithm + ".resources", {});
   const [result, setResult] = useState<RuntimeResult>();
   const checking = useAction();
   const mounted = useRef(false);
   const setBusy = guided?.busy;
+  const failed = guided?.failed;
+  useEffect(() => {
+    checking.clear();
+    failed?.(false);
+  }, [failed, training?.configuration, training?.sdkInputs, training?.binding, training?.inputMode,
+    guided?.resources.tune, guided?.resources.logLevel, guided?.resources.workers, guided?.resources.cpus]);
   useEffect(() => {
     setBusy?.(checking.pending);
     return () => setBusy?.(false);
@@ -845,6 +880,8 @@ function RuntimeCheckPanel({ token, profile, datasets, initialDatasetRevision = 
     return () => { mounted.current = false; };
   }, []);
   const hasSelectedDataset = datasets.some(({ revision }) => revision === datasetRevision);
+  const destinationIssue = !guided && training && isConfigObject(training.configuration)
+    ? modelDestinationIssue(JSON.parse(training.configuration).output?.bundle_uri) : undefined;
 
   function check(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -853,12 +890,18 @@ function RuntimeCheckPanel({ token, profile, datasets, initialDatasetRevision = 
     const resources = {
       workers: Number(fields.get("Workers")), cpus_per_worker: Number(fields.get("CPUs per worker")),
     };
-    if ((event.nativeEvent as SubmitEvent).submitter?.getAttribute("value") === "train" && training) {
+    const operation = (event.nativeEvent as SubmitEvent).submitter?.getAttribute("value");
+    if ((operation === "train" || operation === "validate") && training) {
       void checking.run(async () => {
         if (!isConfigObject(training.configuration)) throw new Error("Enter a valid algorithm configuration.");
         const request: JsonObject = { algorithm, profile_revision: profile.revision, ...resources };
+        request.log_level = guided?.resources.logLevel ?? String(fields.get("log_level") ?? "INFO");
+        if (guided?.resources.grid) {
+          request.example = true;
+          request.tune = !!guided.resources.tune;
+        }
         const objects: Record<string, string> = { config: training.configuration };
-        if (training.inputMode === "sdk") {
+        if (training.inputMode !== "binding") {
           if (!isConfigObject(training.sdkInputs)) throw new Error("Enter SDK inputs as a JSON object.");
           objects.sdk_inputs = training.sdkInputs;
         } else {
@@ -867,13 +910,26 @@ function RuntimeCheckPanel({ token, profile, datasets, initialDatasetRevision = 
         }
         const payload = jsonWithObjects(request, objects);
         const { requests, abort } = training.session;
-        const key = requests.get(payload) ?? crypto.randomUUID();
+        const { key, slot } = await submissionKey(training.session.scope, payload, requests);
+        if (abort.signal.aborted || !mounted.current) return "";
+        const options = { method: "POST", signal: abort.signal, body: jsonWithObjects({ ...request, request_key: key }, objects) };
+        if (!requests.has(payload) || operation === "validate") {
+          try {
+            const checked = await api<{ valid: boolean }>(token, "/platform/runs/validate", options);
+            if (!checked.valid) throw new Error("Invalid parameter value.");
+          } catch (error) {
+            if (mounted.current && !abort.signal.aborted) failed?.(true);
+            throw error;
+          }
+          if (!mounted.current || abort.signal.aborted) return "";
+          failed?.(false);
+          if (operation === "validate") return "Parameters verified.";
+        }
+        if (slot) writeTab(training.session.scope, slot, key);
         requests.set(payload, key);
-        const run = await api<{ id: string }>(token, "/platform/runs", {
-          method: "POST", signal: abort.signal,
-          body: jsonWithObjects({ ...request, request_key: key }, objects),
-        });
+        const run = await api<{ id: string }>(token, "/platform/runs", options);
         if (mounted.current && !abort.signal.aborted && requests.get(payload) === key) {
+          if (slot) writeTab(training.session.scope, slot, undefined);
           requests.delete(payload);
           training.openRun(run.id);
         }
@@ -895,29 +951,33 @@ function RuntimeCheckPanel({ token, profile, datasets, initialDatasetRevision = 
 
   return <div>
     {(!guided || guided.showControls) && <p>{profile.instance} · {profile.environment}</p>}
-    <form hidden={guided && !guided.showControls} id={guided?.formId} onSubmit={check} onChange={() => setResult(undefined)}>
+    <form hidden={guided && !guided.showControls} id={guided?.formId} onSubmit={check} onChange={() => {
+      setResult(undefined);
+      checking.clear();
+    }}>
       <fieldset disabled={checking.pending || disabled}>
+        {!guided && training && <LogLevel value={defaults.logLevel} change={(logLevel) => setDefaults({ ...defaults, logLevel })} />}
         <Selector label="Probe dataset"
           values={datasets.map(({ revision, name }) => [revision, `${name} · ${revision.slice(0, 8)}`])}
           value={hasSelectedDataset ? datasetRevision : ""} update={setDatasetRevision} optional={Boolean(training)} />
+        {spec && <p className="muted">{t("Workers")} · {spec.min_workers}–{spec.max_workers} · {t("CPUs per worker")} ≥ {spec.min_cpus}</p>}
         <label>{t("Workers")}{guided
-          ? <input name="Workers" required type="number" min={1} max={1024} value={guided.resources.workers}
+          ? <input name="Workers" required type="number" min={spec?.min_workers ?? 1} max={spec?.max_workers ?? 1024} value={guided.resources.workers}
               onChange={(event) => guided.update({ workers: event.target.value })} />
-          : <input name="Workers" required type="number" min={1} defaultValue={1} />}</label>
+          : <input name="Workers" required type="number" min={spec?.min_workers ?? 1} max={spec?.max_workers ?? 1024} value={defaults.workers ?? spec?.min_workers ?? 1} onChange={(e) => setDefaults({ ...defaults, workers: e.target.value })} />}</label>
         <label>{t("CPUs per worker")}{guided
-          ? <input name="CPUs per worker" required type="number" min={.1} max={1024} step="any" value={guided.resources.cpus}
+          ? <input name="CPUs per worker" required type="number" min={spec?.min_cpus ?? .1} max={1024} step="any" value={guided.resources.cpus}
               onChange={(event) => guided.update({ cpus: event.target.value })} />
-          : <input name="CPUs per worker" required type="number" min={.1} step="any" defaultValue={1} />}</label>
+          : <input name="CPUs per worker" required type="number" min={spec?.min_cpus ?? .1} step="any" value={defaults.cpus ?? spec?.min_cpus ?? 1} onChange={(e) => setDefaults({ ...defaults, cpus: e.target.value })} />}</label>
         <button className="primary" disabled={!hasSelectedDataset} value="probe">{checking.pending ? t("Working…") : t("Check Worker read")}</button>
         {training && !guided && <>
-          <Selector label="Training input" values={[["sdk", t("SDK inputs (JSON)")], ["binding", t("Saved dataset binding")]]}
+          <Selector label="Training input" values={[["sdk", t("SDK inputs")], ["binding", t("Saved dataset binding")]]}
             value={training.inputMode} update={training.setInputMode} />
-          {training.inputMode === "sdk" && <label>{t("SDK inputs")}
-            <textarea value={training.sdkInputs} rows={6} onChange={(event) => training.setSdkInputs(event.target.value)}
-              placeholder='{"train":{"ingestion":{"engine":"tributo.ray_data","source":{"type":"parquet","path":"/path/train.parquet"}},"features":["signal"],"label":"label"}}' />
-          </label>}
+          {training.inputMode === "sdk" && spec && <TrainingSourceEditor token={token} spec={spec} value={training.sdkInputs}
+            change={training.setSdkInputs} example={sdkInputExample(spec)} />}
           {training.inputMode === "binding" && !training.binding && <p>{t("Load or save a binding to submit training.")}</p>}
-          <button disabled={training.inputMode === "sdk" ? !training.sdkInputs.trim() : !training.binding} value="train">{t("Submit training")}</button>
+          {destinationIssue && <p role="alert">{t(destinationIssue)}</p>}
+          <button disabled={!!destinationIssue || (training.inputMode === "sdk" ? !training.sdkInputs.trim() : !training.binding)} value="train">{t("Submit training")}</button>
         </>}
       </fieldset>
     </form>
@@ -927,7 +987,7 @@ function RuntimeCheckPanel({ token, profile, datasets, initialDatasetRevision = 
       <dl className="facts">
         <div><dt>{t("Worker read")}</dt><dd>{result.evidence.read ? t("Verified") : t("Unverified")}</dd></div>
         <div><dt>{t("Worker CPU capacity")}</dt><dd>{t(result.resources.replaceAll("_", " "))}</dd></div>
-        <div><dt>{algorithm === "x_learner" ? "X-Learner" : "XGBoost"} {t("dependency")}</dt><dd>{t(result.evidence.algorithm_dependency.replaceAll("_", " "))}</dd></div>
+        <div><dt>{algorithmName(algorithm)} {t("dependency")}</dt><dd>{t(result.evidence.algorithm_dependency.replaceAll("_", " "))}</dd></div>
         <div><dt>{t("Installed distributions")}</dt><dd>{Object.entries(result.evidence.packages).map(([name, versions]) =>
           `${name} ${[...new Set(versions)].join(", ")}`).join(" · ") || t("Unknown")}</dd></div>
       </dl>
@@ -938,148 +998,70 @@ function RuntimeCheckPanel({ token, profile, datasets, initialDatasetRevision = 
 interface RunSummary {
   id: string; created_at: string; state: string;
   algorithm?: string | null; profile_revision?: string | null;
+  attempt_id?:string; dataset_name?:string; duration?:number|null; metrics?:JsonObject; has_model?:boolean;
 }
 
-function RunTable({ runs, selected, open, comparison }: {
+function RunTable({ runs, selected, open, comparison, duplicate, model, retry, pending }: {
   runs: RunSummary[]; selected?: string; open: (id: string) => void;
+  duplicate?: (id:string,attempt:string)=>void; model?:(attempt:string)=>void; retry?:(run:string)=>void; pending?:boolean;
   comparison?: { ids: string[]; toggle: (id: string) => void };
 }) {
   const { t, locale } = useStudioText();
-  const showAlgorithm = runs.some(({ algorithm }) => algorithm);
+  const training=!!comparison;
+  const showAlgorithm = training || runs.some(({ algorithm }) => algorithm);
   return <div className="table-scroll">
-    <table className="record-table">
+    <table className={"record-table"+(training?" asset-table training-table":"")}>
       <thead><tr>
         {comparison && <th scope="col">{t("Select")}</th>}
-        <th scope="col">{t("Run")}</th>{showAlgorithm && <th scope="col">{t("Algorithm")}</th>}
-        <th scope="col">{t("Status")}</th><th scope="col">{t("Created")}</th>
+        <th scope="col">{t(training?"Algorithm":"Run")}</th>
+        {training ? <th>{t("Dataset")}</th> : showAlgorithm && <th>{t("Algorithm")}</th>}
+        <th scope="col">{t("Status")}</th>
+        {training&&<><th>{t("Duration")}</th><th>{t("Primary metric")}</th></>}
+        <th scope="col">{t("Created")}</th>
+        {training&&<th>{t("Actions")}</th>}
       </tr></thead>
-      <tbody>{runs.map(({ id, state, created_at, algorithm }) => <tr key={id}>
+      <tbody>{runs.map(row => {
+        const {id,state,created_at,algorithm,attempt_id:attempt}=row;
+        return <tr key={id}>
         {comparison && <td>{state === "succeeded" && <input type="checkbox"
-          aria-label={`${t("Select run")} ${id}`} checked={comparison.ids.includes(id)}
+          aria-label={t("Select run")+" "+id} checked={comparison.ids.includes(id)}
           disabled={comparison.ids.length >= 4 && !comparison.ids.includes(id)}
           onChange={() => comparison.toggle(id)} />}</td>}
-        <td><button aria-current={selected === id ? "true" : undefined} aria-label={`${t("Open run")} ${id}`}
-          data-run-id={id} onClick={() => open(id)}><code>{id.slice(0, 8)}</code></button></td>
-        {showAlgorithm && <td>{algorithm ?? "—"}</td>}
-        <td className="run-status">{t(state.replaceAll("_", " "))}</td>
+        <td><button className={training?"text-button asset-name":""} aria-current={selected === id ? "true" : undefined}
+          aria-label={t("Open run")+" "+id} data-run-id={id} onClick={() => open(id)}>
+          {training&&algorithm&&<AlgorithmIcon name={algorithm}/>}<span>
+          {training&&algorithm&&<strong>{algorithmName(algorithm)}</strong>}<code title={id}>{id.slice(0, 8)}</code></span></button></td>
+        {training?<td data-label={t("Dataset")}>{row.dataset_name || t("SDK inputs")}</td>:
+          showAlgorithm&&<td>{algorithm??"—"}</td>}
+        <td><span className="insight-state" data-state={state}>{t(state.replaceAll("_", " "))}</span></td>
+        {training&&<>
+          <td data-label={t("Duration")}>{row.duration==null?"—":row.duration.toLocaleString(locale,{maximumFractionDigits:2})+" s"}</td>
+          <td><MetricValue metrics={row.metrics}/></td>
+        </>}
         <td><time dateTime={created_at}>{new Date(created_at).toLocaleString(locale)}</time></td>
-      </tr>)}</tbody>
+        {training&&<td><div className="actions">
+          <button onClick={()=>open(id)}>{t("Details")}</button>
+          {duplicate&&attempt&&<button disabled={pending} onClick={()=>duplicate(id,attempt)}>{t("Duplicate run")}</button>}
+          {retry && ["failed", "cancelled"].includes(state) && <button disabled={pending} onClick={()=>retry(id)}>{t("Retry run")}</button>}
+          {model&&attempt&&row.has_model&&<button onClick={()=>model(attempt)}>{t("Model")}</button>}
+        </div></td>}
+      </tr>})}</tbody>
     </table>
   </div>;
 }
 
-export function OverviewWorkspace({ token, canSubmit, openRun, openData, openRuntime,
-  openRuns, start, dataset, runtime, recentDatasets, catalog,
-  sourceTypes }: {
-  token: string; canSubmit: boolean; openRun: (id: string) => void;
-  openData: (revision?: string) => void; openRuntime: () => void;
-  openRuns: () => void; start?: (revision?: string) => void; dataset: string;
-  runtime: string;
-  recentDatasets: string[]; catalog: string[];
-  sourceTypes: string[];
-}) {
-  const { t } = useStudioText();
-  const history = usePlatformList<RunSummary[]>(token, canSubmit ? "runs" : "");
-  const datasets = usePlatformList<Dataset[]>(token, "datasets");
-  const sources = usePlatformList<Source[]>(token, "sources");
-  const profiles = usePlatformList<Profile[]>(token, "profiles");
-  const selected = datasets.items?.find(({ revision }) => revision === dataset) ??
-    recentDatasets.flatMap((id) => datasets.items?.filter(({ revision }) => revision === id) ?? [])[0];
-  const recent = recentDatasets.flatMap((id) => datasets.items?.filter(({ revision }) => revision === id) ?? []);
-  const target = profiles.items?.find(({ revision }) => revision === runtime);
-  const lastCompleted = history.items?.find(({ profile_revision, state }) =>
-    profile_revision === target?.revision && state === "succeeded");
-  const observed = usePlatformList<{ attempts: RunAttempt[] }>(token,
-    lastCompleted ? `runs/${encodeURIComponent(lastCompleted.id)}` : "");
-  const workers = observed.items?.attempts[0]?.receipt?.execution_receipt?.workers;
-  const nodes = workers && new Set(workers.map(({ node_id }) => node_id).filter(Boolean));
-  const recentRun = history.items?.[0];
-  const displayedDatasets = recent.length ? recent : datasets.items?.slice(0, 6) ?? [];
-  return <article className="platform">
-    <header className="section-heading page-heading">
-      <h1>{t("Workspace")}</h1>
-    </header>
-    <dl className="metric-strip">
-      <div><dt>{t("Recent training runs")}</dt><dd>{history.items?.length ?? "—"}</dd></div>
-      <div><dt>{t("Datasets")}</dt><dd>{datasets.items?.length ?? "—"}</dd></div>
-      <div><dt>{t("Algorithm library")}</dt><dd>{catalog.length}</dd></div>
-      <div><dt>{t("Runtime profiles")}</dt><dd>{profiles.items?.length ?? "—"}</dd></div>
-    </dl>
-    <WorkspaceDiscovery sourceTypes={sourceTypes} algorithms={catalog} />
-    {(selected || recentRun) && <section className="continue-work">
-      <div>
-        <p className="eyebrow">{t("Continue working")}</p>
-        {selected ? <>
-          <h2>{selected.name}</h2>
-          <p className="muted">{sources.items?.find(({ revision }) => revision === selected.source_revision)?.name ?? "—"}
-            {" / "}<code>{selected.table}</code> / {selected.columns.length} {t("Columns")}</p>
-          <div className="actions">
-          <button className="primary" onClick={() => openData(selected.revision)}>{t("Open dataset")}</button>
-          {start && <button onClick={() => start(selected.revision)}>{t("Train with this dataset")}</button>}
-          </div>
-        </> : recentRun && <>
-          <h2>{t("Training run")} <code>{recentRun.id.slice(0, 8)}</code></h2>
-          <p className="muted">{recentRun.algorithm ?? "—"} · {t(recentRun.state.replaceAll("_", " "))}</p>
-          <button className="primary" onClick={() => openRun(recentRun.id)}>{t("Open run")}</button>
-        </>}
-      </div>
-      <ScientificFigure compact />
-    </section>}
-    <div className="module-grid overview-dashboard">
-      <div className="platform">
-        <div className="dashboard-panel">
-          <header className="section-heading">
-            <h2>{t("Recent training runs")}</h2>
-            {canSubmit && <button className="text-button" onClick={openRuns}>{t("View all runs")}</button>}
-          </header>
-          {!canSubmit && <p>{t("Training submission is unavailable for this connection.")}</p>}
-          {history.error && <p role="alert">{t(history.error)}</p>}
-          {canSubmit && !history.items && !history.error && <p role="status">{t("Loading training runs…")}</p>}
-          {history.items?.length === 0 && <p>{t("No training runs yet.")}</p>}
-          {!!history.items?.length && <RunTable runs={history.items.slice(0, 8)} open={openRun} />}
-        </div>
-        <div className="dashboard-panel">
-          <header className="section-heading">
-            <h2>{t(recent.length ? "Recent datasets" : "Datasets")}</h2>
-            <button className="text-button" onClick={() => openData()}>{t("Open data workspace")}</button>
-          </header>
-          {datasets.error && <p role="alert">{t(datasets.error)}</p>}
-          {datasets.items && displayedDatasets.length === 0 && <p>{t("No datasets saved.")}</p>}
-          {!!displayedDatasets.length && <ul className="object-list">{displayedDatasets.slice(0, 6).map((item) => <li key={item.revision}>
-            <button className="text-button" onClick={() => openData(item.revision)}>{item.name}</button>
-            <span className="muted">{sources.items?.find(({ revision }) => revision === item.source_revision)?.name ?? "—"}</span>
-            <code>{item.revision.slice(0, 8)}</code>
-          </li>)}</ul>}
-        </div>
-      </div>
-      <aside className="dashboard-panel summary-panel">
-        <header className="section-heading">
-          <h2>{t("Runtime")}</h2>
-          <button className="text-button" onClick={openRuntime}>{t("Check runtime")}</button>
-        </header>
-        {profiles.error && <p role="alert">{t(profiles.error)}</p>}
-        {target ? <dl>
-          <div><dt>{t("Runtime profile")}</dt><dd>{target.name}</dd></div>
-          <div><dt>{t("Environment")}</dt><dd>{target.environment}</dd></div>
-          <div><dt>{t("Workers in last completed run")}</dt><dd>{workers?.length ?? "—"}</dd></div>
-          <div><dt>{t("Nodes in last completed run")}</dt><dd>{nodes?.size || "—"}</dd></div>
-          {lastCompleted && <div><dt>{t("Last completed run")}</dt><dd>
-            <button className="text-button" onClick={() => openRun(lastCompleted.id)}><code>{lastCompleted.id.slice(0, 8)}</code></button>
-          </dd></div>}
-        </dl> : <p>{t("No runtime profile selected.")}</p>}
-      </aside>
-    </div>
-  </article>;
-}
-
 interface RunAttempt {
+  dataset_name?:string;
   id: string; number: number; state: string; submission_id: string;
   cancel_requested: boolean; diagnostic?: string; first_error?: string; stages: string[];
+  series?: JsonObject;
+  metric_points?:Record<string,[number,number][]>;
   bundle_root: string; storage_path: string;
   configuration_json?: string;
   profile?: { name: string; revision: string; kind?: TargetKind };
   receipt?: {
     metrics: JsonObject; bundle: { canonical_uri: string };
+    tuning?: SearchResult;
     execution_receipt?: { workers?: { node_id: string }[] };
   };
   comparison?: {
@@ -1096,6 +1078,9 @@ interface AttemptTiming {
 }
 
 export interface RunDraft {
+  grid?: [string, number[]] | null;
+  tune?: boolean;
+  log_level?: string;
   algorithm: string;
   configuration_json: string;
   sdk_inputs_json: string | null;
@@ -1106,55 +1091,38 @@ export interface RunDraft {
   roles: SavedBinding["roles"];
 }
 
-const attemptTabs = ["Overview", "Metrics", "Logs", "Configuration", "Artifacts"] as const;
+const attemptTabs = ["Overview", "Metrics", "Tuning", "Logs", "Configuration", "Artifacts"] as const;
 
-function MetricHistory({ metrics }: { metrics: JsonObject }) {
-  const { t, locale } = useStudioText();
-  const series = Object.entries(metrics).flatMap(([name, value]) =>
-    Array.isArray(value) && value.length > 1 && value.every((item) => typeof item === "number" && Number.isFinite(item))
-      ? [{ name, values: value as number[] }] : []);
-  const groups = new Map<string, typeof series>();
-  for (const item of series) {
-    const metric = item.name.replace(/^(?:train|validation)[_-]/, "");
-    const group = groups.get(metric);
-    if (group) group.push(item);
-    else groups.set(metric, [item]);
-  }
-  const format = new Intl.NumberFormat(locale, { maximumSignificantDigits: 8 });
-  const scalars = Object.entries(metrics).filter((entry): entry is [string, number] => typeof entry[1] === "number");
-  return <>
-    {groups.size > 0 && <div className="module-grid metric-panels">{Array.from(groups, ([metric, group]) => {
-      const points = group.flatMap(({ values }) => values);
-      const min = points.reduce((lowest, value) => Math.min(lowest, value), Infinity);
-      const max = points.reduce((highest, value) => Math.max(highest, value), -Infinity);
-      const count = group.reduce((longest, { values }) => Math.max(longest, values.length), 0);
-      return <figure className="metric-chart" key={metric}>
-      <h3>{metric}</h3>
-      <svg viewBox="0 0 440 166" role="img" aria-label={`${metric} · ${t("Recorded training metrics by round")}`}>
-        {[18, 49, 80, 111].map((y) => <path key={y} d={`M62 ${y}H428`} className="metric-gridline" />)}
-        <path d="M62 18V142H428" className="metric-axis" />
-        <text x="4" y="22">{format.format(max)}</text><text x="4" y="142">{format.format(min)}</text>
-        <text x="62" y="161">1</text><text x="390" y="161">{format.format(count)}</text>
-        {group.map(({ name, values }, index) => <polyline key={name}
-          strokeDasharray={index % 2 === 0 ? undefined : "4 3"} className={`metric-tone-${index % 3}`}
-          points={values.map((value, round) =>
-            `${62 + round / (count - 1) * 366},${max === min ? 80 : 142 - (value - min) / (max - min) * 124}`).join(" ")} />)}
-      </svg>
-      <figcaption>{group.map(({ name }, index) => <span key={name}>
-        <span className={`series-key series-key-${index}`} />{name}
-      </span>)}</figcaption>
-    </figure>;
-    })}</div>}
-    {scalars.length ? <dl className="facts">{scalars.map(([name, value]) =>
-      <div key={name}><dt>{name}</dt><dd>{format.format(value)}</dd></div>)}</dl>
-      : !series.length && <p>{t("No training metrics were returned.")}</p>}
-  </>;
+export function ConfigurationDrawer({raw,close}:{raw?:string;close:()=>void}) {
+  const {t}=useStudioText();
+  const ref=useRef<HTMLDialogElement>(null);
+  useEffect(()=>{
+    const dialog=ref.current!;
+    if(dialog.showModal) dialog.showModal();
+    else dialog.setAttribute("open","");
+    return ()=>dialog.close?.();
+  },[]);
+  return <dialog ref={ref} className="connection-drawer run-config" aria-label={t("Configuration")}
+    onCancel={event=>{event.preventDefault();close()}}>
+    <header><h2>{t("Configuration")}</h2><button onClick={close} aria-label={t("Close")}>×</button></header>
+    <div className="drawer-body"><ConfigurationView raw={raw}/></div>
+  </dialog>;
+}
+
+function ConfigurationView({raw}:{raw?:string}) {
+  const {t}=useStudioText();
+  const parsed=raw&&isConfigObject(raw)?JSON.parse(raw):{};
+  return <><div className="insight-grid">{Object.entries(parsed).map(([group,fields])=>
+    <div key={group} className="dashboard-panel"><h3>{group}</h3>
+      {fields&&typeof fields==="object"&&!Array.isArray(fields)?<dl className="input-facts">{Object.entries(fields).map(([k,v])=>
+        <div key={k}><dt>{k}</dt><dd><code>{JSON.stringify(v)}</code></dd></div>)}</dl>:<code>{JSON.stringify(fields)}</code>}
+    </div>)}</div><details><summary>{t("Configuration JSON")}</summary><pre>{raw??"—"}</pre></details></>;
 }
 
 function RunComparison({ runs, close }: {
   runs: { id: string; attempt: RunAttempt }[]; close: () => void;
 }) {
-  const { t, locale } = useStudioText();
+  const { t } = useStudioText();
   const first = runs[0].attempt.comparison;
   const sameDefinition = first !== undefined && runs.every(({ attempt }) =>
     attempt.comparison?.algorithm === first.algorithm && attempt.comparison?.objective === first.objective);
@@ -1166,7 +1134,7 @@ function RunComparison({ runs, close }: {
     });
   const metricKeys = [...new Set(runs.flatMap(({ attempt }) =>
     Object.entries(attempt.receipt?.metrics ?? {}).flatMap(([key, value]) =>
-      typeof value === "number" && (key.startsWith("train-") || key.startsWith("validation-")) ? [key] : [],
+      typeof value === "number" && Number.isFinite(value) ? [key] : [],
     )))].sort();
   const data = runs.map(({ attempt }) => attempt.comparison);
   const rows: { label: string; values: (string | number | null | undefined)[]; metric?: boolean }[] = [
@@ -1192,7 +1160,7 @@ function RunComparison({ runs, close }: {
         <th scope="row">{label}</th>
         {values.map((value, index) => <td key={runs[index].id}
           className={values[0] !== value && !metric ? "comparison-difference" : undefined}>
-          {typeof value === "number" ? value.toLocaleString(locale, { maximumSignificantDigits: 10 }) : value ?? "—"}
+          {typeof value === "number" && metric ? <MetricNumber name={label} value={value}/> : value ?? "—"}
         </td>)}
       </tr>)}</tbody>
     </table></div>;
@@ -1202,7 +1170,7 @@ function RunComparison({ runs, close }: {
     values.every((value) => typeof value === "number" && Number.isFinite(value))) : [];
   return <section className="comparison-board" aria-labelledby="comparison-heading">
     <header className="section-heading">
-      <h2 id="comparison-heading">{t("Run comparison")}</h2>
+      <h2 id="comparison-heading">{t("Comparison results")}</h2>
       <button onClick={close}>{t("Close comparison")}</button>
     </header>
     {!sameDefinition && <p>{t("Metric definitions differ or are unavailable.")}</p>}
@@ -1210,20 +1178,8 @@ function RunComparison({ runs, close }: {
     {sameDefinition && !metricKeys.length && <p>{t("No comparable metrics were recorded.")}</p>}
     {metrics.length > 0 && <div className="dashboard-panel">{renderRows(metrics, "Metrics")}</div>}
     {chartMetrics.length > 0 && <div className="module-grid">
-      {chartMetrics.slice(0, 4).map(({ label, values }) => {
-        const numbers = values as number[];
-        const low = Math.min(0, ...numbers);
-        const high = Math.max(0, ...numbers);
-        return <div className="dashboard-panel" key={label}>
-          <h3>{label}</h3>
-          <ul className="comparison-bars">{numbers.map((value, index) => <li key={runs[index].id}>
-            <code>{runs[index].id.slice(0, 8)}</code>
-            <meter className={`series-key-${index}`} min={low} max={high || 1} value={value}
-              aria-label={`${label} · ${runs[index].id}`} />
-            <span>{value.toLocaleString(locale, { maximumSignificantDigits: 8 })}</span>
-          </li>)}</ul>
-        </div>;
-      })}
+      {chartMetrics.slice(0, 4).map(({label,values})=><Plot key={label} title={label} type="bar" horizontal
+        labels={runs.map(r=>r.id.slice(0,8))} series={[{name:label,data:values as number[]}]}/>)}
     </div>}
     <div className="dashboard-panel">
       <h3>{t("Parameters")}</h3>
@@ -1232,21 +1188,23 @@ function RunComparison({ runs, close }: {
   </section>;
 }
 
-export function TrainingRuns({ token, run, select, duplicate, start, visible = true, comparisonView = false }: {
+export function TrainingRuns({ token, run, select, duplicate, start, visible = true, monitoring = false }: {
+  monitoring?: boolean;
   token: string; run: string; select: (id: string) => void;
   duplicate?: (draft: RunDraft) => void; start?: () => void; visible?: boolean;
-  comparisonView?: boolean;
 }) {
   const { t, locale } = useStudioText();
   const [generation, setGeneration] = useState(0);
-  const [logs, setLogs] = useState<{ attempt: string; available: boolean; lines: string[] }>();
-  const [query, setQuery] = useState("");
-  const [state, setState] = useState("");
-  const [compareIds, setCompareIds] = useState<string[]>([]);
+  const navigation=useContext(WorkspaceState);
+  const [offset,setOffset]=useTabState("train.offset",0);
+  const [query, setQuery] = useTabState("train.search", "");
+  const [state, setState] = useTabState("train.filter", "");
+  const [compareIds, setCompareIds] = useTabState<string[]>("train.compare", []);
   const [comparison, setComparison] = useState<{ id: string; attempt: RunAttempt }[]>([]);
-  const [sort, setSort] = useState<"newest" | "oldest">("newest");
-  const [tab, setTab] = useState<typeof attemptTabs[number]>("Overview");
-  const [attemptId, setAttemptId] = useState("");
+  const [compareOpen, setCompareOpen] = useTabState("train.comparing", false);
+  const [sort, setSort] = useTabState<"newest" | "oldest">("train.sort", "newest");
+  const [requestedTab, setTab] = useRouteField<typeof attemptTabs[number]>("tab", "Overview", attemptTabs);
+  const [attemptId, setAttemptId] = useRouteField<string>("attempt", "");
   const listPosition = useRef(0);
   const focusRun = useRef("");
   const runList = useRef<HTMLElement>(null);
@@ -1254,21 +1212,21 @@ export function TrainingRuns({ token, run, select, duplicate, start, visible = t
   const compareRequest = useRef<AbortController | null>(null);
   const detailRequest = useRef<AbortController | null>(null);
   const compareAction = useAction();
-  const history = usePlatformList<RunSummary[]>(token, visible && !run ? "runs" : "", generation);
+  const history = usePlatformList<RunSummary[]>(token, visible && !run ? (offset ? "runs?offset="+offset : "runs") : "", generation);
   const detail = usePlatformList<{ created_at?: string; attempts: RunAttempt[] }>(
     token, visible && run ? `runs/${encodeURIComponent(run)}` : "", generation);
   const action = useAction();
   const current = detail.items?.attempts[0];
   const active = current && ["pending_submission", "submitting", "queued", "running"].includes(current.state);
   const viewed = detail.items?.attempts.find(({ id }) => id === attemptId) ?? current;
+
   const timing = usePlatformList<AttemptTiming>(token,
-    visible && run && viewed && tab === "Overview"
+    visible && run && viewed
       ? `runs/${encodeURIComponent(run)}/attempts/${encodeURIComponent(viewed.id)}/timing` : "",
     viewed && ["pending_submission", "submitting", "queued", "running"].includes(viewed.state) ? generation : 0);
   const states = Array.from(new Set(history.items?.map((item) => item.state) ?? [])).sort();
   const matching = history.items?.filter((item) =>
-    (!comparisonView || item.state === "succeeded") &&
-    (comparisonView || !state || item.state === state) && item.id.toLowerCase().includes(query.trim().toLowerCase())) ?? [];
+    (!state || item.state === state) && [item.id,item.dataset_name, item.algorithm && algorithmName(item.algorithm),item.algorithm].join(" ").toLowerCase().includes(query.trim().toLowerCase())) ?? [];
   const visibleRuns = sort === "oldest" ? [...matching].reverse() : matching;
   const refresh = () => setGeneration((value) => value + 1);
   useEffect(() => {
@@ -1276,7 +1234,6 @@ export function TrainingRuns({ token, run, select, duplicate, start, visible = t
     const timer = window.setInterval(() => setGeneration((value) => value + 1), 4000);
     return () => window.clearInterval(timer);
   }, [visible]);
-  useEffect(() => { setTab("Overview"); setAttemptId(""); setLogs(undefined); }, [run]);
   useEffect(() => () => detailRequest.current?.abort(), [run, attemptId, visible]);
   useEffect(() => {
     if (!visible || run || !history.items || !focusRun.current) return;
@@ -1287,6 +1244,14 @@ export function TrainingRuns({ token, run, select, duplicate, start, visible = t
     listPosition.current = 0;
   }, [visible, run, history.items]);
   useEffect(() => () => compareRequest.current?.abort(), []);
+
+  function changeSelection(ids: string[]) {
+    compareRequest.current?.abort();
+    compareAction.clear();
+    setComparison([]);
+    setCompareOpen(false);
+    setCompareIds(ids);
+  }
 
   function compareRuns() {
     compareRequest.current?.abort();
@@ -1303,33 +1268,24 @@ export function TrainingRuns({ token, run, select, duplicate, start, visible = t
         if (!controller.signal.aborted) throw error;
         return undefined;
       });
-      if (!controller.signal.aborted && result) setComparison(result);
+      if (!controller.signal.aborted && result) { setComparison(result); setCompareOpen(true); }
       return "";
     });
   }
 
-  function operate(operation: "retry" | "cancel" | "recheck-result") {
+  useEffect(() => {
+    if (visible && !run && compareOpen && !comparison.length && compareIds.length >= 2) compareRuns();
+  }, [visible, run]);
+
+  function operate(operation: "retry" | "cancel" | "recheck-result", runId = run) {
     void action.run(async () => {
-      await save(token, `runs/${encodeURIComponent(run)}/${operation}`, "{}");
+      await save(token, `runs/${encodeURIComponent(runId)}/${operation}${operation === "cancel" && current ? "?attempt_id=" + current.id : ""}`, "{}");
       refresh();
       return {
         cancel: "Cancellation requested.",
         retry: "A new Attempt was queued.",
         "recheck-result": "Result check requested.",
       }[operation];
-    });
-  }
-
-  function loadLogs(id: string) {
-    detailRequest.current?.abort();
-    const controller = new AbortController();
-    detailRequest.current = controller;
-    void action.run(async () => {
-      const result = await api<{ available: boolean; lines: string[] }>(token,
-        `/platform/runs/${encodeURIComponent(run)}/attempts/${encodeURIComponent(id)}/logs`, { signal: controller.signal })
-        .catch((error) => { if (!controller.signal.aborted) throw error; return undefined; });
-      if (!controller.signal.aborted && result) setLogs({ ...result, attempt: id });
-      return "";
     });
   }
 
@@ -1342,126 +1298,76 @@ export function TrainingRuns({ token, run, select, duplicate, start, visible = t
     });
   }
 
+  function duplicateRun(runId:string,attempt:string) {
+    if(!duplicate)return;
+    detailRequest.current?.abort();
+    const controller = new AbortController();
+    detailRequest.current = controller;
+    void action.run(async () => {
+      const draft = await api<RunDraft>(token,
+        `/platform/runs/${encodeURIComponent(runId)}/draft?attempt_id=${encodeURIComponent(attempt)}`,
+        { signal: controller.signal }).catch((error) => {
+        if (!controller.signal.aborted) throw error;
+        return undefined;
+      });
+      if (!controller.signal.aborted && draft) duplicate(draft);
+      return "";
+    });
+
+  }
   const observed = timing.items;
   const started = observed?.started_ms;
   const ended = observed?.ended_ms;
-  const duration = started && ended && ended >= started ? Math.floor((ended - started) / 1000) : undefined;
-  const clock = new Intl.DateTimeFormat(locale, { hour: "numeric", minute: "2-digit", second: "2-digit" });
-  const events: { label: string; timestamp: number }[] = [];
-  if (viewed?.number === 1 && detail.items?.created_at) {
-    events.push({ label: "Run created", timestamp: Date.parse(detail.items.created_at) });
-  }
-  if (started) events.push({ label: "Ray job started", timestamp: started });
-  if (ended) events.push({ label: "Ray job ended", timestamp: ended });
-  if (observed?.cancel_requested_at) events.push({
-    label: "Cancellation requested.", timestamp: Date.parse(observed.cancel_requested_at),
-  });
-  if (observed?.confirmed_at) events.push({
-    label: "Training result confirmed", timestamp: Date.parse(observed.confirmed_at),
-  });
-  const recordedEvents = events.filter(({ timestamp }) => Number.isFinite(timestamp))
-    .sort((left, right) => left.timestamp - right.timestamp);
-  if (run) return <article className="platform">
+  const endTime=ended??(viewed&&activeState(viewed.state)?Date.now():undefined);
+  const duration = started && endTime && endTime >= started ? (endTime - started) / 1000 : undefined;
+  if (run) return <article className="platform lifecycle">
     <section>
       <button className="text-button" onClick={() => select("")}>{t("Back to runs")}</button>
-      <header className="section-heading page-heading">
-        <div><h1>{t("Training run")} <code>{run.slice(0, 8)}</code></h1>
-          {current && <p className="muted">{t(current.state.replaceAll("_", " "))}</p>}
-        </div>
-        <div className="actions">
-          {active && <button disabled={action.pending || current.cancel_requested} onClick={() => operate("cancel")}>{t("Cancel run")}</button>}
+      <RunHeading run={run} algorithm={viewed?.comparison?.algorithm} attempts={detail.items?.attempts??[]} viewed={viewed} change={setAttemptId}>
+        {viewed===current&&<>
+          {active && <button disabled={action.pending || current.cancel_requested} onClick={() => operate("cancel")}>{t(current.cancel_requested ? "Cancelling" : "Cancel run")}</button>}
           {current && ["failed", "cancelled"].includes(current.state) &&
             <button disabled={action.pending} onClick={() => operate("retry")}>{t("Retry run")}</button>}
           {current?.state === "result_unconfirmed" &&
             <button disabled={action.pending} onClick={() => operate("recheck-result")}>{t("Check result again")}</button>}
-          {viewed && duplicate && <button disabled={action.pending} onClick={() => {
-            detailRequest.current?.abort();
-            const controller = new AbortController();
-            detailRequest.current = controller;
-            void action.run(async () => {
-              const draft = await api<RunDraft>(token,
-                `/platform/runs/${encodeURIComponent(run)}/draft?attempt_id=${encodeURIComponent(viewed.id)}`,
-                { signal: controller.signal }).catch((error) => {
-                if (!controller.signal.aborted) throw error;
-                return undefined;
-              });
-              if (!controller.signal.aborted && draft) duplicate(draft);
-              return "";
-            });
-          }}>{t("Duplicate run")}</button>}
-          {viewed?.receipt?.bundle && <button className="primary" onClick={() => setTab("Artifacts")}>{t("View Bundle")}</button>}
-        </div>
-      </header>
+        </>}
+          {viewed && duplicate && <button disabled={action.pending} onClick={()=>duplicateRun(run,viewed.id)}>{t("Duplicate run")}</button>}
+          {viewed && <button onClick={()=>setTab("Configuration")}>{t("Configuration")}</button>}
+      </RunHeading>
       {detail.error && <p role="alert">{t(detail.error)}</p>}
       {!detail.items && !detail.error && <p role="status">{t("Loading training runs…")}</p>}
-      {!!detail.items?.attempts.length && <Selector label="Attempt"
-        values={detail.items.attempts.map(({ id, number, state: attemptState }) =>
-          [id, `${t("Attempt")} ${number} · ${t(attemptState.replaceAll("_", " "))}`])}
-        value={viewed?.id ?? ""} update={setAttemptId} />}
       {action.feedback}
       {viewed && <>
-        <WorkspaceTabs label="Run details" tabs={attemptTabs} value={tab} change={setTab} />
-        <div role="tabpanel" aria-label={t(tab)}>
-          {tab === "Overview" && <>
-            <dl className="metric-strip">
-              <div><dt>{t("Runtime")}</dt><dd>{viewed.profile?.name ?? "—"}</dd></div>
-              <div><dt>{t("Workers")}</dt><dd>{viewed.comparison?.workers ?? "—"}</dd></div>
-              <div><dt>{t("Training rounds")}</dt><dd>{viewed.comparison?.rounds ?? "—"}</dd></div>
-              <div><dt>{t("Execution duration")}</dt><dd>{duration === undefined ? "—" :
-                `${Math.floor(duration / 60)} ${t("min")} ${duration % 60} ${t("sec")}`}</dd></div>
-            </dl>
-            <div className="module-grid training-dashboard">
-              <div className="dashboard-panel">
-                <h2>{t("Training metrics")}</h2>
-                <MetricHistory metrics={viewed.receipt?.metrics ?? {}} />
-              </div>
-              <div className="dashboard-panel summary-panel">
-                <h2>{t("Execution")}</h2>
-                <dl>
-                  <div><dt>{t("Algorithm")}</dt><dd>{viewed.comparison?.algorithm ? algorithmName(viewed.comparison.algorithm) : "—"}</dd></div>
-                  <div><dt>{t("Created")}</dt><dd>{detail.items?.created_at ?
-                    new Date(detail.items.created_at).toLocaleString(locale) : "—"}</dd></div>
-                  <div><dt>{t("Ray submission")}</dt><dd><code>{viewed.submission_id}</code></dd></div>
-                </dl>
-              </div>
-            <div className="dashboard-panel">
-              <h2>{t("Run events")}</h2>
-            {viewed.cancel_requested && !observed?.cancel_requested_at && <p>{t("Cancellation requested.")}</p>}
-            {viewed.first_error && <p role="alert">{viewed.first_error}</p>}
-            {viewed.diagnostic && viewed.diagnostic !== viewed.first_error && <p role="status">{viewed.diagnostic}</p>}
-            {recordedEvents.length > 0 && <ol className="run-events timed-events">{recordedEvents.map(({ label, timestamp }) =>
-              <li key={label}><time dateTime={new Date(timestamp).toISOString()}>{clock.format(timestamp)}</time><span>{t(label)}</span></li>)}</ol>}
-            {viewed.stages.length > 0 && <h3>{t("Recorded stages")}</h3>}
-            <ol className="run-events">{viewed.stages.map((stage, index) =>
-              <li key={`${stage}-${index}`}>{t(stage.replaceAll("_", " "))}</li>)}</ol>
-            </div>
-            <div className="dashboard-panel">
-              <h2>{t("Artifacts")}</h2>
-              <dl className="facts">
-                <div><dt>{t("Bundle location")}</dt><dd><code>{viewed.receipt?.bundle?.canonical_uri ?? "—"}</code></dd></div>
-                <div><dt>{t("Ray Train storage")}</dt><dd><code>{viewed.storage_path ?? "—"}</code></dd></div>
+        {visible && requestedTab==="Configuration" && <ConfigurationDrawer raw={viewed.configuration_json} close={()=>setTab("Overview")}/>}
+        <div className="lifecycle-body">
+            <RunFacts items={[
+              ["Dataset",viewed.dataset_name??t("SDK inputs")],["Runtime",viewed.profile?.name],
+              ["Workers",viewed.comparison?.workers],["CPUs per worker",viewed.comparison?.cpus_per_worker],
+              ["Configured rounds",viewed.comparison?.rounds],["Created",detail.items?.created_at&&new Date(detail.items.created_at).toLocaleString(locale)],
+              ["Execution duration",elapsed(duration)],
+            ]}/>
+            {viewed.first_error&&<p role="alert">{viewed.first_error}</p>}
+            {viewed.diagnostic&&viewed.diagnostic!==viewed.first_error&&<p role="status">{viewed.diagnostic}</p>}
+          {visible && <JobLogs key={viewed.id} token={token} kind="runs" run={run} attempt={viewed.id}
+            live={activeState(viewed.state)&&viewed.id===current?.id} target={requestedTab} logsFirst={viewed.state!=="succeeded"}>
+            {(Object.keys(viewed.receipt?.metrics??{}).length>0||Object.keys(viewed.metric_points??{}).length>0||Object.keys(viewed.series??{}).length>0)&&
+              <div data-section="Metrics" className="run-scores"><h2>{t("Training metrics")}</h2>
+                <MetricHistory metrics={viewed.receipt?.metrics??{}} series={viewed.series} points={viewed.metric_points} progress/>
+              </div>}
+            {viewed.receipt?.tuning && <div data-section="Tuning"><TrialResults result={viewed.receipt.tuning}/></div>}
+            <div data-section="Artifacts" className="dashboard-panel run-artifacts">
+              <header className="section-heading"><h2>{t("Artifacts")}</h2>
+                {viewed.receipt?.bundle && navigation && <button onClick={()=>navigation.navigate("models",{model:viewed.id})}>{t("Model")}</button>}
+                {viewed.state==="succeeded" && viewed.receipt?.bundle &&
+                  <button disabled={action.pending} onClick={()=>register(viewed)}>{t("Register model")}</button>}
+              </header>
+              <dl className="input-facts">
+                <div><dt>{t("Bundle location")}</dt><dd><DatasetLocation value={viewed.receipt?.bundle?.canonical_uri ?? viewed.bundle_root ?? "—"}/></dd></div>
+                <div><dt>{t("Ray Train storage")}</dt><dd><DatasetLocation value={viewed.storage_path ?? "—"}/></dd></div>
+                <div><dt>{t("Ray submission")}</dt><dd>{viewed.submission_id}</dd></div>
               </dl>
-              {viewed.receipt?.bundle && <button onClick={() => setTab("Artifacts")}>{t("View Bundle")}</button>}
             </div>
-            </div>
-          </>}
-          {tab === "Metrics" && <MetricHistory metrics={viewed.receipt?.metrics ?? {}} />}
-          {tab === "Configuration" && <pre>{viewed.configuration_json ?? "—"}</pre>}
-          {tab === "Logs" && <>
-            <button disabled={action.pending} onClick={() => loadLogs(viewed.id)}>{t("Load job logs")}</button>
-            {logs?.attempt === viewed.id && <pre>{logs.available
-              ? logs.lines.join("\n") || t("The job has not emitted training logs.")
-              : [t("Ray job logs are unavailable."), ...logs.lines].join("\n")}</pre>}
-          </>}
-          {tab === "Artifacts" && <>
-            <dl className="facts">
-              <div><dt>{t("Ray submission")}</dt><dd>{viewed.submission_id}</dd></div>
-              <div><dt>{t("Bundle location")}</dt><dd>{viewed.receipt?.bundle?.canonical_uri ?? viewed.bundle_root ?? "—"}</dd></div>
-              <div><dt>{t("Ray Train storage")}</dt><dd>{viewed.storage_path ?? "—"}</dd></div>
-            </dl>
-            {viewed.state === "succeeded" && viewed.receipt?.bundle &&
-              <button disabled={action.pending} className="primary" onClick={() => register(viewed)}>{t("Register model")}</button>}
-          </>}
+          </JobLogs>}
         </div>
       </>}
     </section>
@@ -1469,67 +1375,77 @@ export function TrainingRuns({ token, run, select, duplicate, start, visible = t
 
   const comparisonResult = comparison.length > 0 && <RunComparison runs={comparison} close={() => {
     setComparison([]);
+    setCompareOpen(false);
     compareButton.current?.focus();
   }} />;
   return <article className="platform">
+    {visible&&navigation&&<Dashboard token={token} area="training" revision={generation}/>}
+    {visible && monitoring && <RunningTasks token={token} kind="runs" open={select} refresh={refresh} />}
     <section ref={runList}>
-      <header className="section-heading page-heading">
-        <h1>{t(comparisonView ? "Run comparison" : "Training runs")}</h1>
-        {!comparisonView && start && <button className="primary" onClick={start}>{t("New run")}</button>}
-      </header>
-      {comparisonView && comparisonResult}
       {(history.error || detail.error) && <p role="alert">{history.error || detail.error}</p>}
-      {history.items && history.items.length === 0 && <p>{t("No training runs yet.")}</p>}
-      {!!history.items?.length && <>
-        <div className="list-filters">
+      {history.items && history.items.length === 0 && <p>{t(offset ? "No matching runs." : "No training runs yet.")}</p>}
+      <div className="train-toolbar">
+        {!!history.items?.length && <div className="list-filters">
           <label>{t("Search loaded runs")}
             <input type="search" value={query} onChange={(event) => setQuery(event.target.value)} />
           </label>
-          {!comparisonView && <label>{t("Run status")}
+          <label>{t("Run status")}
             <select value={state} onChange={(event) => setState(event.target.value)}>
               <option value="">{t("All statuses")}</option>
               <Options values={states.map((item) => [item, t(item.replaceAll("_", " "))])} />
             </select>
-          </label>}
+          </label>
           <label>{t("Sort runs")}
             <select value={sort} onChange={(event) => setSort(event.target.value === "oldest" ? "oldest" : "newest")}>
               <option value="newest">{t("Newest first")}</option><option value="oldest">{t("Oldest first")}</option>
             </select>
           </label>
-        </div>
-        {visibleRuns.length > 0 ? <div className={comparisonView ? "comparison-source-table" : undefined}>
-          <RunTable runs={visibleRuns} open={(id) => {
-          listPosition.current = window.scrollY;
-          focusRun.current = id;
-          select(id);
-        }} comparison={{
-          ids: compareIds,
-          toggle: (id) => setCompareIds((ids) =>
-            ids.includes(id) ? ids.filter((item) => item !== id) : [...ids, id].slice(0, 4)),
-        }} /></div> : <p>{t("No matching runs.")}</p>}
+        </div>}
         <div className="actions">
-          <button ref={compareButton} disabled={compareIds.length < 2 || compareAction.pending}
-            onClick={compareRuns}>{t("Compare selected runs")}</button>
-          <button disabled={!compareIds.length} onClick={() => void compareAction.run(async () => {
-            await navigator.clipboard.writeText(compareIds.join("\n"));
-            return "Run IDs copied.";
-          })}>{t("Copy selected IDs")}</button>
-          <button disabled={!compareIds.length} onClick={() => {
-            compareRequest.current?.abort();
-            setCompareIds([]);
-            setComparison([]);
-          }}>{t("Clear selection")}</button>
+          {compareIds.length > 0 && <>
+            <span className="muted">{t("Selected")} {compareIds.length}/4</span>
+            {compareIds.length >= 2 && <button ref={compareButton} disabled={compareAction.pending}
+              onClick={compareRuns}>{t("Compare")}</button>}
+            <button disabled={compareAction.pending} onClick={() => void compareAction.run(async () => {
+              await navigator.clipboard.writeText(compareIds.join("\n"));
+              return "Run IDs copied.";
+            })}>{t("Copy selected IDs")}</button>
+            <button onClick={() => changeSelection([])}>{t("Clear selection")}</button>
+          </>}
+          {start && <button className="primary" onClick={start}>{t("New run")}</button>}
         </div>
-        {compareAction.feedback}
+      </div>
+      {action.feedback}
+      {compareAction.feedback}
+      {comparisonResult}
+      {!!history.items?.length && <>
+        {visibleRuns.length > 0 ? <div>
+          <RunTable runs={visibleRuns} pending={action.pending} retry={id=>operate("retry",id)} duplicate={duplicate?duplicateRun:undefined}
+            model={navigation?attempt=>navigation.navigate("models",{model:attempt}):undefined} open={(id) => {
+            listPosition.current = window.scrollY;
+            focusRun.current = id;
+            select(id);
+          }} comparison={{
+            ids: compareIds,
+            toggle: (id) => changeSelection(compareIds.includes(id)
+              ? compareIds.filter((item) => item !== id) : [...compareIds, id].slice(0, 4)),
+          }} /></div> : <p>{t("No matching runs.")}</p>}
       </>}
+      {(offset>0||history.items?.length===100)&&<div className="actions">
+        <button disabled={!offset} onClick={()=>setOffset(offset-100)}>{t("Previous page")}</button>
+        <span>{t("Page")} {offset/100+1}</span>
+        <button disabled={history.items?.length!==100} onClick={()=>setOffset(offset+100)}>{t("Next page")}</button>
+      </div>}
     </section>
-    {!comparisonView && comparisonResult}
   </article>;
 }
 
 interface SignatureField { name: string; dtype: string; shape: (number | string)[] }
 
 interface ModelVersion {
+  dataset?: { revision: string; features: string[] };
+  fitted?: { raw: string[]; output: string[]; requires_trust: boolean };
+  example?: { path: string; features: string[] };
   id: string;
   run_id: string;
   attempt_id: string;
@@ -1543,77 +1459,276 @@ interface ModelVersion {
   output_signature?: { output_fields: SignatureField[] };
 }
 
-export function ModelWorkspace({ token, openRun, predict }: {
-  token: string; openRun: (id: string) => void; predict?: (version: string) => void;
-}) {
-  const { t } = useStudioText();
-  const [generation, setGeneration] = useState(0);
-  const [selected, setSelected] = useState("");
-  const [alias, setAlias] = useState("");
-  const models = usePlatformList<{ versions: ModelVersion[]; aliases: Record<string, string> }>(token, "models", generation);
-  const action = useAction();
-  const version = models.items?.versions.find(({ id }) => id === selected);
-  const names = Object.entries(models.items?.aliases ?? {}).filter(([, id]) => id === selected);
+interface ModelAsset {
+  dataset_name?:string; example?:boolean; fitted?:{output:string[]};
+  storage_profile?: string | null;
+  attempt_id: string;
+  number: number;
+  run_id: string;
+  created_at: string;
+  algorithm: string;
+  bundle: ModelVersion["bundle"] & { manifest_sha256: string };
+  version_id: string | null;
+  aliases: string[];
+  batch_supported: boolean | null;
+  flavor: string | null;
+  input_signature: { input_names?: string[]; input_fields?: SignatureField[] } | null;
+  output_signature: { output_names?: string[]; output_fields?: SignatureField[] } | null;
+  metrics: JsonObject;
+  model: JsonObject | null;
+  training: JsonObject | null;
+  profile: string | null;
+  sdk_version: string | null;
+  dataset_revision: string | null;
+  binding_revision: string | null;
+}
 
-  return <article className="platform">
-    <section>
-      <h1>{t("Model versions")}</h1>
-      {models.error && <p role="alert">{models.error}</p>}
-      {models.items?.versions.length === 0 && <p>{t("Register a Bundle from a successful training attempt.")}</p>}
-      {!!models.items?.versions.length && <Selector label="Model version"
-        values={models.items.versions.map(({ id, algorithm }) => [id, `${algorithm} · ${id.slice(0, 8)}`])}
-        value={selected} update={setSelected} optional />}
-    </section>
-    {version && <section>
-      <h2>{version.algorithm}</h2>
-      <dl className="facts">
-        <div><dt>Bundle</dt><dd>{version.bundle.canonical_uri}</dd></div>
-        <div><dt>{t("Flavor")}</dt><dd>{version.flavor}</dd></div>
-        <div><dt>{t("Batch capability")}</dt><dd>{version.batch_supported ? t("Declared by SDK") : t("Unavailable")}</dd></div>
-        <div><dt>{t("Training attempt")}</dt><dd>{version.attempt_id}</dd></div>
-        {version.binding_revision && <div><dt>{t("Input binding")}</dt><dd>{version.binding_revision}</dd></div>}
-        <div><dt>{t("Aliases")}</dt><dd>{names.map(([name]) => name).join(", ") || t("None")}</dd></div>
+const modelTabs=["Overview","Evaluation","Features","Parameters","Lineage"] as const;
+
+function Signature({ fields, names }: { fields?: SignatureField[]; names?: string[] }) {
+  const { t } = useStudioText();
+  if (!fields?.length) return <>{names?.join(", ") || t("Undeclared")}</>;
+  return <>{fields.map((field) => <div key={field.name}>
+    <code>{field.name}</code> · {field.dtype} [{field.shape.join(", ")}]
+  </div>)}</>;
+}
+
+interface ModelLinks {
+  openRun?: (id: string, attempt?:string) => void;
+  predict?: (version: string) => void;
+}
+
+function ModelDetails({ token, asset, openRun, predict, refresh, back }: ModelLinks & {
+  token: string; asset: ModelAsset; refresh: () => void; back: () => void;
+}) {
+  const { t, locale } = useStudioText();
+  const guide = useAlgorithmGuide(asset.algorithm);
+  const [alias, setAlias] = useState("");
+  const action = useAction();
+  const navigation=useContext(WorkspaceState);
+  const [tab,setTab]=useRouteField<typeof modelTabs[number]>("tab","Overview",modelTabs);
+  const analysis=useReport<ModelAnalysis>(token,analysisPath(asset.attempt_id),asset.version_id?1:0);
+  const data=analysis.data;
+  const metric = primaryMetric(asset.metrics??{});
+  const version = asset.version_id;
+  const objective = asset.model?.objective;
+  const parameters = data?.parameters??{ model: asset.model, training: asset.training };
+  const supportedBundle = /^(?:(?:file:\/\/)?\/|s3:\/\/)/.test(asset.bundle.canonical_uri);
+  const metricNotes = [
+    [/logloss$/i, "Log loss penalizes confident mistakes. Lower is better."],
+    [/auc$/i, "AUC measures how well the model ranks positives above negatives. Higher is better."],
+    [/rmse$/i, "RMSE measures prediction error in the target units. Lower is better."],
+    [/mae$/i, "MAE is the mean absolute prediction error. Lower is better."],
+    [/rounds$/i, "Rounds count boosting iterations, not prediction quality."],
+  ] as const;
+  const note = metric && metricNotes.find(([pattern]) => pattern.test(metric.key))?.[1];
+
+  return <article className="platform model-details">
+    <div className="actions"><button className="text-button" onClick={back}>← {t("Back to models")}</button></div>
+    <header className="section-heading model-heading">
+      <div className="algorithm-title">
+        <AlgorithmIcon name={asset.algorithm} />
+        <div><h1>{algorithmName(asset.algorithm)} · {asset.bundle.bundle_id}</h1>
+          {guide && <p className="muted">{guide.summary}</p>}
+        </div>
+      </div>
+      <div className="actions">
+        {openRun && <button onClick={() => openRun(asset.run_id,asset.attempt_id)}>{t("Open training run")}</button>}
+        {!version && supportedBundle && <button className="primary" disabled={action.pending} onClick={() => void action.run(async () => {
+          await save(token, "models", JSON.stringify({ run_id: asset.run_id, attempt_id: asset.attempt_id }));
+          refresh();
+          return "Model registered.";
+        })}>{t("Register model")}</button>}
+        {version && asset.batch_supported && predict &&
+          <button className="primary" onClick={() => predict(version)}>{t("Run inference")}</button>}
+      </div>
+    </header>
+    {action.feedback}
+    <WorkspaceTabs label="Model details" tabs={modelTabs} value={tab} change={setTab}/>
+    {analysis.error&&<p role="alert">{t(analysis.error)}</p>}
+    {tab==="Overview"&&<>
+    <dl className="metric-strip">
+      <div><dt>{t("Dataset")}</dt><dd>{asset.dataset_name??t("SDK inputs")}</dd></div>
+      <div><dt>{t("Flavor")}</dt><dd>{asset.flavor ?? t("Unverified")}</dd></div>
+      <div><dt>{t("Objective")}</dt><dd>{typeof objective === "string" ? objective : t("Undeclared")}</dd></div>
+      <div><dt>{t("Batch capability")}</dt><dd>{t(!version ? "Unverified" : asset.batch_supported ? "Declared by SDK" : "Unavailable")}</dd></div>
+      <div><dt>{t("Training run date")}</dt><dd>{new Date(asset.created_at).toLocaleString(locale)}</dd></div>
+    </dl>
+    <div className="module-grid">
+      <div className="dashboard-panel">
+        <h2>{t("Training metrics")}</h2>
+        <MetricHistory metrics={asset.metrics??{}} points={data?.metric_points} compact />
+        {metric && note && <p className="muted"><code>{metric.key}</code> · {t(note)}</p>}
+        <details><summary>{t("All recorded metrics")}</summary><pre>{JSON.stringify(asset.metrics, null, 2)}</pre></details>
+      </div>
+      <div className="dashboard-panel">
+        <h2>{t("Inputs and outputs")}</h2>
+        {version ? <dl className="input-facts">
+          <div><dt>{t("Inputs")}</dt><dd><Signature fields={asset.input_signature?.input_fields} names={asset.input_signature?.input_names} /></dd></div>
+          <div><dt>{t("Output")}</dt><dd><Signature fields={asset.output_signature?.output_fields} names={asset.output_signature?.output_names} /></dd></div>
+        </dl> : <p>{t(supportedBundle
+          ? "Registration verifies the Bundle and reads its input and output signatures."
+          : "Registration requires a local or S3 Bundle.")}</p>}
+        {guide && <p className="input-hint">{guide.inputs}</p>}
+      </div>
+    </div>
+    <div className="dashboard-panel">
+      <h2>{t("Artifacts")}</h2>
+      <dl className="input-facts">
+        <div><dt>{t("Bundle location")}</dt><dd><DatasetLocation value={asset.bundle.canonical_uri}/></dd></div>
+        {asset.storage_profile && <div><dt>{t("Storage profile")}</dt><dd>{asset.storage_profile}</dd></div>}
+        <div><dt>Manifest SHA-256</dt><dd><code>{asset.bundle.manifest_sha256}</code></dd></div>
+        {version && <div><dt>{t("Model version")}</dt><dd><code>{version}</code></dd></div>}
+        {version && <div><dt>{t("Aliases")}</dt><dd>{asset.aliases.join(", ") || t("None")}</dd></div>}
       </dl>
-      <button onClick={() => openRun(version.run_id)}>{t("Open training run")}</button>
-      {version.batch_supported && predict && <button onClick={() => predict(version.id)}>
-        {t("Predict with this version")}
-      </button>}
-      <details><summary>{t("Training metrics")}</summary><pre>{JSON.stringify(version.metrics, null, 2)}</pre></details>
-      <form onSubmit={(event) => {
+      {version && <form className="alias-form" onSubmit={(event) => {
         event.preventDefault();
         void action.run(async () => {
-          await save(token, "models/aliases", JSON.stringify({ version_id: version.id }), encodeURIComponent(alias));
-          setGeneration((value) => value + 1);
+          await save(token, "models/aliases", JSON.stringify({ version_id: version }), encodeURIComponent(alias));
+          setAlias("");
+          refresh();
           return "Alias saved.";
         });
       }}>
         <label>{t("Model alias")}<input required pattern="[A-Za-z_][A-Za-z0-9_]*" maxLength={128}
           value={alias} onChange={(event) => setAlias(event.target.value)} /></label>
         <button disabled={action.pending}>{t("Set alias")}</button>
-      </form>
-      {action.feedback}
-    </section>}
+      </form>}
+    </div>
+    </>}
+    {tab!=="Overview"&&!data&&!analysis.error&&<p role="status">{t("Loading…")}</p>}
+    {tab==="Evaluation"&&data?.predictions&&<ModelEvaluation token={token} data={data}/>}
+    {tab==="Features"&&data?.features&&<FeatureReport data={data} output={asset.fitted?.output}/>}
+    {tab==="Parameters"&&<>
+      <div className="dashboard-panel">
+        <h2>{t("Training parameters")}</h2>
+        <dl className="input-facts">{guide?.parameters.map(({ key, description }) => {
+          const [group, field] = key.split(".");
+          const value = group === "model" ? asset.model?.[field] : group === "training" ? asset.training?.[field] : undefined;
+          return value !== undefined && <div key={key}><dt>{description}</dt><dd><code>{JSON.stringify(value)}</code></dd></div>;
+        })}</dl>
+        <details><summary>{t("Model and training configuration")}</summary><pre>{JSON.stringify(parameters, null, 2)}</pre></details>
+      </div>
+      {data?.tuning&&<TrialResults result={data.tuning}/>}
+    </>}
+    {tab==="Lineage"&&<>
+      <div className="lineage-trail">
+        <button disabled={!data?.library_input&&!asset.example} onClick={()=>navigation?.navigate("data",{
+          tab:"Datasets",dataset:asset.example?(asset.algorithm==="x_learner"?"builtin-criteo-uplift":"builtin-covertype"):asset.dataset_revision??undefined,
+        })}>{asset.dataset_name??t("SDK inputs")}</button> →
+        <button disabled={!openRun} onClick={()=>openRun?.(asset.run_id, asset.attempt_id)}>{t("Training run")} · {asset.run_id.slice(0,8)}</button> →
+        <strong>{algorithmName(asset.algorithm)} · {asset.bundle.bundle_id.slice(0,12)}</strong> →
+        <span>{t("Prediction runs")} · {data?.predictions?.length??0}</span>
+      </div>
+      <div className="dashboard-panel">
+        <h2>{t("Lineage")}</h2>
+        <dl className="input-facts">
+          <div><dt>{t("Training run")}</dt><dd><code>{asset.run_id}</code></dd></div>
+          <div><dt>{t("Training attempt")} #{asset.number}</dt><dd><code>{asset.attempt_id}</code></dd></div>
+          <div><dt>{t("Runtime profile")}</dt><dd>{asset.profile ?? "—"}</dd></div>
+          <div><dt>SDK</dt><dd>{asset.sdk_version ?? "—"}</dd></div>
+          {asset.dataset_revision && <div><dt>{t("Dataset revision")}</dt><dd>{asset.dataset_revision}</dd></div>}
+          {asset.binding_revision && <div><dt>{t("Input binding")}</dt><dd>{asset.binding_revision}</dd></div>}
+        </dl>
+      </div>
+      {data?.predictions&&<PredictionLineage rows={data.predictions}/>}
+    </>}
   </article>;
 }
 
-interface PredictionAttempt {
-  id: string;
-  number: number;
-  state: string;
-  submission_id: string;
-  diagnostic?: string;
-  result?: { directory: string; fragments: string[]; rows: number };
+const modelPageSize = 20;
+
+export function ModelWorkspace({ token, openRun, predict }: ModelLinks & { token: string }) {
+  const { t, locale } = useStudioText();
+  const [generation, setGeneration] = useState(0);
+  const [selected, setSelected] = useRouteField<string>("model", "");
+  const navigation=useContext(WorkspaceState);
+  const [compareIds,setCompareIds]=useTabState<string[]>("models.compare",[]);
+  const [comparing,compare]=useState(false);
+  function changeSelection(ids:string[]){compare(false);setCompareIds(ids);}
+  function show(id:string){
+    if(navigation)navigation.navigate("models",id?{model:id}:{});
+    else setSelected(id);
+  }
+  const [query, setQuery] = useTabState("models.query", "");
+  const [order, setOrder] = useTabState("models.order", "newest");
+  const [offset, setOffset] = useTabState("models.offset", 0);
+  const params = new URLSearchParams({ q: query.trim(), order, offset: String(offset), limit: String(modelPageSize) });
+  const models = usePlatformList<{ items: ModelAsset[]; has_more: boolean }>(token, `models/assets?${params}`, generation);
+  const page = models.items;
+  const inPage = page?.items.find((item) => item.attempt_id === selected);
+  const linked = usePlatformList<{ items: ModelAsset[] }>(token, selected && page && !inPage
+    ? "models/assets?attempt_id=" + encodeURIComponent(selected) : "", generation);
+  const asset = inPage ?? linked.items?.items[0];
+  const refresh = () => setGeneration((value) => value + 1);
+
+  if (asset) return <>
+    {models.error && <p role="alert">{t(models.error)}</p>}
+    <ModelDetails key={asset.attempt_id} asset={asset} token={token} openRun={openRun} predict={predict}
+      refresh={refresh} back={() => show("")} />
+  </>;
+
+  return <article className="platform">
+    {selected && (linked.error || (linked.items && !asset)) && <p role="alert">
+      {t(linked.error || "Model unavailable.")} <button onClick={() => show("")}>{t("Back to models")}</button>
+    </p>}
+    {!selected&&<Dashboard area="models" token={token} revision={generation}/>}
+    <div className="model-toolbar">
+      <label>{t("Search models")}<input type="search" value={query} maxLength={256}
+        placeholder={t("Algorithm, format, Bundle ID or path")}
+        onChange={(event) => { setQuery(event.target.value); setOffset(0); }} /></label>
+      <label>{t("Training run date")}<select value={order} onChange={(event) => { setOrder(event.target.value); setOffset(0); }}>
+        <option value="newest">{t("Newest first")}</option><option value="oldest">{t("Oldest first")}</option>
+      </select></label>
+      {compareIds.length>0&&<div className="actions">
+        <span>{t("Selected")} {compareIds.length}/4</span>
+        {compareIds.length>=2&&<button className="primary" onClick={()=>compare(true)}>{t("Compare")}</button>}
+        <button onClick={()=>changeSelection([])}>{t("Clear selection")}</button>
+      </div>}
+    </div>
+    {comparing&&compareIds.length>=2&&<ModelComparison token={token} ids={compareIds} close={()=>compare(false)}/>}
+    {models.error && <p role="alert">{t(models.error)}</p>}
+    {!page && !models.error && <p role="status">{t("Loading models…")}</p>}
+    {page && !page.items.length && <p>{t(query || offset ? "No matching models." : "No training Bundles yet.")}</p>}
+    {!!page?.items.length && <div className="table-scroll">
+      <table className="record-table asset-table model-table">
+        <thead><tr>{["Select","Model","Dataset","Location","Primary metric","Training run date","Actions"].map(label=>
+          <th key={label} scope="col">{t(label)}</th>)}</tr></thead>
+        <tbody>{page.items.map(item=>{
+          const version=item.version_id;
+          const id=item.attempt_id;
+          return <tr key={id}>
+            <td><input type="checkbox" aria-label={t("Select model")+" "+item.bundle.bundle_id}
+              checked={compareIds.includes(id)} disabled={!compareIds.includes(id)&&compareIds.length>=4}
+              onChange={()=>changeSelection(compareIds.includes(id)?compareIds.filter(value=>value!==id):[...compareIds,id])}/></td>
+            <td><button className="text-button asset-name" onClick={()=>show(id)}>
+              <AlgorithmIcon name={item.algorithm}/>
+              <span><strong>{algorithmName(item.algorithm)}</strong>
+                <code title={item.bundle.bundle_id}>{item.bundle.bundle_id.slice(0,12)}</code>
+              </span>
+            </button></td>
+            <td data-label={t("Dataset")}>{item.dataset_name??t("SDK inputs")}</td>
+            <td className="asset-path" data-label={t("Location")}><DatasetLocation value={item.bundle.canonical_uri} compact={item.bundle.canonical_uri.length>28}/></td>
+            <td><MetricValue metrics={item.metrics??{}}/></td>
+            <td><time dateTime={item.created_at}>{new Date(item.created_at).toLocaleString(locale)}</time></td>
+            <td><div className="actions">
+              <button onClick={()=>show(id)}>{t("Details")}</button>
+              {version&&item.batch_supported&&predict?<button onClick={()=>predict(version)}>{t("Inference")}</button>:
+                !version?<button onClick={()=>show(id)}>{t("Register model")}</button>:<span className="muted">{t("Unavailable")}</span>}
+              {openRun&&<button onClick={()=>openRun(item.run_id,id)}>{t("Training run")}</button>}
+            </div></td>
+          </tr>;
+        })}</tbody>
+      </table>
+    </div>}
+    {(offset > 0 || page?.has_more) && <div className="actions">
+      <button disabled={!offset} onClick={() => setOffset(offset - modelPageSize)}>{t("Previous page")}</button>
+      <span>{t("Page")} {offset / modelPageSize + 1}</span>
+      <button disabled={!page?.has_more} onClick={() => setOffset(offset + modelPageSize)}>{t("Next page")}</button>
+    </div>}
+  </article>;
 }
 
-interface PredictionDetail {
-  model_version: string;
-  attempts: PredictionAttempt[];
-}
-
-function shouldPollPrediction(detail: PredictionDetail): boolean {
-  const state = detail.attempts[0]?.state;
-  return !["succeeded", "failed", "cancelled", "result_unconfirmed"].includes(state ?? "");
-}
 
 function sortJsonKeys(value: Json): Json {
   if (Array.isArray(value)) return value.map(sortJsonKeys);
@@ -1623,50 +1738,107 @@ function sortJsonKeys(value: Json): Json {
   return value;
 }
 
-export function PredictionWorkspace({ token, session, initialModel = "", initialBinding = "" }: {
-  token: string; session: TrainingSession; initialModel?: string; initialBinding?: string;
-}) {
+const InferenceDetails = lazy(() => import("./inference").then(module => ({ default: module.InferenceDetails })));
+const InferenceList = lazy(() => import("./inference").then(module => ({ default: module.InferenceList })));
+
+type PredictionProps={monitoring?:boolean;token:string;session:TrainingSession;initialModel?:string;initialBinding?:string;initialDataset?:string;localExamples?:boolean};
+export function PredictionWorkspace(props:PredictionProps) {
+  const navigation=useContext(WorkspaceState);
+  const [run,setRun]=useRouteField<string>("run","");
+  const open=(id:string)=>navigation?navigation.navigate("predictions",id?{run:id}:{}):setRun(id);
   const { t } = useStudioText();
-  const [generation, setGeneration] = useState(0);
-  const [detailGeneration, setDetailGeneration] = useState(0);
-  const [run, setRun] = useState("");
-  const [model, setModel] = useState(initialModel);
-  const [profile, setProfile] = useState("");
-  const [binding, setBinding] = useState(initialBinding);
-  const [inputBinding, setInputBinding] = useState("");
-  const [outputBinding, setOutputBinding] = useState("");
-  const [appliedVersion, setAppliedVersion] = useState("");
+  if (!run && (!navigation || navigation.route.params.section === "new" || props.initialDataset || props.initialModel))
+    return <PredictionForm key={navigation?.route.params.draft} {...props} open={open} />;
+  return <Suspense fallback={<p role="status">{t("Loading…")}</p>}>
+    {run ? <InferenceDetails key={run} token={props.token} run={run} session={props.session} back={() => open("")} />
+      : <InferenceList token={props.token} session={props.session} monitoring={props.monitoring} open={open} />}
+  </Suspense>;
+}
+
+export interface PredictionDraft {
+  destination?: {revision:string;resource:string};
+  dataset?: string;
+  model: string; profile: string; connection?: Choice; binding: string;
+  inputDraft?: string; outputDraft?: string; appliedVersion: string; preprocessing: string;
+  path?: string; label?: string; concurrency?: string; cpus?: string; gpus?: string; logLevel?: string;
+  savedId?: string;
+}
+function PredictionForm({ token, session, initialModel = "", initialBinding = "", initialDataset = "", localExamples = false,open }: PredictionProps & {open:(id:string)=>void}) {
+  const { t } = useStudioText();
+  const navigation = useContext(WorkspaceState);
+  const draftKey=navigation?.route.params.draft;
+  const catalog=useConnections(0,token,session.scope?"picker":"inactive");
+  const [draft, setDraft] = useTabState<PredictionDraft>(draftKey ? "inference."+draftKey : "inference.draft", {
+    model: initialModel, profile: "", binding: initialBinding, preprocessing: "", appliedVersion: "", dataset: initialDataset,
+  });
+  const [draftGeneration, refreshDrafts] = useState(0);
+  const outputs=catalog.data?.manual?catalog.data.items.filter(item=>!item.managed&&["doris","s3"].includes(item.settings.kind)):[];
+  const destination=outputs.find(item=>item.revision===draft.destination?.revision);
+  const { model, connection, profile, binding, inputDraft, outputDraft, preprocessing, appliedVersion } = draft;
+  function update(changes: Partial<PredictionDraft>) {
+    setDraft((current) => ({ ...current, ...changes }));
+  }
+  const setInputBinding = (value?: string) => update({ inputDraft: value });
+  const setOutputBinding = (value?: string) => update({ outputDraft: value });
+  const setAppliedVersion = (value: string) => update({ appliedVersion: value });
+  const [trusted, setTrusted] = useState(false);
+  const builtinMode = !!draft.dataset?.startsWith("builtin-");
+  const builtins = useBuiltinDatasets(token, builtinMode && localExamples, 0);
+  const builtin = builtins.items?.find(item => builtinId(item) === draft.dataset);
+  const library = useLibrary(token, !!session.scope && !builtinMode, draft.dataset && !builtinMode ? [draft.dataset] : []);
+  const dataset = library.items.find(item => item.revision === draft.dataset);
+  function changeDataset(revision?: string) {
+    setTrusted(false);
+    update({ dataset: revision, connection: undefined, binding: "", inputDraft: undefined, appliedVersion: "",
+      ...(revision?.startsWith("builtin-") || builtinMode ? { model: initialModel, outputDraft: undefined } : {}),
+      preprocessing: "", label: undefined, path: undefined, savedId: undefined });
+  }
+  useEffect(() => {
+    setTrusted(false);
+    if (initialModel && initialModel !== model) {
+      setDraft({ model: initialModel, profile: "", binding: initialBinding, preprocessing: "", appliedVersion: "", dataset: initialDataset });
+    } else if ((initialModel || initialDataset) && initialDataset !== (draft.dataset ?? "")) {
+      changeDataset(initialDataset);
+    }
+  }, [initialModel, initialDataset]);
   const mounted = useRef(false);
   useEffect(() => {
     mounted.current = true;
     return () => { mounted.current = false; };
   }, []);
   const models = usePlatformList<{ versions: ModelVersion[]; aliases: Record<string, string> }>(token, "models");
-  const profiles = usePlatformList<Profile[]>(token, "profiles");
-  const bindings = usePlatformList<SavedBinding[]>(token, "bindings?workflow=prediction");
+  const profiles = useTaskProfiles(token, true);
+  const bindings = usePlatformList<SavedBinding[]>(token, builtinMode ? "" : "bindings?workflow=prediction");
   const mapping = usePlatformList<SavedBinding>(token, binding ? `bindings/${encodeURIComponent(binding)}` : "");
-  const history = usePlatformList<RunSummary[]>(token, "predictions", generation);
-  const detail = usePlatformList<PredictionDetail>(token, run ? `predictions/${run}` : "", detailGeneration, shouldPollPrediction);
+
   const action = useAction();
-  const selected = models.items?.versions.find(({ id }) => id === model || id === models.items?.aliases[model]);
-  const predictionProfiles = profiles.items?.filter(({ prediction_available }) => prediction_available !== false) ?? [];
-  const selectedProfile = predictionProfiles.find(({ revision }) => revision === profile);
+  const versions = models.items?.versions.filter(version => {
+    if (!version.batch_supported) return false;
+    if (!builtinMode) return true;
+    const example = version.example;
+    return builtin?.ready && builtin.algorithms.includes(version.algorithm) && example?.path &&
+      example.features.length > 0 && example.features.every(name => builtin.features.includes(name));
+  }) ?? [];
+  const selected = versions.find(({ id }) => id === model || id === models.items?.aliases[model]);
+  const expected = selected?.dataset?.features ?? selected?.example?.features ?? dataset?.definition.features;
+  const features = draft.dataset ? selected?.fitted?.output ?? expected : selected?.example?.features;
+  const raw = selected?.fitted?.raw ?? expected ?? [];
+  const missing = dataset ? raw.filter(name => !dataset.schema.some(c => c.name === name)) : [];
+  const requireTrust = !!(draft.dataset && selected?.fitted?.requires_trust);
+  const datasetBlocked = builtinMode ? !selected : !!draft.dataset && (!dataset || missing.length > 0 || (requireTrust && !trusted));
+  const defaults = signatureBindings(selected?.input_signature?.input_fields, selected?.output_signature?.output_fields,
+    features, draft.dataset && !builtinMode ? (dataset?.definition.identity ? [dataset.definition.identity] : []) : undefined);
+  const inputBinding = inputDraft ?? defaults.input;
+  const outputBinding = outputDraft ?? defaults.output;
+  const predictionProfiles = profiles.items ?? [];
+  const selectedProfile = profile ? predictionProfiles.find(({ revision }) => revision === profile) : profiles.preferred;
   const options: [string, string][] = [
-    ...(models.items?.versions.filter(({ batch_supported }) => batch_supported).map(({ id, algorithm }): [string, string] => [id, `${algorithm} · ${id.slice(0, 8)}`]) ?? []),
+    ...versions.map(({ id, algorithm }): [string, string] => [id, `${algorithm} · ${id.slice(0, 8)}`]),
     ...Object.entries(models.items?.aliases ?? {}).filter(([, id]) =>
-      models.items?.versions.some((version) => version.id === id && version.batch_supported),
+      versions.some((version) => version.id === id),
     ).map(([name]): [string, string] => [name, `${t("Alias")} · ${name}`]),
   ];
-  const current = detail.items?.attempts[0];
   const bindingOutdated = Boolean(appliedVersion && appliedVersion !== selected?.id);
-  const refresh = () => {
-    setGeneration((value) => value + 1);
-    setDetailGeneration((value) => value + 1);
-  };
-  useEffect(() => {
-    const timer = window.setInterval(() => setGeneration((value) => value + 1), 4000);
-    return () => window.clearInterval(timer);
-  }, []);
 
   function applyBinding() {
     const role = mapping.items?.roles.test;
@@ -1685,7 +1857,7 @@ export function PredictionWorkspace({ token, session, initialModel = "", initial
         passthrough_columns: role.identity ? [role.identity] : [],
       }, null, 2));
       const outputs = selected.output_signature?.output_fields ?? [];
-      if (!outputBinding.trim() && outputs.length) {
+      if (!outputDraft && outputs.length) {
         setOutputBinding(JSON.stringify({
           tensors: outputs.map(({ name }) => ({ tensor_name: name, column: name, semantic: "tensor" })),
         }, null, 2));
@@ -1697,179 +1869,296 @@ export function PredictionWorkspace({ token, session, initialModel = "", initial
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    const validateOnly = (event.nativeEvent as SubmitEvent).submitter?.getAttribute("value") === "validate";
     const form = new FormData(event.currentTarget);
     void action.run(async () => {
       if (!selected || !selectedProfile) throw new Error("Choose a model and runtime profile.");
+      if (!builtinMode && draft.dataset && (!dataset || missing.length)) throw new Error("Check the dataset columns against the model.");
+      if (requireTrust && (!trusted || model !== selected.id)) throw new Error("Select and trust a specific model version.");
       if (bindingOutdated) throw new Error("Apply the saved binding for this model or edit the input JSON.");
-      const input = String(form.get("input_binding"));
-      const output = String(form.get("output_binding"));
-      const preprocessing = String(form.get("preprocessing")).trim();
+      const input = inputBinding;
+      const output = outputBinding;
       if (!isConfigObject(input) || !isConfigObject(output) || (preprocessing && !isConfigObject(preprocessing))) {
         throw new Error("Enter JSON objects for the binding and preprocessing fields.");
       }
+      let source: JsonObject;
+      if (builtinMode) {
+        if (!selected.example?.path) throw new Error("Dataset unavailable.");
+        source = { input_path: selected.example.path };
+      } else if (draft.dataset) {
+        source = { dataset_revision: draft.dataset, ...(requireTrust && trusted ? { trust_preprocessing: true } : {}) };
+      } else {
+        source = connection ? { connection } : { input_path: String(form.get("input_path")) };
+      }
       const fields = {
-        profile_revision: profile, input_path: String(form.get("input_path")),
-        ...(model === selected.id || appliedVersion ? { model_version: selected.id } : { alias: model }),
+        profile_revision: selectedProfile.revision,
+        log_level: String(form.get("log_level") ?? "INFO"),
+        ...(form.get("label_column") ? { label_column: String(form.get("label_column")).trim() } : {}),
+        resources: {
+          concurrency: Number(form.get("concurrency")),
+          num_cpus_per_actor: Number(form.get("num_cpus_per_actor")),
+          num_gpus_per_actor: Number(form.get("num_gpus_per_actor")),
+        },
+        ...source,
+        ...(draft.destination?{destination:draft.destination}:{}),
+        ...(builtinMode || model === selected.id || appliedVersion ? { model_version: selected.id } : { alias: model }),
       };
       const objects: Record<string, string> = { input_binding: input, output_binding: output };
-      if (preprocessing) objects.preprocessing = preprocessing;
+      if (!draft.dataset && preprocessing) objects.preprocessing = preprocessing;
       const payload = `prediction:${JSON.stringify(sortJsonKeys(JSON.parse(jsonWithObjects(fields, objects))))}`;
       const { requests, abort } = session;
-      const key = requests.get(payload) ?? crypto.randomUUID();
+      const { key, slot } = await submissionKey(session.scope, payload, requests);
+      if (abort.signal.aborted || !mounted.current) return "";
+      const options = { method: "POST", signal: abort.signal, body: jsonWithObjects({ ...fields, request_key: key }, objects) };
+      if (!requests.has(payload) || validateOnly) {
+        const checked = await api<{ valid: boolean }>(token, "/platform/predictions/validate", options);
+        if (!checked.valid) throw new Error("Invalid parameter value.");
+        if (validateOnly) return "Parameters verified.";
+        if (!mounted.current || abort.signal.aborted) return "";
+      }
+      if (slot) writeTab(session.scope, slot, key);
       requests.set(payload, key);
-      const result = await api<{ id: string }>(token, "/platform/predictions", {
-        method: "POST", signal: abort.signal,
-        body: jsonWithObjects({ ...fields, request_key: key }, objects),
-      });
+      const result = await api<{ id: string }>(token, "/platform/predictions", options);
       if (!mounted.current || abort.signal.aborted || requests.get(payload) !== key) return "";
+      if (slot) writeTab(session.scope, slot, undefined);
       requests.delete(payload);
-      setRun(result.id);
-      refresh();
+      open(result.id);
       return "Prediction queued.";
     });
   }
 
-  function operate(operation: "cancel" | "retry" | "recheck-result") {
-    void action.run(async () => {
-      await save(token, `predictions/${run}/${operation}`, "{}");
-      refresh();
-      return { cancel: "Cancellation requested.", retry: "A new Attempt was queued.", "recheck-result": "Result check requested." }[operation];
-    });
-  }
-
-  return <article className="platform">
-    <header className="section-heading page-heading">
-      <h1>{t("Batch predictions")}</h1>
-    </header>
-    <dl className="metric-strip">
-      <div><dt>{t("Prediction runs")}</dt><dd>{history.items?.length ?? "—"}</dd></div>
-      <div><dt>{t("Status")}</dt><dd>{current ? t(current.state.replaceAll("_", " ")) : "—"}</dd></div>
-      <div><dt>{t("Rows written")}</dt><dd>{current?.result?.rows ?? "—"}</dd></div>
-      <div><dt>{t("Pinned model version")}</dt><dd><code>{detail.items?.model_version?.slice(0, 8) ?? "—"}</code></dd></div>
-    </dl>
-    <div className="module-grid prediction-dashboard">
+  return <article className="platform inference-form">
+    <header className="section-heading"><button className="text-button" onClick={()=>open("")}>← {t("Back to inference")}</button></header>
+    {session.scope && <DraftPicker<PredictionDraft> token={token} kind="prediction" generation={draftGeneration}
+      restore={({ content, id }) => {
+        setDraft({ ...content, savedId: id });
+        setTrusted(false);
+        navigation?.navigate("predictions", { section: "new",draft:draftKey,model: content.model, dataset: content.dataset });
+        action.clear();
+      }} />}
+    <div className="detail-grid">
     <div className="dashboard-panel">
       <h2>{t("Prediction configuration")}</h2>
-      {(models.error || profiles.error || history.error || detail.error || bindings.error || mapping.error) &&
-        <p role="alert">{t(models.error || profiles.error || history.error || detail.error || bindings.error || mapping.error)}</p>}
-      <form onSubmit={submit}>
-        <Selector label="Model or alias" values={options} value={model} update={setModel} optional />
-        {selected && <p>{t("Resolved model version")} <code>{selected.id}</code></p>}
-        <Selector label="Runtime profile" values={predictionProfiles.map(({ revision, name, kind }) =>
-          [revision, kind ? `${name} · ${t(runtimeNames[kind])}` : name])}
-          value={profile} update={setProfile} optional />
-        {profiles.items && predictionProfiles.length === 0 && <p>{t("Configure a local runtime profile for batch prediction.")}</p>}
-        <label>{t("Local test Parquet path")}
-          <input name="input_path" required placeholder="/path/test.parquet" />
-        </label>
-        {(!!bindings.items?.length || binding) && <div className="actions">
-          <Selector label="Saved input binding" value={binding} update={setBinding} optional
-            values={bindings.items?.map(({ revision, roles }) =>
-              [revision, `${revision.slice(0, 8)} · ${roles.test?.features.join(", ") ?? ""}`]) ?? []} />
-          <button type="button" disabled={!mapping.items || !selected || action.pending} onClick={applyBinding}>
-            {t("Apply binding")}
-          </button>
-        </div>}
-        {bindingOutdated && <p role="status">{t("Apply the saved binding for this model or edit the input JSON.")}</p>}
-        <label>{t("Input binding")}<textarea name="input_binding" required rows={3} value={inputBinding}
-          onChange={(event) => { setInputBinding(event.target.value); setAppliedVersion(""); }}
-          placeholder='{"tensors":[{"tensor_name":"features","columns":["signal"]}],"passthrough_columns":["id"]}' /></label>
-        <label>{t("Output binding")}<textarea name="output_binding" required rows={3} value={outputBinding}
-          onChange={(event) => setOutputBinding(event.target.value)}
-          placeholder='{"tensors":[{"tensor_name":"output","column":"prediction","semantic":"score"}]}' /></label>
-        <label>{t("Preprocessing JSON (optional)")}<textarea name="preprocessing" rows={2} /></label>
-        <button className="primary" disabled={!model || !selectedProfile || bindingOutdated || action.pending}>{t("Submit prediction")}</button>
+      {(models.error || profiles.error || bindings.error || mapping.error) &&
+        <p role="alert">{t(models.error || profiles.error || bindings.error || mapping.error)}</p>}
+      <form onSubmit={submit} onChange={action.clear}>
+        <fieldset disabled={action.pending} className="prediction-fields">
+          {builtinMode && <div className="ds-match">
+            <div className="section-heading">
+              <button type="button" className="text-button" onClick={() => navigation?.navigate("data", { tab: "Datasets" })}>
+                ← {t("Back to datasets")}
+              </button>
+              <button type="button" onClick={() => {
+                changeDataset();
+                update({ model: "" });
+                navigation?.navigate("predictions",{section:"new",draft:draftKey});
+                action.clear();
+              }}>{t("Manual input")}</button>
+            </div>
+            {builtin ? <>
+              <p><strong>{builtin.name}</strong> · {t("Example inference")} · 100,000 {t("rows")}</p>
+              {selected?.example && <code>{selected.example.path}</code>}
+              {models.items && !versions.length && <>
+                <p role="status">{t("Train and register a model for this dataset before inference.")}</p>
+                <button type="button" onClick={() => navigation?.navigate("new-run", { dataset: draft.dataset })}>
+                  {t("Train")}
+                </button>
+              </>}
+            </> : builtins.error || builtins.items || !localExamples ?
+              <p role="alert">{t(builtins.error || "Dataset unavailable.")}</p> : <p role="status">{t("Loading…")}</p>}
+          </div>}
+          {(!builtinMode || !!versions.length) && <>
+          <Selector label="Model or alias" values={options} value={model} update={(next) => {
+            setTrusted(false);
+            navigation?.navigate("predictions", { section:"new",draft:draftKey,model: next, dataset: draft.dataset });
+            update({ model: next, path: undefined, label: undefined, savedId: undefined });
+            if (models.items?.versions.find(({ id }) => id === next || id === models.items?.aliases[next])?.example) update({ connection: undefined });
+            if (!appliedVersion) {
+              setInputBinding(undefined);
+              setOutputBinding(undefined);
+            }
+          }} optional />
+          {selected?.example && !draft.dataset && !connection && <p>{t("Example inference")} · 100,000 {t("rows")}</p>}
+          {selected && <p>{t("Resolved model version")} <code>{selected.id}</code></p>}
+          <Selector label="Runtime profile" values={predictionProfiles.map(({ revision, name, kind }) =>
+            [revision, kind ? `${name} · ${t(runtimeNames[kind])}` : name])}
+            value={selectedProfile?.revision ?? ""} update={(profile) => update({ profile })} optional />
+          <LogLevel value={draft.logLevel} change={(logLevel) => update({ logLevel })} />
+          <details className="actor-resources">
+            <summary>{t("Inference resources")}</summary>
+            <div className="field-grid">
+              <label>{t("Concurrency")}<input name="concurrency" type="number" min="1" max="1024" required value={draft.concurrency ?? "1"} onChange={(e) => update({ concurrency: e.target.value })} /></label>
+              <label>{t("CPUs per actor")}<input name="num_cpus_per_actor" type="number" min="0" max="1024" step="any" required value={draft.cpus ?? "1"} onChange={(e) => update({ cpus: e.target.value })} /></label>
+              <label>{t("GPUs per actor")}<input name="num_gpus_per_actor" type="number" min="0" max="1024" step="any" required value={draft.gpus ?? "0"} onChange={(e) => update({ gpus: e.target.value })} /></label>
+            </div>
+          </details>
+          {profiles.items && predictionProfiles.length === 0 && <p>{t("Configure a local profile in Settings → Runtime for batch prediction.")}</p>}
+          {!builtinMode && session.scope && <DatasetSelect label={t("Dataset")} revision={draft.dataset} items={library.items}
+            change={item => {
+              changeDataset(item?.revision);
+              navigation?.navigate("predictions", { section:"new",draft:draftKey,model, dataset: item?.revision });
+            }} />}
+          {!builtinMode && library.error && <p role="alert">{t(library.error)}</p>}
+          {draft.dataset && !builtinMode && <div className="ds-match">
+            {dataset && <strong>{dataset.name} · v{dataset.version} · {dataset.definition.connection.resource}</strong>}
+            <p>{t("Raw columns")} · {raw.join(", ") || "—"}</p>
+            {selected?.fitted && <p>{t("Fitted model columns")} · {features?.join(", ")}</p>}
+            {missing.length > 0 && <p role="alert">{t("Missing")} · {missing.join(", ")}</p>}
+            {requireTrust && (model === selected?.id ?
+              <label><input type="checkbox" checked={trusted} onChange={event => setTrusted(event.target.checked)} />
+                {t("I trust this model version and allow its preprocessing code to run.")}</label> :
+              <p role="alert">{t("Select and trust a specific model version.")}</p>)}
+          </div>}
+          {!draft.dataset && <>
+          <ConnectionPicker token={token} value={connection} change={(connection) => update({ connection })} />
+          {!connection && <label>{t("Local test Parquet path")}
+            <input key={selected?.example?.path ?? "manual"} name="input_path" value={draft.path ?? selected?.example?.path ?? ""} onChange={(e) => update({ path: e.target.value })} required placeholder="/path/test.parquet" />
+          </label>}
+          {(!!bindings.items?.length || binding) && <div className="actions">
+            <Selector label="Saved input binding" value={binding} update={(binding) => update({ binding })} optional
+              values={bindings.items?.map(({ revision, roles }) =>
+                [revision, `${revision.slice(0, 8)} · ${roles.test?.features.join(", ") ?? ""}`]) ?? []} />
+            <button type="button" disabled={!mapping.items || !selected || action.pending} onClick={applyBinding}>
+              {t("Apply binding")}
+            </button>
+          </div>}
+          </>}
+          {bindingOutdated && <p role="status">{t("Apply the saved binding for this model or edit the input JSON.")}</p>}
+          <PredictionBindings automaticPreprocessing={!!draft.dataset} key={(selected?.id ?? "unselected") + (draft.dataset ?? "")} input={inputBinding} output={outputBinding}
+            preprocessing={preprocessing} setPreprocessing={(preprocessing) => update({ preprocessing })} setOutput={setOutputBinding}
+            setInput={(value) => { setInputBinding(value); setAppliedVersion(""); }} />
+          {!builtinMode && (!selected?.example || connection || draft.dataset) && selected?.algorithm !== "kmeans" && selected?.algorithm !== "x_learner" &&
+            <label key={"label-" + selected?.id}>{t("Evaluation label column (optional)")}
+              <input name="label_column" placeholder="label" value={draft.label ?? ""} onChange={(e) => update({ label: e.target.value })} />
+              <small>{t("Included in the result, excluded from model features.")}</small>
+            </label>}
+          {(outputs.length>0||draft.destination)&&<div className="ds-match">
+            <label>{t("Output destination")}
+              <select value={draft.destination?.revision??""} onChange={e=>{
+                const target=outputs.find(item=>item.revision===e.target.value);
+                update({destination:target?{revision:target.revision,resource:target.settings.kind==="s3"?"predictions":""}:undefined});
+              }}>
+                <option value="">{t("Local Parquet")}</option>
+                {draft.destination&&!destination&&<option value={draft.destination.revision}>{t("Previous revision")}</option>}
+                {outputs.map(item=><option key={item.revision} value={item.revision}>{item.name} · {item.settings.kind==="s3"?"S3":"Doris"}</option>)}
+              </select>
+            </label>
+            {draft.destination&&<><code>{destination?.display_location??destination?.location}</code>
+            <label>{t(destination?.settings.kind==="doris"?"Output table":"Output prefix")}
+              <input required maxLength={512} value={draft.destination.resource} onChange={e=>update({destination:{revision:draft.destination!.revision,resource:e.target.value}})} />
+            </label>
+            <small>{t(destination?.settings.kind==="doris"?"Use an existing empty table matching the output columns.":"A separate directory is created per attempt.")}</small>
+            </>}
+          </div>}
+          <p className="muted">{t(draft.destination?"A local Parquet copy is retained for preview and evaluation.":"Results are written to a separate Parquet directory for each attempt.")}</p>
+          <div className="actions">
+            {session.scope && <button type="button" disabled={!selected || action.pending} onClick={() => void action.run(async () => {
+              const { savedId, ...content } = draft;
+              const saved = await saveDraft(token, "prediction", selected?.algorithm ?? model, content, savedId);
+              update({ savedId: saved.id });
+              refreshDrafts((n) => n + 1);
+              return "Draft saved.";
+            })}>{t("Save draft")}</button>}
+            <button type="submit" value="validate" disabled={!model || !selectedProfile || bindingOutdated || action.pending || datasetBlocked}>{t("Check parameters")}</button>
+            <button type="submit" value="predict" className="primary" disabled={!model || !selectedProfile || bindingOutdated || action.pending || datasetBlocked}>{t("Submit prediction")}</button>
+          </div>
+          </>}
+        </fieldset>
       </form>
       {action.feedback}
     </div>
-    <div className="dashboard-panel">
-      <h2>{t("Prediction runs")}</h2>
-      {!!history.items?.length && <RunTable runs={history.items.slice(0, 6)} selected={run} open={setRun} />}
-      <Selector label="Prediction run" values={history.items?.map(({ id, state }) => [id, `${t(state.replaceAll("_", " "))} · ${id.slice(0, 8)}`]) ?? []}
-        value={run} update={setRun} optional />
-      {detail.items && <p>{t("Pinned model version")} <code>{detail.items.model_version}</code></p>}
-      {current && ["pending_submission", "submitting", "queued", "running"].includes(current.state) &&
-        <button disabled={action.pending} onClick={() => operate("cancel")}>{t("Cancel prediction")}</button>}
-      {current && ["failed", "cancelled"].includes(current.state) &&
-        <button disabled={action.pending} onClick={() => operate("retry")}>{t("Retry prediction")}</button>}
-      {current?.state === "result_unconfirmed" &&
-        <button disabled={action.pending} onClick={() => operate("recheck-result")}>{t("Check result again")}</button>}
-      {detail.items?.attempts.map((attempt) => <div key={attempt.id}>
-        <h3>{t("Attempt")} {attempt.number} · {t(attempt.state.replaceAll("_", " "))}</h3>
-        <p>{t("Ray submission")} <code>{attempt.submission_id}</code></p>
-        {attempt.diagnostic && <p role="status">{attempt.diagnostic}</p>}
-        {attempt.result && <>
-          <p>{attempt.result.rows} {t("rows in")} <code>{attempt.result.directory}</code></p>
-          <details><summary>{t("Parquet files")}</summary><ul>{attempt.result.fragments.map((name) => <li key={name}>{name}</li>)}</ul></details>
-        </>}
-      </div>)}
-    </div>
+    <aside className="summary-panel">
+      <h2>{t("Run summary")}</h2>
+      <dl>
+        <div><dt>{t("Model")}</dt><dd>{selected?algorithmName(selected.algorithm):"—"}</dd></div>
+        <div><dt>{t("Dataset")}</dt><dd>{builtin?.name??dataset?.name??connection?.resource??draft.path??selected?.example?.path??"—"}</dd></div>
+        <div><dt>{t("Runtime profile")}</dt><dd>{selectedProfile?.name??"—"}</dd></div>
+        <div><dt>{t("Output destination")}</dt><dd>{draft.destination?(destination?.name??t("Previous revision"))+" · "+draft.destination.resource:t("Local Parquet")}</dd></div>
+        <div><dt>{t("Concurrency")}</dt><dd>{draft.concurrency??1}</dd></div>
+        <div><dt>{t("Log level")}</dt><dd>{draft.logLevel??"INFO"}</dd></div>
+      </dl>
+      {!!features?.length&&<p>{t("Ordered features")} · {features.join(", ")}</p>}
+    </aside>
     </div>
   </article>;
 }
 
-export function RuntimeWorkspace({ token, initialProfile = "", selectProfile }: {
-  token: string; initialProfile?: string; selectProfile?: (revision: string) => void;
+export function RuntimeSettings({ token, setDefault, saved, close, disabled }: {
+  token: string; setDefault: (id: string | null) => void; saved: () => void; close: () => void; disabled: boolean;
 }) {
   const { t } = useStudioText();
-  const [generation, setGeneration] = useState(0);
-  const [profile, setProfile] = useState("");
+  const { defaultId, generation } = useContext(RuntimeContext);
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const element = dialog.current;
+    if (element?.showModal) element.showModal();
+    else if (element) element.open = true;
+  }, []);
+  const [profile, setProfile] = useState(defaultId ?? "");
   const profiles = usePlatformList<Profile[]>(token, "profiles", generation);
-  const datasets = usePlatformList<Dataset[]>(token, "datasets");
   const targets = usePlatformList<Targets>(token, "targets");
-  const selected = profiles.items?.find(({ id, revision }) => profile ? id === profile : revision === initialProfile);
+  const selected = profiles.items?.find(({ id }) => id === profile);
   const saving = useAction();
-  const error = profiles.error || datasets.error || targets.error;
+  const error = profiles.error || targets.error;
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const fields = new FormData(event.currentTarget);
     void saving.run(async () => {
-      const saved = await save<Profile>(token, "profiles", JSON.stringify({
+      const result = await save<Profile>(token, "profiles", JSON.stringify({
         name: fields.get("Profile name"), target: fields.get("Ray target"),
       }), selected?.id);
-      setProfile(saved.id);
-      selectProfile?.(saved.revision);
-      setGeneration((value) => value + 1);
+      setProfile(result.id);
+      saved();
       return "Runtime profile saved.";
     });
   }
 
-  if (error) return <p role="alert">{error}</p>;
-  if (!profiles.items || !targets.items || !datasets.items) return <p role="status">{t("Loading runtime profiles…")}</p>;
-  return <article className="platform">
-    <section>
-      <h2>{t("Ray execution environments")}</h2>
-      <dl className="facts">
-        {Object.entries(runtimeNames).map(([kind, label]) => {
-          const configured = Object.entries(targets.items?.runtime_kinds ?? {})
-            .filter(([, mode]) => mode === kind).map(([name]) => name);
-          return <div key={kind}><dt>{t(label)}</dt><dd>{configured.join(", ") ||
-            t(targets.items?.runtime_kinds ? "Not configured" : "Not declared by Server")}</dd></div>;
-        })}
-      </dl>
-      <Selector label="Existing profile" values={profiles.items.map(({ id, name }) => [id, name])}
-        value={selected?.id ?? ""} update={(id) => {
-          setProfile(id);
-          selectProfile?.(profiles.items?.find((item) => item.id === id)?.revision ?? "");
-        }} optional />
-      <form key={selected?.revision ?? "new"} onSubmit={submit}>
-        <fieldset disabled={saving.pending}>
-          <label>{t("Profile name")}<input required name="Profile name" maxLength={128} defaultValue={selected?.name} /></label>
-          <label>{t("Ray target")}<select required name="Ray target" defaultValue={selected?.target ?? ""}>
-            <option value="">{t("Select…")}</option><Options values={targets.items.clusters.map((name) => {
-              const kind = targets.items?.runtime_kinds?.[name];
-              return [name, kind ? `${name} · ${t(runtimeNames[kind])}` : name];
-            })} />
-          </select></label>
-          <button className="primary">{t("Save runtime profile")}</button>
-        </fieldset>
-      </form>
-      {saving.feedback}
-    </section>
-    {selected && <section>
-      <h2>{t("Worker capability")}</h2>
-      <RuntimeCheckPanel key={selected.revision} token={token} profile={selected} datasets={datasets.items} disabled={saving.pending} />
-    </section>}
-  </article>;
+  return <dialog ref={dialog} className="connection-drawer runtime-settings" aria-label={t("Settings")}
+    onCancel={(event) => { event.preventDefault(); if (!saving.pending) close(); }}>
+    <header><h2>{t("Settings")} / {t("Runtime")}</h2>
+      <button onClick={close} disabled={saving.pending} aria-label={t("Close")}>×</button>
+    </header>
+    <div className="drawer-body">
+      {error ? <p role="alert">{error}</p> : !profiles.items || !targets.items
+        ? <p role="status">{t("Loading runtime profiles…")}</p> : <>
+        <label>{t("Project default")}
+          <select value={defaultId ?? ""} disabled={disabled || saving.pending} onChange={(event) => setDefault(event.target.value || null)}>
+            <option value="">{t("Automatic (local)")}</option>
+            {profiles.items.map(({ id, name, target }) => <option key={id} value={id}>{name} · {target}</option>)}
+          </select>
+        </label>
+        <section>
+          <h3>{t("Ray execution environments")}</h3>
+          <dl className="facts">
+            {Object.entries(runtimeNames).map(([kind, label]) => {
+              const configured = Object.entries(targets.items?.runtime_kinds ?? {})
+                .filter(([, mode]) => mode === kind).map(([name]) => name);
+              return <div key={kind}><dt>{t(label)}</dt><dd>{configured.join(", ") ||
+                t(targets.items?.runtime_kinds ? "Not configured" : "Not declared by Server")}</dd></div>;
+            })}
+          </dl>
+          <label>{t("Existing profile")}
+            <select value={profile} disabled={saving.pending} onChange={(event) => setProfile(event.target.value)}>
+              <option value="">{t("New profile")}</option>
+              {profiles.items.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
+            </select>
+          </label>
+          <form key={selected?.revision ?? "new"} onSubmit={submit}>
+            <fieldset disabled={saving.pending}>
+              <label>{t("Profile name")}<input required name="Profile name" maxLength={128} defaultValue={selected?.name} /></label>
+              <label>{t("Ray target")}<select required name="Ray target" defaultValue={selected?.target ?? ""}>
+                <option value="">{t("Select…")}</option><Options values={targets.items.clusters.map((name) => {
+                  const kind = targets.items?.runtime_kinds?.[name];
+                  return [name, kind ? `${name} · ${t(runtimeNames[kind])}` : name];
+                })} />
+              </select></label>
+              <button className="primary">{t("Save runtime profile")}</button>
+            </fieldset>
+          </form>
+          {saving.feedback}
+        </section>
+      </>}
+    </div>
+  </dialog>;
 }

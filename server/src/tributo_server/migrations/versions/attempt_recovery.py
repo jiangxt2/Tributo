@@ -33,9 +33,13 @@ def upgrade() -> None:
         "UPDATE platform_attempts SET submission_confirmed = true "
         "WHERE state IN ('queued', 'running', 'confirming', 'result_unconfirmed', 'succeeded')"
     )
+    deadline = (
+        "datetime('now', '+120 seconds')"
+        if op.get_bind().dialect.name == "sqlite"
+        else "CURRENT_TIMESTAMP + INTERVAL '120 seconds'"
+    )
     op.execute(
-        "UPDATE platform_attempts SET result_deadline = CURRENT_TIMESTAMP + INTERVAL '120 seconds' "
-        "WHERE state = 'confirming'"
+        f"UPDATE platform_attempts SET result_deadline = {deadline} WHERE state = 'confirming'"
     )
 
 

@@ -6,6 +6,7 @@ import hashlib
 import json
 from contextlib import contextmanager
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 
@@ -23,7 +24,11 @@ from tributo.algorithms import (
     TorchStageRunIdentity,
     TorchStepResult,
 )
-from tributo.algorithms.api import AlgorithmConfigurationError
+from tributo.algorithms.api import (
+    AlgorithmConfigurationError,
+    ComponentStageTorchPlan,
+    TorchStageSpec,
+)
 from tributo.algorithms.spi import (
     RayTorchAdapter,
     TorchArtifactContext,
@@ -105,14 +110,6 @@ class AdapterExportFixture(RayTorchAdapter):
 
     def validate_environment(self, context: TorchRuntimeContext) -> None:
         del context
-
-    def bind_datasets(self, datasets, context: TorchStageContext):
-        del context
-        return datasets
-
-    def worker_config(self, context: TorchStageContext):
-        del context
-        return {}
 
     def train_loop_per_worker(
         self,
@@ -321,6 +318,66 @@ def test_recipe_source_uses_existing_onnx_bundle_pipeline(tmp_path: Path) -> Non
     assert result.status == "succeeded"
     assert (Path(result.canonical_uri) / "manifest.json").is_file()
     assert any(artifact.format == "onnx" for artifact in result.artifacts)
+
+
+def test_adapter_stage_defaults_and_graph_overrides() -> None:
+    from tests.training.jobs.graph_core_gate_job import GraphCoreAdapter
+
+    context = TorchStageContext(
+        runtime=TorchRuntimeContext({}, "example.adapter", 2, "1" * 64, "2" * 64),
+        stage_id="train",
+        stage_index=0,
+        is_final=True,
+        input_roles=("train",),
+    )
+    seeds = Mock()
+    datasets = {"train": seeds}
+    adapter = AdapterExportFixture()
+
+    bound = adapter.bind_datasets(datasets, context)
+    assert set(bound) == {"train"}
+    assert bound["train"] is seeds
+    config = adapter.worker_config(context)
+    assert config == {}
+    assert adapter.worker_config(context) is not config
+
+    graph_adapter = GraphCoreAdapter()
+    assert graph_adapter.bind_datasets(datasets, context) == {
+        "train": seeds.repartition.return_value
+    }
+    seeds.repartition.assert_called_once_with(2)
+    assert graph_adapter.worker_config(context) == {
+        "batch_size": 2,
+        "fanouts": [2],
+        "random_seed": 17,
+    }
+
+
+def test_default_adapter_binding_routes_only_current_stage_datasets() -> None:
+    plan = ComponentStageTorchPlan(
+        stages=(
+            TorchStageSpec("encoder", ("train",)),
+            TorchStageSpec("calibration", ("calibration", "validation"), "encoder"),
+        ),
+        final_stage_id="calibration",
+    )
+    runtime = TorchRuntimeContext({}, "example.adapter", 2, "1" * 64, plan.digest)
+    datasets = {"train": object(), "calibration": object()}
+    adapter = AdapterExportFixture()
+
+    for index, stage in enumerate(plan.stages):
+        context = TorchStageContext(
+            runtime=runtime,
+            stage_id=stage.stage_id,
+            stage_index=index,
+            is_final=stage.stage_id == plan.final_stage_id,
+            input_roles=stage.input_roles,
+            predecessor_stage_id=stage.checkpoint_from_stage,
+        )
+        role = stage.input_roles[0]
+        bound = adapter.bind_datasets(datasets, context)
+        assert set(bound) == {role}
+        assert bound[role] is datasets[role]
 
 
 def test_adapter_source_provider_attaches_typed_artifact_plan(tmp_path: Path) -> None:

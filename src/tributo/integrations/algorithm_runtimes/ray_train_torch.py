@@ -55,6 +55,7 @@ from tributo.algorithms.api import (
     TorchGlobalLossReduction,
     TorchLossContribution,
     TorchMetricContribution,
+    TorchPolicy,
     TorchRoleExecutionEvidence,
     TorchStageRunIdentity,
     WorkerExecutionEvidence,
@@ -484,6 +485,34 @@ def _identity(
     )
 
 
+def _runtime_context(
+    plan: Any,
+    policy: TorchPolicy,
+    implementation: TorchRecipe | RayTorchAdapter,
+    identity: TorchStageRunIdentity,
+    fitted: FittedPreprocessing | None,
+) -> TorchRuntimeContext:
+    """Construct the same input and model context for preflight and Stage execution."""
+    return TorchRuntimeContext(
+        algorithm_config=_torch_algorithm_context_config(plan),
+        implementation_id=plan.implementation.implementation_id,
+        world_size=plan.runtime.worker_count,
+        policy_digest=policy.digest,
+        execution_plan_digest=policy.execution_plan.digest,
+        run_identity=identity,
+        input_bindings=_torch_input_bindings(plan, fitted),
+        output_config=_torch_output_config(plan),
+        input_binding_digest=_input_binding_digest(plan, fitted),
+        state_layout=policy.state_layout,
+        adapter_identity=(
+            plan.implementation.implementation_id
+            if isinstance(implementation, RayTorchAdapter)
+            else None
+        ),
+        resume_supported=policy.resume_supported,
+    )
+
+
 def _stage_context(
     plan: Any,
     runtime_context: TorchRuntimeContext,
@@ -759,12 +788,42 @@ def _normalize_worker_evidence(
     return tuple(normalized)
 
 
+def _validate_stage_checkpoint(
+    result: Any,
+    metrics: Mapping[str, Any],
+    stage: TorchStageContext,
+    identity: TorchStageRunIdentity,
+) -> tuple[object, TorchCheckpointDescriptor]:
+    """Attest the embedded descriptor before passing a checkpoint to another Stage."""
+    reported = metrics.get("checkpoint_descriptor")
+    checkpoint = getattr(result, "checkpoint", None)
+    if checkpoint is None or not isinstance(reported, Mapping):
+        raise AlgorithmExecutionError(
+            f"Torch Stage {stage.stage_id!r} requires a Core checkpoint"
+        )
+    validated = _describe_torch_checkpoint(
+        TorchCheckpointRef(checkpoint),
+        TorchCheckpointContext(
+            stage=stage,
+            run_id=identity.run_id,
+            invocation_id=identity.invocation_id,
+            checkpoint_owner="core",
+        ),
+    )
+    if validated.to_dict() != dict(reported):
+        raise AlgorithmExecutionError(
+            "Torch Stage checkpoint descriptor differs from embedded payload"
+        )
+    return checkpoint, validated
+
+
 def _component_stage_evidence(
     *,
     plan: Any,
     policy: Any,
     stage: Any,
     identity: TorchStageRunIdentity,
+    checkpoint_descriptor: TorchCheckpointDescriptor,
     metrics: Mapping[str, Any],
     expected_rows: Mapping[str, int],
     replicated_bytes_by_role: Mapping[str, int],
@@ -787,24 +846,14 @@ def _component_stage_evidence(
         replicated_bytes_by_role=replicated_bytes_by_role,
     )
     state_digest = metrics.get("model_state_digest")
-    descriptor = metrics.get("checkpoint_descriptor")
     if not isinstance(state_digest, str) or len(state_digest) != 64:
         raise AlgorithmExecutionError("Torch Stage did not report a state digest")
-    if not isinstance(descriptor, Mapping):
-        raise AlgorithmExecutionError(
-            "Torch Stage did not report a checkpoint descriptor"
-        )
-    checkpoint_descriptor_digest = (
-        TorchCheckpointDescriptor.from_dict(descriptor).digest
-        if isinstance(descriptor, Mapping)
-        else None
-    )
     return ComponentStageEvidence(
         stage_id=identity.stage_id,
         workers=workers,
         roles=roles,
         state_digest=state_digest,
-        checkpoint_descriptor_digest=checkpoint_descriptor_digest,
+        checkpoint_descriptor_digest=checkpoint_descriptor.digest,
     )
 
 
@@ -1124,6 +1173,167 @@ def _select_worker_checkpoint(
     )
 
 
+def _active_rank_count(active: bool, *, device: torch.device, dist: Any) -> int:
+    """Count ranks participating in this batch without inspecting their payloads."""
+    import torch
+
+    state = torch.tensor(int(active), dtype=torch.int64, device=device)
+    if dist.is_available() and dist.is_initialized():
+        dist.all_reduce(state, op=dist.ReduceOp.SUM)
+    return int(state.item())
+
+
+def _zero_torch_batch(template: TorchBatch) -> TorchBatch:
+    import torch
+
+    def zeros(value: object) -> object:
+        if not isinstance(value, torch.Tensor):
+            return value
+        # Preserve the typed batch signature while making every tensor
+        # genuinely zero-row.  This prevents empty ranks from producing
+        # synthetic loss/metric contributions in Recipe or reducer code.
+        if value.ndim > 0:
+            return value[:0]
+        return torch.zeros_like(value)
+
+    return TorchBatch(
+        positional=tuple(zeros(value) for value in template.positional),
+        keyword={name: zeros(value) for name, value in template.keyword.items()},
+        targets=zeros(template.targets) if template.targets is not None else None,
+        weights=zeros(template.weights) if template.weights is not None else None,
+        local_rows=0,
+        coverage_counts=dict.fromkeys(template.coverage_counts, 0),
+    )
+
+
+def _evaluate_recipe(
+    recipe: TorchRecipe,
+    modules: TorchModuleSet,
+    batch_context: TorchBatchContext,
+    *,
+    batch_size: int,
+    config: Mapping[str, Any],
+    world_size: int,
+    reducer_observation: dict[str, object],
+    aligned_metric_contributions: Callable[
+        [Mapping[str, TorchMetricContribution]], dict[str, TorchMetricContribution]
+    ],
+) -> tuple[dict[str, list[float]], dict[str, int]]:
+    """Evaluate optional dataset roles with aligned forwards and metric collectives."""
+    import ray.train
+    import torch
+    import torch.distributed as dist
+
+    model = cast(torch.nn.Module, modules["model"])
+    device = next(model.parameters()).device
+    evaluation_totals: dict[str, list[float]] = {}
+    evaluation_rows: dict[str, int] = {}
+    for split in ("val", "test"):
+        try:
+            evaluation_data = ray.train.get_dataset_shard(split)
+        except KeyError:
+            evaluation_data = None
+        if evaluation_data is None:
+            continue
+        iterator = iter(
+            evaluation_data.iter_torch_batches(batch_size=batch_size, drop_last=False)
+        )
+        raw = next(iterator, None)
+        if _active_rank_count(raw is not None, device=device, dist=dist) == 0:
+            continue
+        model.eval()
+        template_raw: object | None = raw
+        if dist.is_available() and dist.is_initialized():
+            templates: list[object | None] = [None] * world_size
+            dist.all_gather_object(templates, raw)
+            template_raw = next(
+                (candidate for candidate in templates if candidate is not None),
+                None,
+            )
+        if template_raw is None:
+            raise AlgorithmExecutionError(
+                f"Torch {split} evaluation has no typed batch template"
+            )
+        template_batch = recipe.adapt_batch(template_raw, batch_context)
+        if not isinstance(template_batch, TorchBatch):
+            raise AlgorithmConfigurationError(
+                "TorchRecipe evaluation batch template is invalid"
+            )
+        while True:
+            local_active = raw is not None
+            if _active_rank_count(local_active, device=device, dist=dist) == 0:
+                break
+            next_raw = next(iterator, None) if local_active else None
+            batch = (
+                recipe.adapt_batch(raw, batch_context)
+                if local_active
+                else _zero_torch_batch(template_batch)
+            )
+            if not isinstance(batch, TorchBatch):
+                raise AlgorithmConfigurationError(
+                    "TorchRecipe evaluation batch is invalid"
+                )
+            with torch.no_grad():
+                validation = recipe.validation_step(
+                    modules,
+                    batch,
+                    TorchStepContext(
+                        stage=batch_context.stage, window_index=0, micro_batch_index=0
+                    ),
+                )
+            if not isinstance(validation, TorchStepResult):
+                raise AlgorithmConfigurationError(
+                    "TorchRecipe.validation_step returned invalid result"
+                )
+            evaluation_rows[split] = evaluation_rows.get(split, 0) + batch.local_rows
+            for metric_name, contribution in aligned_metric_contributions(
+                validation.metrics
+            ).items():
+                _accumulate_metric_totals(
+                    evaluation_totals,
+                    {metric_name: contribution},
+                    prefix=f"{split}_",
+                )
+            if isinstance(validation.loss, TorchLossContribution):
+                totals = evaluation_totals.setdefault(f"{split}_loss", [0.0, 0.0])
+                totals[0] += float(cast(Any, validation.loss.numerator).detach().item())
+                totals[1] += float(validation.loss.normalizer)
+            elif isinstance(validation.loss, TorchCompositeLossContribution):
+                reduction = _reduce_composite_loss(
+                    validation.loss,
+                    config=config,
+                    world_size=world_size,
+                    device=device,
+                    dist=dist,
+                    observation=reducer_observation,
+                )
+                evaluation_metrics = {
+                    name: contribution
+                    for name, contribution in reduction.metrics.items()
+                    if name != "train_loss"
+                }
+                _accumulate_metric_totals(
+                    evaluation_totals,
+                    evaluation_metrics,
+                    prefix=f"{split}_",
+                )
+                # The generic reducer's objective metric is reported under
+                # the established ``val_loss``/``test_loss`` name.
+                objective = reduction.metrics.get("train_loss")
+                if objective is not None:
+                    _accumulate_metric_totals(
+                        evaluation_totals,
+                        {"loss": objective},
+                        prefix=f"{split}_",
+                    )
+            else:
+                raise AlgorithmExecutionError(
+                    "TorchRecipe evaluation loss contribution is invalid"
+                )
+            raw = next_raw
+    return evaluation_totals, evaluation_rows
+
+
 def _recipe_worker(config: Mapping[str, Any]) -> bool | None:
     """Run a minimal Core-owned Recipe loop in a Ray Train worker."""
     import ray.train
@@ -1245,8 +1455,6 @@ def _recipe_worker(config: Mapping[str, Any]) -> bool | None:
     loss_numerator_total = 0.0
     loss_normalizer_total = 0.0
     metric_totals: dict[str, list[float]] = {}
-    evaluation_totals: dict[str, list[float]] = {}
-    evaluation_rows: dict[str, int] = {}
     reducer_observation: dict[str, object] = {}
     composite_loss_seen = False
     batch_context = TorchBatchContext(
@@ -1277,26 +1485,6 @@ def _recipe_worker(config: Mapping[str, Any]) -> bool | None:
         if dist.is_available() and dist.is_initialized():
             dist.all_reduce(tensor, op=dist.ReduceOp.SUM)
         return float(tensor.item())
-
-    def zero_batch(template: TorchBatch) -> TorchBatch:
-        def zeros(value: object) -> object:
-            if not isinstance(value, torch.Tensor):
-                return value
-            # Preserve the typed batch signature while making every tensor
-            # genuinely zero-row.  This prevents empty ranks from producing
-            # synthetic loss/metric contributions in Recipe or reducer code.
-            if value.ndim > 0:
-                return value[:0]
-            return torch.zeros_like(value)
-
-        return TorchBatch(
-            positional=tuple(zeros(value) for value in template.positional),
-            keyword={name: zeros(value) for name, value in template.keyword.items()},
-            targets=zeros(template.targets) if template.targets is not None else None,
-            weights=zeros(template.weights) if template.weights is not None else None,
-            local_rows=0,
-            coverage_counts=dict.fromkeys(template.coverage_counts, 0),
-        )
 
     def aligned_metric_contributions(
         contributions: Mapping[str, TorchMetricContribution],
@@ -1339,6 +1527,8 @@ def _recipe_worker(config: Mapping[str, Any]) -> bool | None:
 
     epoch_micro_batch_cursor = 0
     for _epoch in range(epochs):
+        if rank == 0:
+            logger.info("Torch epoch %d of %d", _epoch + 1, epochs)
         epoch_loss_numerator_start = loss_numerator_total
         epoch_loss_normalizer_start = loss_normalizer_total
         epoch_metric_totals_start = {
@@ -1385,14 +1575,9 @@ def _recipe_worker(config: Mapping[str, Any]) -> bool | None:
             next_payload = _next_single_payload
 
         raw = next_payload()
-        first_active = torch.tensor(
-            1 if raw is not None else 0,
-            dtype=torch.int64,
-            device=next(model.parameters()).device,
+        active_ranks = _active_rank_count(
+            raw is not None, device=next(model.parameters()).device, dist=dist
         )
-        if dist.is_available() and dist.is_initialized():
-            dist.all_reduce(first_active, op=dist.ReduceOp.SUM)
-        active_ranks = int(first_active.item())
         if active_ranks == 0:
             continue
         if active_ranks != world_size:
@@ -1413,26 +1598,16 @@ def _recipe_worker(config: Mapping[str, Any]) -> bool | None:
         )
         while True:
             active = raw is not None
-            active_tensor = torch.tensor(
-                1 if active else 0,
-                dtype=torch.int64,
-                device=next(model.parameters()).device,
-            )
-            if dist.is_available() and dist.is_initialized():
-                dist.all_reduce(active_tensor, op=dist.ReduceOp.SUM)
-            if int(active_tensor.item()) == 0:
+            device = next(model.parameters()).device
+            if _active_rank_count(active, device=device, dist=dist) == 0:
                 break
             next_raw = next_payload()
-            next_active = torch.tensor(
-                1 if next_raw is not None else 0,
-                dtype=torch.int64,
-                device=next(model.parameters()).device,
+            next_active = _active_rank_count(
+                next_raw is not None, device=device, dist=dist
             )
-            if dist.is_available() and dist.is_initialized():
-                dist.all_reduce(next_active, op=dist.ReduceOp.SUM)
             expected_micro_batches = window.expected_micro_batches
             if (
-                int(next_active.item()) == 0
+                next_active == 0
                 and window.observed_micro_batches + 1 < expected_micro_batches
             ):
                 expected_micro_batches = window.observed_micro_batches + 1
@@ -1445,7 +1620,7 @@ def _recipe_worker(config: Mapping[str, Any]) -> bool | None:
             batch = (
                 recipe_instance.adapt_batch(raw, batch_context)
                 if active
-                else zero_batch(template)
+                else _zero_torch_batch(template)
             )
             if not isinstance(batch, TorchBatch):
                 raise AlgorithmConfigurationError(
@@ -1607,122 +1782,16 @@ def _recipe_worker(config: Mapping[str, Any]) -> bool | None:
                     "_tributo_torch_training": {"phase": "training"},
                 }
             )
-    for split in ("val", "test"):
-        try:
-            evaluation_data = ray.train.get_dataset_shard(split)
-        except KeyError:
-            evaluation_data = None
-        if evaluation_data is None:
-            continue
-        iterator = iter(
-            evaluation_data.iter_torch_batches(batch_size=batch_size, drop_last=False)
-        )
-        raw = next(iterator, None)
-        active_state = torch.tensor(
-            1 if raw is not None else 0,
-            dtype=torch.int64,
-            device=next(model.parameters()).device,
-        )
-        if dist.is_available() and dist.is_initialized():
-            dist.all_reduce(active_state, op=dist.ReduceOp.SUM)
-        if int(active_state.item()) == 0:
-            continue
-        template_raw: object | None = raw
-        if dist.is_available() and dist.is_initialized():
-            templates: list[object | None] = [None] * world_size
-            dist.all_gather_object(templates, raw)
-            template_raw = next(
-                (candidate for candidate in templates if candidate is not None),
-                None,
-            )
-        if template_raw is None:
-            raise AlgorithmExecutionError(
-                f"Torch {split} evaluation has no typed batch template"
-            )
-        template_batch = recipe_instance.adapt_batch(template_raw, batch_context)
-        if not isinstance(template_batch, TorchBatch):
-            raise AlgorithmConfigurationError(
-                "TorchRecipe evaluation batch template is invalid"
-            )
-        while True:
-            local_active = raw is not None
-            active_state = torch.tensor(
-                1 if local_active else 0,
-                dtype=torch.int64,
-                device=next(model.parameters()).device,
-            )
-            if dist.is_available() and dist.is_initialized():
-                dist.all_reduce(active_state, op=dist.ReduceOp.SUM)
-            if int(active_state.item()) == 0:
-                break
-            next_raw = next(iterator, None) if local_active else None
-            batch = (
-                recipe_instance.adapt_batch(raw, batch_context)
-                if local_active
-                else zero_batch(template_batch)
-            )
-            if not isinstance(batch, TorchBatch):
-                raise AlgorithmConfigurationError(
-                    "TorchRecipe evaluation batch is invalid"
-                )
-            with torch.no_grad():
-                validation = recipe_instance.validation_step(
-                    module_set,
-                    batch,
-                    TorchStepContext(
-                        stage=stage_context, window_index=0, micro_batch_index=0
-                    ),
-                )
-            if not isinstance(validation, TorchStepResult):
-                raise AlgorithmConfigurationError(
-                    "TorchRecipe.validation_step returned invalid result"
-                )
-            evaluation_rows[split] = evaluation_rows.get(split, 0) + batch.local_rows
-            for metric_name, contribution in aligned_metric_contributions(
-                validation.metrics
-            ).items():
-                _accumulate_metric_totals(
-                    evaluation_totals,
-                    {metric_name: contribution},
-                    prefix=f"{split}_",
-                )
-            if isinstance(validation.loss, TorchLossContribution):
-                totals = evaluation_totals.setdefault(f"{split}_loss", [0.0, 0.0])
-                totals[0] += float(cast(Any, validation.loss.numerator).detach().item())
-                totals[1] += float(validation.loss.normalizer)
-            elif isinstance(validation.loss, TorchCompositeLossContribution):
-                reduction = _reduce_composite_loss(
-                    validation.loss,
-                    config=config,
-                    world_size=world_size,
-                    device=next(model.parameters()).device,
-                    dist=dist,
-                    observation=reducer_observation,
-                )
-                evaluation_metrics = {
-                    name: contribution
-                    for name, contribution in reduction.metrics.items()
-                    if name != "train_loss"
-                }
-                _accumulate_metric_totals(
-                    evaluation_totals,
-                    evaluation_metrics,
-                    prefix=f"{split}_",
-                )
-                # The generic reducer's objective metric is reported under
-                # the established ``val_loss``/``test_loss`` name.
-                objective = reduction.metrics.get("train_loss")
-                if objective is not None:
-                    _accumulate_metric_totals(
-                        evaluation_totals,
-                        {"loss": objective},
-                        prefix=f"{split}_",
-                    )
-            else:
-                raise AlgorithmExecutionError(
-                    "TorchRecipe evaluation loss contribution is invalid"
-                )
-            raw = next_raw
+    evaluation_totals, evaluation_rows = _evaluate_recipe(
+        recipe_instance,
+        module_set,
+        batch_context,
+        batch_size=batch_size,
+        config=config,
+        world_size=world_size,
+        reducer_observation=reducer_observation,
+        aligned_metric_contributions=aligned_metric_contributions,
+    )
     state_digest = hashlib.sha256(
         json.dumps(
             {
@@ -2001,24 +2070,7 @@ class RayTrainTorchRuntime:
         enable_ray_train_v2()
         implementation = _load_torch_implementation(plan)
         identity = _identity(plan, run_id, run_id, policy.execution_plan.final_stage_id)
-        context = TorchRuntimeContext(
-            algorithm_config=_torch_algorithm_context_config(plan),
-            implementation_id=plan.implementation.implementation_id,
-            world_size=plan.runtime.worker_count,
-            policy_digest=policy.digest,
-            execution_plan_digest=policy.execution_plan.digest,
-            run_identity=identity,
-            input_bindings=_torch_input_bindings(plan, fitted),
-            output_config=_torch_output_config(plan),
-            input_binding_digest=_input_binding_digest(plan, fitted),
-            state_layout=policy.state_layout,
-            adapter_identity=(
-                plan.implementation.implementation_id
-                if isinstance(implementation, RayTorchAdapter)
-                else None
-            ),
-            resume_supported=policy.resume_supported,
-        )
+        context = _runtime_context(plan, policy, implementation, identity, fitted)
         if isinstance(implementation, RayTorchAdapter):
             implementation.validate_environment(context)
             metric_plan = implementation.metric_plan(context)
@@ -2148,7 +2200,7 @@ class RayTrainTorchRuntime:
                     worker_count=base.plan.runtime.worker_count,
                 )
             stages = policy.execution_plan.stages
-            stage_records: dict[str, dict[str, Any]] = {}
+            stage_checkpoints: dict[str, tuple[object, TorchCheckpointDescriptor]] = {}
             last_result: Any = None
             final_result: Any = None
             stage_evidence: list[ComponentStageEvidence] = []
@@ -2159,37 +2211,22 @@ class RayTrainTorchRuntime:
                 identity = _identity(
                     base.plan, base.run_id, invocation_id, stage.stage_id
                 )
-                runtime_context = TorchRuntimeContext(
-                    algorithm_config=_torch_algorithm_context_config(base.plan),
-                    implementation_id=base.plan.implementation.implementation_id,
-                    world_size=base.plan.runtime.worker_count,
-                    policy_digest=policy.digest,
-                    execution_plan_digest=policy.execution_plan.digest,
-                    run_identity=identity,
-                    input_bindings=_torch_input_bindings(base.plan, fitted),
-                    output_config=_torch_output_config(base.plan),
-                    input_binding_digest=_input_binding_digest(base.plan, fitted),
-                    state_layout=policy.state_layout,
-                    adapter_identity=(
-                        base.plan.implementation.implementation_id
-                        if isinstance(implementation, RayTorchAdapter)
-                        else None
-                    ),
-                    resume_supported=policy.resume_supported,
+                runtime_context = _runtime_context(
+                    base.plan, policy, implementation, identity, fitted
                 )
                 predecessor_id = stage.checkpoint_from_stage
-                predecessor_record = (
-                    stage_records.get(predecessor_id)
+                predecessor_checkpoint = (
+                    stage_checkpoints.get(predecessor_id)
                     if predecessor_id is not None
                     else None
                 )
                 context_descriptor = (
                     {
                         key: value
-                        for key, value in predecessor_record["descriptor"].items()
+                        for key, value in predecessor_checkpoint[1].to_dict().items()
                         if key not in {"locator", "checkpoint_locator"}
                     }
-                    if predecessor_record is not None
+                    if predecessor_checkpoint is not None
                     else None
                 )
                 context = _stage_context(
@@ -2239,15 +2276,15 @@ class RayTrainTorchRuntime:
                     final_replicated_bytes = dict(replicated_bytes_by_role)
                 if (
                     stage.checkpoint_from_stage is not None
-                    and predecessor_record is None
+                    and predecessor_checkpoint is None
                 ):
                     raise AlgorithmExecutionError(
                         f"Torch Stage {stage.stage_id!r} is missing checkpoint from "
                         f"{stage.checkpoint_from_stage!r}"
                     )
                 initial_checkpoint = (
-                    stage_records[stage.checkpoint_from_stage]["checkpoint"]
-                    if stage.checkpoint_from_stage is not None
+                    predecessor_checkpoint[0]
+                    if predecessor_checkpoint is not None
                     else None
                 )
                 checkpoint_source = (
@@ -2451,53 +2488,17 @@ class RayTrainTorchRuntime:
                     set(policy.metric_reducers),
                     is_final=stage.stage_id == policy.execution_plan.final_stage_id,
                 )
-                stage_descriptor_payload = metrics.get("checkpoint_descriptor")
-                checkpoint = getattr(last_result, "checkpoint", None)
-                if checkpoint is not None and isinstance(
-                    stage_descriptor_payload, Mapping
-                ):
-                    validated_descriptor = _describe_torch_checkpoint(
-                        TorchCheckpointRef(checkpoint),
-                        TorchCheckpointContext(
-                            stage=context,
-                            run_id=identity.run_id,
-                            invocation_id=identity.invocation_id,
-                            checkpoint_owner="core",
-                        ),
-                    )
-                    if validated_descriptor.to_dict() != dict(stage_descriptor_payload):
-                        raise AlgorithmExecutionError(
-                            "Torch Stage checkpoint descriptor differs from embedded payload"
-                        )
-                    stage_records[stage.stage_id] = {
-                        "checkpoint": checkpoint,
-                        "descriptor_digest": validated_descriptor.digest,
-                        "descriptor": validated_descriptor.to_dict(),
-                        "evidence": {
-                            key: metrics[key]
-                            for key in (
-                                "execution_workers",
-                                "model_state_digest",
-                                "reducer_id",
-                                "reducer_api_version",
-                                "reducer_schema_id",
-                                "reducer_code_digest",
-                                "reducer_branch",
-                                "reducer_evidence",
-                            )
-                            if key in metrics
-                        },
-                    }
-                else:
-                    raise AlgorithmExecutionError(
-                        f"Torch Stage {stage.stage_id!r} requires a Core checkpoint"
-                    )
+                checkpoint, descriptor = _validate_stage_checkpoint(
+                    last_result, metrics, context, identity
+                )
+                stage_checkpoints[stage.stage_id] = (checkpoint, descriptor)
                 stage_evidence.append(
                     _component_stage_evidence(
                         plan=base.plan,
                         policy=policy,
                         stage=stage,
                         identity=identity,
+                        checkpoint_descriptor=descriptor,
                         metrics=metrics,
                         expected_rows=expected_rows,
                         replicated_bytes_by_role=replicated_bytes_by_role,
@@ -2539,27 +2540,12 @@ class RayTrainTorchRuntime:
                     TorchCheckpointContext(
                         stage=_stage_context(
                             base.plan,
-                            TorchRuntimeContext(
-                                algorithm_config=_torch_algorithm_context_config(
-                                    base.plan
-                                ),
-                                implementation_id=base.plan.implementation.implementation_id,
-                                world_size=base.plan.runtime.worker_count,
-                                policy_digest=policy.digest,
-                                execution_plan_digest=policy.execution_plan.digest,
-                                run_identity=descriptor.identity,
-                                input_bindings=_torch_input_bindings(base.plan, fitted),
-                                output_config=_torch_output_config(base.plan),
-                                input_binding_digest=_input_binding_digest(
-                                    base.plan, fitted
-                                ),
-                                state_layout=policy.state_layout,
-                                adapter_identity=(
-                                    base.plan.implementation.implementation_id
-                                    if isinstance(implementation, RayTorchAdapter)
-                                    else None
-                                ),
-                                resume_supported=policy.resume_supported,
+                            _runtime_context(
+                                base.plan,
+                                policy,
+                                implementation,
+                                descriptor.identity,
+                                fitted,
                             ),
                             final_stage,
                             stages.index(final_stage),
@@ -2695,27 +2681,12 @@ class RayTrainTorchRuntime:
                     final_context = TorchCheckpointContext(
                         stage=_stage_context(
                             base.plan,
-                            TorchRuntimeContext(
-                                algorithm_config=_torch_algorithm_context_config(
-                                    base.plan
-                                ),
-                                implementation_id=base.plan.implementation.implementation_id,
-                                world_size=base.plan.runtime.worker_count,
-                                policy_digest=policy.digest,
-                                execution_plan_digest=policy.execution_plan.digest,
-                                run_identity=final_identity,
-                                input_bindings=_torch_input_bindings(base.plan, fitted),
-                                output_config=_torch_output_config(base.plan),
-                                input_binding_digest=_input_binding_digest(
-                                    base.plan, fitted
-                                ),
-                                state_layout=policy.state_layout,
-                                adapter_identity=(
-                                    base.plan.implementation.implementation_id
-                                    if isinstance(implementation, RayTorchAdapter)
-                                    else None
-                                ),
-                                resume_supported=policy.resume_supported,
+                            _runtime_context(
+                                base.plan,
+                                policy,
+                                implementation,
+                                final_identity,
+                                fitted,
                             ),
                             final_stage,
                             stages.index(final_stage),
@@ -2927,35 +2898,36 @@ def export_ray_train_torch_result(
         raise AlgorithmConfigurationError(
             "Torch Bundle export requires output.bundle_uri"
         )
+    policy = _policy(plan)
     composition_digest = None
-    if _policy(plan).state_layout == "component":
+    if policy.state_layout == "component":
         composition_digest = _component_composition_digest(result)
         if composition_digest is None:
             raise AlgorithmExecutionError(
                 "Torch component Bundle is missing composition_digest"
             )
-    final_stage_id = getattr(_policy(plan).execution_plan, "final_stage_id", None)
+    final_stage_id = getattr(policy.execution_plan, "final_stage_id", None)
     final_stage = next(
         (
             stage
-            for stage in _policy(plan).execution_plan.stages
+            for stage in policy.execution_plan.stages
             if getattr(stage, "stage_id", final_stage_id) == final_stage_id
         ),
-        _policy(plan).execution_plan.stages[-1],
+        policy.execution_plan.stages[-1],
     )
     options = TorchSourceOptions(
         implementation_ref=str(plan.implementation.implementation_ref),
         implementation_code_digest=plan.implementation.code_digest,
         implementation_id=plan.implementation.implementation_id,
-        loop_owner=_policy(plan).loop_owner,
+        loop_owner=policy.loop_owner,
         algorithm_config=_torch_algorithm_context_config(plan),
         input_bindings=_torch_input_bindings(plan, fitted_preprocessing),
         output_config=_torch_output_config(plan),
-        policy_digest=_policy(plan).digest,
+        policy_digest=policy.digest,
         plan_digest=plan.plan_id,
         input_binding_digest=_input_binding_digest(plan, fitted_preprocessing),
         stage_input_roles=tuple(final_stage.input_roles),
-        stage_index=_policy(plan).execution_plan.stages.index(final_stage),
+        stage_index=policy.execution_plan.stages.index(final_stage),
     )
     provider = RayTorchSourceProvider()
     with provider.open_source(result, options) as source:
@@ -3004,6 +2976,7 @@ def export_ray_train_torch_result(
             source,
             BundleOutputConfig(
                 bundle_uri=output["bundle_uri"],
+                storage_profile=output.get("storage_profile"),
                 request_id=run_id,
                 run_id=run_id,
                 targets=list(targets),

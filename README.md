@@ -1,4 +1,6 @@
-# Tributo
+<h1 align="center">
+  <img src="docs/images/tributo-logo.svg" width="268" alt="Tributo">
+</h1>
 
 <p align="center">
   <strong>Ray-native machine learning SDK for distributed data, training, model bundles, and inference.</strong>
@@ -16,7 +18,21 @@ Tributo validates machine learning requests, selects registered implementations,
 and publishes verifiable model bundles. Ray executes distributed data
 processing, training, tuning, and inference.
 
-## Quick start
+![Tributo architecture. Python, the CLI and Studio use the SDK. Ray runs the workloads. Studio keeps metadata separate from data and model storage.](docs/images/tributo-architecture-dark.svg)
+
+## Local Studio
+
+From a development checkout, open [Tributo Studio](docs/studio.md) to train
+on built-in data and inspect predictions. Studio uses SQLite and starts Ray
+on demand. With Python 3.12 or 3.13, uv and Node.js 22.22.2:
+
+```bash
+npm --prefix studio ci
+npm --prefix studio run build
+uv run --locked --no-dev --extra studio --extra logistic-regression tributo studio --studio-dist studio/dist
+```
+
+## SDK quick start
 
 Install the Tributo 2.3.0 source release with uv and Python 3.12 or 3.13:
 

@@ -424,10 +424,6 @@ def _register_test_algorithm() -> DistributedAlgorithmDescriptor:
             environment_id="tributo.test.graph-core.v1",
             dependencies=(core_requirement, "torch>=2.5"),
         ),
-        metric_reducers={
-            "train_loss": MetricReduction.SUM_COUNT,
-            "accuracy": MetricReduction.SUM_COUNT,
-        },
         supported_worker_range=WorkerRange(2, 2),
         supported_execution_profiles=(ExecutionProfile.CLUSTER,),
         resources_per_worker=WorkerResources(num_cpus=1),

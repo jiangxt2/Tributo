@@ -255,22 +255,29 @@ Registration and runtime identities migrate as follows:
 ## Use a low-code PyTorch recipe
 
 For Core-owned training, subclass `TorchRecipe` and implement the typed
-`build_modules`, `adapt_batch`, `training_step`, `validation_step`,
-`configure_optimizers`, `metric_plan`, and `artifact_plan` hooks. Framework-
-owned training instead subclasses `RayTorchAdapter`; the Adapter validates its
-environment, binds role datasets, receives a Core-selected checkpoint context,
-and cannot create a nested Trainer or declare a second execution plan.
+`build_modules`, `adapt_batch`, `training_step`, `configure_optimizers`,
+`metric_plan`, and `artifact_plan` hooks. The default `validation_step` uses
+`training_step` in the Core evaluation loop. Override it when evaluation
+needs different computation or when the training hook has training-only side
+effects. Core owns the Ray Trainer, data routing, checkpoint transport, and
+Bundle publication. For a framework-owned training loop, subclass
+`RayTorchAdapter` to validate the environment, bind role datasets, and receive
+a Core-selected checkpoint context. Core controls Trainer creation and the
+execution plan for both integration paths.
 
 ```python
 from tributo.algorithms import (
     TorchArtifactPlan,
-    TorchBatch,
-    TorchLossContribution,
     TorchMetricPlan,
     TorchModuleSet,
     TorchOptimizationPlan,
     TorchRecipe,
     TorchStepResult,
+)
+from tributo.algorithms.torch_components import (
+    binary_accuracy,
+    binary_cross_entropy_loss,
+    dense_column_batch,
 )
 
 
@@ -285,24 +292,17 @@ class BinaryLinearRecipe(TorchRecipe):
     def adapt_batch(self, batch, context):
         import torch
 
-        features = torch.as_tensor(batch["features"])
-        targets = torch.as_tensor(batch["label"]).reshape(-1, 1)
-        return TorchBatch(positional=(features,), targets=targets, local_rows=len(targets))
+        return dense_column_batch(
+            batch, context, feature_dtype=torch.float32, target_dtype=torch.float32
+        )
 
     def training_step(self, modules, batch, context):
-        import torch
-
         predictions = modules["model"](batch.positional[0])
-        numerator = torch.nn.functional.binary_cross_entropy_with_logits(
-            predictions, batch.targets.float(), reduction="sum"
-        )
         return TorchStepResult(
             outputs={"prediction": predictions},
-            loss=TorchLossContribution(numerator, batch.local_rows),
+            loss=binary_cross_entropy_loss(predictions, batch.targets),
+            metrics={"accuracy": binary_accuracy(predictions, batch.targets)},
         )
-
-    def validation_step(self, modules, batch, context):
-        return self.training_step(modules, batch, context)
 
     def configure_optimizers(self, modules, context):
         import torch
@@ -310,7 +310,7 @@ class BinaryLinearRecipe(TorchRecipe):
         return TorchOptimizationPlan(torch.optim.Adam(modules["model"].parameters(), lr=1e-3))
 
     def metric_plan(self, context):
-        return TorchMetricPlan({"train_loss": "sum_count"})
+        return TorchMetricPlan({"accuracy": "sum_count", "train_loss": "sum_count"})
 
     def artifact_plan(self, context):
         return TorchArtifactPlan(
@@ -332,16 +332,115 @@ class BinaryLinearRecipe(TorchRecipe):
         )
 ```
 
-Use `AlgorithmBuilder.from_torch()` to lower a Recipe, or
-`AlgorithmBuilder.from_torch_adapter()` for a framework Adapter. Losses always
-submit explicit numerator/normalizer pairs; model-specific composite reducers
-remain owned by the algorithm Wheel while Core owns collectives and scaling.
+This example binds two scalar feature columns and a binary label. The batch
+helper stacks the features in binding order. The loss and accuracy helpers
+return sums and row counts for Core to reduce. Each helper can be used
+independently. Use a custom adapter for weighted batches or different input
+layouts.
+
+Use `AlgorithmBuilder.from_torch()` to register a Recipe. For the example
+above, declare `accuracy` with the `sum_count` reducer. The builder supplies
+the `train_loss` reducer by default. When passing
+an explicit `TorchPolicy`, you can omit the builder's `metric_reducers` and
+use the policy's values. The recipe's `metric_plan()` must agree with the
+policy. Existing plugins can keep passing explicit reducers. Tune objective
+direction, required dataset roles, and intermediate reporting are separate
+from distributed reduction. For each ordinary loss, the Recipe supplies a
+numerator and a normalizer. The algorithm package defines any composite
+reducer, and Core owns the collectives and scaling for Recipes.
+
+Use `AlgorithmBuilder.from_torch_adapter()` with a `TorchPolicy` whose
+`loop_owner` is `"adapter"`. Omit the builder's `metric_reducers` to inherit
+the policy's values. Explicit reducers must still agree with the policy after
+normalization, and the Adapter's `metric_plan()` must agree at runtime.
+
+By default, `bind_datasets()` selects the available datasets for roles declared
+by the current stage, and `worker_config()` returns an empty mapping. Override
+these hooks for custom data binding or Worker settings such as sampling
+parameters. Core validates the returned datasets and Worker settings. The
+Adapter supplies environment validation, the Worker training loop, and the
+metric plan.
+
+Use `report_torch_checkpoint()` or, for partitioned graph input,
+`report_torch_graph_checkpoint()` to report checkpoints from the Worker loop.
+For model delivery, use `checkpoint_source()` to select the checkpoint and
+`artifact_plan()` and `open_export_source()` to describe and open the model
+source. A training-only run does not publish a Bundle.
 
 The complete independent package used by conformance lives under
 the installed algorithm Wheel. It contains no Tributo private Runtime import,
 Ray worker loop, checkpoint upload, Bundle publisher, or deployment code.
 Default Recipes receive role-routed datasets; the Core Runtime owns sharding,
 checkpoint handling, evidence and Bundle publication.
+
+### Compute classification and regression contributions
+
+Use these Python helpers inside a Recipe's `training_step`. They operate on
+in-memory tensors and require no job configuration or CLI options. Core
+normalizes the differentiable loss sum across the accumulation window.
+Declare each metric with `sum_count` in both the Recipe and its policy. Core
+sums each numerator and denominator across batches and Workers before
+dividing. Return the same metric keys for an empty batch. Its loss still
+supports backward and its contributions have zero counts.
+
+For binary classification, `binary_precision`, `binary_recall`, and
+`binary_f1` use the same decision rule as `binary_accuracy`. A logit of zero
+or greater predicts class 1. Supply finite floating-point logits and labels of
+0 or 1 with matching shapes. Precision counts true positives over predicted
+positives. Recall counts true positives over actual positives. F1 divides
+twice the true positives by the sum of predicted and actual positives.
+
+A batch with a zero denominator contributes `(0, 0)` for that metric.
+If the global denominator is zero, Core omits the metric from periodic
+reports and raises an error during final reduction. For example, only
+declare precision if you expect at least one positive prediction in each
+evaluated split.
+
+For multiclass classification, pass raw logits with at least two classes
+and zero-based integer labels of shape `(rows,)` or `(rows, 1)`. When you
+use `dense_column_batch` with an integer label column, omit the binary
+example's `target_dtype=torch.float32` to preserve the indices. The helpers
+reject out-of-range indices, including `-100`.
+
+```python
+from tributo.algorithms import TorchStepResult
+from tributo.algorithms.torch_components import (
+    multiclass_accuracy,
+    multiclass_cross_entropy_loss,
+)
+
+
+def classification_step(logits, labels):
+    return TorchStepResult(
+        outputs={"logits": logits},
+        loss=multiclass_cross_entropy_loss(logits, labels),
+        metrics={"accuracy": multiclass_accuracy(logits, labels)},
+    )
+```
+
+For single-target regression, predictions and targets can each have shape
+`(rows,)` or `(rows, 1)`. The helpers match them row by row. This example
+optimizes mean squared error (MSE) and reports mean absolute error (MAE).
+To optimize MAE instead, use `mean_absolute_error_loss`. For a quadratic
+loss that becomes linear beyond a positive error threshold, use
+`huber_loss(predictions, targets, delta=1.0)`. With either loss, you can
+report MSE as a separate metric using `mean_squared_error`.
+
+```python
+from tributo.algorithms import TorchStepResult
+from tributo.algorithms.torch_components import (
+    mean_absolute_error,
+    mean_squared_error_loss,
+)
+
+
+def regression_step(predictions, targets):
+    return TorchStepResult(
+        outputs={"prediction": predictions},
+        loss=mean_squared_error_loss(predictions, targets),
+        metrics={"mae": mean_absolute_error(predictions, targets)},
+    )
+```
 
 ## Choose the state coordination strategy
 

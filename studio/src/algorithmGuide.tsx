@@ -117,12 +117,7 @@ export function InputFacts({ detail }: { detail: AlgorithmDetail }) {
   const { t } = useStudioText();
   const guide = useAlgorithmGuide(detail.name);
   function roles(required: boolean) {
-    // Some SDK validators require a train binding without declaring a routing policy.
-    if (!detail.input_roles) {
-      const requiresTrain = ["kmeans", "random_forest", "linear_regression", "logistic_regression", "x_learner"];
-      if (required && detail.registered && requiresTrain.includes(detail.name)) return t("train");
-      return t("Undeclared");
-    }
+    if (!detail.input_roles) return t("Undeclared");
     return detail.input_roles.filter((role) => role.required === required)
       .map(({ name }) => t(name)).join(", ") || t("None");
   }
@@ -139,9 +134,6 @@ export function InputFacts({ detail }: { detail: AlgorithmDetail }) {
 export function AlgorithmOverview({ detail }: { detail: AlgorithmDetail }) {
   const { t } = useStudioText();
   const guide = useAlgorithmGuide(detail.name);
-  // The built-ins share these compatible profiles in docs/reference/support-matrix.md.
-  // Validation evidence is separate and comes from the running SDK.
-  const builtIn = guide && detail.fit_implementation?.startsWith("tributo.official.");
   return <div className="algorithm-overview">
     {guide && <AlgorithmIllustration name={detail.name} stages={guide.stages} explanation={guide.explanation} />}
     <div className="guide-columns">
@@ -155,7 +147,7 @@ export function AlgorithmOverview({ detail }: { detail: AlgorithmDetail }) {
       <h3>{t("Execution")}</h3>
       <dl className="facts algorithm-facts">
         <div><dt>{t("Configuration")}</dt><dd>{detail.form_schema ? t("Form") + " / JSON" : "JSON"}</dd></div>
-        <div><dt>{t("Compatible profiles")}</dt><dd>{builtIn && detail.registered ? t("Local / Cluster") : t("Undeclared")}</dd></div>
+        <div><dt>{t("Compatible profiles")}</dt><dd>{detail.execution_profiles?.map(t).join(" / ") || t("Undeclared")}</dd></div>
         <div><dt>{t("Validated SDK profiles")}</dt><dd>{detail.validated_profiles.map(t).join(", ") || t("Undeclared")}</dd></div>
         <div><dt>{t("Registration")}</dt><dd>{t(detail.registered ? "Registered" : "Unavailable")}</dd></div>
       </dl>

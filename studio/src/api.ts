@@ -1,3 +1,6 @@
+import { parseTree } from "jsonc-parser";
+import type { Node } from "jsonc-parser";
+
 export type Json = null | boolean | number | string | Json[] | JsonObject;
 export type JsonObject = { [key: string]: Json };
 
@@ -7,12 +10,25 @@ export interface FormSchema {
   description?: string;
   properties?: Record<string, FormSchema>;
   suggestions?: string[];
+  choices?: string[];
   minimum?: number;
   maximum?: number;
   advanced?: boolean;
 }
 
+export interface TrainingSpec {
+  roles: { name: string; required: boolean }[];
+  labeled: boolean;
+  column_mapping: "data" | "treatment" | "feature_count" | "input_features" | null;
+  requires_storage: boolean;
+  min_workers: number;
+  max_workers: number;
+  min_cpus: number;
+}
+
 export interface Algorithm {
+  training?: TrainingSpec | null;
+  execution_profiles?: string[];
   name: string;
   registered: boolean;
   implementations: string[];
@@ -36,11 +52,15 @@ export interface AlgorithmDetail extends Algorithm {
 
 export interface Capabilities {
   batch_prediction?: boolean;
+  demo_charts?: boolean;
+  local_examples?: boolean;
   catalog: boolean;
   config_validation: boolean;
   submit: boolean;
   runtime: "unchecked";
   platform_metadata?: boolean;
+  task_monitoring?: boolean;
+  workspace_scope?: string;
   managed_source_types?: string[];
   preferences_storage?: "project" | "browser";
 }
@@ -66,19 +86,50 @@ export async function api<T>(token: string, path: string, options: RequestInit =
   }
   if (response.status === 401) throw new Error("The access token was rejected.");
   if (!response.ok) {
-    const failure: { detail?: unknown } = await response.json().catch(() => ({}));
+    const failure: { detail?: unknown; path?: string } = await response.json().catch(() => ({}));
+    if (failure.path) throw new Error("Invalid parameter · " + failure.path);
     throw new Error(typeof failure.detail === "string" ? failure.detail : "The Server could not complete this request.");
   }
   return response.json() as Promise<T>;
 }
 
-export function isConfigObject(raw: string): boolean {
-  try {
-    const value: unknown = JSON.parse(raw);
-    return value !== null && typeof value === "object" && !Array.isArray(value);
-  } catch {
-    return false;
+function duplicateKey(node: Node, path: string[]): string | undefined {
+  const seen = new Set<string>();
+  for (const [index, child] of (node.children ?? []).entries()) {
+    const property = child.type === "property";
+    const key = property ? String(child.children![0].value) : String(index);
+    if (seen.has(key)) return [...path, key].join(".");
+    seen.add(key);
+    const nested = duplicateKey(property ? child.children![1] : child, [...path, key]);
+    if (nested !== undefined) return nested;
   }
+}
+
+export function jsonProblem(raw: string): string | undefined {
+  try {
+    const value = JSON.parse(raw);
+    if (value !== null && typeof value === "object" && !Array.isArray(value)) {
+      const key = duplicateKey(parseTree(raw)!, []);
+      return key === undefined ? undefined : "Duplicate key · " + key;
+    }
+  } catch {
+    // The draft is kept intact so the user can finish editing it.
+  }
+  return "Enter a valid JSON object to continue.";
+}
+
+// The algorithm contract alone does not check the Studio storage destination.
+export function modelDestinationIssue(location: unknown): string | undefined {
+  if (typeof location !== "string" || !/^s3:/i.test(location.trim())) return;
+  const match = /^s3:\/\/[a-zA-Z0-9][a-zA-Z0-9.-]{1,62}\/([^@?#]+)$/.exec(location);
+  if (!match || !match[1].replaceAll("/", "").trim() ||
+      match[1].split("/").some((part) => part.replace(/%2e/gi, ".") === "..")) {
+    return "Use an absolute model directory or s3://bucket/prefix.";
+  }
+}
+
+export function isConfigObject(raw: string): boolean {
+  return jsonProblem(raw) === undefined;
 }
 
 // The native parser checks shape only. Keep the original numeric tokens.
