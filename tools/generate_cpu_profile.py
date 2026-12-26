@@ -21,24 +21,6 @@ TORCH_PY313_SHA256 = "0b8f7d0423027ae8b90c7977c627f3379f325363a08224dffad9b4b2d6
 TORCH_PY313_URL = TORCH_URL.replace("-cp312-cp312-", "-cp313-cp313-")
 
 
-def _without_studio(project: str) -> str:
-    """Exclude the local Server project from standalone CPU runtime profiles."""
-    section = ""
-    lines = []
-    for line in project.splitlines(keepends=True):
-        if line.startswith("["):
-            section = line.strip()
-        key = line.partition("=")[0].strip()
-        if (section, key) in {
-            ("[project.optional-dependencies]", "studio"),
-            ("[project.optional-dependencies]", "studio-full"),
-            ("[tool.uv.sources]", "tributo-server"),
-        }:
-            continue
-        lines.append(line)
-    return "".join(lines)
-
-
 def main(python_version: str = "3.12") -> None:
     if python_version == "3.12":
         profile, torch_url, torch_sha256 = PROFILE, TORCH_URL, TORCH_SHA256
@@ -61,7 +43,6 @@ def main(python_version: str = "3.12") -> None:
         raise ValueError("Review the CPU Python baseline before regenerating")
     if "torch" in original.get("tool", {}).get("uv", {}).get("sources", {}):
         raise ValueError("Review the existing Torch source before regenerating")
-    project = _without_studio(project)
     original_xgboost = '"xgboost>=2.1,<4"'
     if project.count(original_xgboost) < 1:
         raise ValueError(

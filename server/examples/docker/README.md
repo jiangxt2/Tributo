@@ -94,7 +94,7 @@ Doris commits batches separately, so a failed write may leave partial results.
 
 ## Reproduce from the repository root
 
-Use the Studio development environment with the SDK extras `data`, `mysql`,
+Use a virtual environment with Server installed and the SDK extras `data`, `mysql`,
 `clickhouse`, `s3` and the extras for your algorithms. Preload the five
 image versions specified in [compose.yml](compose.yml). No image is pulled
 by these commands. Build the Studio assets before launching the Server.
@@ -110,7 +110,7 @@ Once the Doris backend has registered and the other services are ready, run
 ```sh
 PYTHONPATH=src:server/src .venv/bin/python server/examples/docker/seed.py
 PYTHONPATH=src:server/src .venv/bin/python server/examples/docker/environment.py \
-  .venv/bin/tributo studio --studio-dist studio/dist --no-browser --port 58893
+  .venv/bin/tributo-server studio --studio-dist studio/dist --no-browser --port 58893
 ```
 
 The seed command accepts individual targets `doris`, `clickhouse`, `s3`,

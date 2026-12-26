@@ -229,7 +229,7 @@ def create_app(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Start Tributo Studio on loopback.")
+    parser = argparse.ArgumentParser(description="Run Tributo Server on loopback.")
     parser.add_argument("--studio-dist", type=Path)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--migrate", action="store_true")
@@ -245,8 +245,49 @@ def main() -> None:
         action="store_true",
         help="Seed or show the separate 30-day chart example.",
     )
+    studio = parser.add_subparsers(dest="command").add_parser(
+        "studio",
+        help="Start a local Studio workspace with SQLite and on-demand Ray.",
+        argument_default=argparse.SUPPRESS,
+    )
+    studio.add_argument(
+        "--data-dir",
+        type=Path,
+        default=Path("~/.tributo/studio"),
+        help="Workspace directory (default: ~/.tributo/studio).",
+    )
+    studio.add_argument("--port", type=int, help="Loopback port (default: 8080).")
+    studio.add_argument(
+        "--demo", action="store_true", help="Include 30 days of sample charts."
+    )
+    studio.add_argument(
+        "--no-browser",
+        action="store_true",
+        default=False,
+        help="Print the URL without opening a browser.",
+    )
+    studio.add_argument("--studio-dist", type=Path, help="Use a local Studio build.")
     args = parser.parse_args()
     demo = args.demo or os.environ.get("TRIBUTO_STUDIO_DEMO") == "1"
+    if args.command == "studio":
+        if args.migrate or args.controller or args.local_preview:
+            parser.error("Run studio separately from other Server modes.")
+        if not 1 <= args.port <= 65535:
+            studio.error("--port must be between 1 and 65535.")
+        from .local import launch
+
+        try:
+            launch(
+                args.data_dir.expanduser().resolve(),
+                args.port,
+                demo,
+                not args.no_browser,
+                args.studio_dist,
+            )
+        except (ValueError, OSError) as exc:
+            studio.error(str(exc))
+        return
+
     url = os.environ.get("TRIBUTO_PLATFORM_DATABASE_URL")
     if args.migrate:
         if not url:

@@ -41,8 +41,6 @@ Repository = "https://github.com/jiangxt2/tributo"
 Issues = "https://github.com/jiangxt2/tributo/issues"
 
 [project.optional-dependencies]
-studio = ["tributo-server==0.1.0", "tributo[linear-regression]"]
-studio-full = ["tributo[studio,xgboost,lightgbm,xlearner,dnn,pu]"]
 catboost-legacy = ["catboost>=1.2,<2"]
 xgboost = ["tributo[model-export]", "onnxmltools>=1.13", "scikit-learn>=1.4,<2", "xgboost>=2.1,<4"]
 xgboost-cpu = ["tributo[model-export]", "onnxmltools>=1.13", "scikit-learn>=1.4,<2", "xgboost-cpu>=2.1,<4"]
@@ -347,7 +345,6 @@ dev = [
 ]
 
 [tool.uv.sources]
-tributo-server = { path = "server" }
 # The macOS 14 arm64 wheel fails PROPACK loading on recent macOS.
 # Keep the same SciPy release and the upstream DoWhy requirements.
 # https://github.com/scipy/scipy/issues/25635

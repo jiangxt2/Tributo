@@ -12,18 +12,24 @@ repository root:
 ```bash
 npm --prefix studio ci
 npm --prefix studio run build
-uv run --locked --no-dev --extra studio tributo studio --studio-dist studio/dist
+uv run --project server --locked tributo-server studio --studio-dist studio/dist
 ```
 
-The browser opens at <http://127.0.0.1:8080>. Keep the launcher running until
-your jobs finish. Reuse the same [data directory](cli.md#local-studio) to
-see previous runs after a restart.
+The Server project uses its own environment in `server/.venv` and the SDK
+from the checkout. The browser opens at <http://127.0.0.1:8080>. Keep the
+launcher running until your jobs finish. Reuse the same data directory
+to see previous runs after a restart.
+
+Run `tributo-server studio --help` in the Server environment for all options.
+Use `--data-dir` to change the default `~/.tributo/studio`, `--port` to select
+a port and `--no-browser` to print the URL without opening it. Add `--demo`
+for 30 days of sample charts. Built-in datasets work without this flag.
 
 ## Choose an installation
 
-- `studio` includes logistic regression (the default example), linear regression,
-  random forest and K-Means.
-- `studio-full` also includes XGBoost, `LightGBM`, DNN, PU and X-Learner.
+- `tributo-server` includes logistic regression (the default example),
+  linear regression, random forest and K-Means.
+- `tributo-server[full]` also includes XGBoost, `LightGBM`, DNN, PU and X-Learner.
   The larger installation includes `PyTorch`.
 
 **Algorithms** shows local package requirements. Studio cannot install
@@ -31,7 +37,7 @@ packages with `pip` from the browser. To switch, wait for jobs to finish,
 stop Studio and restart with the same data directory and port options:
 
 ```bash
-uv run --locked --no-dev --extra studio-full tributo studio --studio-dist studio/dist
+uv run --project server --locked --extra full tributo-server studio --studio-dist studio/dist
 ```
 
 ## Train and predict

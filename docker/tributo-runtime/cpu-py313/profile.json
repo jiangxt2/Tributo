@@ -6,8 +6,8 @@
   "torch_url": "https://download-r2.pytorch.org/whl/cpu/torch-2.13.0%2Bcpu-cp313-cp313-manylinux_2_28_aarch64.whl",
   "torch_sha256": "0b8f7d0423027ae8b90c7977c627f3379f325363a08224dffad9b4b2d684a83d",
   "inputs": {
-    "pyproject.toml": "38d549aba28f3b968ce99308b0149633cf241e03ac3d067f0079290806b30468",
-    "uv.lock": "b46683e6738f696b1b866581c01d0de0e5fd09b0c15489729dbbaf489f417c11"
+    "pyproject.toml": "46a54f24bdefffc5009de68179bb627d77946562acd548a665a42df2b335cf39",
+    "uv.lock": "a3b64d23846bf3231a5007e1ff4201d676014c12716c5be0da2b5212ecf5df8c"
   },
   "files": {
     "pyproject.toml": "76f95b286efac21e7c2fe9f5b22c6f9c5e2c49a7675ffc1646c3b451450cd8df",

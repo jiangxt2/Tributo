@@ -52,7 +52,7 @@ export function builtinSource(item: BuiltinDataset) {
 }
 
 export const simulatedUplift = "Covertype uses simulated treatment and outcomes for X-Learner.";
-const fullCommand = "uv run --locked --no-dev --extra studio-full tributo studio --studio-dist studio/dist";
+const fullCommand = "uv run --project server --locked --extra full tributo-server studio --studio-dist studio/dist";
 
 export function DependencyStatus({ missing }: { missing?: string[] | null }) {
   const { t } = useStudioText();

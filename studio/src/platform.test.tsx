@@ -919,7 +919,7 @@ test("reports missing packages and only copies a terminal command", async () => 
   expect(screen.getByRole<HTMLButtonElement>("button", { name: "Try example" }).disabled).toBe(true);
   fireEvent.click(screen.getByRole("button", { name: "Copy command" }));
   await screen.findByText("Copied");
-  expect(writeText).toHaveBeenCalledWith(expect.stringContaining("--extra studio-full"));
+  expect(writeText).toHaveBeenCalledWith("uv run --project server --locked --extra full tributo-server studio --studio-dist studio/dist");
   expect(fetch.mock.calls.every(([, options]) => !options?.method)).toBe(true);
 });
 

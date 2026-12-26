@@ -11,15 +11,19 @@ dependencies = [
     "fastapi>=0.141,<1",
     "filelock>=3.16",
     "pydantic>=2,<3",
-    "tributo==2.4.0.dev0",
+    "tributo[linear-regression]>=2.4.0.dev0,<2.5",
     "uvicorn>=0.52,<1",
 ]
 
 [project.optional-dependencies]
+full = ["tributo[xgboost,lightgbm,xlearner,dnn,pu]"]
 test = ["httpx>=0.28,<1", "pytest>=9,<10"]
 
 [project.scripts]
 tributo-server = "tributo_server.app:main"
+
+[tool.uv.sources]
+tributo = { path = "..", editable = true }
 
 [build-system]
 requires = ["hatchling==1.29.0"]

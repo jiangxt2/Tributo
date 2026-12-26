@@ -7,21 +7,27 @@ The instructions below cover packaging and separate Server deployments.
 
 Install the matching SDK and Server wheels together. A Server wheel built
 with the frontend includes Studio. From a checkout, build the assets first
-and install both wheels in a Python 3.12 or 3.13 environment.
+and install both wheels in a Python 3.12 or 3.13 environment. Use a fresh
+output directory so each pattern matches a single wheel.
 
 ```sh
 npm --prefix studio ci
 npm --prefix studio run build
 uv build --wheel --out-dir dist
 uv build --wheel --out-dir dist server
-python -m pip install ./dist/tributo-2.4.0.dev0-py3-none-any.whl ./dist/tributo_server-0.1.0-py3-none-any.whl
-tributo studio
+python -m pip install ./dist/tributo-*.whl ./dist/tributo_server-*.whl
+tributo-server studio
 ```
 
-With both packages available on the same package index, install
-`pip install 'tributo[studio]'` for the four classical algorithms or
-`pip install 'tributo[studio-full]'` for all nine. Studio checks local
-package requirements but cannot install packages from the browser.
+Server depends on the SDK. The SDK can be built and released on its own.
+In a checkout, `uv run --project server` uses `server/uv.lock` and the local
+SDK. Refresh the Server lock with `uv lock --project server` when updating
+the SDK version for Studio development.
+
+When both distributions are available on your package index, use
+`pip install tributo-server` for four algorithms or
+`pip install 'tributo-server[full]'` for all nine. Studio checks local
+dependencies and leaves installation to the terminal.
 
 The local launcher opens <http://127.0.0.1:8080> on loopback without a
 token. Use `--no-browser`, `--port`, `--data-dir` or `--demo` to customize it.
@@ -41,9 +47,7 @@ separate Server project alongside the SDK in a Python 3.12 or 3.13 environment.
 ```sh
 npm --prefix studio ci
 npm --prefix studio run build
-uv build --wheel
-uv venv --python 3.12 server/.venv
-uv pip install --python server/.venv/bin/python ./dist/tributo-2.4.0.dev0-py3-none-any.whl ./server
+uv sync --project server --locked --python 3.12
 ```
 
 Set `TRIBUTO_STUDIO_TOKEN` to a private, high-entropy ASCII value. Start Server
@@ -425,7 +429,7 @@ A missing evaluation does not invalidate successfully written predictions.
 
 ## Local examples
 
-Start local Studio with the SDK extras for the desired algorithms installed.
+Start local Studio with the default Server installation or its `full` extra.
 Open **Data → Datasets** and filter by **Built-in**. Select a dataset name
 to see sample rows, split sizes and license terms. Built-in datasets are
 read-only and appear alongside custom datasets. **Features** counts the
