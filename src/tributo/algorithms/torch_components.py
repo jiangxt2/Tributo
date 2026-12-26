@@ -266,11 +266,10 @@ def _regression_inputs(
         raise ValueError("regression predictions must be floating point")
     if targets.is_complex() or targets.dtype == torch.bool:
         raise ValueError("regression targets must be floating point or integer")
-    # MSE backward needs compatible dtypes. Keep full-precision targets under AMP.
-    dtype = torch.promote_types(
-        predictions.dtype,
-        targets.dtype if targets.is_floating_point() else torch.float32,
-    )
+    # Promote before computing errors: both squaring and summing can overflow FP16.
+    dtype = torch.promote_types(predictions.dtype, torch.float32)
+    if targets.is_floating_point():
+        dtype = torch.promote_types(dtype, targets.dtype)
     return predictions.to(dtype), targets.to(dtype)
 
 
@@ -282,8 +281,8 @@ def mean_squared_error_loss(
 
     Supply one floating-point prediction and one floating-point or integer
     target per row. Each tensor may have shape (rows,) or (rows, 1).
-    Floating-point inputs use their common promoted dtype. Integer targets
-    use at least float32 precision.
+    Errors and sums use at least float32 precision, preserving float64
+    if either input uses it.
     """
     import torch
 

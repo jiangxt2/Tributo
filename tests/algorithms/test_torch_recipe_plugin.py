@@ -362,6 +362,63 @@ def test_regression_components_reject_invalid_inputs(
             component(torch.tensor(predictions), torch.tensor(targets))
 
 
+@pytest.mark.parametrize(
+    ("dtype_name", "values"),
+    [
+        pytest.param("float16", [200.0, 200.0], id="mse-sum-overflow"),
+        pytest.param(
+            "float16", [24000.0, -24000.0, 24000.0], id="l1-and-huber-overflow"
+        ),
+        pytest.param("bfloat16", [256.0, 1.0], id="small-error-lost-in-sum"),
+    ],
+)
+def test_low_precision_regression_matches_float32_without_autocast(
+    dtype_name: str, values: list[float]
+) -> None:
+    torch = pytest.importorskip("torch")
+    predictions = torch.tensor(
+        values, dtype=getattr(torch, dtype_name), requires_grad=True
+    )
+    targets = torch.zeros_like(predictions)
+    with torch.autocast(device_type="cpu", enabled=False):
+        for component, native, metric in (
+            (mean_squared_error_loss, torch.nn.functional.mse_loss, mean_squared_error),
+            (
+                mean_absolute_error_loss,
+                torch.nn.functional.l1_loss,
+                mean_absolute_error,
+            ),
+            (huber_loss, torch.nn.functional.huber_loss, None),
+        ):
+            reference = native(predictions.float(), targets.float(), reduction="sum")
+            expected_grad = torch.autograd.grad(reference, predictions)
+            for size in (len(values), 1):
+                shards = list(
+                    zip(predictions.split(size), targets.split(size), strict=True)
+                )
+                losses = [component(p, t) for p, t in shards]
+                total = torch.stack([loss.numerator for loss in losses]).sum()
+                assert sum(loss.normalizer for loss in losses) == len(values)
+                torch.testing.assert_close(total, reference)
+                torch.testing.assert_close(
+                    torch.autograd.grad(total, predictions), expected_grad
+                )
+                if metric is not None:
+                    scores = [metric(p, t) for p, t in shards]
+                    assert sum(s.numerator for s in scores) == reference.item()
+                    assert sum(s.normalizer for s in scores) == len(values)
+
+
+def test_regression_preserves_float64_inputs() -> None:
+    torch = pytest.importorskip("torch")
+    precise = torch.tensor([1.0 + 2**-30], dtype=torch.float64)
+    rounded = torch.ones(1, dtype=torch.float32)
+    for predictions, targets in ((precise, rounded), (rounded, precise)):
+        loss = mean_squared_error_loss(predictions, targets)
+        assert loss.numerator.dtype == torch.float64
+        assert loss.numerator.item() == 2**-60
+
+
 @pytest.mark.parametrize("dtype_name", ["float16", "bfloat16"])
 def test_regression_components_preserve_target_precision_under_autocast(
     dtype_name: str,
