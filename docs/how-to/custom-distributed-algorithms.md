@@ -373,6 +373,60 @@ Ray worker loop, checkpoint upload, Bundle publisher, or deployment code.
 Default Recipes receive role-routed datasets; the Core Runtime owns sharding,
 checkpoint handling, evidence and Bundle publication.
 
+### Compute multiclass and regression contributions
+
+Use these Python helpers inside a Recipe's `training_step`. They operate on
+in-memory tensors and require no job configuration or CLI options. Core
+normalizes the differentiable loss sum across the accumulation window.
+Declare each metric with `sum_count` in both the Recipe and its policy so
+Core combines the sums and row counts across batches and Workers. Return the
+same metric keys for an empty batch. Its loss still supports backward and
+its contributions have zero counts.
+
+For multiclass classification, pass raw logits with at least two classes
+and zero-based integer labels of shape `(rows,)` or `(rows, 1)`. When you
+use `dense_column_batch` with an integer label column, omit the binary
+example's `target_dtype=torch.float32` to preserve the indices. The helpers
+reject out-of-range indices, including `-100`.
+
+```python
+from tributo.algorithms import TorchStepResult
+from tributo.algorithms.torch_components import (
+    multiclass_accuracy,
+    multiclass_cross_entropy_loss,
+)
+
+
+def classification_step(logits, labels):
+    return TorchStepResult(
+        outputs={"logits": logits},
+        loss=multiclass_cross_entropy_loss(logits, labels),
+        metrics={"accuracy": multiclass_accuracy(logits, labels)},
+    )
+```
+
+For single-target regression, predictions and targets can each have shape
+`(rows,)` or `(rows, 1)`. The helpers match them row by row. This example
+optimizes mean squared error (MSE) and reports mean absolute error (MAE).
+When optimizing a different loss, use `mean_squared_error` to report MSE
+as a separate metric.
+
+```python
+from tributo.algorithms import TorchStepResult
+from tributo.algorithms.torch_components import (
+    mean_absolute_error,
+    mean_squared_error_loss,
+)
+
+
+def regression_step(predictions, targets):
+    return TorchStepResult(
+        outputs={"prediction": predictions},
+        loss=mean_squared_error_loss(predictions, targets),
+        metrics={"mae": mean_absolute_error(predictions, targets)},
+    )
+```
+
 ## Choose the state coordination strategy
 
 Implement exactly one interface:

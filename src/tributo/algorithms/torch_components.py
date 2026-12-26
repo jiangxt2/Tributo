@@ -15,7 +15,16 @@ from tributo.util.annotations import PublicAPI
 if TYPE_CHECKING:
     import torch
 
-__all__ = ["binary_accuracy", "binary_cross_entropy_loss", "dense_column_batch"]
+__all__ = [
+    "binary_accuracy",
+    "binary_cross_entropy_loss",
+    "dense_column_batch",
+    "mean_absolute_error",
+    "mean_squared_error",
+    "mean_squared_error_loss",
+    "multiclass_accuracy",
+    "multiclass_cross_entropy_loss",
+]
 
 
 @PublicAPI(stability="alpha")
@@ -102,3 +111,139 @@ def binary_accuracy(
     _check_binary_shapes(logits, targets)
     correct = (logits >= 0).eq(targets)
     return TorchMetricContribution(float(correct.sum().item()), logits.shape[0])
+
+
+def _row_vector(values: torch.Tensor, name: str) -> torch.Tensor:
+    if values.ndim == 2 and values.shape[1] == 1:
+        return values.squeeze(1)
+    if values.ndim != 1:
+        raise ValueError(f"{name} must have shape (rows,) or (rows, 1)")
+    return values
+
+
+def _class_indices(logits: torch.Tensor, targets: torch.Tensor) -> torch.Tensor:
+    import torch
+
+    if logits.ndim != 2 or logits.shape[1] < 2 or not logits.is_floating_point():
+        raise ValueError(
+            "multiclass logits must be floating point with shape (rows, classes) "
+            "and at least two classes"
+        )
+    targets = _row_vector(targets, "multiclass targets")
+    if targets.shape[0] != logits.shape[0]:
+        raise ValueError("multiclass logits and targets must have equal row counts")
+    if (
+        targets.is_floating_point()
+        or targets.is_complex()
+        or targets.dtype == torch.bool
+    ):
+        raise ValueError("multiclass targets must be integer class indices")
+    indices = targets.long()
+    # Reject PyTorch's default ignore_index (-100) as well as other invalid labels.
+    if ((indices < 0) | (indices >= logits.shape[1])).any():
+        raise ValueError("class indices must be in [0, classes)")
+    return indices
+
+
+@PublicAPI(stability="alpha")
+def multiclass_cross_entropy_loss(
+    logits: torch.Tensor, targets: torch.Tensor
+) -> TorchLossContribution:
+    """Return the differentiable sum of unweighted cross-entropies and row count.
+
+    Supply floating-point logits of shape (rows, classes) with at least two
+    classes. Targets of shape (rows,) or (rows, 1) must be zero-based integer
+    class indices. All rows count and no label is ignored.
+    """
+    import torch
+
+    indices = _class_indices(logits, targets)
+    numerator = torch.nn.functional.cross_entropy(logits, indices, reduction="sum")
+    return TorchLossContribution(numerator, logits.shape[0])
+
+
+@PublicAPI(stability="alpha")
+def multiclass_accuracy(
+    logits: torch.Tensor, targets: torch.Tensor
+) -> TorchMetricContribution:
+    """Return the number of correct top-1 predictions and row count.
+
+    Inputs follow `multiclass_cross_entropy_loss`. Ties select the first
+    class with the maximum logit.
+    """
+    indices = _class_indices(logits, targets)
+    correct = logits.argmax(dim=1).eq(indices)
+    return TorchMetricContribution(correct.sum().item(), logits.shape[0])
+
+
+def _regression_inputs(
+    predictions: torch.Tensor, targets: torch.Tensor
+) -> tuple[torch.Tensor, torch.Tensor]:
+    import torch
+
+    predictions = _row_vector(predictions, "regression predictions")
+    targets = _row_vector(targets, "regression targets")
+    if predictions.shape != targets.shape:
+        raise ValueError(
+            "regression predictions and targets must have equal row counts"
+        )
+    if not predictions.is_floating_point():
+        raise ValueError("regression predictions must be floating point")
+    if targets.is_complex() or targets.dtype == torch.bool:
+        raise ValueError("regression targets must be floating point or integer")
+    # MSE backward needs compatible dtypes. Keep full-precision targets under AMP.
+    dtype = torch.promote_types(
+        predictions.dtype,
+        targets.dtype if targets.is_floating_point() else torch.float32,
+    )
+    return predictions.to(dtype), targets.to(dtype)
+
+
+@PublicAPI(stability="alpha")
+def mean_squared_error_loss(
+    predictions: torch.Tensor, targets: torch.Tensor
+) -> TorchLossContribution:
+    """Return the differentiable sum of squared errors and row count.
+
+    Supply one floating-point prediction and one floating-point or integer
+    target per row. Each tensor may have shape (rows,) or (rows, 1).
+    Floating-point inputs use their common promoted dtype. Integer targets
+    use at least float32 precision.
+    """
+    import torch
+
+    predictions, targets = _regression_inputs(predictions, targets)
+    numerator = torch.nn.functional.mse_loss(predictions, targets, reduction="sum")
+    return TorchLossContribution(numerator, predictions.shape[0])
+
+
+@PublicAPI(stability="alpha")
+def mean_absolute_error(
+    predictions: torch.Tensor, targets: torch.Tensor
+) -> TorchMetricContribution:
+    """Return the absolute error sum and row count for single-target MAE.
+
+    Inputs follow `mean_squared_error_loss`. The metric does not track gradients.
+    """
+    import torch
+
+    with torch.no_grad():
+        predictions, targets = _regression_inputs(predictions, targets)
+        total = torch.nn.functional.l1_loss(predictions, targets, reduction="sum")
+    return TorchMetricContribution(total.item(), predictions.shape[0])
+
+
+@PublicAPI(stability="alpha")
+def mean_squared_error(
+    predictions: torch.Tensor, targets: torch.Tensor
+) -> TorchMetricContribution:
+    """Return the squared error sum and row count for single-target MSE.
+
+    Inputs follow `mean_squared_error_loss`. The metric does not track gradients.
+    """
+    import torch
+
+    with torch.no_grad():
+        predictions, targets = _regression_inputs(predictions, targets)
+        total = torch.nn.functional.mse_loss(predictions, targets, reduction="sum")
+    return TorchMetricContribution(total.item(), predictions.shape[0])

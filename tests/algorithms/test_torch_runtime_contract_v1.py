@@ -39,6 +39,12 @@ from tributo.algorithms.spi import (
     TorchRuntimeContext,
     TorchStageContext,
 )
+from tributo.algorithms.torch_components import (
+    mean_absolute_error,
+    mean_squared_error,
+    mean_squared_error_loss,
+    multiclass_accuracy,
+)
 
 
 class _Scalar:
@@ -170,6 +176,63 @@ def test_backward_helper_reduces_only_the_accumulation_window_total() -> None:
     assert second.window_complete
     assert reductions == [5]
     assert scales == [2 / 10]
+
+
+def test_sum_count_metrics_match_full_batch_with_uneven_and_empty_shards() -> None:
+    from tributo.integrations.algorithm_runtimes.ray_train_torch import (
+        _accumulate_metric_totals,
+        _reduce_metric_totals,
+    )
+
+    torch = pytest.importorskip("torch")
+    logits = torch.tensor([[0.0, 1.0], [2.0, 0.0], [0.0, 3.0], [0.0, 1.0]])
+    labels = torch.tensor([0, 0, 1, 1])
+    predictions = torch.tensor([3.0, 1.0, 2.0, 4.0])
+    targets = torch.tensor([0.0, 1.0, 2.0, 3.0])
+    totals: dict[str, list[float]] = {}
+    for shard in (slice(0, 1), slice(1, 1), slice(1, 4)):
+        _accumulate_metric_totals(
+            totals,
+            {
+                "accuracy": multiclass_accuracy(logits[shard], labels[shard]),
+                "mae": mean_absolute_error(predictions[shard], targets[shard]),
+                "mse": mean_squared_error(predictions[shard], targets[shard]),
+            },
+        )
+    values = _reduce_metric_totals(
+        totals,
+        dict.fromkeys(totals, "sum_count"),
+        device=torch.device("cpu"),
+        dist=torch.distributed,
+        world_size=1,
+    )
+    assert values == {
+        "accuracy": logits.argmax(dim=1).eq(labels).float().mean().item(),
+        "mae": torch.nn.functional.l1_loss(predictions, targets).item(),
+        "mse": torch.nn.functional.mse_loss(predictions, targets).item(),
+    }
+
+
+def test_mse_backward_normalizes_once_across_uneven_micro_batches() -> None:
+    torch = pytest.importorskip("torch")
+    predictions = torch.tensor([2.0, 3.0, 1.0], requires_grad=True)
+    targets = torch.tensor([5.0, 2.0, 0.0])
+    reference = torch.nn.functional.mse_loss(predictions, targets)
+    (expected,) = torch.autograd.grad(reference, predictions)
+    scales: list[float] = []
+    context = TorchBackwardContext(
+        world_size=1,
+        backward=lambda value: value.backward(),
+        reduce_normalizer=lambda value: value,
+        finalize_window=scales.append,
+    )
+    window = TorchAccumulationWindow(index=0, expected_micro_batches=3)
+    for batch in (slice(0, 1), slice(1, 1), slice(1, 3)):
+        loss = mean_squared_error_loss(predictions[batch], targets[batch])
+        result = apply_torch_loss_backward(loss, window, context)
+        window = window.add(result.local_normalizer)
+    assert scales == [1 / 3]
+    torch.testing.assert_close(predictions.grad * scales[0], expected)
 
 
 def test_policy_replicate_budget_is_explicit() -> None:
