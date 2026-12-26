@@ -201,7 +201,7 @@ test("saves a training draft explicitly and resumes it without tab storage", asy
   expect(location.pathname + location.search).not.toContain("max_depth");
 });
 
-test("recovers an unconfirmed prediction key across a full Studio remount and clears it on success", async () => {
+test("recovers a Doris submission after remount without rechecking the now populated table", async () => {
   const fetch = backend();
   const normal = fetch.getMockImplementation()!;
   const keys: string[] = [];
@@ -210,7 +210,13 @@ test("recovers an unconfirmed prediction key across a full Studio remount and cl
     vi.stubGlobal("crypto", webcrypto);
   }
   fetch.mockImplementation(async (url, options) => {
-    if (url.endsWith("/predictions/validate")) return Response.json({ valid: true });
+    if (url.endsWith("/connections")) return Response.json({manual:true, items:[
+      {name:"Doris",revision:"doris-output",settings:{kind:"doris"}}
+    ]});
+    if (url.endsWith("/predictions/validate")) {
+      expect(JSON.parse(String(options?.body)).destination).toEqual({ revision: "doris-output", resource: "predictions" });
+      return Response.json({ valid: keys.length === 0 });
+    }
     if (url.endsWith("/predictions") && options?.method === "POST") {
       keys.push(JSON.parse(String(options.body)).request_key);
       if (keys.length === 1) throw new Error("Lost response");
@@ -223,6 +229,8 @@ test("recovers an unconfirmed prediction key across a full Studio remount and cl
   const first = render(<Studio />);
   await screen.findByRole("option", { name: /xgboost/ });
   fireEvent.change(screen.getByLabelText("Local test Parquet path"), { target: { value: "/test.parquet" } });
+  fireEvent.change(await screen.findByLabelText("Output destination"), { target: { value: "doris-output" } });
+  fireEvent.change(await screen.findByLabelText("Output table"), { target: { value: "predictions" } });
   const submit = () => screen.getByRole<HTMLButtonElement>("button", { name: "Submit prediction" });
   await waitFor(() => expect(submit().disabled).toBe(false));
   fireEvent.click(submit());
@@ -235,5 +243,6 @@ test("recovers an unconfirmed prediction key across a full Studio remount and cl
   fireEvent.click(submit());
   await waitFor(() => expect(location.pathname + location.search).toContain("run=a"));
   expect(keys).toEqual([keys[0], keys[0]]);
+  expect(fetch.mock.calls.filter(([url]) => url.endsWith("/predictions/validate"))).toHaveLength(1);
   expect(Object.keys(sessionStorage).some((key) => key.includes(".pending."))).toBe(false);
 });

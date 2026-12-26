@@ -21,13 +21,13 @@ from tributo.data.refs import _credential_paths as _data_credential_paths
 from tributo.exceptions import TributoError
 
 from . import catalog
-from .analytics import dataset_names, training_summaries
+from .analytics import dataset_names, effective_parameters, training_summaries
 from .bindings import validate_binding, validate_sdk_inputs
 from .connections import Selection, resolve_selection
 from .dataset_library import DatasetRole, check_fields, check_types, resolve_dataset
 from .model_api import validate_model_destination
 from .monitoring import attempt_logs, metric_history, recorded_points, recorded_series
-from .platform_probe import ProbeClient
+from .platform_probe import ProbeClient, local_result_cluster
 from .platform_store import PlatformStore
 from .run_store import AttemptSpec, RunStore
 from .training_controller import owns_job
@@ -121,8 +121,11 @@ def _attempt_view(row: Mapping[str, Any], platform: PlatformStore) -> dict[str, 
     execution = TrainingExecution.model_validate(row["execution"])
     output = execution.config.get("output", {})
     ray = execution.config.get("ray", {})
-    model = execution.config.get("model", {})
-    training = execution.config.get("training", {})
+    effective = effective_parameters(
+        execution.config, (row["receipt"] or {}).get("tuning")
+    )
+    model = effective.get("model", {})
+    training = effective.get("training", {})
     return {
         "id": row["id"],
         "number": row["number"],
@@ -581,7 +584,12 @@ def training_routes(
 
     @router.post("/{run_id}/recheck-result", status_code=202)
     def recheck_result(run_id: UUID) -> dict[str, UUID]:
-        store.recheck_result(run_id)
+        store.recheck_result(
+            run_id,
+            local_cluster_id=local_result_cluster(deployment)
+            if start_runtime
+            else None,
+        )
         return {"id": run_id}
 
     return router

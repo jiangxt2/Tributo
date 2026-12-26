@@ -132,6 +132,7 @@ async def test_storage_roundtrip(tmp_path):
         )
         assert registered.get("storage_profile") == profile_name
         assert registered["batch_supported"]
+        assert registered["task_type"] == "clustering"
         app = create_app("", local_preview=True, store=platform, deployment=deployment)
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app), base_url="http://localhost"

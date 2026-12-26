@@ -6,6 +6,11 @@ from pathlib import Path
 import numpy as np
 import pyarrow.parquet as pq
 
+from tributo.algorithms.builtin._evaluation import (
+    BinaryClassificationEvaluator,
+    RegressionEvaluator,
+)
+
 _LIMIT = 100_000
 
 
@@ -18,18 +23,16 @@ def binary(y, score):
     if not np.isin(y, [0, 1]).all():
         return {}
     pos = y == 1
-    predicted = score >= 0.5
-    tp = int(np.sum(pos & predicted))
-    fp = int(np.sum(~pos & predicted))
-    tn = int(np.sum(~pos & ~predicted))
-    fn = int(np.sum(pos & ~predicted))
+    evaluator = BinaryClassificationEvaluator([0.5])
+    evaluator.update(y, score)
+    report = evaluator.report()["thresholds"][0]
     metrics = {
-        "Accuracy": (tp + tn) / len(y),
-        "Precision": tp / max(tp + fp, 1),
-        "Recall": tp / max(tp + fn, 1),
-        "F1": 2 * tp / max(2 * tp + fp + fn, 1),
+        key: report[key.lower()]
+        for key in ("Accuracy", "Precision", "Recall", "F1")
+        if report[key.lower()] is not None
     }
-    result = {"metrics": metrics, "confusion": [tn, fp, fn, tp]}
+    confusion = [n for row in report["confusion_matrix"] for n in row]
+    result = {"metrics": metrics, "confusion": confusion}
     if pos.any() and not pos.all():
         order = np.argsort(-score, kind="stable")
         ends = np.r_[np.flatnonzero(np.diff(score[order])), len(y) - 1]
@@ -46,13 +49,12 @@ def binary(y, score):
 
 def regression(y, score):
     errors = y - score
-    metrics = {
-        "RMSE": float(np.sqrt(np.mean(errors**2))),
-        "MAE": float(np.abs(errors).mean()),
-    }
-    variance = float(np.var(y))
-    if variance > 0:
-        metrics["R²"] = float(1 - np.mean(errors**2) / variance)
+    evaluator = RegressionEvaluator()
+    evaluator.update(y, score)
+    report = evaluator.report()
+    metrics = {"RMSE": report["rmse"], "MAE": report["mae"]}
+    if report["r2"] is not None:
+        metrics["R²"] = report["r2"]
     # Positive residuals indicate under-prediction.
     return {
         "metrics": metrics,
@@ -104,6 +106,22 @@ def _histogram(values):
     return {"counts": counts.tolist(), "edges": edges.tolist()}
 
 
+def _legacy_task(algorithm: str | None, tensor: str) -> str | None:
+    """Use known output contracts for models registered before task metadata."""
+    if (
+        algorithm == "linear_regression"
+        or (algorithm == "xgboost" and tensor == "prediction")
+        or (algorithm in ("lightgbm", "random_forest") and tensor == "variable")
+    ):
+        return "regression"
+    if algorithm in ("logistic_regression", "dnn", "pu") or (
+        algorithm in ("xgboost", "lightgbm", "random_forest")
+        and tensor in ("probabilities", "probability")
+    ):
+        return "classification"
+    return None
+
+
 def summarize(execution, manifest, seconds):
     result = {"seconds": seconds, "throughput": manifest.rows / max(seconds, 1e-6)}
     if not manifest.rows:
@@ -129,6 +147,7 @@ def summarize(execution, manifest, seconds):
         ),
         next(iter(outputs)),
     )
+    task = execution.task_type or _legacy_task(algorithm, choice)
     name = outputs[choice]
     label = execution.label_column
     columns = [name]
@@ -155,7 +174,8 @@ def summarize(execution, manifest, seconds):
         values = values[:, -1]
     if values.ndim != 1 or not np.isfinite(values).all():
         return {**result, "unavailable": True}
-    if algorithm in ("dnn", "pu"):
+    classification = task in ("classification", "binary_classification")
+    if classification and algorithm in ("dnn", "pu"):
         values = 1 / (1 + np.exp(-np.clip(values, -700, 700)))
     result["evaluated"] = len(values)
     if algorithm == "kmeans":
@@ -178,9 +198,11 @@ def summarize(execution, manifest, seconds):
     if algorithm == "x_learner":
         if truth is not None:
             result.update(uplift(y, values, truth["treatment"].to_numpy()))
-    elif algorithm == "linear_regression" or choice == "variable":
+    elif task == "regression":
         result.update(regression(y, values))
-    elif choice != "label" and values.min() >= 0 and values.max() <= 1:
+    elif (
+        classification and choice != "label" and values.min() >= 0 and values.max() <= 1
+    ):
         if algorithm != "pu" or truth is not None:
             result.update(binary(y, values))
         if algorithm == "pu" and execution.class_prior:

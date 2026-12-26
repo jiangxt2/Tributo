@@ -346,11 +346,20 @@ class RunStore:
                     connection, self.project, current["id"], state_entry("cancelled")
                 )
 
-    def recheck_result(self, run_id: UUID) -> None:
+    def recheck_result(
+        self, run_id: UUID, *, local_cluster_id: str | None = None
+    ) -> None:
         with write_transaction(self.engine) as connection:
             current = self._lock_current_attempt(connection, run_id)
             if current["state"] != "result_unconfirmed":
                 raise PlatformError("Only an unconfirmed result can be checked again.")
+            if (
+                local_cluster_id is not None
+                and current["execution"]["cluster_id"] != local_cluster_id
+            ):
+                raise PlatformError(
+                    "The original local runtime stopped. Its result cannot be rechecked."
+                )
             connection.execute(
                 attempts.update()
                 .where(self._attempt_id(current["id"]))

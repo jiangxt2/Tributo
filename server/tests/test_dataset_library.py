@@ -703,6 +703,56 @@ async def test_partition_directory_and_empty_sample(workspace, tmp_path):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("state", ["failed", "cancelled"])
+async def test_prediction_retry_after_local_restart(
+    workspace, tmp_path, monkeypatch, state
+):
+    client, store, plan, profile, _ = workspace
+    dataset = (await client.post(LIB, json=plan)).raise_for_status().json()
+    run = (
+        (await client.post(ROOT + "/runs", json=training(profile, dataset["revision"])))
+        .raise_for_status()
+        .json()
+    )
+    attempt = RunStore(store).read(UUID(run["id"]))[1][0]["id"]
+    body = prediction(store, profile, dataset["revision"], attempt)
+    result = (
+        (await client.post(ROOT + "/predictions", json=body)).raise_for_status().json()
+    )
+    run_id = UUID(result["id"])
+    path = ROOT + "/predictions/" + result["id"] + "/retry"
+    with store.engine.begin() as db:
+        db.execute(
+            attempts.update().where(attempts.c.run_id == run_id).values(state=state)
+        )
+    monkeypatch.setattr(
+        "tributo_server.prediction_api.ProbeClient",
+        lambda _: SimpleNamespace(cluster_id=lambda: "new-instance"),
+    )
+    assert (await client.post(path)).status_code == 409
+    monkeypatch.setattr(
+        "tributo_server.prediction_api._check_local_dependencies", lambda _: None
+    )
+    restarted = create_app(
+        "",
+        local_preview=True,
+        store=store,
+        deployment=local_deployment(tmp_path),
+        start_runtime=lambda: None,
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=restarted), base_url="http://localhost"
+    ) as local:
+        assert (await local.post(path)).status_code == 202
+    history = RunStore(store, kind="prediction").read(run_id)[1]
+    assert [row["execution"]["cluster_id"] for row in history] == [
+        "new-instance",
+        "isolated",
+    ]
+    assert history[0]["execution"]["model_version"] == body["model_version"]
+
+
+@pytest.mark.asyncio
 async def test_prediction_summary_and_bounded_output_preview(workspace):
     client, store, plan, profile, _ = workspace
     dataset = (await client.post(LIB, json=plan)).raise_for_status().json()

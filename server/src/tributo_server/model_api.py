@@ -19,7 +19,7 @@ from tributo.exporting.models import BundleRef
 from tributo.inference.preprocessing import load_bundle_preprocessing
 from tributo.training.features.ray_preprocessing import RayFittedPreprocessing
 
-from .analytics import TRAIN_REVISION, assets_query, dataset_names
+from .analytics import TRAIN_REVISION, assets_query, dataset_names, effective_parameters
 from .platform_store import JSON_DOCUMENT, PlatformStore, UTCDateTime, metadata, upsert
 from .run_store import RunStore, attempts, runs
 from .tributo_platform_worker.contracts import Identifier, PlatformError, PlatformModel
@@ -151,6 +151,7 @@ def _bundle_details(
         "bundle": bundle.model_dump(mode="json"),
         **({"fitted": fitted} if fitted else {}),
         "flavor": descriptor.flavor_id,
+        "task_type": manifest.source_info.task_type,
         "batch_supported": batch_supported,
         "input_signature": manifest.input_signature.model_dump(mode="json"),
         "output_signature": manifest.output_signature.model_dump(mode="json"),
@@ -299,6 +300,7 @@ def model_routes(platform: PlatformStore) -> APIRouter:
             execution["example"].as_boolean().label("example"),
             receipt["sdk_version"].as_string().label("sdk_version"),
             receipt["metrics"].label("metrics"),
+            receipt["tuning"].label("tuning"),
             bundle.label("bundle"),
             versions.c.id.label("version_id"),
             versions.c.details,
@@ -338,6 +340,12 @@ def model_routes(platform: PlatformStore) -> APIRouter:
         for row in rows[:limit]:
             item = dict(row)
             details = item.pop("details") or {}
+            parameters = effective_parameters(
+                {k: item[k] for k in ("model", "training") if item[k] is not None},
+                item.pop("tuning"),
+            )
+            for key in ("model", "training"):
+                item[key] = parameters.get(key)
             for key in (
                 "flavor",
                 "storage_profile",

@@ -25,6 +25,58 @@ from tributo_server.tributo_platform_worker.evaluation import (
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
+    "kind,route", [("training", "runs"), ("prediction", "predictions")]
+)
+async def test_recheck_cannot_queue_work_on_a_stopped_local_runtime(
+    tmp_path, kind, route, monkeypatch
+):
+    from tributo_server.local import local_workspace
+
+    run = uuid4()
+    with local_workspace(tmp_path, False) as (store, _, _):
+        history = RunStore(store, kind=kind)
+        history.create(
+            run,
+            "test",
+            "a" * 64,
+            {"kind": kind},
+            AttemptSpec(uuid4(), "job", {"cluster_id": "old"}),
+        )
+        claim = history.claim(timedelta(minutes=1))
+        history.complete_check(claim, "running")
+    with local_workspace(tmp_path, False) as (store, deployment, runtime):
+        app = create_app(
+            "",
+            store=store,
+            deployment=deployment,
+            local_preview=True,
+            start_runtime=runtime.start,
+        )
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://localhost/api/platform/",
+        ) as client:
+            path = f"{route}/{run}/recheck-result"
+            assert (await client.post(path)).status_code == 409
+            assert runtime.thread is None
+            deployment.clusters["local"] = deployment.clusters["local"].model_copy(
+                update={"dashboard": "http://127.0.0.1:8265"}
+            )
+            cluster = "new"
+            monkeypatch.setattr(
+                "tributo_server.platform_probe.ProbeClient",
+                lambda _: SimpleNamespace(cluster_id=lambda: cluster),
+            )
+            assert (await client.post(path)).status_code == 409
+            history = RunStore(store, kind=kind)
+            assert history.read(run)[1][0]["state"] == "result_unconfirmed"
+            cluster = "old"
+            assert (await client.post(path)).status_code == 202
+            assert [a["state"] for a in history.read(run)[1]] == ["confirming"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
     ("kind", "route"), [("training", "runs"), ("prediction", "predictions")]
 )
 async def test_monitor_after_reopening_store(tmp_path, kind, route):
@@ -117,6 +169,40 @@ def test_recognized_logs_preserve_all_entries_without_forwarding_job_text():
     )
 
 
+@pytest.mark.parametrize("task", ["regression", None])
+def test_xgboost_regression_uses_task_or_legacy_signature(tmp_path, task):
+    pq.write_table(
+        pa.table({"target": [0, 1], "score": [[0.2], [0.8]]}),
+        tmp_path / "part.parquet",
+    )
+    tensor = SimpleNamespace(tensor_name="prediction", column="score")
+    execution = SimpleNamespace(
+        algorithm="xgboost",
+        task_type=task,
+        example=False,
+        label_column="target",
+        output=tmp_path,
+        request=SimpleNamespace(output_binding=SimpleNamespace(tensors=[tensor])),
+    )
+    manifest = SimpleNamespace(rows=2, fragments=[SimpleNamespace(name="part.parquet")])
+    result = summarize(execution, manifest, 1)
+    assert result["metrics"] == pytest.approx({"RMSE": 0.2, "MAE": 0.2, "R²": 0.84})
+    assert "roc" not in result and "confusion" not in result
+    execution.algorithm = "unknown"
+    if task:
+        assert summarize(execution, manifest, 1)["metrics"] == result["metrics"]
+    else:
+        assert "metrics" not in summarize(execution, manifest, 1)
+
+
+def test_undefined_binary_metrics_are_omitted():
+    metrics = binary(np.zeros(2), np.zeros(2))["metrics"]
+    assert metrics == {"Accuracy": 1.0}
+    metrics = binary(np.array([0, 1]), np.zeros(2))["metrics"]
+    assert "Precision" not in metrics
+    assert metrics["Recall"] == metrics["F1"] == 0
+
+
 def test_scores_and_unmatched_truth(tmp_path):
     y = np.array([0, 1, 0, 1])
     assert binary(y, np.full(4, 0.5))["metrics"]["AUC"] == 0.5
@@ -135,6 +221,7 @@ def test_scores_and_unmatched_truth(tmp_path):
         output=tmp_path,
         example=True,
         algorithm="random_forest",
+        task_type=None,
         label_column=None,
         request=SimpleNamespace(
             input=SimpleNamespace(

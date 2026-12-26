@@ -1907,10 +1907,11 @@ function PredictionForm({ token, session, initialModel = "", initialBinding = ""
       if (!draft.dataset && preprocessing) objects.preprocessing = preprocessing;
       const payload = `prediction:${JSON.stringify(sortJsonKeys(JSON.parse(jsonWithObjects(fields, objects))))}`;
       const { requests, abort } = session;
-      const { key, slot } = await submissionKey(session.scope, payload, requests);
+      const { key, slot, pending } = await submissionKey(session.scope, payload, requests);
       if (abort.signal.aborted || !mounted.current) return "";
       const options = { method: "POST", signal: abort.signal, body: jsonWithObjects({ ...fields, request_key: key }, objects) };
-      if (!requests.has(payload) || validateOnly) {
+      // A completed Doris write makes the table nonempty. Let the server look up a pending key first.
+      if (!pending || validateOnly) {
         const checked = await api<{ valid: boolean }>(token, "/platform/predictions/validate", options);
         if (!checked.valid) throw new Error("Invalid parameter value.");
         if (validateOnly) return "Parameters verified.";

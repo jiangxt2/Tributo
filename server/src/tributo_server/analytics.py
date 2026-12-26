@@ -11,6 +11,8 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import sqlalchemy as sa
 from fastapi import APIRouter, Query
 
+from tributo.training.config import apply_dot_overrides
+
 from .monitoring import metric_history, recorded_points
 from .platform_store import PlatformStore, revisions
 from .run_store import TERMINAL, attempts, latest_attempt_id, runs
@@ -24,6 +26,12 @@ TRAIN_REVISION = sa.func.coalesce(
     _EXEC["dataset_revisions"]["train"].as_string(),
     _EXEC["inputs"]["train"]["mapping"]["revision"].as_string(),
 )
+
+
+def effective_parameters(config: dict, tuning: dict | None) -> dict:
+    """Reconstruct the final fit without modifying the submitted configuration."""
+    overrides = (tuning or {}).get("parameters")
+    return apply_dot_overrides(config, overrides) if overrides else config
 
 
 def assets_query(project: str, versions: sa.Table, *columns):
@@ -468,7 +476,7 @@ def analytics_routes(store: PlatformStore, versions: sa.Table):
         if row is None:
             raise PlatformError("Model unavailable.", 404)
         execution = row.execution
-        config = execution.get("config") or {}
+        config = effective_parameters(execution.get("config") or {}, row.tuning)
         monitor = row.monitor or {}
         return {
             "attempt_id": attempt_id,

@@ -35,6 +35,7 @@ class PredictionExecution(PlatformModel):
     kind: Literal["prediction"] = "prediction"
     log_level: Level = "INFO"
     algorithm: str | None = None
+    task_type: str | None = None
     label_column: str | None = None
     example: bool = False
     class_prior: float | None = None

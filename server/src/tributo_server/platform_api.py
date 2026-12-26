@@ -139,7 +139,7 @@ def platform_routes(
             ):
                 index = (row["day"] - start).days
                 activity[index] = day.model_copy(
-                    update={"rows": int(row["rows_written"])}
+                    update={"rows": (day.rows or 0) + int(row["rows_written"])}
                 )
         return activity
 

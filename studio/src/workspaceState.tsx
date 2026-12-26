@@ -110,8 +110,11 @@ export function useTabState<T>(name: string, initial: T) {
 }
 
 export async function submissionKey(scope: string | undefined, payload: string, requests: Map<string,string>) {
-  if (!scope || !crypto.subtle) return { key: requests.get(payload) ?? crypto.randomUUID(), slot: "" };
-  const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(payload));
-  const slot = "pending." + Array.from(new Uint8Array(hash), (n) => n.toString(16).padStart(2, "0")).join("");
-  return { slot, key: requests.get(payload) ?? (readTab(scope, slot, "") || crypto.randomUUID()) };
+  let slot = "";
+  if (scope && crypto.subtle) {
+    const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(payload));
+    slot = "pending." + Array.from(new Uint8Array(hash), (n) => n.toString(16).padStart(2, "0")).join("");
+  }
+  const saved = requests.get(payload) ?? (slot && readTab(scope, slot, ""));
+  return { slot, key: saved || crypto.randomUUID(), pending: !!saved };
 }

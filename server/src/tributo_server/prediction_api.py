@@ -34,7 +34,7 @@ from .connections import Database, ObjectStore, Selection, _read, resolve_select
 from .dataset_library import check_types, resolve_dataset
 from .model_api import aliases, versions
 from .monitoring import attempt_logs
-from .platform_probe import ProbeClient
+from .platform_probe import ProbeClient, local_result_cluster
 from .platform_store import PlatformStore
 from .run_store import AttemptSpec, RunStore
 from .tributo_platform_worker.contracts import (
@@ -427,6 +427,7 @@ def prediction_routes(
             dataset_revision=body.dataset_revision,
             log_level=body.log_level,
             algorithm=details.get("algorithm"),
+            task_type=details.get("task_type"),
             class_prior=details.get("class_prior"),
             label_column=body.label_column,
             example=bool(
@@ -598,19 +599,27 @@ def prediction_routes(
     @router.post("/{run_id}/retry", status_code=202)
     def retry(run_id: UUID) -> dict[str, UUID]:
         run, history = store.read(run_id)
+        if history[0]["state"] not in ("failed", "cancelled"):
+            raise PlatformError("Only a failed or cancelled run can be retried.")
         body = PredictionRequest.model_validate(run["request"]["configuration"])
         attempt = prepare(
             run_id,
             body,
             run["request_digest"],
-            cluster_id=history[0]["execution"]["cluster_id"],
+            # Only the embedded launcher replaces its Ray cluster on restart.
+            cluster_id=None if start_runtime else history[0]["execution"]["cluster_id"],
         )
         store.retry(run_id, attempt)
         return {"id": run_id}
 
     @router.post("/{run_id}/recheck-result", status_code=202)
     def recheck_result(run_id: UUID) -> dict[str, UUID]:
-        store.recheck_result(run_id)
+        store.recheck_result(
+            run_id,
+            local_cluster_id=local_result_cluster(deployment)
+            if start_runtime
+            else None,
+        )
         return {"id": run_id}
 
     return router

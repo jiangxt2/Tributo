@@ -55,6 +55,51 @@ def record(store, execution, receipt=None, state="succeeded", monitor=None, run=
 
 
 @pytest.mark.asyncio
+async def test_overview_sums_successful_predictions_across_algorithms(analytics):
+    store, client = analytics
+    for algorithm, state in [
+        ("kmeans", "succeeded"),
+        ("logistic_regression", "succeeded"),
+        ("xgboost", "failed"),
+    ]:
+        record(
+            store,
+            {"model_version": str(uuid4()), "algorithm": algorithm},
+            {"sink": {"rows_written": 100_000}},
+            state=state,
+        )
+    days = (await client.get("overview")).raise_for_status().json()
+    assert days[-1]["rows"] == 200_000
+    assert days[-1]["prediction"]["succeeded"] == 2
+    assert days[-2]["rows"] is None
+
+
+@pytest.mark.asyncio
+async def test_model_reports_effective_tuning_parameters(analytics):
+    store, client = analytics
+    config = {
+        "model": {"max_depth": 3, "eta": 0.1},
+        "output": {"bundle_uri": "/tmp/model"},
+    }
+    tuning = {"parameters": {"model.max_depth": 4}}
+    run, attempt = record(
+        store,
+        {"algorithm": "xgboost", "config": config},
+        {
+            "status": "succeeded",
+            "bundle": {"canonical_uri": "/tmp/model", "bundle_id": "m"},
+            "tuning": tuning,
+        },
+    )
+    asset = (await client.get("models/assets")).raise_for_status().json()["items"][0]
+    detail = (await client.get(f"analytics/models/{attempt}")).raise_for_status().json()
+    assert asset["model"] == {"max_depth": 4, "eta": 0.1}
+    assert detail["parameters"] == {"model": asset["model"]}
+    assert detail["tuning"] == tuning
+    assert RunStore(store).read(run)[1][0]["execution"]["config"] == config
+
+
+@pytest.mark.asyncio
 async def test_latest_attempt_and_all_deliveries(analytics):
     store, client = analytics
     dataset = store.save(
