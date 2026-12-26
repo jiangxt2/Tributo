@@ -34,8 +34,8 @@ Ray workers.
 ## Studio from a development checkout
 
 Studio requires the matching SDK and Server from the development tree.
-The 2.3.0 release above predates Studio. Use the `studio` extra with the
-algorithm you plan to run and build the web assets once with `npm`.
+The 2.3.0 release above predates Studio. Build the web assets once with
+`npm` and choose `studio` for four algorithms or `studio-full` for all nine.
 See [Start Studio](../studio.md) for the commands.
 
 ```{toctree}

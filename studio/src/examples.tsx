@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { api } from "./api";
 import { MetricNumber, TrialPlots } from "./analytics";
-import type { JsonObject } from "./api";
+import type { Algorithm, JsonObject } from "./api";
 import { useStudioText } from "./preferences";
 import { AlgorithmIcon, algorithmName } from "./workbench";
 import { useTabState } from "./workspaceState";
@@ -51,6 +51,36 @@ export function builtinSource(item: BuiltinDataset) {
   return item.name === "Criteo Uplift" ? "Criteo" : "UCI";
 }
 
+export const simulatedUplift = "Covertype uses simulated treatment and outcomes for X-Learner.";
+const fullCommand = "uv run --locked --no-dev --extra studio-full tributo studio --studio-dist studio/dist";
+
+export function DependencyStatus({ missing }: { missing?: string[] | null }) {
+  const { t } = useStudioText();
+  const [feedback, setFeedback] = useState("");
+  if (!missing) return null;
+  if (!missing.length) return <small className="deps-ready">{t("Local dependencies ready")}</small>;
+  return (
+    <div className="deps-notice">
+      <strong>{t("Local dependencies required")}</strong>
+      <code>{missing.join(", ")}</code>
+      <p>{t("Studio does not support installing packages with pip from the browser.")}</p>
+      <p>{t("After jobs finish, stop Studio and run this command from the repository root to enable all nine examples. Keep your existing port and data directory options.")}</p>
+      <div>
+        <code>{fullCommand}</code>
+        <button type="button" onClick={async () => {
+          try {
+            await navigator.clipboard.writeText(fullCommand);
+            setFeedback("Copied");
+          } catch {
+            setFeedback("Copy failed");
+          }
+        }}>{t("Copy command")}</button>
+        {feedback && <small role="status">{t(feedback)}</small>}
+      </div>
+    </div>
+  );
+}
+
 export function BuiltinTraining({
   token,
   dataset,
@@ -61,7 +91,7 @@ export function BuiltinTraining({
 }: {
   token: string;
   dataset: string;
-  available: string[];
+  available: Algorithm[];
   busy: boolean;
   launch: (algorithm: string) => void;
   back: () => void;
@@ -70,8 +100,9 @@ export function BuiltinTraining({
   const { items, error } = useBuiltinDatasets(token, true, 0);
   const [choice, choose] = useTabState("training.algorithm." + dataset, "");
   const item = items?.find((row) => builtinId(row) === dataset);
-  const algorithms = item?.algorithms.filter((name) => available.includes(name)) ?? [];
+  const algorithms = item?.algorithms.filter((name) => available.some(a => a.name === name)) ?? [];
   const algorithm = algorithms.includes(choice) ? choice : algorithms[0];
+  const missing = available.find(a => a.name === algorithm)?.missing_dependencies;
   return (
     <article className="platform">
       <header className="section-heading page-heading">
@@ -102,6 +133,8 @@ export function BuiltinTraining({
             ) : (
               <p role="status">{t("No algorithms available.")}</p>
             )}
+            <DependencyStatus key={algorithm} missing={missing} />
+            {algorithm === "x_learner" && item.name === "Covertype" && <small>{t(simulatedUplift)}</small>}
             {!item.ready && item.name === "Criteo Uplift" && (
               <small>CC BY-NC-SA 4.0 · {t("Non-commercial only")}</small>
             )}
@@ -114,7 +147,7 @@ export function BuiltinTraining({
       </section>
       <footer className="section-heading wizard-footer">
         <button onClick={back}>{t("Back to datasets")}</button>
-        <button className="primary" disabled={busy || !algorithm} onClick={() => launch(algorithm)}>
+        <button className="primary" disabled={busy || !algorithm || !!missing?.length} onClick={() => launch(algorithm)}>
           {t("Next")} · {t("Review")}
         </button>
       </footer>
@@ -156,6 +189,7 @@ export function BuiltinDetails({ item, children }: { item: BuiltinDataset; child
       </dl>
       <section className="dashboard-panel ds-example">
         <h3>{t("Algorithms")}</h3>
+        {!uplift && item.algorithms.includes("x_learner") && <p>{t(simulatedUplift)}</p>}
         <div className="ds-supported">
           {item.algorithms.map((name) => (
             <span key={name}>

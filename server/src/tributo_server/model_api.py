@@ -213,12 +213,14 @@ def register_model(platform: PlatformStore, body: ModelRegistration) -> dict[str
     if execution.algorithm == "pu":
         details["class_prior"] = execution.config.get("loss", {}).get("class_prior")
     if execution.example and execution.sdk_inputs:
-        from .examples import features_for
-
         train_path = Path(execution.sdk_inputs["train"].ingestion.source.path)
         details["example"] = {
             "path": str(train_path.with_name("inference.parquet")),
-            "features": features_for(execution.algorithm),
+            "features": list(execution.config["data"]["feature_columns"])
+            if execution.algorithm == "x_learner"
+            else list(execution.sdk_inputs["train"].features),
+            "dataset": execution.example_dataset
+            or ("Criteo Uplift" if execution.algorithm == "x_learner" else "Covertype"),
         }
     with platform.engine.begin() as connection:
         connection.execute(
@@ -298,6 +300,7 @@ def model_routes(platform: PlatformStore) -> APIRouter:
             execution["config"]["training"].label("training"),
             TRAIN_REVISION.label("dataset_revision"),
             execution["example"].as_boolean().label("example"),
+            execution["example_dataset"].as_string().label("example_dataset"),
             receipt["sdk_version"].as_string().label("sdk_version"),
             receipt["metrics"].label("metrics"),
             receipt["tuning"].label("tuning"),

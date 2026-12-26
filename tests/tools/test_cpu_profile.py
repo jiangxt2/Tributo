@@ -55,7 +55,8 @@ def test_cpu_profile_preserves_sdk_inputs_and_rejects_artifact_drift(
         '[project]\nname="tributo"\nversion="1.3.0.dev0"\n'
         'requires-python = ">=3.12,<3.14"\n'
         '[project.optional-dependencies]\ntest-integration=["xgboost>=2.1,<4"]\n'
-        'studio = ["tributo-server==0.1.0"]\n'
+        'studio = ["tributo-server==0.1.0", "tributo[linear-regression]"]\n'
+        'studio-full = ["tributo[studio,xgboost,lightgbm,xlearner,dnn,pu]"]\n'
         "[tool.uv.sources]\n"
         'tributo-server = { path = "server" }\n'
     )
@@ -75,6 +76,7 @@ def test_cpu_profile_preserves_sdk_inputs_and_rejects_artifact_drift(
         assert args[:2] == ["uv", "lock"] and cwd == tmp_path and check
         generated = tomllib.loads((profile / "pyproject.toml").read_text())
         assert "studio" not in generated["project"]["optional-dependencies"]
+        assert "studio-full" not in generated["project"]["optional-dependencies"]
         assert "tributo-server" not in generated["tool"]["uv"]["sources"]
         digest = "0" * 64 if failure == "hash" else generator.TORCH_SHA256
         version = "3.21.0" if failure == "version" else "3.20.0"

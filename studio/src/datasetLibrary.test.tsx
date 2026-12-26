@@ -71,7 +71,7 @@ function backend(examples = true, iceberg: "ready" | "offline" | "absent" = "abs
     if (options?.method === "POST") {
       const body = options.body ? JSON.parse(String(options.body)) : {};
       writes.push({ url, body });
-      if (url.endsWith("/examples/x_learner"))
+      if (url.endsWith("/examples/x_learner?dataset=criteo"))
         return Response.json({ detail: "Accept the Criteo data license first." }, { status: 422 });
       if (url.endsWith("/examples/kmeans"))
         return Response.json({
@@ -104,7 +104,7 @@ function backend(examples = true, iceberg: "ready" | "offline" | "absent" = "abs
           location: examplePath,
           ready: true,
           features: ["a"],
-          algorithms: ["xgboost", "kmeans"],
+          algorithms: ["logistic_regression", "xgboost", "kmeans", "x_learner"],
           preview: [{ row_id: 1, a: 2.125 }],
         },
         {
@@ -121,6 +121,7 @@ function backend(examples = true, iceberg: "ready" | "offline" | "absent" = "abs
         algo,
         { ...algo, name: "kmeans", training: { ...spec, labeled: false } },
         { ...algo, name: "x_learner" },
+        { ...algo, name: "logistic_regression", missing_dependencies: [] },
       ]);
     if (url.endsWith("/algorithms/xgboost")) return Response.json(algo);
     if (url.endsWith("/algorithms/kmeans")) return Response.json({ ...algo, name: "kmeans" });
@@ -359,7 +360,11 @@ test("launches the selected example on review without submitting a run", async (
     within(algorithm)
       .getAllByRole("option")
       .map((option) => option.textContent),
-  ).toEqual(["XGBoost", "K-Means"]);
+  ).toEqual(["Logistic Regression", "XGBoost", "K-Means", "X-Learner"]);
+  expect((algorithm as HTMLSelectElement).value).toBe("logistic_regression");
+  expect(screen.getByText("Local dependencies ready")).toBeTruthy();
+  fireEvent.change(algorithm, {target:{value:"x_learner"}});
+  expect(screen.getByText(/simulated treatment/)).toBeTruthy();
   expect(writes).toHaveLength(0);
   fireEvent.change(algorithm, { target: { value: "kmeans" } });
   view.unmount();
@@ -383,7 +388,7 @@ test("shows the license before downloading Criteo and respects cancellation", as
   expect(writes).toHaveLength(0);
   fireEvent.click(screen.getByRole("button", { name: "Next · Review" }));
   await waitFor(() => expect(confirm).toHaveBeenCalledWith(expect.stringContaining("CC BY-NC-SA")));
-  expect(writes.map((w) => w.url)).toEqual(["/api/examples/x_learner"]);
+  expect(writes.map((w) => w.url)).toEqual(["/api/examples/x_learner?dataset=criteo"]);
 });
 
 test("uses the selected example model's held-out file without sending a library revision", async () => {

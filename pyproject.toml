@@ -41,7 +41,8 @@ Repository = "https://github.com/jiangxt2/tributo"
 Issues = "https://github.com/jiangxt2/tributo/issues"
 
 [project.optional-dependencies]
-studio = ["tributo-server==0.1.0"]
+studio = ["tributo-server==0.1.0", "tributo[linear-regression]"]
+studio-full = ["tributo[studio,xgboost,lightgbm,xlearner,dnn,pu]"]
 catboost-legacy = ["catboost>=1.2,<2"]
 xgboost = ["tributo[model-export]", "onnxmltools>=1.13", "scikit-learn>=1.4,<2", "xgboost>=2.1,<4"]
 xgboost-cpu = ["tributo[model-export]", "onnxmltools>=1.13", "scikit-learn>=1.4,<2", "xgboost-cpu>=2.1,<4"]

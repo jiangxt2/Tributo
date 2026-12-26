@@ -8,7 +8,9 @@ seven numeric attributes, cover type and the original zero-based row index.
 To reproduce it, run prepare_covertype.py with the path to
 [the original archive](https://archive.ics.uci.edu/static/public/31/covertype.zip).
 Studio scales numeric features with training statistics, constructs a class 2
-indicator and a partially labeled PU target, and uses elevation for regression.
+indicator and a partially labeled PU target, and uses elevation for regression. For the X-Learner demonstration,
+Studio generates randomized treatment and a binary outcome from standardized
+elevation and slope with a fixed seed. These are simulated, not observed effects.
 
 # Criteo Uplift Prediction Dataset v2.1
 

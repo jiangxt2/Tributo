@@ -85,7 +85,7 @@ function useOperations({ token, session }: Props, refresh: () => void) {
         const current = detail.attempts.find((a) => a.id === attempt) ?? detail.attempts[0];
         if (!c || !current || !nav || !session.scope) throw Error("Prediction configuration unavailable.");
         const dataset = current.example
-          ? current.algorithm === "x_learner"
+          ? current.dataset_name === "Criteo Uplift"
             ? "builtin-criteo-uplift"
             : "builtin-covertype"
           : c.dataset_revision;

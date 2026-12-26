@@ -203,6 +203,45 @@ def test_undefined_binary_metrics_are_omitted():
     assert metrics["Recall"] == metrics["F1"] == 0
 
 
+def test_simulated_uplift_uses_outcome_instead_of_forest_label(tmp_path):
+    ids = [1, 2, 3, 4]
+    pq.write_table(
+        pa.table(
+            {
+                "row_id": ids,
+                "treatment": [1, 0, 1, 0],
+                "outcome": [1, 0, 0, 1],
+                "label": [0, 1, 1, 0],
+            }
+        ),
+        tmp_path / "truth.parquet",
+    )
+    pq.write_table(
+        pa.table({"row_id": ids, "cate": [0.9, 0.8, 0.2, 0.1]}),
+        tmp_path / "result.parquet",
+    )
+    execution = SimpleNamespace(
+        output=tmp_path,
+        example=True,
+        algorithm="x_learner",
+        task_type="causal_effect_estimation",
+        label_column=None,
+        request=SimpleNamespace(
+            input=SimpleNamespace(
+                source=SimpleNamespace(path=tmp_path / "inference.parquet")
+            ),
+            output_binding=SimpleNamespace(
+                tensors=[SimpleNamespace(tensor_name="cate", column="cate")]
+            ),
+        ),
+    )
+    manifest = SimpleNamespace(
+        rows=4, fragments=[SimpleNamespace(name="result.parquet")]
+    )
+    result = summarize(execution, manifest, 1)
+    assert result["metrics"]["AUUC"] > 0
+
+
 def test_scores_and_unmatched_truth(tmp_path):
     y = np.array([0, 1, 0, 1])
     assert binary(y, np.full(4, 0.5))["metrics"]["AUC"] == 0.5

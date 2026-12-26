@@ -724,7 +724,7 @@ export function TrainingInputs({ token, workflow, spec, configuration, draft, on
         <h1>{t("Create training run")}</h1><button disabled={guided.saving || busy} onClick={guided.saveDraft}>{t("Save draft")}</button>
       </header>
       {setup.grid && <section className="dashboard-panel">
-        <strong>{algorithmName(workflow)} · {workflow === "x_learner" ? "Criteo Uplift" : "Covertype"} · 100,000 {t("Training rows")}</strong>
+        <strong>{algorithmName(workflow)} · {workflow === "x_learner" ? (sdkTrain?.label === "outcome" ? t("Covertype (simulated uplift)") : "Criteo Uplift") : "Covertype"} · 100,000 {t("Training rows")}</strong>
         <label className="example-tune"><input type="checkbox" disabled={busy} checked={!!setup.tune}
           onChange={(event) => updateSetup({ tune: event.target.checked })} />{t("Hyperparameter tuning")}</label>
         {setup.tune && <p>{t("Grid search")} · <code>{setup.grid[0]} = [{setup.grid[1].join(", ")}]</code> · {t("3 serial trials, then train with the best parameters.")}</p>}
@@ -1445,7 +1445,7 @@ interface SignatureField { name: string; dtype: string; shape: (number | string)
 interface ModelVersion {
   dataset?: { revision: string; features: string[] };
   fitted?: { raw: string[]; output: string[]; requires_trust: boolean };
-  example?: { path: string; features: string[] };
+  example?: { path: string; features: string[]; dataset?: string };
   id: string;
   run_id: string;
   attempt_id: string;
@@ -1614,7 +1614,7 @@ function ModelDetails({ token, asset, openRun, predict, refresh, back }: ModelLi
     {tab==="Lineage"&&<>
       <div className="lineage-trail">
         <button disabled={!data?.library_input&&!asset.example} onClick={()=>navigation?.navigate("data",{
-          tab:"Datasets",dataset:asset.example?(asset.algorithm==="x_learner"?"builtin-criteo-uplift":"builtin-covertype"):asset.dataset_revision??undefined,
+          tab:"Datasets",dataset:asset.example?(asset.dataset_name==="Criteo Uplift"?"builtin-criteo-uplift":"builtin-covertype"):asset.dataset_revision??undefined,
         })}>{asset.dataset_name??t("SDK inputs")}</button> →
         <button disabled={!openRun} onClick={()=>openRun?.(asset.run_id, asset.attempt_id)}>{t("Training run")} · {asset.run_id.slice(0,8)}</button> →
         <strong>{algorithmName(asset.algorithm)} · {asset.bundle.bundle_id.slice(0,12)}</strong> →
@@ -1817,6 +1817,7 @@ function PredictionForm({ token, session, initialModel = "", initialBinding = ""
     if (!builtinMode) return true;
     const example = version.example;
     return builtin?.ready && builtin.algorithms.includes(version.algorithm) && example?.path &&
+      (!example.dataset || example.dataset === builtin.name) &&
       example.features.length > 0 && example.features.every(name => builtin.features.includes(name));
   }) ?? [];
   const selected = versions.find(({ id }) => id === model || id === models.items?.aliases[model]);

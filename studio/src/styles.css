@@ -184,6 +184,12 @@ h2 { font-size: 1.2rem; }
 .algorithm-title > div { padding-inline-start: 16px; border-inline-start: 1px solid var(--line-strong); }
 .algorithm-title p { margin: 0; }
 .algorithm-detail .workspace-tabs { margin-bottom: 14px; }
+.deps-ready { color: var(--success); font-weight: 600; }
+.deps-notice { display: grid; gap: 7px; padding: 12px 14px; border: 1px solid var(--line); border-left: 3px solid var(--plot-gold); background: var(--surface); border-radius: 8px; }
+.deps-notice p { margin: 0; }
+.deps-notice code { overflow-wrap: anywhere; font-size: .87rem; }
+.deps-notice > div { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.deps-notice > div code { flex: 1 1 20rem; min-width: 0; }
 .algorithm-detail .workspace-tabs button[aria-selected=true] { font-weight: 650; }
 .algorithm-icon { display: grid; place-items: center; flex: none; width: 38px; height: 38px; }
 .algorithm-title .algorithm-icon { width: 54px; height: 54px; }

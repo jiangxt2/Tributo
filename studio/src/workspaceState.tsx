@@ -29,6 +29,7 @@ export function readRoute(capabilities: Capabilities): Route {
   if (path === "inference/new") params.section = "new";
   if (params.draft) {
     const training = page === "new-run" && (params.draft === "example." + params.algorithm ||
+      (params.algorithm === "x_learner" && params.draft === "example.x_learner.covertype") ||
       /^(saved|copy)\.[a-f0-9-]{36}$/.test(params.draft));
     const prediction = path === "inference/new" && /^copy\.[a-f0-9-]{36}$/.test(params.draft);
     if (!training && !prediction) delete params.draft;

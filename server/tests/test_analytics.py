@@ -100,6 +100,16 @@ async def test_model_reports_effective_tuning_parameters(analytics):
 
 
 @pytest.mark.asyncio
+async def test_uplift_history_distinguishes_covertype_and_legacy_criteo(analytics):
+    store, client = analytics
+    legacy = {"algorithm": "x_learner", "example": True}
+    record(store, legacy, state="queued")
+    record(store, {**legacy, "example_dataset": "Covertype"}, state="queued")
+    history = (await client.get("runs")).raise_for_status().json()
+    assert {item["dataset_name"] for item in history} == {"Covertype", "Criteo Uplift"}
+
+
+@pytest.mark.asyncio
 async def test_latest_attempt_and_all_deliveries(analytics):
     store, client = analytics
     dataset = store.save(

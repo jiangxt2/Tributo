@@ -19,8 +19,9 @@ tributo studio
 ```
 
 With both packages available on the same package index, install
-`pip install 'tributo[studio]'`. Add algorithm extras as needed, for example
-`pip install 'tributo[studio,xgboost]'` for XGBoost.
+`pip install 'tributo[studio]'` for the four classical algorithms or
+`pip install 'tributo[studio-full]'` for all nine. Studio checks local
+package requirements but cannot install packages from the browser.
 
 The local launcher opens <http://127.0.0.1:8080> on loopback without a
 token. Use `--no-browser`, `--port`, `--data-dir` or `--demo` to customize it.
@@ -446,8 +447,10 @@ Each source has disjoint splits of 100,000 training, 20,000 validation and
 and PU bind a separate validation split. Covertype ships offline. Binary
 classification identifies cover type 2. PU reveals half of the positives
 at random. Linear regression predicts standardized elevation from the other
-features. KMeans ignores labels. X-Learner uses Criteo treatment and visit.
-Criteo requires non-commercial use and an explicit first download (8 MiB).
+features. K-Means ignores labels. The default X-Learner example uses
+simulated treatment and outcomes on Covertype. To use observed ad exposure
+and visits, select Criteo Uplift in **Data → Datasets** instead. Criteo
+requires non-commercial use and an explicit first download (8 MiB).
 See [sources, changes and licenses](src/tributo_server/samples/NOTICE.md).
 
 **Hyperparameter tuning** is off by default. Each example offers one fixed

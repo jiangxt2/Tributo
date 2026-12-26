@@ -6,12 +6,13 @@ import httpx
 import numpy as np
 import pyarrow.parquet as pq
 import pytest
-from tributo_server import examples
+from tributo_server import catalog, examples
 from tributo_server.app import create_app
 from tributo_server.bindings import validate_sdk_inputs
 from tributo_server.tributo_platform_worker.contracts import PlatformError
 from tributo_server.tributo_platform_worker.training import tuning_plan
 
+from tributo.algorithms.api import EnvironmentSpec
 from tributo.config import AlgorithmExecutionConfig, AlgorithmInputConfig
 
 
@@ -25,11 +26,19 @@ async def test_local_examples(tmp_path, monkeypatch):
         assert result.status_code == 200
         assert [item["ready"] for item in result.json()] == [True, False]
         cover, criteo = [Path(item["location"]) for item in result.json()]
-        assert cover == tmp_path / "examples/covertype-v1"
+        assert cover == tmp_path / "examples/covertype-v2"
+        assert result.json()[0]["algorithms"][0] == "logistic_regression"
+        assert set(result.json()[0]["algorithms"]) == set(examples.GRIDS)
+        assert len(examples.GRIDS) == 9
         assert (cover / "train.parquet").is_file()
         assert criteo == tmp_path / "examples/criteo-v1"
         assert not criteo.exists()
-        assert (await client.post("/api/examples/x_learner")).status_code == 422
+        assert (
+            await client.post("/api/examples/x_learner?dataset=criteo")
+        ).status_code == 422
+        assert (
+            await client.post("/api/examples/kmeans?dataset=criteo")
+        ).status_code == 422
 
         def fixture():
             ids = np.arange(220000)
@@ -42,7 +51,7 @@ async def test_local_examples(tmp_path, monkeypatch):
 
         monkeypatch.setattr(examples, "_uplift", fixture)
         for name in examples.GRIDS:
-            response = await client.post(f"/api/examples/{name}?accept_license=true")
+            response = await client.post(f"/api/examples/{name}")
             assert response.status_code == 200, response.text
             data = response.json()
             config = data["config"]
@@ -66,11 +75,32 @@ async def test_local_examples(tmp_path, monkeypatch):
             if name == "pu":
                 assert 0 < config["loss"]["class_prior"] < 1
             train = inputs["train"]
+            assert Path(train.ingestion.source.path).parent == cover
             assert train.label not in train.features
+            if name == "x_learner":
+                assert train.label == config["data"]["outcome_col"] == "outcome"
+                assert config["data"]["feature_columns"] == examples.features_for(name)
             sample = pq.read_schema(
                 Path(train.ingestion.source.path).with_name("inference.parquet")
             )
             assert set(examples.features_for(name)) <= set(sample.names)
+        assert not criteo.exists()
+        extra = (
+            (
+                await client.post(
+                    "/api/examples/x_learner?dataset=criteo&accept_license=true"
+                )
+            )
+            .raise_for_status()
+            .json()
+        )
+        mapped = {
+            "train": AlgorithmInputConfig.model_validate(extra["inputs"]["train"])
+        }
+        assert mapped["train"].label == "label"
+        assert extra["config"]["data"]["feature_columns"] == examples.UPLIFT
+        validate_sdk_inputs("x_learner", mapped, extra["config"])
+        examples.validate_example(tmp_path, "x_learner", mapped, extra["config"], True)
         with pytest.raises(PlatformError):
             examples.validate_example(tmp_path, "xgboost", {}, config, False)
     for directory in (tmp_path / "examples").iterdir():
@@ -83,4 +113,24 @@ async def test_local_examples(tmp_path, monkeypatch):
             len(np.unique(np.concatenate([p["row_id"].to_numpy() for p in parts])))
             == 220000
         )
-        assert not {"label", "positive", "treatment"} & set(parts[-1].column_names)
+        assert not {"label", "positive", "treatment", "outcome"} & set(
+            parts[-1].column_names
+        )
+        if directory == cover:
+            for field in ("outcome", "treatment"):
+                assert set(np.unique(parts[0][field].to_numpy())) == {0, 1}
+                assert set(np.unique(truth[field].to_numpy())) == {0, 1}
+
+
+def test_local_dependency_status():
+    env = EnvironmentSpec(environment_id="test.studio", dependencies=("numpy",))
+    assert catalog._missing_dependencies(env) == []
+    missing = EnvironmentSpec(
+        environment_id="test.studio",
+        dependencies=("numpy>=9999",),
+        dependency_alternatives=(("missing-engine", "missing-engine-cpu"),),
+    )
+    assert catalog._missing_dependencies(missing) == [
+        "numpy>=9999",
+        "missing-engine / missing-engine-cpu",
+    ]

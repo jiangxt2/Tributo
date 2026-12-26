@@ -898,6 +898,31 @@ test("ignores a delayed binding response after disconnecting and reconnecting", 
   expect(screen.queryByLabelText("Ordered features")).toBeNull();
 });
 
+test("reports missing packages and only copies a terminal command", async () => {
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal("navigator", { clipboard: { writeText } });
+  const algorithm = { name: "xgboost", registered: true, training: xgboostSpec, stability: "stable",
+    capabilities: [], input_views: [], problem_types: [], validated_profiles: [], limitations: [],
+    example: {}, missing_dependencies: ["xgboost>=2.1"] };
+  const fetch = vi.fn(async (path: string, options?: RequestInit) => {
+    if (path.endsWith("/session")) return Response.json({ local_preview: true });
+    if (path.endsWith("/capabilities")) return Response.json({ catalog: true, submit: true, platform_metadata: true, local_examples: true });
+    if (path.endsWith("/algorithms")) return Response.json([algorithm]);
+    if (path.endsWith("/algorithms/xgboost")) return Response.json(algorithm);
+    return Response.json([]);
+  });
+  vi.stubGlobal("fetch", fetch);
+  window.history.replaceState(null, "", "/algorithms?algorithm=xgboost");
+  render(<Studio />);
+  await screen.findByText(/does not support installing packages with pip/);
+  expect(screen.getByText("xgboost>=2.1")).toBeTruthy();
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: "Try example" }).disabled).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "Copy command" }));
+  await screen.findByText("Copied");
+  expect(writeText).toHaveBeenCalledWith(expect.stringContaining("--extra studio-full"));
+  expect(fetch.mock.calls.every(([, options]) => !options?.method)).toBe(true);
+});
+
 test("opens a local example on Review and sends the tuning switch to preflight only", async () => {
   const checked: unknown[] = [];
   const algorithm = { name: "xgboost", registered: true, training: xgboostSpec, stability: "stable",

@@ -192,6 +192,12 @@ def summarize(execution, manifest, seconds):
     if not label and truth is None:
         return result
     target = label or ("elevation" if algorithm == "linear_regression" else "label")
+    if (
+        algorithm == "x_learner"
+        and truth is not None
+        and "outcome" in truth.column_names
+    ):
+        target = "outcome"
     y = (truth if truth is not None else table)[target].to_numpy().astype(float)
     if not np.isfinite(y).all():
         return result

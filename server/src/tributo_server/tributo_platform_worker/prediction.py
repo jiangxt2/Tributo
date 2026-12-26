@@ -38,6 +38,7 @@ class PredictionExecution(PlatformModel):
     task_type: str | None = None
     label_column: str | None = None
     example: bool = False
+    example_dataset: Literal["Covertype", "Criteo Uplift"] | None = None
     class_prior: float | None = None
     version: Literal[1] = 1
     project: str

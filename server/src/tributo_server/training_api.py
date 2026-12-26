@@ -142,6 +142,7 @@ def _attempt_view(row: Mapping[str, Any], platform: PlatformStore) -> dict[str, 
         "series": recorded_series(history),
         "metric_points": recorded_points(history),
         "example": execution.example,
+        "example_dataset": execution.example_dataset,
         "algorithm": execution.algorithm,
         "dataset_revision": execution.dataset_revisions.get("train")
         or (
@@ -423,6 +424,14 @@ def training_routes(
             ) from None
         execution = TrainingExecution(
             example=body.example,
+            example_dataset=(
+                "Criteo Uplift"
+                if algorithm == "x_learner"
+                and body.config["data"]["outcome_col"] == "label"
+                else "Covertype"
+            )
+            if body.example
+            else None,
             log_level=body.log_level,
             tune=body.tune,
             project=deployment.project,

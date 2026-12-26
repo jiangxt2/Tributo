@@ -11,7 +11,7 @@ import type { BindingDraft, RunDraft, TrainingSession, TrainingSetup } from "./p
 import { PreferencesControls, StudioLocale, studioText, usePreferences, useStudioText } from "./preferences";
 import { AlgorithmIcon, AlgorithmIdentity, orderedAlgorithms, TributoMark, WorkspaceIcon, WorkspaceDiscovery, WorkspaceTabs, algorithmName } from "./workbench";
 import { AlgorithmOverview, InputFacts, useAlgorithmGuide } from "./algorithmGuide";
-import { BuiltinTraining, type Example } from "./examples";
+import { BuiltinTraining, DependencyStatus, simulatedUplift, type Example } from "./examples";
 import { OverviewCharts } from "./overviewCharts";
 import { WorkspaceState, clearTab, readRoute, readTab, routeUrl, safeDraft, useRouteField, writeTab, type Route, type Workspace } from "./workspaceState";
 import { DraftPicker, saveDraft, type SavedDraft } from "./drafts";
@@ -107,10 +107,12 @@ function AlgorithmPanel({ name, token, validationAvailable, platformAvailable, d
         </div>
         <div className="actions">
           <button onClick={() => setTab("Parameters")}>{t("Configure")}</button>
-          {tryExample && <button onClick={tryExample}>{t("Try example")}</button>}
+          {tryExample && <button disabled={!!detail.missing_dependencies?.length} onClick={tryExample}>{t("Try example")}</button>}
           {startTraining && detail.registered && detail.training && <button className="primary" onClick={startTraining}>{t("New run")}</button>}
         </div>
       </header>
+      <DependencyStatus missing={detail.missing_dependencies} />
+      {tryExample && name === "x_learner" && <small>{t(simulatedUplift)}</small>}
       <WorkspaceTabs label="Algorithm details" tabs={algorithmTabs} value={tab} change={setTab} />
       <section role="tabpanel" aria-label={t(tab)}>
         {tab === "Overview" && <AlgorithmOverview detail={detail} />}
@@ -318,11 +320,11 @@ export function Studio() {
     } catch (err) { if (navigation.current === currentPage) setExampleError((err as Error).message); }
     finally { setSaving(false); }
   }
-  async function tryExample(name: string) {
+  async function tryExample(name: string, criteo = false) {
     const spec = trainable.find((item) => item.name === name)?.training;
     if (!session || !spec || preparing) return;
     const signal = session.training.abort.signal;
-    const key = "example." + name;
+    const key = name === "x_learner" && !criteo ? "example.x_learner.covertype" : "example." + name;
     const currentPage = navigation.current;
     function show() {
       if (currentPage === navigation.current) navigate("new-run", { algorithm: name, draft: key });
@@ -334,11 +336,11 @@ export function Studio() {
       const load = (suffix = "") => api<Example>(token, "/examples/" + encodeURIComponent(name) + suffix,
         { method: "POST", signal });
       let sample: Example;
-      try { sample = await load(); } catch (failure) {
+      try { sample = await load(criteo ? "?dataset=criteo" : ""); } catch (failure) {
         if ((failure as Error).message !== "Accept the Criteo data license first.") throw failure;
         if (!window.confirm(t("Download 8 MiB of Criteo Uplift for non-commercial use under CC BY-NC-SA 4.0?") +
           "\nhttps://creativecommons.org/licenses/by-nc-sa/4.0/")) return;
-        sample = await load("?accept_license=true");
+        sample = await load("?dataset=criteo&accept_license=true");
         refreshSamples((value) => value + 1);
       }
       if (signal.aborted) return;
@@ -524,7 +526,7 @@ export function Studio() {
                 start={trainingAlgorithm ? () => startTraining() : undefined} />
             </div>}
             {builtinTraining && <BuiltinTraining key={builtinTraining} token={token} dataset={builtinTraining}
-              available={trainable.map(({ name }) => name)} busy={preparing} launch={tryExample}
+              available={trainable} busy={preparing} launch={name => tryExample(name, builtinTraining === "builtin-criteo-uplift")}
               back={() => navigate("data", { tab: "Datasets" })} />}
             {workspace === "new-run" && !builtinTraining && wizardSpec && <TrainingInputs key={draftKey} token={token}
               workflow={wizardAlgorithm} spec={wizardSpec} configuration={drafts[draftKey]?.configuration?.raw ?? "{}"}

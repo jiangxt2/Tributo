@@ -169,13 +169,13 @@ def create_app(
     @api.get("/algorithms")
     def algorithms() -> list[catalog.AlgorithmSummary]:
         return [
-            catalog.summarize(record)
+            catalog.summarize(record, local=local_dir is not None)
             for record in get_algorithm_catalog().list_records()
         ]
 
     @api.get("/algorithms/{name}")
     def algorithm(name: str) -> catalog.AlgorithmDetail:
-        detail = catalog.describe(find_record(name))
+        detail = catalog.describe(find_record(name), local=local_dir is not None)
         if local_dir and detail.example:
             example = detail.model_copy(deep=True)
             output = uuid4().hex

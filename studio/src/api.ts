@@ -27,6 +27,7 @@ export interface TrainingSpec {
 }
 
 export interface Algorithm {
+  missing_dependencies?: string[] | null;
   training?: TrainingSpec | null;
   execution_profiles?: string[];
   name: string;

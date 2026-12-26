@@ -29,8 +29,11 @@ on demand. With Python 3.12 or 3.13, uv and Node.js 22.22.2:
 ```bash
 npm --prefix studio ci
 npm --prefix studio run build
-uv run --locked --no-dev --extra studio --extra logistic-regression tributo studio --studio-dist studio/dist
+uv run --locked --no-dev --extra studio tributo studio --studio-dist studio/dist
 ```
+
+The `studio` extra includes four algorithms. Replace it with `studio-full`
+for all nine. Each has a local Covertype example.
 
 ## SDK quick start
 

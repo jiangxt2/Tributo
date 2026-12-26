@@ -62,6 +62,7 @@ GRIDS = {
 
 class TrainingExecution(PlatformModel):
     example: bool = False
+    example_dataset: Literal["Covertype", "Criteo Uplift"] | None = None
     log_level: Level = "INFO"
     tune: bool = False
     version: Literal[1] = 1

@@ -430,6 +430,7 @@ def prediction_routes(
             task_type=details.get("task_type"),
             class_prior=details.get("class_prior"),
             label_column=body.label_column,
+            example_dataset=details.get("example", {}).get("dataset"),
             example=bool(
                 start_runtime
                 and not body.label_column
@@ -551,6 +552,7 @@ def prediction_routes(
                 profile=execution.profile.name,
                 algorithm=execution.algorithm,
                 example=execution.example,
+                example_dataset=execution.example_dataset,
                 dataset_revision=execution.dataset_revision,
                 started_ms=monitor.get("started_ms"),
                 ended_ms=monitor.get("ended_ms"),

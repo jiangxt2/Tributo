@@ -7,6 +7,7 @@ import tempfile
 import zlib
 from pathlib import Path
 from threading import Lock
+from typing import Literal
 from urllib.request import Request, urlopen
 
 import numpy as np
@@ -75,6 +76,16 @@ def _prepare(folder: Path, uplift: bool):
         values = columns[key].astype(np.float64)
         train = values[:100000]
         columns[key] = ((values - train.mean()) / train.std()).astype(np.float32)
+    if not uplift:
+        # Semi-synthetic uplift with randomized assignment and a feature-dependent effect.
+        rng = np.random.default_rng(330)
+        treatment = rng.integers(0, 2, len(columns["row_id"]), dtype=np.int64)
+        baseline = 0.35 + 0.12 * np.tanh(columns["elevation"])
+        effect = 0.08 + 0.15 * np.tanh(columns["slope"])
+        columns["treatment"] = treatment
+        columns["outcome"] = (
+            rng.random(len(treatment)) < baseline + treatment * effect
+        ).astype(np.int64)
     table = pa.table(columns)
     for name, (start, end) in SPLITS.items():
         part = table.slice(start, end - start)
@@ -82,7 +93,8 @@ def _prepare(folder: Path, uplift: bool):
             targets = [
                 "row_id",
                 "label",
-                *(["treatment"] if uplift else ["elevation", "positive"]),
+                "treatment",
+                *([] if uplift else ["elevation", "positive", "outcome"]),
             ]
             pq.write_table(
                 part.select(targets), folder / "truth.parquet", compression="zstd"
@@ -95,7 +107,7 @@ def _prepare(folder: Path, uplift: bool):
 
 
 def _example_folder(root: Path, uplift: bool) -> Path:
-    return root / ("criteo-v1" if uplift else "covertype-v1")
+    return root / ("criteo-v1" if uplift else "covertype-v2")
 
 
 def prepare(root: Path, uplift: bool, accepted: bool) -> Path:
@@ -124,19 +136,21 @@ def prepare(root: Path, uplift: bool, accepted: bool) -> Path:
     return folder
 
 
-def features_for(name):
-    if name == "x_learner":
+def features_for(name, *, criteo=False):
+    if criteo:
         return UPLIFT
     return COVER if name == "linear_regression" else [*COVER, "elevation"]
 
 
 def recipe(detail: catalog.AlgorithmDetail, folder: Path):
     name = detail.name
-    features = features_for(name)
+    features = features_for(name, criteo=folder.name == "criteo-v1")
     config = detail.example
     label = "label"
     if name == "x_learner":
-        config["data"]["feature_columns"] = features
+        if folder.name != "criteo-v1":
+            label = "outcome"
+        config["data"].update(feature_columns=features, outcome_col=label)
         features = [*features, "treatment", "row_id"]
         config["training"]["num_rounds"] = 4
     elif name in ("dnn", "pu"):
@@ -203,21 +217,30 @@ def example_routes(directory: Path, describe):
                     "location": str(folder.absolute()),
                     "features": UPLIFT if uplift else [*COVER, "elevation"],
                     "preview": preview,
-                    "algorithms": [
-                        name for name in GRIDS if (name == "x_learner") == uplift
+                    "algorithms": ["x_learner"]
+                    if uplift
+                    else [
+                        "logistic_regression",
+                        *(n for n in GRIDS if n != "logistic_regression"),
                     ],
                 }
             )
         return result
 
     @router.post("/{name}")
-    def example(name: str, accept_license: bool = False):
+    def example(
+        name: str,
+        accept_license: bool = False,
+        dataset: Literal["covertype", "criteo"] = "covertype",
+    ):
+        if dataset == "criteo" and name != "x_learner":
+            raise PlatformError("Criteo Uplift requires X-Learner.", 422)
         if name not in GRIDS:
             raise PlatformError("No example for this algorithm.", 404)
         detail = describe(name)
         if not detail.training:
             raise PlatformError("This algorithm is unavailable for training.", 422)
-        return recipe(detail, prepare(root, name == "x_learner", accept_license))
+        return recipe(detail, prepare(root, dataset == "criteo", accept_license))
 
     return router
 
@@ -225,9 +248,22 @@ def example_routes(directory: Path, describe):
 def validate_example(directory, name, inputs, config, tune):
     from tributo.training.config import apply_dot_overrides
 
-    folder = _example_folder(directory / "examples", name == "x_learner")
-    features = features_for(name)
+    root = directory / "examples"
+    criteo = (
+        name == "x_learner" and config.get("data", {}).get("outcome_col") == "label"
+    )
+    folder = _example_folder(root, criteo)
+    if (
+        name != "x_learner"
+        and "train" in inputs
+        and getattr(inputs["train"].ingestion.source, "path", None)
+        == str(root / "covertype-v1/train.parquet")
+    ):
+        folder = root / "covertype-v1"
+    features = features_for(name, criteo=criteo)
     if name == "x_learner":
+        if not criteo and config.get("data", {}).get("outcome_col") != "outcome":
+            raise PlatformError("Use the original example inputs.", 422)
         features = [*features, "treatment", "row_id"]
     roles = {"train"}
     if name in ("dnn", "pu"):

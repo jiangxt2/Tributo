@@ -1,14 +1,18 @@
 """Project the SDK catalog and validate the selected FIT configuration."""
 
 from collections.abc import Mapping
+from dataclasses import replace
 from typing import Any, Literal
 
 from pydantic import BaseModel, ValidationError
 
+from tributo.algorithms import validate_worker_environment
 from tributo.algorithms.api import (
+    AlgorithmDependencyError,
     AlgorithmOperation,
     AlgorithmRegistration,
     AlgorithmResolutionError,
+    EnvironmentSpec,
     ExecutionProfile,
     FrameworkNativeInputRoute,
     FrameworkNativePolicy,
@@ -43,6 +47,7 @@ class TrainingSpec(BaseModel):
 
 
 class AlgorithmSummary(BaseModel):
+    missing_dependencies: list[str] | None = None
     training: TrainingSpec | None
     execution_profiles: tuple[str, ...]
     name: str
@@ -76,11 +81,38 @@ class ConfigValidation(BaseModel):
     issues: list[ConfigIssue]
 
 
-def summarize(record: AlgorithmCatalogRecord) -> AlgorithmSummary:
+def _missing_dependencies(environment: EnvironmentSpec) -> list[str]:
+    """Check installed distributions locally without importing or installing algorithms."""
+    try:
+        validate_worker_environment(environment)
+        return []
+    except AlgorithmDependencyError:
+        pass
+    missing = []
+    groups = [(dep,) for dep in environment.dependencies]
+    for group in [*groups, *environment.dependency_alternatives]:
+        try:
+            candidate = replace(
+                environment,
+                dependencies=group if len(group) == 1 else (),
+                dependency_alternatives=(group,) if len(group) > 1 else (),
+            )
+            validate_worker_environment(candidate)
+        except AlgorithmDependencyError:
+            missing.append(" / ".join(group))
+    return missing or [f"Python {environment.python}"]
+
+
+def summarize(
+    record: AlgorithmCatalogRecord, *, local: bool = False
+) -> AlgorithmSummary:
     spec = record.spec
     registration = default_fit(record.name) if record.available else None
     return AlgorithmSummary(
         training=training_spec(registration) if registration else None,
+        missing_dependencies=_missing_dependencies(registration.environment)
+        if local and registration
+        else None,
         execution_profiles=record.execution_profiles,
         name=record.name,
         registered=record.available,
@@ -216,7 +248,7 @@ def training_example(registration: AlgorithmRegistration) -> dict[str, Any]:
     return config
 
 
-def describe(record: AlgorithmCatalogRecord) -> AlgorithmDetail:
+def describe(record: AlgorithmCatalogRecord, *, local: bool = False) -> AlgorithmDetail:
     registration = default_fit(record.name)
     implementation = None
     roles = None
@@ -232,7 +264,7 @@ def describe(record: AlgorithmCatalogRecord) -> AlgorithmDetail:
             schema = algorithm_form(record.name)
             example = training_example(registration)
     return AlgorithmDetail(
-        **summarize(record).model_dump(),
+        **summarize(record, local=local).model_dump(),
         fit_implementation=implementation,
         input_roles=roles,
         can_validate=registration is not None

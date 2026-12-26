@@ -99,7 +99,7 @@ def dataset_names(store: PlatformStore, rows: list[dict]) -> None:
     for row in rows:
         revision = row.get("dataset_revision")
         row["dataset_name"] = (
-            _example(row["algorithm"])
+            row.get("example_dataset") or _example(row["algorithm"])
             if row.get("example")
             else labels.get(str(revision), str(revision)[:8] if revision else None)
         )
@@ -117,6 +117,7 @@ def training_summaries(
             attempts.c.state,
             _EXEC["algorithm"].as_string().label("algorithm"),
             _EXEC["example"].as_boolean().label("example"),
+            _EXEC["example_dataset"].as_string().label("example_dataset"),
             TRAIN_REVISION.label("dataset_revision"),
             attempts.c.monitor["started_ms"].as_numeric(20, 0).label("started"),
             attempts.c.monitor["ended_ms"].as_numeric(20, 0).label("ended"),
@@ -147,6 +148,7 @@ def training_summaries(
                 "algorithm": item.algorithm or row["request"].get("algorithm"),
                 "attempt_id": item.id,
                 "example": item.example,
+                "example_dataset": item.example_dataset,
                 "dataset_revision": item.dataset_revision,
                 "duration": _duration(item.started, item.ended),
                 "metrics": _final(item.metrics),
@@ -264,6 +266,7 @@ def prediction_summaries(store: PlatformStore, offset: int):
             _EXEC["algorithm"].as_string().label("algorithm"),
             _EXEC["model_version"].as_string().label("model_version"),
             _EXEC["example"].as_boolean().label("example"),
+            _EXEC["example_dataset"].as_string().label("example_dataset"),
             _EXEC["dataset_revision"].as_string().label("dataset_revision"),
             _EXEC["request"]["input"]["source"]["type"]
             .as_string()
@@ -308,6 +311,7 @@ def _predictions(store: PlatformStore, version: UUID):
             runs.c.created_at,
             _EXEC["dataset_revision"].as_string().label("dataset_revision"),
             _EXEC["example"].as_boolean().label("example"),
+            _EXEC["example_dataset"].as_string().label("example_dataset"),
             _EXEC["algorithm"].as_string().label("algorithm"),
             _EXEC["label_column"].as_string().label("label"),
             _EXEC["request"]["input"]["source"]["snapshot_id"]
@@ -361,7 +365,10 @@ def _benchmark(row, evaluation: dict) -> str | None:
         return None
     if row.example:
         target = "elevation" if row.algorithm == "linear_regression" else "label"
-        return f"{_example(row.algorithm)}-v1/{task}/{target}/{row.rows}"
+        dataset = row.example_dataset or _example(row.algorithm)
+        if row.algorithm == "x_learner" and dataset == "Covertype":
+            return f"Covertype-v2/{task}/outcome/{row.rows}"
+        return f"{dataset}-v1/{task}/{target}/{row.rows}"
     if row.dataset_revision and row.snapshot and row.label:
         return f"{row.dataset_revision}/{row.snapshot}/{task}/{row.label}/{row.rows}"
     return None
@@ -380,6 +387,7 @@ def _history(store: PlatformStore, version: UUID):
                     "state": row.state,
                     "created_at": row.created_at,
                     "example": row.example,
+                    "example_dataset": row.example_dataset,
                     "algorithm": row.algorithm,
                     "dataset_revision": row.dataset_revision,
                     "label": row.label,

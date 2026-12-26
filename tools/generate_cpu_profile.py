@@ -31,6 +31,7 @@ def _without_studio(project: str) -> str:
         key = line.partition("=")[0].strip()
         if (section, key) in {
             ("[project.optional-dependencies]", "studio"),
+            ("[project.optional-dependencies]", "studio-full"),
             ("[tool.uv.sources]", "tributo-server"),
         }:
             continue
