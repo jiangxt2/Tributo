@@ -685,7 +685,37 @@ a public annotation or moving a public object.
 ```{autofunction} tributo.algorithms.torch_components.binary_cross_entropy_loss
 ```
 
+```{autofunction} tributo.algorithms.torch_components.binary_f1
+```
+
+```{autofunction} tributo.algorithms.torch_components.binary_precision
+```
+
+```{autofunction} tributo.algorithms.torch_components.binary_recall
+```
+
 ```{autofunction} tributo.algorithms.torch_components.dense_column_batch
+```
+
+```{autofunction} tributo.algorithms.torch_components.huber_loss
+```
+
+```{autofunction} tributo.algorithms.torch_components.mean_absolute_error
+```
+
+```{autofunction} tributo.algorithms.torch_components.mean_absolute_error_loss
+```
+
+```{autofunction} tributo.algorithms.torch_components.mean_squared_error
+```
+
+```{autofunction} tributo.algorithms.torch_components.mean_squared_error_loss
+```
+
+```{autofunction} tributo.algorithms.torch_components.multiclass_accuracy
+```
+
+```{autofunction} tributo.algorithms.torch_components.multiclass_cross_entropy_loss
 ```
 
 

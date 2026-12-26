@@ -331,6 +331,7 @@ replayable
 mergeable
 kubernetes
 Gloo
+multiclass
 multinomial
 nb
 Autoscaler
