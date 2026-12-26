@@ -1,9 +1,10 @@
-"""Integration tests against a disposable PostgreSQL database."""
+"""Integration tests against SQLite and a disposable PostgreSQL database."""
 
+import asyncio
 import json
 import os
 from concurrent.futures import ThreadPoolExecutor
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from threading import Barrier
 from uuid import uuid4
 
@@ -12,8 +13,14 @@ import pytest
 import sqlalchemy as sa
 from tributo_server import source_metadata
 from tributo_server.app import create_app
-from tributo_server.platform_store import PlatformStore, migrate, postgres_engine
-from tributo_server.run_store import AttemptSpec, RunStore, attempts
+from tributo_server.demo import demo_activity, seed_demo
+from tributo_server.platform_store import (
+    PlatformStore,
+    database_engine,
+    migrate,
+    preferences,
+)
+from tributo_server.run_store import AttemptSpec, RunStore, attempts, runs
 from tributo_server.tributo_platform_worker.contracts import (
     Column,
     Deployment,
@@ -22,8 +29,130 @@ from tributo_server.tributo_platform_worker.contracts import (
 
 
 @pytest.mark.asyncio
-async def test_migrate_and_preserve_source_revisions_across_server_restart(monkeypatch):
-    url = os.environ["TRIBUTO_TEST_PLATFORM_POSTGRES"]
+async def test_default_runtime_follows_project_profile(tmp_path):
+    engine = database_engine(
+        sa.URL.create("sqlite", database=str(tmp_path / "runtime.db"))
+    )
+    try:
+        migrate(engine)
+        store = PlatformStore(engine, "studio")
+        profile = store.save("profile", {"name": "local"})
+        app = create_app(
+            "test-token",
+            store=store,
+            deployment=Deployment(project="studio", sources={}),
+        )
+        route = "/api/platform/preferences"
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://localhost",
+            headers={"Authorization": "Bearer test-token"},
+        ) as client:
+            chosen = {"default_profile_id": str(profile["id"])}
+            (await client.patch(route, json=chosen)).raise_for_status()
+            store.save("profile", {"name": "renamed"}, entity=profile["id"])
+            (await client.patch(route, json={"theme": "light"})).raise_for_status()
+            restored = (await client.get(route)).json()["preferences"]
+            assert restored["default_profile_id"] == chosen["default_profile_id"]
+            reset = await client.patch(route, json={"default_profile_id": None})
+            assert "default_profile_id" not in reset.json()["preferences"]
+    finally:
+        engine.dispose()
+
+
+@pytest.fixture(params=["sqlite", "postgresql"])
+def database_url(request, tmp_path):
+    if request.param == "sqlite":
+        return sa.URL.create("sqlite", database=str(tmp_path / "studio.db"))
+    return os.environ["TRIBUTO_TEST_PLATFORM_POSTGRES"]
+
+
+@pytest.mark.asyncio
+async def test_studio_preferences_persist_partial_updates_per_project(database_url):
+    url = database_url
+    project = "preferences_" + uuid4().hex
+    other_project = project + "_other"
+    route = "/api/platform/preferences"
+    defaults = {
+        "locale": "en",
+        "theme": "system",
+        "density": "comfortable",
+        "navigation": "expanded",
+    }
+    token = "test-token"
+    headers = {"Authorization": f"Bearer {token}"}
+
+    def client(engine, name, *, authenticated=True):
+        return httpx.AsyncClient(
+            transport=httpx.ASGITransport(
+                app=create_app(
+                    token,
+                    store=PlatformStore(engine, name),
+                    deployment=Deployment(project=name, sources={}),
+                )
+            ),
+            base_url="http://localhost",
+            headers=headers if authenticated else {},
+        )
+
+    engine = database_engine(url)
+    restarted = database_engine(url)
+    migrated = False
+    try:
+        migrate(engine)
+        migrated = True
+        async with client(engine, project, authenticated=False) as anonymous:
+            assert (
+                await anonymous.patch(route, json={"theme": "dark"})
+            ).status_code == 401
+
+        async with client(engine, project) as first:
+            initial = (await first.get(route)).raise_for_status().json()
+            assert initial == {"scope": "project", "preferences": defaults}
+            for invalid in (
+                {"theme": "invalid"},
+                {"default_profile_id": str(uuid4())},
+                {"locale": None},
+                {"token": "ignored"},
+            ):
+                assert (await first.patch(route, json=invalid)).status_code == 422
+            for response in await asyncio.gather(
+                first.patch(route, json={"theme": "dark", "navigation": "collapsed"}),
+                first.patch(route, json={"locale": "zh-CN", "density": "compact"}),
+            ):
+                response.raise_for_status()
+
+        async with client(restarted, project) as second:
+            restored = (await second.get(route)).raise_for_status().json()
+            assert restored == {
+                "scope": "project",
+                "preferences": {
+                    "locale": "zh-CN",
+                    "theme": "dark",
+                    "density": "compact",
+                    "navigation": "collapsed",
+                },
+            }
+
+        async with client(restarted, other_project) as other:
+            assert (await other.get(route)).raise_for_status().json() == initial
+    finally:
+        if migrated:
+            with engine.begin() as connection:
+                connection.execute(
+                    preferences.delete().where(
+                        preferences.c.project.in_([project, other_project])
+                    )
+                )
+        engine.dispose()
+        restarted.dispose()
+
+
+@pytest.mark.asyncio
+async def test_migrate_and_preserve_source_revisions_across_server_restart(
+    monkeypatch, database_url
+):
+    url = database_url
     deployment = Deployment.model_validate(
         {
             "project": "source_" + uuid4().hex,
@@ -40,7 +169,7 @@ async def test_migrate_and_preserve_source_revisions_across_server_restart(monke
             },
         }
     )
-    first = postgres_engine(url)
+    first = database_engine(url)
     try:
         migrate(first)
         store = PlatformStore(first, deployment.project)
@@ -134,7 +263,7 @@ async def test_migrate_and_preserve_source_revisions_across_server_restart(monke
     finally:
         first.dispose()
 
-    second = postgres_engine(url)
+    second = database_engine(url)
     try:
         migrate(second)
         reopened = PlatformStore(second, deployment.project)
@@ -193,10 +322,10 @@ def _attempt() -> AttemptSpec:
 
 
 @pytest.fixture
-def run_stores():
-    url = os.environ["TRIBUTO_TEST_PLATFORM_POSTGRES"]
+def run_stores(database_url):
+    url = database_url
     project = f"training_{uuid4().hex}"
-    first, second = postgres_engine(url), postgres_engine(url)
+    first, second = database_engine(url), database_engine(url)
     try:
         migrate(first)
         yield (
@@ -206,6 +335,72 @@ def run_stores():
     finally:
         first.dispose()
         second.dispose()
+
+
+def test_demo_is_repeatable_and_isolated_from_real_runs(run_stores):
+    store, _ = run_stores
+    seed_demo(store.engine)
+    seed_demo(store.engine)
+    days = demo_activity(store.engine, 30)
+    assert len(days) == 30
+    assert demo_activity(store.engine, 7) == days[-7:]
+    assert sum(sum(day["training"].values()) for day in days) == 120
+    assert sum(sum(day["prediction"].values()) for day in days) == 200
+    assert len({key for day in days for key in day["algorithms"]}) == 9
+    assert not store.list()
+
+
+@pytest.mark.asyncio
+async def test_overview_counts_latest_attempt_by_project_and_local_day(run_stores):
+    store, _ = run_stores
+    platform = PlatformStore(store.engine, store.project)
+    prediction = RunStore(platform, kind="prediction")
+    run_id = store.create(uuid4(), "train", "a" * 64, {}, _attempt())
+    store.cancel(run_id)
+    store.retry(run_id, _attempt())
+    prediction_id = prediction.create(
+        uuid4(), "predict", "b" * 64, {"kind": "prediction"}, _attempt()
+    )
+    prediction.cancel(prediction_id)
+    other = RunStore(PlatformStore(store.engine, store.project + "_other"))
+    other.create(uuid4(), "train", "c" * 64, {}, _attempt())
+    with store.engine.begin() as connection:
+        connection.execute(
+            runs.update()
+            .where(runs.c.project == store.project, runs.c.id == prediction_id)
+            .values(created_at=datetime.now(UTC) - timedelta(days=10))
+        )
+
+    app = create_app(
+        "test-token",
+        store=platform,
+        deployment=Deployment(project=store.project, sources={}),
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),
+        base_url="http://localhost",
+        headers={"Authorization": "Bearer test-token"},
+    ) as client:
+        route = "/api/platform/overview"
+        week = (await client.get(route)).raise_for_status().json()
+        assert len(week) == 7
+        assert [day["training"] for day in week if day["training"]] == [
+            {"in_progress": 1}
+        ]
+        assert not any(day["prediction"] for day in week)
+        month = (
+            (await client.get(route, params={"days": 30, "timezone": "Asia/Shanghai"}))
+            .raise_for_status()
+            .json()
+        )
+        assert len(month) == 30
+        assert [day["prediction"] for day in month if day["prediction"]] == [
+            {"cancelled": 1}
+        ]
+        assert (await client.get(route, params={"days": 8})).status_code == 422
+        assert (
+            await client.get(route, params={"timezone": "Invalid/Zone"})
+        ).status_code == 422
 
 
 def test_concurrent_create_and_claim_are_idempotent(run_stores):
@@ -248,7 +443,7 @@ def test_restart_preserves_intent_and_fences_expired_claim(run_stores):
         connection.execute(
             attempts.update()
             .where(attempts.c.project == first.project, attempts.c.id == attempt.id)
-            .values(lease_until=sa.func.now() - timedelta(seconds=1))
+            .values(lease_until=datetime.now(UTC) - timedelta(seconds=1))
         )
     assert not first.holds_claim(original)
     restored = restarted.claim(duration)

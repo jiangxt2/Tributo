@@ -53,6 +53,7 @@ config
 ConfigDict
 configs
 ConnectorX
+Covertype
 cpus
 CSV
 CsvSourceConfig

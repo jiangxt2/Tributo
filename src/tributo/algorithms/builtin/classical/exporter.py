@@ -138,6 +138,7 @@ def export_sklearn_model(
         source,
         BundleOutputConfig(
             bundle_uri=bundle_uri,
+            storage_profile=output.get("storage_profile"),
             request_id=run_id,
             run_id=run_id,
             targets=[

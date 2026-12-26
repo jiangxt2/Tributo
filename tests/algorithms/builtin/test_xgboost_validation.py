@@ -942,6 +942,10 @@ def test_explicit_onnx_task_preserves_multiclass_and_regression(
         ),
         run_id="task-parity",
     )
+    manifest = BundleReader().read_manifest(result.outputs["bundle_uri"])
+    assert manifest.source_info.task_type == (
+        "classification" if classification else "regression"
+    )
     ref = BundleRef(
         canonical_uri=result.outputs["bundle_uri"],
         bundle_id=result.outputs["bundle_id"],

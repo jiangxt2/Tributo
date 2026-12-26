@@ -140,6 +140,7 @@ def _bundle_result(
         source,
         BundleOutputConfig(
             bundle_uri=bundle_uri,
+            storage_profile=output.get("storage_profile"),
             request_id=run_id,
             run_id=run_id,
             targets=[

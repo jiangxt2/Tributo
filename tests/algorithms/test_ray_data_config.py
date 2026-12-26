@@ -154,3 +154,23 @@ def test_exact_coverage_uses_current_context_for_unspecified_dataset(
     assert train.context.execution_options.preserve_order is False
     assert validation.context.execution_options.preserve_order is True
     assert validation.context.execution_options.exclude_resources.cpu == 2
+
+
+def test_rebalanced_torch_can_request_validation_without_train() -> None:
+    from tributo.integrations.algorithm_runtimes.ray_data_config import (
+        TorchRoleDataConfig,
+    )
+
+    config = TorchRoleDataConfig(
+        {
+            role: SimpleNamespace(mode="split_exact")
+            for role in ("train", "val", "test")
+        },
+        train_shards=(_Dataset(), _Dataset()),
+    )
+    for role in ("train", "val", "test"):
+        shards = config.configure({role: _Dataset()}, 2, None, None)
+        assert shards == [
+            {role: "replicated" if role == "train" else f"iterator-{rank}"}
+            for rank in range(2)
+        ]

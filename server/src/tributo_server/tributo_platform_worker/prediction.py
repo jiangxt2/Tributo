@@ -4,6 +4,7 @@ import hashlib
 import os
 from pathlib import Path
 from tempfile import NamedTemporaryFile
+from time import monotonic
 from typing import Literal
 from uuid import UUID, uuid4
 
@@ -21,14 +22,24 @@ from tributo.inference.contracts import (
     ResultSinkReceipt,
 )
 
-from .contracts import PlatformModel, RuntimeProfile, read_deployment
+from .contracts import PlatformModel, RuntimeProfile, credentials, read_deployment
+from .destinations import Delivery, Destination, deliver
+from .events import Level, event, trace
 from .training import Digest, verify_worker_target
 
 REQUEST_ENV = "TRIBUTO_PLATFORM_PREDICTION_REQUEST"
 
 
 class PredictionExecution(PlatformModel):
+    destination: Destination | None = None
     kind: Literal["prediction"] = "prediction"
+    log_level: Level = "INFO"
+    algorithm: str | None = None
+    task_type: str | None = None
+    label_column: str | None = None
+    example: bool = False
+    example_dataset: Literal["Covertype", "Criteo Uplift"] | None = None
+    class_prior: float | None = None
     version: Literal[1] = 1
     project: str
     run_id: UUID
@@ -40,6 +51,8 @@ class PredictionExecution(PlatformModel):
     model_version: UUID
     bundle_id: str
     request: InferenceRequest
+    credential_ref: str | None = None
+    dataset_revision: UUID | None = None
 
     @property
     def model_digest(self) -> str | None:
@@ -64,6 +77,7 @@ class PredictionManifest(PlatformModel):
 
 
 class PredictionReceipt(PlatformModel):
+    delivery: Delivery | None = None
     version: Literal[1] = 1
     run_id: UUID
     attempt_id: UUID
@@ -76,6 +90,7 @@ class PredictionReceipt(PlatformModel):
     status: Literal["succeeded", "failed", "cancelled"]
     sink: ResultSinkReceipt | None = None
     fragments_sha256: Digest | None = None
+    evaluation: dict | None = None
     diagnostic: str | None = None
 
 
@@ -187,16 +202,25 @@ class LocalParquetResultSink:
     api_version = 1
     sink_id = "parquet-v1"
 
+    def __init__(self, destination: Destination | None = None):
+        self.destination = destination
+        self.delivery: Delivery | None = None
+
     def write(
         self, dataset, request, *, run_id: str, plan_digest: str
     ) -> ResultSinkReceipt:
         if not isinstance(request, ParquetResultSinkRequest):
             raise ValueError("Expected the built-in Parquet result configuration.")
         directory = Path(request.uri)
+        event("write")
         writer = LocalParquetDatasink(directory, request.compression)
         dataset.write_datasink(writer)
         manifest = writer.manifest.model_dump_json()
         _commit(directory / "fragments.json", manifest)
+        if self.destination:
+            event("external")
+            self.delivery = deliver(self.destination, directory, writer.manifest)
+            event("delivered", self.delivery.rows)
         return ResultSinkReceipt(
             sink_id=self.sink_id,
             result_id=hashlib.sha256(manifest.encode()).hexdigest(),
@@ -207,6 +231,11 @@ class LocalParquetResultSink:
 
 def main() -> int:
     execution = PredictionExecution.model_validate_json(os.environ[REQUEST_ENV])
+    from tributo._common.logging import configure_logging
+
+    configure_logging(level=execution.log_level)
+    event("predict")
+    event("actors", execution.request.execution.concurrency, "DEBUG")
     deployment = read_deployment(os.environ["TRIBUTO_PLATFORM_CONFIG"])
     verify_worker_target(execution, deployment)
     directory = execution.output
@@ -219,6 +248,13 @@ def main() -> int:
     ray.init(address="auto")
     fields = {}
     try:
+        if execution.credential_ref:
+            # This Ray job owns the process. Resolve only here, after transport.
+            auth = credentials(execution.credential_ref)
+            dialect = execution.request.input.source.dialect
+            prefix = f"TRIBUTO_{dialect.upper()}"
+            os.environ[prefix + "_USER"] = auth.username
+            os.environ[prefix + "_PASSWORD"] = auth.password.get_secret_value()
         plan = resolve_inference(execution.request)
         if (plan.run_id, plan.attempt_id, plan.submission_id) != (
             str(execution.run_id),
@@ -226,19 +262,46 @@ def main() -> int:
             execution.submission_id,
         ):
             raise ValueError("The SDK resolved a different prediction identity.")
-        result = run_resolved_inference(plan, sink=LocalParquetResultSink())
+        event("loaded")
+        if execution.request.preprocessing:
+            event("preprocess")
+        event("batch")
+        started = monotonic()
+        sink = LocalParquetResultSink(execution.destination)
+        result = run_resolved_inference(plan, sink=sink)
         status = result.status
         fields = {
             "bundle_id": result.bundle_id,
             "manifest_sha256": result.manifest_sha256,
             "sdk_plan_digest": result.plan_digest,
             "sink": result.sink_receipt,
+            "delivery": sink.delivery,
         }
         if status == "succeeded":
+            seconds = monotonic() - started
             fields["fragments_sha256"] = _digest(directory / "fragments.json")
+            manifest = PredictionManifest.model_validate_json(
+                (directory / "fragments.json").read_bytes()
+            )
+            event("rows", manifest.rows)
+            event("fragments", len(manifest.fragments), "DEBUG")
+            try:
+                from .evaluation import summarize
+
+                event("evaluation")
+                fields["evaluation"] = summarize(execution, manifest, seconds)
+            except Exception:
+                # A metrics failure must not invalidate a committed result.
+                event("skipped", level="WARNING")
+                fields["evaluation"] = {
+                    "seconds": seconds,
+                    "throughput": manifest.rows / max(seconds, 1e-6),
+                    "unavailable": True,
+                }
         elif result.failure is not None:
             fields["diagnostic"] = f"Prediction failed during {result.failure.phase}."
     except Exception as error:
+        trace(error)
         status = "failed"
         fields = {
             "diagnostic": f"Prediction could not complete ({type(error).__name__})."
@@ -252,6 +315,9 @@ def main() -> int:
         status=status,
         **fields,
     )
+    if status == "failed":
+        event("failure", level="ERROR")
+    event("published")
     _commit(directory / "receipt.json", receipt.model_dump_json())
     return 0 if status == "succeeded" else 1
 

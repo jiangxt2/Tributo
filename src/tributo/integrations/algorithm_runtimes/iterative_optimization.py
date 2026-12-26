@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import tempfile
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, replace
@@ -621,6 +622,14 @@ class RayIterativeOptimizationRuntime:
                     coordinator.apply.remote(merged_ref, round_index)
                 )
                 state_digest = last_summary.state_digest
+                for metric in ("loss", "inertia", "gradient_norm"):
+                    if metric in last_summary.metrics:
+                        logging.getLogger(__name__).info(
+                            "Optimization round %d %s=%g",
+                            round_index + 1,
+                            metric,
+                            last_summary.metrics[metric],
+                        )
                 if progress_reporter is not None:
                     progress_reporter.after_round(
                         last_summary.metrics,

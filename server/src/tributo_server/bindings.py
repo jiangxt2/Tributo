@@ -3,7 +3,8 @@
 from typing import Any
 
 from tributo.algorithms.api import InputBinding, InputBindingSet
-from tributo.algorithms.builtin.xgboost.contracts import XGBoostInputValidator
+from tributo.algorithms.core.contracts import validate_contract_value
+from tributo.config import AlgorithmInputConfig
 from tributo.exceptions import TributoError
 
 from . import catalog
@@ -50,6 +51,111 @@ def _numeric(type_name: str) -> bool:
     return base in _NUMERIC_TYPES
 
 
+def validate_training_inputs(
+    algorithm: str, bindings: list[InputBinding], config: dict[str, Any]
+) -> dict[str, Any]:
+    registration = catalog.default_fit(algorithm)
+    spec = catalog.training_spec(registration) if registration else None
+    if registration is None or spec is None:
+        raise PlatformError(
+            "The selected algorithm cannot train on this platform.", 422
+        )
+    names = {item.name for item in bindings}
+    allowed = {role.name for role in spec.roles}
+    required = {role.name for role in spec.roles if role.required} | {"train"}
+    if not required <= names <= allowed:
+        raise PlatformError("The input roles do not match the selected algorithm.", 422)
+    try:
+        inputs = InputBindingSet(bindings=tuple(bindings))
+        payload = inputs.descriptor_payload()
+        if registration.contract_bindings is not None:
+            # Only mapping metadata is available before the worker resolves the sources.
+            validate_contract_value(
+                registration.contract_bindings.input,
+                {
+                    **payload,
+                    "descriptors": {
+                        item.name: item.descriptor_payload() for item in bindings
+                    },
+                },
+            )
+    except (ValueError, TributoError):
+        raise PlatformError(
+            "Training requires valid role, feature order, and label mappings.", 422
+        ) from None
+
+    if not config:
+        return payload
+    if not catalog.validate(registration, config).valid:
+        raise PlatformError("The SDK rejected the algorithm configuration.", 422)
+    train = inputs.primary
+    features = list(train.feature_names)
+    data = config.get("data", {})
+    if spec.column_mapping == "data":
+        if (
+            data.get("label_col") != train.label_name
+            or data.get("feature_columns", features) != features
+        ):
+            raise PlatformError(
+                "Mapped columns must match data.label_col and data.feature_columns.",
+                422,
+            )
+    elif spec.column_mapping == "treatment":
+        columns = data.get("feature_columns")
+        if (
+            not isinstance(columns, list)
+            or not all(isinstance(column, str) for column in columns)
+            or not isinstance(data["identity_col"], str)
+            or not isinstance(data["treatment_col"], str)
+            or set(features) != {*columns, data["identity_col"], data["treatment_col"]}
+            or train.label_name != data["outcome_col"]
+        ):
+            raise PlatformError(
+                "Mapped columns must match the X-Learner configuration.", 422
+            )
+    elif spec.column_mapping == "feature_count":
+        expected = config.get(
+            "feature_count", len(features) if algorithm == "kmeans" else 2
+        )
+        if expected != len(features):
+            raise PlatformError("feature_count must match the training features.", 422)
+    elif spec.column_mapping == "input_features":
+        model = config.get("model", {})
+        if not isinstance(model, dict) or model.get("input_features", 4) != len(
+            features
+        ):
+            raise PlatformError(
+                "model.input_features must match the training features.", 422
+            )
+    if (
+        algorithm == "xgboost"
+        and config.get("training", {}).get("early_stopping_rounds") is not None
+        and "validation" not in names
+    ):
+        raise PlatformError("XGBoost early stopping requires a validation dataset.")
+    return payload
+
+
+def validate_sdk_inputs(
+    algorithm: str, inputs: dict[str, AlgorithmInputConfig], config: dict[str, Any]
+) -> None:
+    try:
+        bindings = [
+            InputBinding(
+                name=role,
+                resolver_id="tributo.platform.sdk",
+                reference=role,
+                feature_names=tuple(item.features),
+                label_name=item.label,
+                sample_weight_name=item.sample_weight,
+            )
+            for role, item in inputs.items()
+        ]
+    except (ValueError, TributoError):
+        raise PlatformError("Invalid SDK training inputs.", 422) from None
+    validate_training_inputs(algorithm, bindings, config)
+
+
 def validate_binding(
     request: BindingInput, datasets: dict[str, DatasetRevision]
 ) -> dict[str, Any]:
@@ -84,7 +190,9 @@ def validate_binding(
                 )
             projected = (*mapping.features, mapping.identity, mapping.treatment)
             numeric = (*mapping.features, mapping.treatment, mapping.label)
-        elif request.workflow == "xgboost":
+        elif request.workflow != "prediction":
+            if mapping.identity or mapping.treatment:
+                raise PlatformError("Unexpected identity or treatment mapping.", 422)
             numeric = (*mapping.features, *((mapping.label,) if mapping.label else ()))
         else:
             if mapping.label or mapping.treatment:
@@ -108,41 +216,4 @@ def validate_binding(
 
     if request.workflow == "prediction":
         return {"primary_role": "test", "bindings": [validated[0].descriptor_payload()]}
-    try:
-        binding = InputBindingSet(bindings=tuple(validated)).descriptor_payload()
-        if request.workflow == "xgboost":
-            XGBoostInputValidator().validate(binding)
-    except (ValueError, TributoError):
-        raise PlatformError(
-            "Training requires valid role, feature order, and label mappings."
-        ) from None
-
-    registration = catalog.default_fit(request.workflow)
-    if registration is None:
-        raise PlatformError("The algorithm is unavailable in this SDK.")
-    config = request.configuration
-    if config:
-        result = catalog.validate(registration, config)
-        if not result.valid:
-            raise PlatformError("The SDK rejected the algorithm configuration.")
-        train = request.roles["train"]
-        data = config.get("data", {})
-        expected: dict[str, Any] = {"feature_columns": list(train.features)}
-        if request.workflow == "xgboost":
-            expected["label_col"] = train.label
-        else:
-            expected.update(
-                identity_col=train.identity,
-                treatment_col=train.treatment,
-                outcome_col=train.label,
-            )
-        for field, value in expected.items():
-            if field in data and data[field] != value:
-                raise PlatformError(f"Mapped columns must match data.{field}.")
-        if (
-            request.workflow == "xgboost"
-            and config.get("training", {}).get("early_stopping_rounds") is not None
-            and "validation" not in request.roles
-        ):
-            raise PlatformError("XGBoost early stopping requires a validation dataset.")
-    return binding
+    return validate_training_inputs(request.workflow, validated, request.configuration)

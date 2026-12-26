@@ -3,26 +3,36 @@
 import hashlib
 import json
 from collections.abc import Callable, Mapping
+from copy import deepcopy
 from typing import Any, Literal
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Query
 from pydantic import Field
+from ray.dashboard.modules.job.pydantic_models import JobDetails
 
 from tributo._common.submission_id import generate_submission_id
+from tributo.algorithms import validate_worker_environment
 from tributo.algorithms.api.models import (
     _credential_paths as _algorithm_credential_paths,
 )
 from tributo.config import AlgorithmInputConfig
 from tributo.data.refs import _credential_paths as _data_credential_paths
+from tributo.exceptions import TributoError
 
 from . import catalog
-from .bindings import validate_binding
-from .platform_probe import ProbeClient
+from .analytics import dataset_names, effective_parameters, training_summaries
+from .bindings import validate_binding, validate_sdk_inputs
+from .connections import Selection, resolve_selection
+from .dataset_library import DatasetRole, check_fields, check_types, resolve_dataset
+from .model_api import validate_model_destination
+from .monitoring import attempt_logs, metric_history, recorded_points, recorded_series
+from .platform_probe import ProbeClient, local_result_cluster
 from .platform_store import PlatformStore
 from .run_store import AttemptSpec, RunStore
 from .training_controller import owns_job
 from .tributo_platform_worker.contracts import (
+    AlgorithmName,
     BindingInput,
     DatasetInput,
     DatasetRevision,
@@ -32,23 +42,34 @@ from .tributo_platform_worker.contracts import (
     PlatformModel,
     RuntimeProfile,
     SourceRevision,
-)
-from .tributo_platform_worker.training import (
-    LOG_EVENTS,
-    LOG_PREFIX,
-    Algorithm,
-    TrainingExecution,
-    TrainingInput,
     TrainingRole,
 )
+from .tributo_platform_worker.events import Level
+from .tributo_platform_worker.training import (
+    GRIDS,
+    TrainingExecution,
+    TrainingInput,
+)
+
+
+class ConnectedInput(PlatformModel):
+    connection: Selection
+    features: list[str] = Field(min_length=1)
+    label: str | None = None
+    sample_weight: str | None = None
 
 
 class TrainingRequest(PlatformModel):
     version: Literal[1] = 1
     request_key: Name
+    log_level: Level = "INFO"
+    example: bool = Field(default=False, strict=True)
+    tune: bool = Field(default=False, strict=True)
     binding_revision: UUID | None = None
-    algorithm: Algorithm | None = None
-    sdk_inputs: dict[TrainingRole, AlgorithmInputConfig] | None = None
+    algorithm: AlgorithmName | None = None
+    sdk_inputs: (
+        dict[TrainingRole, AlgorithmInputConfig | ConnectedInput | DatasetRole] | None
+    ) = None
     profile_revision: UUID
     config: dict[str, Any]
     workers: int = Field(gt=0, le=1024)
@@ -76,7 +97,12 @@ def _check_client_config(config: dict[str, Any]) -> None:
 def _digest(request: TrainingRequest) -> str:
     try:
         payload = json.dumps(
-            request.model_dump(mode="json", exclude={"request_key"}),
+            request.model_dump(
+                mode="json",
+                exclude={"request_key"}
+                | ({"log_level"} if request.log_level == "INFO" else set())
+                | {key for key in ("example", "tune") if not getattr(request, key)},
+            ),
             sort_keys=True,
             separators=(",", ":"),
             allow_nan=False,
@@ -90,22 +116,95 @@ def _digest(request: TrainingRequest) -> str:
     return hashlib.sha256(payload).hexdigest()
 
 
-def _attempt_view(row: Mapping[str, Any]) -> dict[str, Any]:
+def _attempt_view(row: Mapping[str, Any], platform: PlatformStore) -> dict[str, Any]:
+    history = metric_history(platform, row["id"], row.get("monitor"))
     execution = TrainingExecution.model_validate(row["execution"])
     output = execution.config.get("output", {})
     ray = execution.config.get("ray", {})
+    effective = effective_parameters(
+        execution.config, (row["receipt"] or {}).get("tuning")
+    )
+    model = effective.get("model", {})
+    training = effective.get("training", {})
     return {
         "id": row["id"],
         "number": row["number"],
         "submission_id": row["submission_id"],
         "state": row["state"],
         "cancel_requested": row["cancel_requested_at"] is not None,
+        "log_level": execution.log_level,
         "diagnostic": row["diagnostic"],
         "first_error": row["first_error"],
         "stages": row["stages"],
         "bundle_root": output.get("bundle_uri"),
-        "storage_path": ray.get("storage_path"),
+        "storage_path": ray.get("storage_path") if isinstance(ray, dict) else None,
         "receipt": row["receipt"],
+        "series": recorded_series(history),
+        "metric_points": recorded_points(history),
+        "example": execution.example,
+        "example_dataset": execution.example_dataset,
+        "algorithm": execution.algorithm,
+        "dataset_revision": execution.dataset_revisions.get("train")
+        or (
+            execution.inputs["train"].mapping.revision
+            if "train" in execution.inputs
+            else None
+        ),
+        "configuration_json": json.dumps(
+            execution.config, ensure_ascii=False, indent=2
+        ),
+        "profile": execution.profile.model_dump(
+            mode="json", include={"name", "revision", "kind"}
+        ),
+        "comparison": {
+            "algorithm": execution.algorithm,
+            "objective": model.get("objective") if isinstance(model, dict) else None,
+            "rounds": training.get("num_rounds")
+            if isinstance(training, dict)
+            else None,
+            "workers": execution.workers,
+            "cpus_per_worker": execution.cpus_per_worker,
+            "input_revisions": {
+                **execution.dataset_revisions,
+                **{
+                    role: bound.mapping.revision
+                    for role, bound in execution.inputs.items()
+                },
+            },
+        },
+    }
+
+
+def _run_draft(row: Mapping[str, Any], request: Mapping[str, Any]) -> dict[str, Any]:
+    execution = TrainingExecution.model_validate(row["execution"])
+    configuration = deepcopy(execution.config)
+    for section, field in (("output", "bundle_uri"), ("ray", "storage_path")):
+        occurrence = configuration.get(section)
+        if isinstance(occurrence, dict):
+            occurrence.pop(field, None)
+    return {
+        "algorithm": execution.algorithm,
+        "example": execution.example,
+        "log_level": execution.log_level,
+        "tune": execution.tune,
+        "grid": GRIDS.get(execution.algorithm) if execution.example else None,
+        "configuration_json": json.dumps(configuration, ensure_ascii=False, indent=2),
+        "binding_revision": request.get("binding_revision"),
+        "profile_revision": execution.profile.revision,
+        "workers": execution.workers,
+        "cpus_per_worker": execution.cpus_per_worker,
+        "roles": {
+            role: bound.mapping.model_dump(mode="json")
+            for role, bound in execution.inputs.items()
+        },
+        "sdk_inputs_json": json.dumps(
+            request.get("sdk_inputs")
+            or execution.model_dump(mode="json", include={"sdk_inputs"})["sdk_inputs"],
+            ensure_ascii=False,
+            indent=2,
+        )
+        if execution.sdk_inputs is not None
+        else None,
     }
 
 
@@ -115,13 +214,27 @@ def training_routes(
     source: Callable[[UUID], SourceRevision],
     dataset: Callable[[UUID], DatasetRevision],
     resolve_profile: Callable[[UUID], RuntimeProfile],
+    start_runtime: Callable[[], None] | None = None,
+    manual_connections: bool = False,
 ) -> APIRouter:
     router = APIRouter(prefix="/runs")
     store = RunStore(platform)
 
-    def prepare(run_id: UUID, body: TrainingRequest, digest: str) -> AttemptSpec:
+    def validate_request(
+        body: TrainingRequest,
+    ) -> tuple[
+        str,
+        dict[str, TrainingInput],
+        RuntimeProfile,
+        dict[str, AlgorithmInputConfig],
+        dict[str, str],
+        dict[str, Any] | None,
+    ]:
         _check_client_config(body.config)
         inputs: dict[TrainingRole, TrainingInput] = {}
+        sdk_inputs: dict[str, AlgorithmInputConfig] = {}
+        credential_refs: dict[str, str] = {}
+        preprocessing = None
         algorithm = body.algorithm
         if body.binding_revision is not None:
             if body.sdk_inputs is not None:
@@ -134,7 +247,7 @@ def training_routes(
                     "configuration": body.config,
                 }
             )
-            if binding.workflow not in ("xgboost", "x_learner") or (
+            if binding.workflow == "prediction" or (
                 algorithm is not None and algorithm != binding.workflow
             ):
                 raise PlatformError(
@@ -155,22 +268,149 @@ def training_routes(
                     mapping=binding.roles[role],
                 )
                 for role, item in revisions.items()
-                if role in ("train", "validation")
             }
         elif algorithm is None or not body.sdk_inputs or "train" not in body.sdk_inputs:
             raise PlatformError(
                 "Choose a training algorithm and provide SDK train inputs.", 422
             )
         else:
-            registration = catalog.default_fit(algorithm)
-            if (
-                registration is None
-                or not catalog.validate(registration, body.config).valid
+            for role, item in sorted(
+                body.sdk_inputs.items(), key=lambda pair: pair[0] != "train"
+            ):
+                if isinstance(item, (ConnectedInput, DatasetRole)):
+                    if isinstance(item, DatasetRole):
+                        row, ingestion, ref = resolve_dataset(
+                            platform,
+                            deployment,
+                            item.dataset_revision,
+                            manual=manual_connections,
+                        )
+                        data = body.config.get("data", {})
+                        extra = (
+                            [data.get("identity_col"), data.get("treatment_col")]
+                            if algorithm == "x_learner" and isinstance(data, dict)
+                            else []
+                        )
+                        features = [col for col in item.features if col not in extra]
+                        check_fields(
+                            row,
+                            features,
+                            [item.label, item.sample_weight, *extra],
+                            preprocessing,
+                        )
+                        check_types(row, [item.label, item.sample_weight, *extra[1:]])
+                        if role == "train":
+                            preprocessing = row["preprocessing"]
+                        elif (
+                            row["preprocessing"]
+                            and row["preprocessing"] != preprocessing
+                        ):
+                            raise PlatformError(
+                                "Validation must use the training feature pipeline.",
+                                422,
+                            )
+                    else:
+                        ingestion, ref = resolve_selection(
+                            platform, deployment, item.connection
+                        )
+                    try:
+                        sdk_inputs[role] = AlgorithmInputConfig(
+                            ingestion=ingestion,
+                            features=item.features,
+                            label=item.label,
+                            sample_weight=item.sample_weight,
+                        )
+                    except ValueError:
+                        raise PlatformError(
+                            "Check feature and label columns.", 422
+                        ) from None
+                    if ref:
+                        credential_refs[role] = ref
+                else:
+                    sdk_inputs[role] = item
+            if preprocessing and any(
+                x.features != sdk_inputs["train"].features for x in sdk_inputs.values()
             ):
                 raise PlatformError(
-                    "The SDK rejected the algorithm configuration.", 422
+                    "Use the same ordered features for every role.", 422
                 )
+            validate_sdk_inputs(algorithm, sdk_inputs, body.config)
+        registration = catalog.default_fit(algorithm)
+        spec = catalog.training_spec(registration) if registration else None
+        if registration is None or spec is None:
+            raise PlatformError(
+                "The selected algorithm cannot train on this platform.", 422
+            )
+        if (
+            preprocessing
+            and (
+                spec.column_mapping == "input_features"
+                or (
+                    spec.column_mapping == "feature_count"
+                    and (algorithm != "kmeans" or "feature_count" in body.config)
+                )
+            )
+            and any(step["name"] == "OneHotEncoder" for step in preprocessing["steps"])
+        ):
+            raise PlatformError(
+                "One-hot changes the model width. Use ordinal encoding for fixed-width models.",
+                422,
+            )
+        if (
+            not spec.min_workers <= body.workers <= spec.max_workers
+            or body.cpus_per_worker < spec.min_cpus
+        ):
+            raise PlatformError(
+                "The requested resources do not match the algorithm requirements.", 422
+            )
+        output = body.config.get("output")
+        if (
+            not isinstance(output, dict)
+            or not isinstance(output.get("bundle_uri"), str)
+            or not output["bundle_uri"].strip()
+        ):
+            raise PlatformError("Set output.bundle_uri for the training Bundle.", 422)
+        validate_model_destination(output["bundle_uri"], output.get("storage_profile"))
         profile = resolve_profile(body.profile_revision)
+        if body.example or body.tune:
+            from .examples import validate_example
+
+            if (
+                not body.example
+                or not start_runtime
+                or not deployment.prediction_output
+                or profile.kind != "local"
+            ):
+                raise PlatformError("Choose a local Studio example.", 422)
+            validate_example(
+                deployment.prediction_output.parent,
+                algorithm,
+                sdk_inputs,
+                body.config,
+                body.tune,
+            )
+        if start_runtime:
+            try:
+                validate_worker_environment(registration.environment)
+            except TributoError:
+                raise PlatformError(
+                    f"Check local Python and package requirements for {algorithm}.", 422
+                ) from None
+        return (
+            algorithm,
+            inputs,
+            profile,
+            sdk_inputs,
+            credential_refs,
+            preprocessing,
+        )
+
+    def prepare(run_id: UUID, body: TrainingRequest, digest: str) -> AttemptSpec:
+        algorithm, inputs, profile, sdk_inputs, credential_refs, preprocessing = (
+            validate_request(body)
+        )
+        if start_runtime:
+            start_runtime()
         target = deployment.clusters[profile.target]
         attempt_id = uuid4()
         submission_id = generate_submission_id(
@@ -183,6 +423,17 @@ def training_routes(
                 "The selected Ray cluster identity is unavailable.", 503
             ) from None
         execution = TrainingExecution(
+            example=body.example,
+            example_dataset=(
+                "Criteo Uplift"
+                if algorithm == "x_learner"
+                and body.config["data"]["outcome_col"] == "label"
+                else "Covertype"
+            )
+            if body.example
+            else None,
+            log_level=body.log_level,
+            tune=body.tune,
             project=deployment.project,
             run_id=run_id,
             attempt_id=attempt_id,
@@ -193,23 +444,41 @@ def training_routes(
             algorithm=algorithm,
             config=body.config,
             inputs=inputs,
-            sdk_inputs=body.sdk_inputs,
+            sdk_inputs=sdk_inputs or None,
+            credential_refs=credential_refs,
+            preprocessing=preprocessing,
+            dataset_revisions={
+                role: ref.dataset_revision
+                for role, ref in (body.sdk_inputs or {}).items()
+                if isinstance(ref, DatasetRole)
+            },
             workers=body.workers,
             cpus_per_worker=body.cpus_per_worker,
         )
         return AttemptSpec(attempt_id, submission_id, execution.model_dump(mode="json"))
 
-    @router.post("", status_code=202)
-    def submit(body: TrainingRequest) -> dict[str, UUID]:
+    def check_transport(body: TrainingRequest) -> None:
         _check_client_config(body.config)
         try:
             for item in (body.sdk_inputs or {}).values():
-                item.ingestion.source_json_for_remote_transport()
+                if isinstance(item, AlgorithmInputConfig):
+                    item.ingestion.source_json_for_remote_transport()
         except ValueError:
             raise PlatformError(
                 "Configure ingestion credentials in the runtime or a storage profile.",
                 422,
             ) from None
+
+    @router.post("/validate")
+    def preflight(body: TrainingRequest) -> dict[str, bool]:
+        check_transport(body)
+        _digest(body)
+        validate_request(body)
+        return {"valid": True}
+
+    @router.post("", status_code=202)
+    def submit(body: TrainingRequest) -> dict[str, UUID]:
+        check_transport(body)
         digest = _digest(body)
         existing = store.find_request(body.request_key, digest)
         if existing is not None:
@@ -222,56 +491,95 @@ def training_routes(
         return {"id": saved}
 
     @router.get("")
-    def history() -> list[dict[str, Any]]:
-        return [
-            {field: row[field] for field in ("id", "created_at", "state")}
-            for row in store.list()
-        ]
+    def history(
+        dataset_revision: UUID | None = None, offset: int = Query(0, ge=0)
+    ) -> list[dict[str, Any]]:
+        return training_summaries(
+            platform, store.list(dataset_revision=dataset_revision, offset=offset)
+        )
+
+    @router.get("/active")
+    def active():
+        return store.active()
 
     @router.get("/{run_id}")
     def detail(run_id: UUID) -> dict[str, Any]:
         run, attempts = store.read(run_id)
+        views = [_attempt_view(row, platform) for row in attempts]
+        dataset_names(platform, views)
         return {
             "id": run_id,
             "created_at": run["created_at"],
-            "attempts": [_attempt_view(row) for row in attempts],
+            "attempts": views,
         }
 
-    @router.get("/{run_id}/attempts/{attempt_id}/logs")
-    def logs(run_id: UUID, attempt_id: UUID) -> dict[str, Any]:
+    @router.get("/{run_id}/draft")
+    def copy_as_draft(run_id: UUID, attempt_id: UUID | None = None) -> dict[str, Any]:
+        run, attempts = store.read(run_id)
+        attempt = next(
+            (row for row in attempts if attempt_id is None or row["id"] == attempt_id),
+            None,
+        )
+        if attempt is None:
+            raise PlatformError("The selected Attempt was not found.", 404)
+        return _run_draft(attempt, run["request"])
+
+    def attempt_record(run_id: UUID, attempt_id: UUID) -> Mapping[str, Any]:
         _, attempts = store.read(run_id)
         matched = next(
             (attempt for attempt in attempts if attempt["id"] == attempt_id), None
         )
         if matched is None:
             raise PlatformError("The selected Attempt was not found.", 404)
-        diagnostics = [matched["diagnostic"]] if matched["diagnostic"] else []
-        execution = TrainingExecution.model_validate(matched["execution"])
+        return matched
+
+    def owned_job(row: Mapping[str, Any]) -> tuple[ProbeClient, JobDetails] | None:
+        execution = TrainingExecution.model_validate(row["execution"])
         target = deployment.clusters.get(execution.profile.target)
         if target is None or (target.instance, target.environment) != (
             execution.profile.instance,
             execution.profile.environment,
         ):
-            return {"available": False, "lines": diagnostics}
+            return None
         try:
             client = ProbeClient(target.dashboard)
-            if not owns_job(
-                client, execution, client.get_job_info(execution.submission_id)
-            ):
-                return {"available": False, "lines": diagnostics}
-            raw = client.get_job_logs(execution.submission_id)
+            info = client.get_job_info(execution.submission_id)
+            if owns_job(client, execution, info):
+                return client, info
         except Exception:
-            return {"available": False, "lines": diagnostics}
-        allowed = {LOG_PREFIX + event: event for event in LOG_EVENTS}
+            pass
+        return None
+
+    @router.get("/{run_id}/attempts/{attempt_id}/timing")
+    def timing(run_id: UUID, attempt_id: UUID) -> dict[str, Any]:
+        matched = attempt_record(run_id, attempt_id)
+        job = owned_job(matched)
+        info = job[1] if job else None
         return {
-            "available": True,
-            "lines": [allowed[line] for line in raw.splitlines() if line in allowed]
-            + diagnostics,
+            "started_ms": info.start_time
+            if info
+            else (matched.get("monitor") or {}).get("started_ms"),
+            "ended_ms": info.end_time
+            if info
+            else (matched.get("monitor") or {}).get("ended_ms"),
+            "cancel_requested_at": matched["cancel_requested_at"],
+            "confirmed_at": matched["check_after"]
+            if matched["state"] == "succeeded"
+            else None,
         }
 
+    @router.get("/{run_id}/attempts/{attempt_id}/logs")
+    def logs(
+        run_id: UUID,
+        attempt_id: UUID,
+        after: int = Query(0, ge=0),
+        limit: int = Query(500, ge=1, le=2000),
+    ) -> dict[str, Any]:
+        return attempt_logs(store, run_id, attempt_id, after, limit)
+
     @router.post("/{run_id}/cancel", status_code=202)
-    def cancel(run_id: UUID) -> dict[str, UUID]:
-        store.cancel(run_id)
+    def cancel(run_id: UUID, attempt_id: UUID | None = None) -> dict[str, UUID]:
+        store.cancel(run_id, attempt_id)
         return {"id": run_id}
 
     @router.post("/{run_id}/retry", status_code=202)
@@ -285,7 +593,12 @@ def training_routes(
 
     @router.post("/{run_id}/recheck-result", status_code=202)
     def recheck_result(run_id: UUID) -> dict[str, UUID]:
-        store.recheck_result(run_id)
+        store.recheck_result(
+            run_id,
+            local_cluster_id=local_result_cluster(deployment)
+            if start_runtime
+            else None,
+        )
         return {"id": run_id}
 
     return router
