@@ -5,7 +5,7 @@ starts Ray on demand. The built-in Covertype example needs no external services.
 
 ## Start Studio
 
-From the development checkout, use Python 3.12 or 3.13, uv and Node.js
+From the development checkout, use Python 3.12 or 3.13, uv and `Node.js`
 22.22.2 or a version supported by `studio/package.json`. Run from the
 repository root:
 
@@ -26,7 +26,7 @@ see previous runs after a restart.
    off for a single run. Check the parameters and select **Submit training**.
 3. In **Train**, inspect the loss curve and logs. After training succeeds,
    find the registered model in **Models** and select **Inference**.
-4. Keep the prefilled input and local Parquet output. Select **Check parameters**,
+4. Keep the default input and local Parquet output. Select **Check parameters**,
    then **Submit prediction**. Open **Preview results** to inspect the output.
 
 Training and inference use separate sets of 100,000 rows each. For your own data,

@@ -35,7 +35,7 @@ Ray workers.
 
 Studio requires the matching SDK and Server from the development tree.
 The 2.3.0 release above predates Studio. Use the `studio` extra with the
-algorithm you plan to run and build the web assets once with npm.
+algorithm you plan to run and build the web assets once with `npm`.
 See [Start Studio](../studio.md) for the commands.
 
 ```{toctree}
