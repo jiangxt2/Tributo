@@ -273,6 +273,43 @@ def test_pr_groups_ties_and_residual_sign():
 
 
 @pytest.mark.asyncio
+async def test_snapshot_limit_keeps_metrics_but_disables_ranking(analytics):
+    from tributo_server.analytics import _history
+
+    store, _ = analytics
+    version = uuid4()
+    snapshot = {"type": "iceberg", "snapshot_id": 42}
+    evaluation = {"evaluated": 10, "metrics": {"Accuracy": 0.8, "KS": 0.6}}
+    receipt = {
+        "status": "succeeded",
+        "model_version": str(version),
+        "evaluation": evaluation,
+        "sink": {"rows_written": 10},
+    }
+    keep = {"type": "filter_not_null", "column": "target"}
+    ids = []
+    for steps in ([keep], [keep, {"type": "limit", "count": 10}]):
+        _, attempt = record(
+            store,
+            {
+                "model_version": str(version),
+                "algorithm": "xgboost",
+                "dataset_revision": str(uuid4()),
+                "label_column": "target",
+                "request": {
+                    "input": {"source": snapshot, "transforms": {"steps": steps}}
+                },
+            },
+            receipt,
+        )
+        ids.append(attempt)
+    rows = {item["id"]: item for item in _history(store, version)}
+    assert rows[ids[0]]["benchmark"]
+    assert rows[ids[1]]["benchmark"] is None
+    assert rows[ids[1]]["metrics"] == evaluation["metrics"]
+
+
+@pytest.mark.asyncio
 async def test_fixed_test_split_is_comparable_only_with_full_coverage(analytics):
     from tributo_server.analytics import _history
 

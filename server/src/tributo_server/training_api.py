@@ -200,7 +200,12 @@ def _run_draft(row: Mapping[str, Any], request: Mapping[str, Any]) -> dict[str, 
         "example": execution.example,
         "log_level": execution.log_level,
         "tune": execution.tune,
-        "search": execution.search,
+        "search": {
+            **execution.search.model_dump(mode="json"),
+            "grid_json": json.dumps(execution.search.grid, allow_nan=False),
+        }
+        if execution.search
+        else None,
         "grid": GRIDS.get(execution.algorithm) if execution.example else None,
         "configuration_json": json.dumps(configuration, ensure_ascii=False, indent=2),
         "binding_revision": request.get("binding_revision"),

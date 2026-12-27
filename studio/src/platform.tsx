@@ -903,11 +903,12 @@ function RuntimeCheckPanel({ token, profile, datasets, initialDatasetRevision = 
         if (guided?.resources.grid) {
           request.example = true;
           request.tune = !!guided.resources.tune;
-        } else if (guided?.resources.search && training.inputMode !== "binding") {
-          request.search = searchBody(guided.resources.search);
         }
         const objects: Record<string, string> = { config: training.configuration };
         if (training.inputMode !== "binding") {
+          if (guided?.resources.search && !guided.resources.grid) {
+            objects.search = searchBody(guided.resources.search);
+          }
           if (!isConfigObject(training.sdkInputs)) throw new Error("Enter SDK inputs as a JSON object.");
           objects.sdk_inputs = training.sdkInputs;
         } else {

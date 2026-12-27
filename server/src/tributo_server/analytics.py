@@ -319,6 +319,7 @@ def _predictions(store: PlatformStore, version: UUID):
             _EXEC["request"]["input"]["source"]["snapshot_id"]
             .as_string()
             .label("snapshot"),
+            _EXEC["request"]["input"]["transforms"]["steps"].label("input_steps"),
             _RECEIPT["status"].as_string().label("status"),
             _RECEIPT["model_version"].as_string().label("receipt_version"),
             _RECEIPT["sink"]["rows_written"].as_numeric(20, 0).label("rows"),
@@ -382,6 +383,9 @@ def _benchmark(row, evaluation: dict, split=None) -> str | None:
     ):
         return f"split/{split['id']}/{task}/{row.label}/{row.rows}"
     if row.dataset_revision and row.snapshot and row.label:
+        # A pinned snapshot fixes the source, not the rows returned by Limit.
+        if any(step.get("type") == "limit" for step in row.input_steps or ()):
+            return None
         return f"{row.dataset_revision}/{row.snapshot}/{task}/{row.label}/{row.rows}"
     return None
 

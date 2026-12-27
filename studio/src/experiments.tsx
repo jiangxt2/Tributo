@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api, isConfigObject } from "./api";
+import { api, isConfigObject, jsonWithObject } from "./api";
 import { useStudioText } from "./preferences";
 
 type Group = {id:string; revision:string; name:string; runs:string[]; tags:string[]};
@@ -67,16 +67,18 @@ export function Experiments({token, selected, filter}:{
 }
 
 export type SearchDraft = {action:"fit"|"search"; grid:string; metric:string; mode:string; concurrency:number; seconds:string};
-export type SearchConfig = {action:SearchDraft["action"]; grid:Record<string,number[]>; metric?:string|null; mode?:string|null; concurrency:number; time_budget_s?:number|null};
+export type SearchConfig = {action:SearchDraft["action"]; grid:Record<string,number[]>; grid_json?:string; metric?:string|null; mode?:string|null; concurrency:number; time_budget_s?:number|null};
 export function restoreSearch(s?:SearchConfig|null): SearchDraft|undefined {
   if (!s) return undefined;
-  return {action:s.action,grid:JSON.stringify(s.grid),metric:s.metric??"",mode:s.mode??"",
+  return {action:s.action,grid:s.grid_json??JSON.stringify(s.grid),metric:s.metric??"",mode:s.mode??"",
     concurrency:s.concurrency,seconds:s.time_budget_s?.toString()??""};
 }
-export function searchBody(s:SearchDraft) {
+export function searchBody(s:SearchDraft): string {
   if(!isConfigObject(s.grid)) throw new Error("Enter a numeric grid as JSON.");
-  return {action:s.action, grid:JSON.parse(s.grid), metric:s.metric.trim()||null,
-    mode:s.mode||null, concurrency:s.concurrency, time_budget_s:s.seconds ? Number(s.seconds) : null};
+  return jsonWithObject({
+    action:s.action, metric:s.metric.trim()||null, mode:s.mode||null,
+    concurrency:s.concurrency, time_budget_s:s.seconds ? Number(s.seconds) : null,
+  }, "grid", s.grid);
 }
 export function SearchSettings({value,change,algorithm}:{
   value?:SearchDraft;change:(value?:SearchDraft)=>void;algorithm:string;

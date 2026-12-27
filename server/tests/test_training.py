@@ -554,6 +554,20 @@ def test_invalid_search_grids_fail_early(grid):
         Search(action="search", grid=grid)
 
 
+def test_unfinished_search_draft_preserves_large_integer_grid():
+    import json
+
+    grid = {"seed": [9007199254740992, 9007199254740993]}
+    job = _execution().model_copy(
+        update={
+            "algorithm": "kmeans",
+            "search": training.Search(action="search", grid=grid),
+        }
+    )
+    draft = training_api._run_draft({"execution": job.model_dump(mode="json")}, {})
+    assert json.loads(draft["search"]["grid_json"]) == grid
+
+
 def test_standalone_receipt_requires_selected_trial_without_bundle(monkeypatch):
     from tributo_server.tributo_platform_worker.training import Search
 

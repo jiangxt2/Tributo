@@ -327,7 +327,9 @@ Choose the evaluation dataset and run to inspect its recorded scores.
 Select two to four models and choose **Compare**. Studio highlights known
 quality metrics only for matching tasks, targets and complete evaluation
 sets on the same built-in split or the same dataset revision with a pinned
-Iceberg snapshot. Live inputs, incomplete samples and PU estimates remain
+Iceberg snapshot. An Iceberg input with a `Limit` transform can select
+different rows on each read, so Studio displays its scores without ranking
+the models. Live inputs, incomplete samples and PU estimates remain
 unranked. Training scores are separate from prediction evaluations.
 
 Use **Register model** to verify a local, mounted or S3 Bundle and read its signatures.

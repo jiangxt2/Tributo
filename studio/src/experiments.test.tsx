@@ -14,7 +14,7 @@ test("search mode is explicit and only numeric grids are offered",()=>{
   const change=vi.fn();
   render(<SearchSettings algorithm="xgboost" change={change}/>);
   fireEvent.change(screen.getByLabelText("Search workflow"),{target:{value:"search"}});
-  expect(searchBody(change.mock.calls[0][0])).toMatchObject({action:"search",grid:{"model.max_depth":[2,3]},concurrency:1});
+  expect(JSON.parse(searchBody(change.mock.calls[0][0]))).toMatchObject({action:"search",grid:{"model.max_depth":[2,3]},concurrency:1});
 });
 test("experiments load on demand and keep their run identity",async()=>{
   const filter=vi.fn();
@@ -50,6 +50,11 @@ test("reopening a changed experiment never saves stale edits with the new revisi
 });
 test("copying an unfinished search preserves the budget and action",()=>{
   const config={action:"search" as const,grid:{"model.max_depth":[2,3]},metric:"validation-logloss",mode:"min",concurrency:1,time_budget_s:60};
-  expect(searchBody(restoreSearch(config)!)).toEqual(config);
+  expect(JSON.parse(searchBody(restoreSearch(config)!))).toEqual(config);
   expect(restoreSearch(null)).toBeUndefined();
+});
+test("restoring a grid uses the original integers even when the parsed values coincide",()=>{
+  const grid_json='{"seed":[9007199254740992,9007199254740993]}';
+  const saved={action:"search" as const,grid:JSON.parse(grid_json),grid_json,concurrency:1};
+  expect(restoreSearch(saved)?.grid).toBe(grid_json);
 });
