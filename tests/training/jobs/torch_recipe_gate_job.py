@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import random
 import sys
+from dataclasses import replace
 from importlib.metadata import entry_points
 from pathlib import Path
+from typing import TYPE_CHECKING, cast
 
 import ray
 from ray.data import DataContext
@@ -18,6 +21,115 @@ from tests.training.jobs.distributed_algorithm_gate_job import (
     _stage_parquet,
 )
 
+if TYPE_CHECKING:
+    from tributo.algorithms.api import AlgorithmRegistration
+    from tributo.exporting.models import PluginLoadDiagnostic
+
+
+def _run_metric_recipe(root: Path, base: AlgorithmRegistration) -> dict[str, float]:
+    """Exercise Policy, Recipe, worker reduction and final metric delivery together."""
+    from tests.support import torch_recipe
+    from tributo.algorithms import build_algorithm_dispatcher
+    from tributo.algorithms.api import (
+        AlgorithmOperation,
+        AlgorithmRequest,
+        ExecutionProfile,
+        ExecutionRequest,
+        InputBinding,
+        QualifiedReference,
+        ResultPolicy,
+        TorchPolicy,
+    )
+    from tributo.algorithms.core import RayRuntimeManager
+    from tributo.algorithms.spi import InputExecutionContext, InputResolutionContext
+    from tributo.data import IngestionRequest, ParquetSourceConfig, ReadOptions
+    from tributo.integrations.algorithm_inputs import (
+        INGESTION_RESOLVER_ID,
+        IngestionInputInvocation,
+    )
+    from tributo.training.registry import get_execution_registry
+
+    # Register a second implementation without changing the external Wheel or
+    # its default, Bundle-producing implementation.
+    distribution = base.distribution_spec
+    assert distribution is not None and isinstance(distribution.policy, TorchPolicy)
+    scores = torch_recipe.StatefulMetricRecipe.scores
+    implementation = replace(
+        base.implementation,
+        implementation_id="example.torch_recipe.stateful_metrics",
+        implementation_ref=QualifiedReference.parse(
+            "tests.support.torch_recipe:StatefulMetricRecipe"
+        ),
+        code_digest=hashlib.sha256(
+            Path(torch_recipe.__file__).read_bytes()
+        ).hexdigest(),
+    )
+    registration = replace(
+        base,
+        implementation=implementation,
+        is_default=False,
+        distribution_spec=replace(
+            distribution,
+            policy=replace(distribution.policy, stateful_metrics=scores),
+            result_policy=ResultPolicy.FIT_ONLY,
+        ),
+    )
+    get_execution_registry().register(registration)
+
+    # The first feature is the fixed logit. One shard runs out before the other.
+    data = root / "metric-input"
+    _stage_parquet(
+        str(data / "part-0.parquet"), {"f0": [-1.0], "f1": [0.0], "label": [0.0]}
+    )
+    _stage_parquet(
+        str(data / "part-1.parquet"),
+        {"f0": [-1.0, 1.0, 3.0], "f1": [0.0] * 3, "label": [1.0] * 3},
+    )
+    values = {
+        "metrics": IngestionInputInvocation(
+            request=IngestionRequest(
+                source=ParquetSourceConfig(path=str(data)),
+                engine="ray",
+                read_options=ReadOptions(target_parallelism=2),
+            )
+        )
+    }
+    request = ExecutionRequest(
+        algorithm_request=AlgorithmRequest(
+            algorithm=base.spec.name,
+            operation=AlgorithmOperation.FIT,
+            implementation_id=implementation.implementation_id,
+            input_binding=InputBinding(
+                name="train",
+                resolver_id=INGESTION_RESOLVER_ID,
+                reference="metrics",
+                feature_names=("f0", "f1"),
+                label_name="label",
+            ),
+            algorithm_config={
+                "model": {"input_features": 2},
+                "training": {"epochs": 1, "batch_size": 2, "seed": 7},
+                "ray": {
+                    "storage_path": str(root / "metric-results"),
+                    "max_failures": 0,
+                },
+            },
+        ),
+        profile=ExecutionProfile.CLUSTER,
+        worker_count=2,
+    )
+    run = build_algorithm_dispatcher(
+        runtime_manager=cast(RayRuntimeManager, _BorrowedDockerRayRuntimeManager())
+    ).execute(
+        request,
+        InputExecutionContext(values),
+        resolution_context=InputResolutionContext(values=values),
+    )
+    receipt = run.execution_receipt
+    assert receipt is not None and receipt.distributed and len(receipt.workers) == 2
+    assert sum(worker.input_rows["train"] for worker in receipt.workers) == 4
+    return {name: float(run.execution.metrics[name]) for name in (*scores, "accuracy")}
+
 
 def main() -> int:
     if os.environ.get("TRIBUTO_DISTRIBUTED_GATE_PROFILE") != "torch-recipe":
@@ -27,7 +139,7 @@ def main() -> int:
     DataContext.get_current().target_min_block_size = 1
     from tributo.plugin import discover_algorithm_descriptors
 
-    diagnostics = []
+    diagnostics: list[PluginLoadDiagnostic] = []
     descriptors = discover_algorithm_descriptors(diagnostics)
     matches = [
         descriptor
@@ -92,6 +204,8 @@ def main() -> int:
         target_parallelism=1 if single_input_block else 2,
     )
     assert os.environ.get("RAY_TRAIN_V2_ENABLED") == "1"
+    if not single_input_block:
+        result["distributed_scores"] = _run_metric_recipe(root, matches[0].registration)
     print(f"RESULT: {json.dumps([result], sort_keys=True)}")
     ray.shutdown()
     return 0

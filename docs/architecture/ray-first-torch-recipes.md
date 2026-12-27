@@ -78,6 +78,32 @@ This protocol supplements domain correctness. It does not replace Ray Dataset
 sharding, PyTorch DDP, process-group setup, or Ray checkpoint transport. Empty
 shards remain unsupported until a separate gate proves their semantics.
 
+## Global metric statistics
+
+The optional `stateful_metrics` mapping is part of the Torch Policy identity
+only when populated. Existing v1 policies keep their serialized form.
+The Recipe plan must match the policy. The worker checks each batch against
+the declared keys and specifications before reducing any metric tensors.
+Ordinary scalar contributions keep their existing reducers.
+
+Workers accumulate separate statistics for the current epoch, the complete
+training run, and each evaluation role. Empty batches contribute zero.
+Workers reduce metrics in sorted order and compute the same scores before
+reporting to Ray Train. Only scalar results reach Tune and checkpoints.
+
+| Score | Statistics shared by workers |
+| --- | --- |
+| RMSE | Sum of squared errors and sample count |
+| R² | Sample count, squared error, label mean and centered sum of squares, merged in rank order |
+| Multiclass precision, recall, F1 | True positives, predicted counts and actual counts per class |
+| Approximate binary ROC-AUC | Confusion counts for each declared probability threshold |
+
+The R² merge includes variation between shard means. Other statistics
+sum matching entries. The metric collectives have a fixed size for each
+declaration, independent of the number of examples. See the
+[Recipe examples](../how-to/custom-distributed-algorithms.md#report-metrics-that-need-global-statistics)
+for input contracts and undefined scores.
+
 ## User and framework boundaries
 
 The default recipe consumes a pre-bound `train` Ray Dataset. Validation and

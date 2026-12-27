@@ -16,7 +16,13 @@ from tributo.algorithms import (
     TorchRuntimeContext,
     TorchStageContext,
 )
-from tributo.algorithms.api import ExecutionProfile, ResultPolicy
+from tributo.algorithms.api import (
+    AlgorithmConfigurationError,
+    ExecutionProfile,
+    ResultPolicy,
+    TorchMetricSpec,
+    TorchMetricState,
+)
 from tributo.algorithms.torch_components import (
     binary_accuracy,
     binary_cross_entropy_loss,
@@ -29,6 +35,7 @@ from tributo.algorithms.torch_components import (
     mean_absolute_error_loss,
     mean_squared_error,
     mean_squared_error_loss,
+    metric_states,
     multiclass_accuracy,
     multiclass_cross_entropy_loss,
 )
@@ -505,3 +512,47 @@ def test_empty_shards_contribute_zero_and_allow_backward() -> None:
         assert loss.numerator.item() == loss.normalizer == 0
         loss.numerator.backward()
         assert inputs.grad.shape == inputs.shape
+
+
+def test_metric_states_are_bounded_and_keep_threshold_ties() -> None:
+    torch = pytest.importorskip("torch")
+    specs = {"auc": TorchMetricSpec("roc_auc", thresholds=(0.5,))}
+    logits = torch.tensor([-1.0, 0.0, 2.0], requires_grad=True)
+    labels = torch.tensor([0, 1, 0])
+    assert metric_states(logits, labels, specs)["auc"].values == (1, 1, 0, 1)
+    assert metric_states(logits[:0], labels[:0], specs)["auc"].values == (0, 0, 0, 0)
+    with pytest.raises(ValueError, match="binary labels"):
+        metric_states(logits, torch.tensor([0, 1, 2]), specs)
+    with pytest.raises(ValueError, match="num_classes"):
+        metric_states(
+            logits[:, None], labels, {"p": TorchMetricSpec("precision", 2, "macro")}
+        )
+    with pytest.raises(AlgorithmConfigurationError, match="non-finite"):
+        metric_states(
+            torch.tensor([float("inf")]), labels[:1], {"x": TorchMetricSpec("rmse")}
+        )
+    with pytest.raises(AlgorithmConfigurationError, match="size"):
+        TorchMetricState(specs["auc"], (1,))
+    with pytest.raises(AlgorithmConfigurationError, match="integers"):
+        TorchMetricState(specs["auc"], (1, 0, 0, 0.5))
+    with pytest.raises(AlgorithmConfigurationError, match="empty state"):
+        TorchMetricState(TorchMetricSpec("rmse"), (0, 1))
+    with pytest.raises(AlgorithmConfigurationError, match="Inconsistent"):
+        TorchMetricState(TorchMetricSpec("precision", 2, 0), (2, 1, 1, 0, 0, 0))
+
+
+def test_regression_state_preserves_large_integer_labels_and_mixed_precision() -> None:
+    torch = pytest.importorskip("torch")
+    labels = torch.tensor([2**27, 2**27 + 2])
+    state = metric_states(
+        torch.tensor([0.0, 0.0], dtype=torch.float32),
+        labels,
+        {"r": TorchMetricSpec("r2")},
+    )
+    assert state["r"].values[2:] == (2**27 + 1, 2)
+    error = metric_states(
+        torch.tensor([400.0], dtype=torch.float16),
+        torch.tensor([0]),
+        {"r": TorchMetricSpec("rmse")},
+    )
+    assert error["r"].values == (1, 160000)

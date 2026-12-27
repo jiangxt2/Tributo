@@ -28,6 +28,8 @@ from tributo.algorithms.api import (
     TorchMetricContribution,
     TorchMetricPolicy,
     TorchMetricReductionContext,
+    TorchMetricSpec,
+    TorchMetricState,
     TorchPolicy,
     TorchStageRunIdentity,
     TorchStageSpec,
@@ -47,6 +49,7 @@ from tributo.algorithms.torch_components import (
     mean_absolute_error,
     mean_squared_error,
     mean_squared_error_loss,
+    metric_states,
     multiclass_accuracy,
 )
 
@@ -78,6 +81,12 @@ def test_torch_policy_and_run_name_are_deterministic() -> None:
         execution_plan=execution_plan,
         state_layout="replicated",
         metric_reducers={"train_loss": MetricReduction.SUM_COUNT},
+    )
+    # Pinned before stateful metrics were introduced. A round trip alone
+    # cannot detect a new default key changing existing execution identities.
+    assert (
+        policy.digest
+        == "4111c0c587b4322c6a7ba2a900617aef8fcfa05978f504d6a6bd0bda69adf027"
     )
     assert policy.digest == TorchPolicy.from_dict(policy.to_dict()).digest
     identity = TorchStageRunIdentity(
@@ -501,6 +510,12 @@ def test_runtime_rejects_reserved_torch_policy_features() -> None:
         evidence_adapter_ref=None,
     )
     _validate_runtime_policy(supported)
+    with pytest.raises(AlgorithmConfigurationError, match="runtime evidence"):
+        _validate_runtime_policy(
+            SimpleNamespace(
+                **vars(supported), stateful_metrics={"model_state_digest": object()}
+            )
+        )
     for policy, message in (
         (
             SimpleNamespace(**{**vars(supported), "state_layout": "sharded"}),
@@ -1109,3 +1124,97 @@ def test_removed_torch_public_surfaces_are_not_exported() -> None:
         "validate_torch_retry_identity",
     ):
         assert not hasattr(algorithms, name)
+
+
+def _score_shards(
+    predictions: torch.Tensor,
+    targets: torch.Tensor,
+    specs: dict[str, TorchMetricSpec],
+    *,
+    periodic: bool = False,
+) -> dict[str, float]:
+    from tributo.integrations.algorithm_runtimes.torch_metrics import (
+        accumulate_states,
+        reduce_states,
+    )
+
+    torch = pytest.importorskip("torch")
+    totals: dict[str, TorchMetricState] = {}
+    for part in (slice(0, 1), slice(1, 1), slice(1, None)):
+        accumulate_states(
+            totals, metric_states(predictions[part], targets[part], specs)
+        )
+    return reduce_states(
+        totals,
+        device=torch.device("cpu"),
+        dist=torch.distributed,
+        world_size=1,
+        periodic=periodic,
+    )
+
+
+def test_regression_merges_centered_variation_across_uneven_batches() -> None:
+    torch = pytest.importorskip("torch")
+    labels = torch.tensor([0.0, 2.0, 4.0, 6.0], dtype=torch.float64) + 1e12
+    predictions = labels + torch.tensor([0.0, 1.0, 2.0, 3.0])
+    specs = {"r": TorchMetricSpec("r2"), "error": TorchMetricSpec("rmse")}
+    assert _score_shards(predictions, labels, specs) == pytest.approx(
+        {"r": 1 - 14 / 20, "error": (14 / 4) ** 0.5}
+    )
+
+
+def test_multiclass_metrics_match_whole_dataset_evaluator() -> None:
+    from tributo.algorithms.builtin._evaluation import MulticlassClassificationEvaluator
+
+    torch = pytest.importorskip("torch")
+    labels = torch.tensor([0, 1, 1, 2, 2, 2])
+    logits = torch.eye(3)[[0, 1, 2, 0, 2, 2]]
+    evaluator = MulticlassClassificationEvaluator([0, 1, 2])
+    evaluator.update(labels.tolist(), logits.softmax(dim=1).tolist())
+    reference = evaluator.report()
+    specs = {}
+    expected = {}
+    for kind in ("precision", "recall", "f1"):
+        for avg in ("weighted", "macro", 2):
+            name = f"{kind}_{avg}"
+            specs[name] = TorchMetricSpec(kind, 3, avg)
+            expected[name] = (
+                reference["per_class"][avg][kind]
+                if isinstance(avg, int)
+                else reference["averages"][kind][avg]
+            )
+    assert _score_shards(logits, labels[:, None], specs) == pytest.approx(expected)
+
+
+def test_binary_auc_matches_threshold_evaluator_on_disjoint_label_shards() -> None:
+    from tributo.algorithms.builtin._evaluation import BinaryClassificationEvaluator
+
+    torch = pytest.importorskip("torch")
+    logits = torch.tensor([0.0, -1.0, 2.0, 0.0], dtype=torch.float64)
+    labels = torch.tensor([0, 1, 1, 1])
+    thresholds = (0.2, 0.5, 0.7)
+    evaluator = BinaryClassificationEvaluator(thresholds)
+    evaluator.update(labels.tolist(), logits.sigmoid().tolist())
+    spec = TorchMetricSpec("roc_auc", thresholds=thresholds)
+    assert _score_shards(logits, labels, {"auc": spec})["auc"] == pytest.approx(
+        evaluator.report()["roc"]["auc"]
+    )
+
+
+@pytest.mark.parametrize(
+    "spec",
+    [
+        pytest.param(TorchMetricSpec("r2"), id="constant-labels"),
+        pytest.param(TorchMetricSpec("roc_auc", thresholds=(0.5,)), id="single-class"),
+        pytest.param(TorchMetricSpec("recall", 2, "macro"), id="no-class-one-support"),
+    ],
+)
+def test_stateful_undefined_metrics_preserve_report_semantics(
+    spec: TorchMetricSpec,
+) -> None:
+    torch = pytest.importorskip("torch")
+    labels = torch.zeros(2, dtype=torch.long)
+    predictions = torch.ones(2, 2) if spec.num_classes else torch.ones(2)
+    assert _score_shards(predictions, labels, {"score": spec}, periodic=True) == {}
+    with pytest.raises(AlgorithmExecutionError, match="score.*undefined"):
+        _score_shards(predictions, labels, {"score": spec})

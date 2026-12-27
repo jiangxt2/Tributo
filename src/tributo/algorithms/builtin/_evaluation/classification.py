@@ -26,6 +26,34 @@ def _scores(tp: int, fp: int, fn: int, support: int) -> dict[str, Any]:
     }
 
 
+def _roc_curve(
+    thresholds: Sequence[float], counts: Sequence[Sequence[int]]
+) -> dict[str, Any]:
+    roc = [
+        {"threshold": threshold, "fpr": ratio(fp, fp + tn), "tpr": ratio(tp, tp + fn)}
+        for threshold, (tn, fp, fn, tp) in zip(thresholds, counts, strict=True)
+    ]
+    positives = counts[0][2] + counts[0][3]
+    negatives = counts[0][0] + counts[0][1]
+    auc = None
+    points = list(reversed(roc))
+    if positives and negatives:
+        points.insert(0, {"threshold": None, "fpr": 0.0, "tpr": 0.0})
+        points.append({"threshold": None, "fpr": 1.0, "tpr": 1.0})
+        auc = sum(
+            (cast(float, right["fpr"]) - cast(float, left["fpr"]))
+            * (cast(float, left["tpr"]) + cast(float, right["tpr"]))
+            / 2
+            for left, right in zip(points, points[1:])
+        )
+    return {
+        "status": "ok" if auc is not None else "undefined_single_class",
+        "points": points,
+        "auc": auc,
+        "auc_method": "threshold_trapezoid_approximate",
+    }
+
+
 class BinaryClassificationEvaluator:
     """Evaluate probabilities for label 1 at caller-selected thresholds."""
 
@@ -63,7 +91,6 @@ class BinaryClassificationEvaluator:
     def report(self) -> dict[str, Any]:
         require_rows(self.count)
         rows = []
-        roc = []
         for threshold, (tn, fp, fn, tp) in zip(
             self.thresholds, self.counts, strict=True
         ):
@@ -76,26 +103,7 @@ class BinaryClassificationEvaluator:
                     **metrics,
                 }
             )
-            roc.append(
-                {
-                    "threshold": threshold,
-                    "fpr": ratio(fp, fp + tn),
-                    "tpr": ratio(tp, tp + fn),
-                }
-            )
-        positives = self.counts[0][2] + self.counts[0][3]
-        negatives = self.count - positives
-        auc = None
-        points = list(reversed(roc))
-        if positives and negatives:
-            points.insert(0, {"threshold": None, "fpr": 0.0, "tpr": 0.0})
-            points.append({"threshold": None, "fpr": 1.0, "tpr": 1.0})
-            auc = sum(
-                (cast(float, right["fpr"]) - cast(float, left["fpr"]))
-                * (cast(float, left["tpr"]) + cast(float, right["tpr"]))
-                / 2
-                for left, right in zip(points, points[1:])
-            )
+
         return {
             "schema_version": 1,
             "task": "binary_classification",
@@ -106,13 +114,26 @@ class BinaryClassificationEvaluator:
             "log_loss": self.log_loss / self.count,
             "log_loss_clip": _LOG_EPSILON,
             "thresholds": rows,
-            "roc": {
-                "status": "ok" if auc is not None else "undefined_single_class",
-                "points": points,
-                "auc": auc,
-                "auc_method": "threshold_trapezoid_approximate",
-            },
+            "roc": _roc_curve(self.thresholds, self.counts),
         }
+
+
+def _averages(rows: list[dict[str, Any]], count: int) -> dict[str, Any]:
+    aggregates: dict[str, Any] = {}
+    for metric in ("precision", "recall", "f1"):
+        values = [row[metric] for row in rows]
+        aggregates[metric] = {
+            "macro": sum(values) / len(values)
+            if all(v is not None for v in values)
+            else None,
+            "weighted": sum(
+                row[metric] * row["support"] for row in rows if row["support"]
+            )
+            / count
+            if all(row[metric] is not None for row in rows if row["support"])
+            else None,
+        }
+    return aggregates
 
 
 class MulticlassClassificationEvaluator:
@@ -166,20 +187,7 @@ class MulticlassClassificationEvaluator:
             support = sum(self.matrix[i])
             fp = sum(row[i] for row in self.matrix) - tp
             rows.append({"label": label, **_scores(tp, fp, support - tp, support)})
-        aggregates: dict[str, Any] = {}
-        for metric in ("precision", "recall", "f1"):
-            values = [row[metric] for row in rows]
-            aggregates[metric] = {
-                "macro": sum(values) / len(values)
-                if all(v is not None for v in values)
-                else None,
-                "weighted": sum(
-                    row[metric] * row["support"] for row in rows if row["support"]
-                )
-                / self.count
-                if all(row[metric] is not None for row in rows if row["support"])
-                else None,
-            }
+        aggregates = _averages(rows, self.count)
         return {
             "schema_version": 1,
             "task": "multiclass_classification",

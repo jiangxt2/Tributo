@@ -348,6 +348,17 @@ a public annotation or moving a public object.
 ```
 
 
+## `tributo.algorithms.api.torch_metrics`
+
+```{autoclass} tributo.algorithms.api.torch_metrics.TorchMetricSpec
+:no-members:
+```
+
+```{autoclass} tributo.algorithms.api.torch_metrics.TorchMetricState
+:no-members:
+```
+
+
 ## `tributo.algorithms.api.torch_runtime`
 
 ```{autoclass} tributo.algorithms.api.torch_runtime.TorchAccumulationWindow
@@ -710,6 +721,9 @@ a public annotation or moving a public object.
 ```
 
 ```{autofunction} tributo.algorithms.torch_components.mean_squared_error_loss
+```
+
+```{autofunction} tributo.algorithms.torch_components.metric_states
 ```
 
 ```{autofunction} tributo.algorithms.torch_components.multiclass_accuracy

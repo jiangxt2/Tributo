@@ -55,6 +55,8 @@ from tributo.algorithms.api import (
     TorchGlobalLossReduction,
     TorchLossContribution,
     TorchMetricContribution,
+    TorchMetricSpec,
+    TorchMetricState,
     TorchPolicy,
     TorchRoleExecutionEvidence,
     TorchStageRunIdentity,
@@ -94,6 +96,7 @@ from tributo.integrations.algorithm_runtimes.graph_partition import (
     open_ray_graph_partitions,
 )
 from tributo.integrations.algorithm_runtimes.portable_metrics import (
+    FIT_ONLY_EVIDENCE_METRIC_NAMES,
     portable_fit_only_metrics,
 )
 from tributo.integrations.algorithm_runtimes.ray_data_config import (
@@ -102,6 +105,10 @@ from tributo.integrations.algorithm_runtimes.ray_data_config import (
     require_shard_rows,
 )
 from tributo.integrations.algorithm_runtimes.ray_train import enable_ray_train_v2
+from tributo.integrations.algorithm_runtimes.torch_metrics import (
+    accumulate_states,
+    reduce_states,
+)
 from tributo.util.annotations import DeveloperAPI
 
 RAY_TRAIN_TORCH_RUNTIME_ID = FORMAL_DISTRIBUTED_STRATEGY_CONTRACTS[
@@ -164,8 +171,19 @@ def _tune_reporter_for_stage(plan: Any, stage_id: str) -> Any:
     return _trial_reporter.get()
 
 
+def _stateful_metrics(policy: Any) -> Mapping[str, TorchMetricSpec]:
+    """A v1 policy produced before stateful metrics has no such field."""
+    return cast(Mapping[str, TorchMetricSpec], getattr(policy, "stateful_metrics", {}))
+
+
 def _validate_runtime_policy(policy: Any) -> None:
     """Reject reserved Torch Policy features not implemented by Runtime v1."""
+    if set(_stateful_metrics(policy)) & (
+        FIT_ONLY_EVIDENCE_METRIC_NAMES | _TORCH_INTERNAL_METRIC_NAMES
+    ):
+        raise AlgorithmConfigurationError(
+            "Stateful Torch metrics conflict with runtime evidence"
+        )
     if policy.checkpoint_owner_rank != 0:
         raise AlgorithmConfigurationError(
             "Torch Runtime API v1 requires checkpoint_owner_rank=0"
@@ -1216,8 +1234,9 @@ def _evaluate_recipe(
     world_size: int,
     reducer_observation: dict[str, object],
     aligned_metric_contributions: Callable[
-        [Mapping[str, TorchMetricContribution]], dict[str, TorchMetricContribution]
+        [TorchStepResult], dict[str, TorchMetricContribution]
     ],
+    evaluation_states: dict[str, TorchMetricState],
 ) -> tuple[dict[str, list[float]], dict[str, int]]:
     """Evaluate optional dataset roles with aligned forwards and metric collectives."""
     import ray.train
@@ -1287,13 +1306,16 @@ def _evaluate_recipe(
                 )
             evaluation_rows[split] = evaluation_rows.get(split, 0) + batch.local_rows
             for metric_name, contribution in aligned_metric_contributions(
-                validation.metrics
+                validation
             ).items():
                 _accumulate_metric_totals(
                     evaluation_totals,
                     {metric_name: contribution},
                     prefix=f"{split}_",
                 )
+            accumulate_states(
+                evaluation_states, validation.metric_states, prefix=f"{split}_"
+            )
             if isinstance(validation.loss, TorchLossContribution):
                 totals = evaluation_totals.setdefault(f"{split}_loss", [0.0, 0.0])
                 totals[0] += float(cast(Any, validation.loss.numerator).detach().item())
@@ -1487,15 +1509,23 @@ def _recipe_worker(config: Mapping[str, Any]) -> bool | None:
         return float(tensor.item())
 
     def aligned_metric_contributions(
-        contributions: Mapping[str, TorchMetricContribution],
+        step: TorchStepResult,
     ) -> dict[str, TorchMetricContribution]:
         """Reject metric-key drift on every rank before later collectives."""
+        contributions = step.metrics
         for _name, contribution in contributions.items():
             if not isinstance(contribution, TorchMetricContribution):
                 raise AlgorithmConfigurationError(
                     "TorchStepResult metrics must be TorchMetricContribution values"
                 )
-        observed = sorted(contributions)
+        # Reuse the existing all-rank check so a wrong class width or threshold
+        # list fails on every worker before any tensor collective.
+        observed = (
+            sorted(contributions)
+            if {key: value.spec for key, value in step.metric_states.items()}
+            == state_specs
+            else None
+        )
         expected = sorted(declared_metric_names)
         if dist.is_available() and dist.is_initialized():
             gathered: list[object] = [None] * world_size
@@ -1525,8 +1555,21 @@ def _recipe_worker(config: Mapping[str, Any]) -> bool | None:
     ):
         raise AlgorithmConfigurationError("Tune progress attribute must be non-empty")
 
+    state_specs = {
+        key: TorchMetricSpec(**spec)
+        for key, spec in config.get("_core_stateful_metrics", {}).items()
+    }
+    if progress_attr is not None and any(
+        progress_attr in (key, f"val_{key}", f"test_{key}") for key in state_specs
+    ):
+        raise AlgorithmConfigurationError(
+            "Torch metric conflicts with Tune progress attribute"
+        )
+    train_states: dict[str, TorchMetricState] = {}
+    evaluation_states: dict[str, TorchMetricState] = {}
     epoch_micro_batch_cursor = 0
     for _epoch in range(epochs):
+        epoch_states: dict[str, TorchMetricState] = {}
         if rank == 0:
             logger.info("Torch epoch %d of %d", _epoch + 1, epochs)
         epoch_loss_numerator_start = loss_numerator_total
@@ -1683,11 +1726,12 @@ def _recipe_worker(config: Mapping[str, Any]) -> bool | None:
                         "TorchRecipe loss contribution is invalid"
                     )
                 for metric_name, contribution in aligned_metric_contributions(
-                    step.metrics
+                    step
                 ).items():
                     totals = metric_totals.setdefault(metric_name, [0.0, 0.0])
                     totals[0] += contribution.numerator
                     totals[1] += contribution.normalizer
+                accumulate_states(epoch_states, step.metric_states)
                 backward_context = TorchBackwardContext(
                     world_size=world_size,
                     backward=lambda value: scaler.scale(value).backward(),
@@ -1734,6 +1778,7 @@ def _recipe_worker(config: Mapping[str, Any]) -> bool | None:
             steps += 1
             epoch_micro_batch_cursor += 1
             raw = next_raw
+        accumulate_states(train_states, epoch_states)
         if optimization.scheduler is not None:
             scheduler_step = getattr(optimization.scheduler, "step", None)
             if not callable(scheduler_step):
@@ -1756,6 +1801,15 @@ def _recipe_worker(config: Mapping[str, Any]) -> bool | None:
                 dist=dist,
                 world_size=world_size,
                 allow_empty=True,
+            )
+            epoch_metrics.update(
+                reduce_states(
+                    epoch_states,
+                    device=next(model.parameters()).device,
+                    dist=dist,
+                    world_size=world_size,
+                    periodic=True,
+                )
             )
             if "train_loss" not in epoch_totals:
                 loss_state = torch.tensor(
@@ -1791,6 +1845,7 @@ def _recipe_worker(config: Mapping[str, Any]) -> bool | None:
         world_size=world_size,
         reducer_observation=reducer_observation,
         aligned_metric_contributions=aligned_metric_contributions,
+        evaluation_states=evaluation_states,
     )
     state_digest = hashlib.sha256(
         json.dumps(
@@ -1892,6 +1947,15 @@ def _recipe_worker(config: Mapping[str, Any]) -> bool | None:
                 world_size=world_size,
             )
         )
+        for states in (train_states, evaluation_states):
+            metric_values.update(
+                reduce_states(
+                    states,
+                    device=next(model.parameters()).device,
+                    dist=dist,
+                    world_size=world_size,
+                )
+            )
         metric_values.setdefault("train_loss", train_loss)
         reducer_report = {
             "reducer_id": config.get("_core_global_loss_reducer_id"),
@@ -2084,6 +2148,10 @@ class RayTrainTorchRuntime:
         declared_reducers = {
             name: reduction.value for name, reduction in policy.metric_reducers.items()
         }
+        if _stateful_metrics(metric_plan) != _stateful_metrics(policy):
+            raise AlgorithmConfigurationError(
+                "Torch metric_plan stateful metrics do not match TorchPolicy"
+            )
         if dict(metric_plan.reducers) != declared_reducers:
             raise AlgorithmConfigurationError(
                 "Torch metric_plan reducers do not match TorchPolicy"
@@ -2205,6 +2273,8 @@ class RayTrainTorchRuntime:
             final_result: Any = None
             stage_evidence: list[ComponentStageEvidence] = []
             stage_metrics: dict[str, float] = {}
+            specs = _stateful_metrics(policy)
+            reported_names = set(policy.metric_reducers) | set(specs)
             final_expected_rows: Mapping[str, int] = {}
             final_replicated_bytes: Mapping[str, int] = {}
             for index, stage in enumerate(stages):
@@ -2364,6 +2434,11 @@ class RayTrainTorchRuntime:
                     train_config["_core_graph_reader"] = graph_lease.reader
                 loop: Any
                 if isinstance(implementation, TorchRecipe):
+                    # A delegated algorithm config may contain the same key.
+                    # Only the validated policy can enable stateful metrics.
+                    train_config["_core_stateful_metrics"] = {
+                        name: spec.to_dict() for name, spec in specs.items()
+                    }
                     loop = torch_recipe_train_loop_per_worker
                 else:
                     adapter = cast(RayTorchAdapter, implementation)
@@ -2485,7 +2560,7 @@ class RayTrainTorchRuntime:
                 _record_stage_metrics(
                     stage_metrics,
                     metrics,
-                    set(policy.metric_reducers),
+                    reported_names,
                     is_final=stage.stage_id == policy.execution_plan.final_stage_id,
                 )
                 checkpoint, descriptor = _validate_stage_checkpoint(
@@ -2516,7 +2591,7 @@ class RayTrainTorchRuntime:
             last_result = final_result
             metrics = dict(final_result.metrics or {})
             metrics.update(stage_metrics)
-            missing_metrics = sorted(set(policy.metric_reducers) - set(stage_metrics))
+            missing_metrics = sorted(reported_names - set(stage_metrics))
             if missing_metrics:
                 raise AlgorithmExecutionError(
                     f"Torch execution did not report declared metric(s): {missing_metrics}"
