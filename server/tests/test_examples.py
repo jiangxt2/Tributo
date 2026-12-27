@@ -11,7 +11,7 @@ from tributo_server.app import create_app
 from tributo_server.bindings import validate_sdk_inputs
 from tributo_server.local import local_workspace
 from tributo_server.tributo_platform_worker.contracts import PlatformError
-from tributo_server.tributo_platform_worker.training import tuning_plan
+from tributo_server.tributo_platform_worker.training import Search, tuning_plan
 
 from tributo.algorithms.api import EnvironmentSpec
 from tributo.config import AlgorithmExecutionConfig, AlgorithmInputConfig
@@ -95,6 +95,24 @@ async def test_local_examples(tmp_path, monkeypatch):
             )
             _, key, metric, mode = tuning_plan(sdk)
             assert key == data["grid"][0] and metric and mode in ("min", "max")
+            if name in {"xgboost", "dnn", "pu"}:
+                preset = "validation-logloss" if name == "xgboost" else "val_loss"
+                assert (metric, mode) == (preset, "min")
+                custom = Search(action="search", grid={key: data["grid"][1]})
+                explicit = custom.model_copy(update={"metric": preset})
+                assert tuning_plan(sdk, explicit)[2:] == (preset, "min")
+                # Custom train-only inputs use the SDK's objective for the actual task.
+                settings = dict(config)
+                if name == "xgboost":
+                    settings["model"] = {"objective": "reg:squarederror"}
+                train_only = sdk.model_copy(
+                    update={
+                        "inputs": {"train": inputs["train"]},
+                        "algorithm_config": settings,
+                    }
+                )
+                expected = "train-rmse" if name == "xgboost" else "train_loss"
+                assert tuning_plan(train_only, custom)[2:] == (expected, "min")
             assert "test" not in inputs
             assert len(data["grid"][1]) == 3
             if name == "pu":

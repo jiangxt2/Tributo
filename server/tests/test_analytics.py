@@ -1,5 +1,6 @@
 """Analytics over recorded metadata. No Ray runtime, filesystem model reads or jobs."""
 
+import json
 from datetime import UTC, datetime
 from uuid import uuid4
 
@@ -55,6 +56,35 @@ def record(store, execution, receipt=None, state="succeeded", monitor=None, run=
 
 
 @pytest.mark.asyncio
+async def test_project_experiments_pin_revisions_and_preserve_attempts(analytics):
+    store, client = analytics
+    run, attempt = record(store, {"algorithm": "logistic_regression"})
+    other = PlatformStore(store.engine, "another")
+    hidden, _ = record(other, {"algorithm": "xgboost"})
+    route = "runs/experiments"
+    body = {"name": "Retention", "tags": ["sample"], "runs": [str(run)]}
+    invalid = await client.post(route, json={**body, "runs": [str(hidden)]})
+    assert invalid.status_code == 404
+    result = (await client.post(route, json=body)).raise_for_status().json()
+    edited = {**body, "name": "Trial", "base": result["revision"]}
+    changed = (await client.post(route, json=edited)).raise_for_status().json()
+    assert changed["id"] == result["id"]
+    assert (await client.post(route, json=edited)).status_code == 409
+    assert (await client.get(route)).json() == [changed]
+    assert RunStore(store).read(run)[1][0]["id"] == attempt
+
+
+def test_threshold_sweep_groups_ties_and_keeps_ks_exact():
+    report = binary(np.array([1, 0, 1, 0]), np.array([0.9, 0.6, 0.6, 0.1]))
+    assert report["threshold_counts"][60] == [1, 1, 0, 2]
+    assert report["threshold_counts"][61] == [2, 0, 1, 1]
+    assert report["metrics"]["KS"] == 0.5
+    assert report["lift"][1] == pytest.approx([0.75, 4 / 3])
+    single = binary(np.array([0, 0]), np.array([0.2, 0.6]))
+    assert "KS" not in single["metrics"] and "lift" not in single
+
+
+@pytest.mark.asyncio
 async def test_overview_sums_successful_predictions_across_algorithms(analytics):
     store, client = analytics
     for algorithm, state in [
@@ -97,6 +127,82 @@ async def test_model_reports_effective_tuning_parameters(analytics):
     assert detail["parameters"] == {"model": asset["model"]}
     assert detail["tuning"] == tuning
     assert RunStore(store).read(run)[1][0]["execution"]["config"] == config
+
+
+@pytest.mark.asyncio
+async def test_completed_search_preserves_exact_parameters_in_both_views(analytics):
+    store, client = analytics
+    seeds = [9007199254740992, 9007199254740993]
+    tuning = {
+        "metric": "inertia",
+        "mode": "min",
+        "objective_value": 0.1,
+        "parameters": {"seed": seeds[1]},
+        "trials": [
+            {
+                "parameter": seed,
+                "parameters": {"seed": seed},
+                "score": score,
+                "status": "completed",
+            }
+            for seed, score in zip(seeds, (0.2, 0.1), strict=True)
+        ],
+    }
+    execution = {
+        "algorithm": "kmeans",
+        "config": {"seed": 1},
+        "project": "local",
+        "run_id": str(uuid4()),
+        "attempt_id": str(uuid4()),
+        "submission_id": "job",
+        "request_digest": "a" * 64,
+        "cluster_id": "local",
+        "workers": 1,
+        "cpus_per_worker": 1,
+        "profile": {
+            "id": str(uuid4()),
+            "revision": str(uuid4()),
+            "name": "CPU",
+            "target": "cpu",
+            "instance": "local",
+            "environment": "cpu",
+        },
+        "search": {"action": "fit", "grid": {"seed": seeds}},
+    }
+    run, attempt = record(
+        store,
+        execution,
+        {
+            "status": "succeeded",
+            "bundle": {"canonical_uri": "/tmp/model", "bundle_id": "m"},
+            "tuning": tuning,
+        },
+    )
+    detail = (await client.get(f"runs/{run}")).raise_for_status().json()
+    model = (await client.get(f"analytics/models/{attempt}")).raise_for_status().json()
+    for result in (detail["attempts"][0]["receipt"]["tuning"], model["tuning"]):
+        assert json.loads(result["parameters_json"]) == {"seed": seeds[1]}
+        assert [
+            json.loads(t["parameters_json"])["seed"] for t in result["trials"]
+        ] == seeds
+        assert result["best_index"] == 1
+    assert RunStore(store).read(run)[1][0]["receipt"]["tuning"] == tuning
+
+
+def test_legacy_single_parameter_trials_mark_only_the_first_winning_score():
+    from tributo_server.analytics import tuning_view
+
+    view = tuning_view(
+        {
+            "parameters": {"seed": 7},
+            "objective_value": 0.1,
+            "trials": [
+                {"parameter": 7, "score": score} for score in (None, 0.2, 0.1, 0.1)
+            ],
+        }
+    )
+    assert view["best_index"] == 2
+    assert json.loads(view["trials"][2]["parameters_json"]) == {"seed": 7}
 
 
 @pytest.mark.asyncio
@@ -271,3 +377,79 @@ def test_pr_groups_ties_and_residual_sign():
     assert "pr" not in binary(np.ones(4), labels)
     hist = regression(labels, labels - 2)["residuals"]
     assert sum(hist["counts"]) == 4 and hist["edges"][0] > 0
+
+
+@pytest.mark.asyncio
+async def test_snapshot_limit_keeps_metrics_but_disables_ranking(analytics):
+    from tributo_server.analytics import _history
+
+    store, _ = analytics
+    version = uuid4()
+    snapshot = {"type": "iceberg", "snapshot_id": 42}
+    evaluation = {"evaluated": 10, "metrics": {"Accuracy": 0.8, "KS": 0.6}}
+    receipt = {
+        "status": "succeeded",
+        "model_version": str(version),
+        "evaluation": evaluation,
+        "sink": {"rows_written": 10},
+    }
+    keep = {"type": "filter_not_null", "column": "target"}
+    ids = []
+    for steps in ([keep], [keep, {"type": "limit", "count": 10}]):
+        _, attempt = record(
+            store,
+            {
+                "model_version": str(version),
+                "algorithm": "xgboost",
+                "dataset_revision": str(uuid4()),
+                "label_column": "target",
+                "request": {
+                    "input": {"source": snapshot, "transforms": {"steps": steps}}
+                },
+            },
+            receipt,
+        )
+        ids.append(attempt)
+    rows = {item["id"]: item for item in _history(store, version)}
+    assert rows[ids[0]]["benchmark"]
+    assert rows[ids[1]]["benchmark"] is None
+    assert rows[ids[1]]["metrics"] == evaluation["metrics"]
+
+
+@pytest.mark.asyncio
+async def test_fixed_test_split_is_comparable_only_with_full_coverage(analytics):
+    from tributo_server.analytics import _history
+
+    store, _ = analytics
+    version = uuid4()
+    for role in ("train", "test"):
+        split = store.save(
+            "dataset_plan",
+            {
+                "name": role,
+                "split": {
+                    "role": role,
+                    "rows": 10,
+                    "files": {"part": "a" * 64},
+                    "id": "family",
+                },
+            },
+        )
+        record(
+            store,
+            {
+                "model_version": str(version),
+                "algorithm": "xgboost",
+                "dataset_revision": str(split["revision"]),
+                "label_column": "target",
+            },
+            {
+                "status": "succeeded",
+                "model_version": str(version),
+                "evaluation": {"evaluated": 10, "metrics": {"Accuracy": 1}},
+                "sink": {"rows_written": 10},
+            },
+        )
+    assert [
+        row["benchmark"] for row in _history(store, version) if row["benchmark"]
+    ] == ["split/family/binary/target/10"]

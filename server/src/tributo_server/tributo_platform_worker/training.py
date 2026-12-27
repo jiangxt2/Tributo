@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
-from pydantic import Field, StringConstraints
+from pydantic import Field, StrictFloat, StrictInt, StringConstraints, model_validator
 
 from tributo.config import AlgorithmExecutionConfig, AlgorithmInputConfig
 from tributo.data.ingestion import (
@@ -22,6 +22,7 @@ from .contracts import (
     DatasetInput,
     Deployment,
     MappingInput,
+    Name,
     PlatformError,
     PlatformModel,
     RuntimeProfile,
@@ -60,7 +61,32 @@ GRIDS = {
 }
 
 
+class Search(PlatformModel):
+    """One strictly bounded numeric grid over supported algorithm parameters."""
+
+    action: Literal["search", "fit"]
+    grid: dict[str, list[StrictInt | StrictFloat]] = Field(min_length=1, max_length=8)
+    metric: Name | None = None
+    mode: Literal["min", "max"] | None = None
+    concurrency: int = Field(default=1, ge=1, le=128, strict=True)
+    time_budget_s: int | None = Field(default=None, ge=1, strict=True)
+
+    @model_validator(mode="after")
+    def valid(self):
+        from math import isfinite, prod
+
+        if any(
+            not values or not all(isfinite(v) for v in values)
+            for values in self.grid.values()
+        ):
+            raise ValueError("Provide finite grid values.")
+        if prod(len(v) for v in self.grid.values()) > 128:
+            raise ValueError("The Studio grid exceeds the 128-trial receipt budget.")
+        return self
+
+
 class TrainingExecution(PlatformModel):
+    search: Search | None = None
     example: bool = False
     example_dataset: Literal["Covertype", "Criteo Uplift"] | None = None
     log_level: Level = "INFO"
@@ -133,7 +159,7 @@ def verify_worker_target(execution: TrainingExecution, deployment: Deployment) -
         raise PlatformError("The training destination is no longer authorized.")
 
 
-def tuning_plan(config: AlgorithmExecutionConfig):
+def tuning_plan(config: AlgorithmExecutionConfig, search: Search | None = None):
     from ray import tune
 
     from tributo.integrations.algorithm_inputs.execution_config import (
@@ -144,25 +170,54 @@ def tuning_plan(config: AlgorithmExecutionConfig):
         resolve_tune_objective,
     )
     from tributo.training.registry import _registry
+    from tributo.training.tune_space import (
+        parse_search_space_mapping,
+        to_ray_param_space,
+    )
 
-    key, values = GRIDS[config.algorithm]
+    default, values = GRIDS[config.algorithm]
+    grid = search.grid if search else {default: values}
+    if (
+        search
+        and search.concurrency != 1
+        and config.algorithm in {"xgboost", "lightgbm", "dnn", "pu", "x_learner"}
+    ):
+        raise ValueError("This trainer requires serial trials.")
+    key = next(iter(grid))
+    space = to_ray_param_space(
+        parse_search_space_mapping(
+            {
+                path: {"type": "grid_search", "values": numbers}
+                for path, numbers in grid.items()
+            }
+        )
+    )
     descriptor = _registry.distributed_descriptor(
         config.algorithm, config.operation, config.implementation_id
     )
     request, context, resolution = algorithm_execution_inputs(config)
-    objective = {
+    example_objective = {
         "xgboost": "validation-logloss",
         "dnn": "val_loss",
         "pu": "val_loss",
     }.get(config.algorithm)
     metric, mode = resolve_tune_objective(
-        descriptor, request, objective, None, search_paths=[key]
+        descriptor,
+        request,
+        search.metric if search is not None else example_objective,
+        search.mode if search else None,
+        search_paths=grid,
     )
     runner = PortableTuneRunner(
         descriptor,
         request,
-        tune.TuneConfig(metric=metric, mode=mode, max_concurrent_trials=1),
-        {key: tune.grid_search(values)},
+        tune.TuneConfig(
+            metric=metric,
+            mode=mode,
+            max_concurrent_trials=search.concurrency if search else 1,
+            time_budget_s=search.time_budget_s if search else None,
+        ),
+        space,
         context,
         resolution,
         report_completion=True,
@@ -178,10 +233,13 @@ def _tune(execution: TrainingExecution, config: AlgorithmExecutionConfig, root: 
     from tributo.training.config import apply_dot_overrides
     from tributo.training.portable_tune import select_completed_trial
 
-    runner, key, metric, mode = tuning_plan(config)
+    runner, key, metric, mode = tuning_plan(config, execution.search)
+    paths = frozenset(execution.search.grid if execution.search else [key])
     if not ray.is_initialized():
         ray.init(address="auto")
-    required = 1 + execution.workers * execution.cpus_per_worker
+    required = (1 + execution.workers * execution.cpus_per_worker) * (
+        execution.search.concurrency if execution.search else 1
+    )
     if ray.cluster_resources().get("CPU", 0) < required:
         raise PlatformError(f"Local tuning needs at least {required:g} CPUs.")
 
@@ -202,23 +260,30 @@ def _tune(execution: TrainingExecution, config: AlgorithmExecutionConfig, root: 
         in {"xgboost", "lightgbm", "x_learner"},
     )
     trials = list(results)
-    best = select_completed_trial(trials, metric, mode, frozenset([key]))
+    best = select_completed_trial(trials, metric, mode, paths)
     best["trials"] = []
     for trial in trials:
         try:
-            value = select_completed_trial([trial], metric, mode, frozenset([key]))[
+            value = select_completed_trial([trial], metric, mode, paths)[
                 "objective_value"
             ]
         except JobExecutionError:
             value = None
         best["trials"].append(
-            {"parameter": (trial.config or {}).get(key), "score": value}
+            {
+                "parameter": (trial.config or {}).get(key),
+                "score": value,
+                "parameters": trial.config or {},
+                "status": "completed" if value is not None else "ineligible",
+            }
         )
     updated = apply_dot_overrides(config.algorithm_config, best["parameters"])
     return config.model_copy(update={"algorithm_config": updated}), best
 
 
-def _train(execution: TrainingExecution, deployment: Deployment) -> dict[str, Any]:
+def _train(
+    execution: TrainingExecution, deployment: Deployment, progress=None
+) -> dict[str, Any]:
     from tributo._common.immutable import deep_thaw
     from tributo.algorithms.composition import build_algorithm_dispatcher
     from tributo.data.ingestion import IngestionRequest
@@ -262,14 +327,24 @@ def _train(execution: TrainingExecution, deployment: Deployment) -> dict[str, An
         event("transforms", transformations)
     if execution.preprocessing:
         event("preprocess", len(execution.preprocessing.get("steps", [])))
-    if execution.tune:
+    if execution.tune or execution.search:
         event("tune")
-        if deployment.prediction_output is None:
-            raise PlatformError("The local tuning workspace is unavailable.")
-        config, summary = _tune(
-            execution, config, deployment.prediction_output.parent / "tuning"
-        )
+        target = deployment.clusters[execution.profile.target]
+        directory = target.tuning_output
+        if (
+            directory is None
+            and deployment.prediction_output
+            and target.supports_local_prediction
+        ):
+            directory = deployment.prediction_output.parent / "tuning"
+        if directory is None:
+            raise PlatformError("The tuning workspace is unavailable.")
+        config, summary = _tune(execution, config, directory)
+        if progress is not None:
+            progress["tuning"] = summary
         event("best")
+        if execution.search and execution.search.action == "search":
+            return {"tuning": summary}
     request, inputs_context, resolution = algorithm_execution_inputs(config)
     event("fit")
     result = build_algorithm_dispatcher().execute(
@@ -315,7 +390,8 @@ def main() -> int:
     sdk_version = version("tributo")
     status: Literal["succeeded", "failed"] = "succeeded"
     try:
-        outcome = _train(execution, deployment)
+        progress: dict[str, Any] = {}
+        outcome = _train(execution, deployment, progress)
     except Exception as error:
         trace(error)
         event("failure", level="ERROR")
@@ -327,6 +403,7 @@ def main() -> int:
         ):
             failure = failure.model_copy(update={"diagnostic_code": "file_not_found"})
         outcome = {
+            **progress,
             "diagnostic": f"Training failed ({_diagnostic_error_type(type(error).__name__)}).",
             "failure": failure,
         }

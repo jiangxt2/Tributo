@@ -1,5 +1,6 @@
 """Read-only Studio analytics based on recorded attempts and confirmed receipts."""
 
+import json
 from collections import Counter
 from collections.abc import Mapping
 from datetime import datetime, time, timedelta
@@ -32,6 +33,35 @@ def effective_parameters(config: dict, tuning: dict | None) -> dict:
     """Reconstruct the final fit without modifying the submitted configuration."""
     overrides = (tuning or {}).get("parameters")
     return apply_dot_overrides(config, overrides) if overrides else config
+
+
+def tuning_view(tuning: dict | None) -> dict | None:
+    """Keep exact parameter tokens and identify the winner before browser rounding."""
+    if not tuning or not tuning.get("trials") or not tuning.get("parameters"):
+        return tuning
+    best = tuning["parameters"]
+    trials = []
+    best_index = None
+    for index, trial in enumerate(tuning["trials"]):
+        params = trial.get("parameters")
+        if params is None and len(best) == 1:
+            # Older example receipts only stored the single parameter value.
+            params = {next(iter(best)): trial.get("parameter")}
+        score = trial.get("score")
+        if (
+            best_index is None
+            and score is not None
+            and score == tuning.get("objective_value", score)
+            and params == best
+        ):
+            best_index = index
+        trials.append({**trial, "parameters_json": json.dumps(params, allow_nan=False)})
+    return {
+        **tuning,
+        "parameters_json": json.dumps(best, allow_nan=False),
+        "best_index": best_index,
+        "trials": trials,
+    }
 
 
 def assets_query(project: str, versions: sa.Table, *columns):
@@ -153,6 +183,8 @@ def training_summaries(
                 "duration": _duration(item.started, item.ended),
                 "metrics": _final(item.metrics),
                 "has_model": bool(item.uri and item.state == "succeeded"),
+                "search_only": (row["request"].get("search") or {}).get("action")
+                == "search",
             }
         )
     dataset_names(store, result)
@@ -318,6 +350,7 @@ def _predictions(store: PlatformStore, version: UUID):
             _EXEC["request"]["input"]["source"]["snapshot_id"]
             .as_string()
             .label("snapshot"),
+            _EXEC["request"]["input"]["transforms"]["steps"].label("input_steps"),
             _RECEIPT["status"].as_string().label("status"),
             _RECEIPT["model_version"].as_string().label("receipt_version"),
             _RECEIPT["sink"]["rows_written"].as_numeric(20, 0).label("rows"),
@@ -344,7 +377,7 @@ def _evaluation(row, version: UUID):
     return None
 
 
-def _benchmark(row, evaluation: dict) -> str | None:
+def _benchmark(row, evaluation: dict, split=None) -> str | None:
     # Only complete, repeatable evaluation splits with a known task and target can be ranked.
     if (
         not row.rows
@@ -374,7 +407,20 @@ def _benchmark(row, evaluation: dict) -> str | None:
         if row.algorithm == "x_learner" and dataset == "Covertype":
             return f"Covertype-v2/{task}/outcome/{row.rows}"
         return f"{dataset}-v1/{task}/{target}/{row.rows}"
+    if (
+        row.dataset_revision
+        and row.label
+        and split
+        and split.get("role") == "test"
+        and split.get("rows") == row.rows
+        and split.get("files")
+        and split.get("id")
+    ):
+        return f"split/{split['id']}/{task}/{row.label}/{row.rows}"
     if row.dataset_revision and row.snapshot and row.label:
+        # A pinned snapshot fixes the source, not the rows returned by Limit.
+        if any(step.get("type") == "limit" for step in row.input_steps or ()):
+            return None
         return f"{row.dataset_revision}/{row.snapshot}/{task}/{row.label}/{row.rows}"
     return None
 
@@ -382,7 +428,27 @@ def _benchmark(row, evaluation: dict) -> str | None:
 def _history(store: PlatformStore, version: UUID):
     result = []
     with store.engine.connect() as db:
-        for row in db.execute(_predictions(store, version)):
+        rows = db.execute(_predictions(store, version)).all()
+        ids = {
+            UUID(row.dataset_revision)
+            for row in rows
+            if row.dataset_revision and not row.snapshot
+        }
+        splits = (
+            {
+                str(key): value
+                for key, value in db.execute(
+                    sa.select(revisions.c.revision, revisions.c.payload["split"]).where(
+                        revisions.c.project == store.project,
+                        revisions.c.kind == "dataset_plan",
+                        revisions.c.revision.in_(ids),
+                    )
+                )
+            }
+            if ids
+            else {}
+        )
+        for row in rows:
             evaluation = _evaluation(row, version)
             result.append(
                 {
@@ -400,7 +466,11 @@ def _history(store: PlatformStore, version: UUID):
                     if evaluation and row.rows is not None
                     else None,
                     "has_evaluation": bool(evaluation),
-                    "benchmark": _benchmark(row, evaluation) if evaluation else None,
+                    "benchmark": _benchmark(
+                        row, evaluation, splits.get(row.dataset_revision)
+                    )
+                    if evaluation
+                    else None,
                     **(
                         {
                             key: evaluation.get(key)
@@ -509,7 +579,7 @@ def analytics_routes(store: PlatformStore, versions: sa.Table):
                 for key, value in config.items()
                 if key not in ("output", "ray")
             },
-            "tuning": row.tuning,
+            "tuning": tuning_view(row.tuning),
             **_feature_rows(store, execution, row.dataset_revision),
             "predictions": _history(store, row.version) if row.version else [],
         }

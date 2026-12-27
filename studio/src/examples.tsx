@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
+import { findNodeAtLocation, parseTree } from "jsonc-parser";
 import { api } from "./api";
 import { MetricNumber, TrialPlots } from "./analytics";
 import type { Algorithm, JsonObject } from "./api";
@@ -250,22 +251,44 @@ export function BuiltinDetails({ item, children }: { item: BuiltinDataset; child
 
 export interface SearchResult {
   metric: string; mode: string; parameters: Record<string, number>;
-  trials: { parameter: number; score: number | null }[];
+  parameters_json?: string;
+  best_index?: number | null;
+  trials: {
+    parameter: number; parameters?: Record<string, number>; parameters_json?: string;
+    status?: string; score: number | null;
+  }[];
+}
+
+function parameterText(raw: string, key: string) {
+  const tree = parseTree(raw);
+  const node = tree && findNodeAtLocation(tree, [key]);
+  return node ? raw.slice(node.offset, node.offset + node.length) : "—";
 }
 
 export function TrialResults({ result }: { result: SearchResult }) {
   const { t } = useStudioText();
-  const [path, best] = Object.entries(result.parameters)[0] ?? ["—", undefined];
+  const keys = Object.keys(result.parameters);
+  const path = keys[0] ?? "—";
+  const bestJson = result.parameters_json ?? JSON.stringify(result.parameters);
   const ranked = [...result.trials].sort((a, b) =>
     a.score == null ? 1 : b.score == null ? -1 : (a.score - b.score) * (result.mode === "min" ? 1 : -1));
+  const winner = result.best_index === undefined ? ranked[0] : result.trials[result.best_index ?? -1];
 
   return <section className="dashboard-panel">
     <h3>{t("Hyperparameter tuning")} · {t("Best parameters")}</h3>
-    <p><code>{path} = {best}</code></p>
+    <p><code>{keys.map(key => key + " = " + parameterText(bestJson, key)).join(" · ")}</code></p>
+    <p><button onClick={() => void navigator.clipboard.writeText(bestJson)}>{t("Copy best parameters")}</button></p>
     <TrialPlots result={result} />
-    <table><thead><tr><th>{t("Rank")}</th><th>{path}</th><th>{result.metric} {result.mode === "min" ? "↓" : "↑"}</th></tr></thead>
-      <tbody>{ranked.map(({ parameter, score }, i) => <tr key={i}><td>{score == null ? "—" : i + 1}</td>
-        <td>{parameter}{best === parameter ? " ✓" : ""}</td><td>{score == null ? "—" : <MetricNumber name={result.metric} value={score} />}</td>
-      </tr>)}</tbody></table>
+    <table className="record-table"><thead><tr><th>{t("Rank")}</th><th>{keys.length > 1 ? t("Parameters") : path}</th><th>{result.metric} {result.mode === "min" ? "↓" : "↑"}</th></tr></thead>
+      <tbody>{ranked.map((trial, i) => {
+        const raw = trial.parameters_json ?? JSON.stringify(trial.parameters ?? { [path]: trial.parameter });
+        return <tr key={i}>
+          <td>{trial.score == null ? "—" : i + 1}</td>
+          <td>{keys.length > 1 ? raw : parameterText(raw, path)}
+            {trial.score != null && trial === winner && " ✓"}
+            {trial.status === "ineligible" && " · " + t("Ineligible")}</td>
+          <td>{trial.score == null ? "—" : <MetricNumber name={result.metric} value={trial.score} />}</td>
+        </tr>;
+      })}</tbody></table>
   </section>;
 }

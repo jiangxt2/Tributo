@@ -367,7 +367,9 @@ Choose the evaluation dataset and run to inspect its recorded scores.
 Select two to four models and choose **Compare**. Studio highlights known
 quality metrics only for matching tasks, targets and complete evaluation
 sets on the same built-in split or the same dataset revision with a pinned
-Iceberg snapshot. Live inputs, incomplete samples and PU estimates remain
+Iceberg snapshot. An Iceberg input with a `Limit` transform can select
+different rows on each read, so Studio displays its scores without ranking
+the models. Live inputs, incomplete samples and PU estimates remain
 unranked. Training scores are separate from prediction evaluations.
 
 Use **Register model** to verify a local, mounted or S3 Bundle and read its signatures.
@@ -612,6 +614,41 @@ DNN and PU use validation loss, and other algorithms use their SDK objective.
 Training metrics alone do not estimate generalization. Studio trains a
 separate final model with the winning parameters. Open the run in **Train**
 to see trial scores and the selected value. No trial reads the inference split.
+
+## Compare experiments and tune a model
+
+Use **Train → Experiments** to group selected training runs by name and
+comma-separated tags. Save a group to add selected runs or remove them
+without changing their execution records. A concurrent edit requires
+reloading the group. Filters apply to the current page of runs.
+
+For custom SDK inputs or a saved dataset, open the **Algorithm** step.
+Choose **Search only** or **Search and train**. For example, use
+`{"model.max_depth":[2,3]}` for XGBoost with separate `train` and
+`validation` inputs and validation log loss. Keep the test split separate.
+The numeric grid accepts up to eight paths and 128 combinations, allowing
+the result to fit in a bounded receipt. The objective defaults to the
+algorithm's SDK objective. Trainer-managed trials run serially. Set a time
+budget in seconds to limit the search. The destination in the training
+configuration is used only if a final fit is requested.
+
+Configure a dedicated absolute `tuning_output` directory on the cluster
+entry for shared deployments. All nodes must see the same directory. The
+loopback fallback uses the workspace tuning folder. Search-only runs have
+trial results and no model. Choose **Use best parameters** to start a new
+draft with the winning values. Specify fresh output paths before submitting.
+For equivalent SDK and CLI selection, see [Tuning](../docs/how-to/tuning.md).
+
+![Two XGBoost trials with the same validation loss](../docs/images/studio-search.png)
+
+For a confirmed prediction with binary truth and positive-class probabilities,
+adjust **Threshold** in 0.01 increments. Scores equal to the threshold count
+as positives. Counts and rates change without running prediction again.
+KS is the largest absolute gap between true and false positive rates.
+Cumulative Lift divides the selected positive rate by the population rate.
+Both use all available score groups within the evaluated sample, including
+ties. Old results without threshold counts retain their original display.
+Choose a threshold on validation data before measuring the final test set.
 
 ## Studio execution targets
 
