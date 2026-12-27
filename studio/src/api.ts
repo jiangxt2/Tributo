@@ -52,6 +52,7 @@ export interface AlgorithmDetail extends Algorithm {
 }
 
 export interface Capabilities {
+  model_serving?: boolean;
   batch_prediction?: boolean;
   demo_charts?: boolean;
   local_examples?: boolean;

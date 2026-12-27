@@ -366,6 +366,62 @@ Only successful attempts with a verified
 manifest expose results. **Preview results** checks fragment identities and
 reads up to 20 rows and 32 mapped output columns, excluding passthrough data.
 
+## Serve a registered ONNX version
+
+Use a dedicated, long-running Ray Jobs cluster on the Server host, with a
+loopback-only Jobs endpoint. Enable serving explicitly on a cluster entry
+in the deployment config on the Server and cluster:
+
+```json
+{
+  "serving": {
+    "prefix": "scoring",
+    "port": 8800,
+    "model_roots": ["/srv/tributo/bundles"]
+  }
+}
+```
+
+Reserve the prefix exclusively for this Studio project. Protect model roots
+against changes after registration and mount them read-only at the same paths
+on the replicas. For S3, specify a dedicated prefix and provision the storage
+profile on every relevant process. The policy is for one trusted project,
+not an externally managed RayService. Do not expose Jobs or Serve publicly.
+A conflicting application or an existing proxy on another address blocks the
+operation. Use an independently owned deployment if clients on other hosts
+need access.
+
+1. In **Models**, open a registered ONNX version. Under **Online services**
+   choose a target, a service name such as `churn` and the replica count.
+   **Start service** submits a short Ray management job. Reloading Studio
+   retrieves the same operation from the project database.
+2. **Refresh** checks job identity and the named application. A ready
+   application still needs a prediction check. Try a small non-sensitive
+   request matching the model, for example `{"features":[[0,1],[1,0]]}`
+   for a two-feature classifier. **Test HTTP prediction** checks the returned
+   Bundle ID. A request is limited to 64 KiB and the response to 1 MiB.
+   For typed inputs and preprocessing, follow the
+   [serving guide](../docs/how-to/serving.md).
+3. To switch, open a second eligible model and select the existing service.
+   **Deploy selected version** replaces that named application. Check it again.
+   Under **Service history**, **Restore version** creates a new operation from
+   a previously verified revision. Changes can briefly interrupt availability.
+4. Stop only the intended application. Confirm its absence by refreshing.
+   The model, deployment history and other applications remain available.
+   An unknown result requires checking the original cluster before any
+   further action. Never stop a similarly named service on a replacement cluster.
+
+Keep Jobs metadata and management job logs until confirmation. If Jobs
+explicitly reports no submission and the application is unchanged, select
+**Recover missing job** to retry once with the original ID. Unknown ownership
+requires inspection on the original cluster. A confirmed application can
+be refreshed independently of Job logs. Replicas verify the registered
+manifest digest on load. HTTP checks include batch size, output shape and
+finite numeric values. The
+`TRIBUTO_PLATFORM_CONFIG` environment must be available in Ray Jobs.
+On macOS, ensure the Serve dashboard module can import PyArrow. The
+integration fixture preloads it in the test forkserver before workers start.
+
 ## Monitoring and results
 
 **Train** and **Inference** reload active attempts from the project database

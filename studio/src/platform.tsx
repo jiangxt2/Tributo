@@ -2,6 +2,7 @@ import { DatasetSelect, DatasetTraining, useLibrary, type LibraryDataset } from 
 import { WorkspaceState, submissionKey, useRouteField, useTabState, writeTab } from "./workspaceState";
 import { DraftPicker, saveDraft } from "./drafts";
 import { LogLevel, RunningTasks } from "./monitoring";
+import { ServingPanel } from "./serving";
 import { JobLogs, RunHeading, RunFacts, activeState, elapsed } from "./runConsole";
 import { lazy, Suspense } from "react";
 import { builtinId, TrialResults, useBuiltinDatasets, type SearchResult } from "./examples";
@@ -1494,11 +1495,12 @@ function Signature({ fields, names }: { fields?: SignatureField[]; names?: strin
 }
 
 interface ModelLinks {
+  serving?: boolean;
   openRun?: (id: string, attempt?:string) => void;
   predict?: (version: string) => void;
 }
 
-function ModelDetails({ token, asset, openRun, predict, refresh, back }: ModelLinks & {
+function ModelDetails({ token, asset, openRun, predict, refresh, back, serving }: ModelLinks & {
   token: string; asset: ModelAsset; refresh: () => void; back: () => void;
 }) {
   const { t, locale } = useStudioText();
@@ -1547,6 +1549,8 @@ function ModelDetails({ token, asset, openRun, predict, refresh, back }: ModelLi
     <WorkspaceTabs label="Model details" tabs={modelTabs} value={tab} change={setTab}/>
     {analysis.error&&<p role="alert">{t(analysis.error)}</p>}
     {tab==="Overview"&&<>
+    {serving && version && asset.flavor==="onnx-runtime-v1" &&
+      <ServingPanel key={version} token={token} version={version} width={asset.input_signature?.input_fields?.[0]?.shape[1]}/>}
     <dl className="metric-strip">
       <div><dt>{t("Dataset")}</dt><dd>{asset.dataset_name??t("SDK inputs")}</dd></div>
       <div><dt>{t("Flavor")}</dt><dd>{asset.flavor ?? t("Unverified")}</dd></div>
@@ -1638,7 +1642,7 @@ function ModelDetails({ token, asset, openRun, predict, refresh, back }: ModelLi
 
 const modelPageSize = 20;
 
-export function ModelWorkspace({ token, openRun, predict }: ModelLinks & { token: string }) {
+export function ModelWorkspace({ token, openRun, predict, serving }: ModelLinks & { token: string }) {
   const { t, locale } = useStudioText();
   const [generation, setGeneration] = useState(0);
   const [selected, setSelected] = useRouteField<string>("model", "");
@@ -1664,7 +1668,7 @@ export function ModelWorkspace({ token, openRun, predict }: ModelLinks & { token
 
   if (asset) return <>
     {models.error && <p role="alert">{t(models.error)}</p>}
-    <ModelDetails key={asset.attempt_id} asset={asset} token={token} openRun={openRun} predict={predict}
+    <ModelDetails key={asset.attempt_id} serving={serving} asset={asset} token={token} openRun={openRun} predict={predict}
       refresh={refresh} back={() => show("")} />
   </>;
 

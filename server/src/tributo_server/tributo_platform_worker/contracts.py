@@ -35,6 +35,48 @@ class PlatformModel(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
 
+class ServingPolicy(PlatformModel):
+    """A deployment-owned namespace on an isolated Serve target."""
+
+    prefix: Identifier
+    port: int = Field(ge=1024, le=65535)
+    model_roots: tuple[str, ...] = Field(min_length=1)
+
+    @field_validator("model_roots")
+    @classmethod
+    def validate_roots(cls, roots: tuple[str, ...]) -> tuple[str, ...]:
+        return tuple(_model_path(root) for root in roots)
+
+    def allows(self, location: str) -> bool:
+        path = _model_path(location)
+        return any(path.startswith(root + "/") for root in self.model_roots)
+
+
+def _model_path(location: str) -> str:
+    from urllib.parse import unquote
+
+    parts = urlsplit(location)
+    if (
+        parts.username
+        or parts.query
+        or parts.fragment
+        or ".." in Path(unquote(parts.path)).parts
+    ):
+        raise ValueError("Invalid storage target.")
+    if (
+        parts.scheme == "s3"
+        and parts.netloc
+        and parts.path.strip("/")
+        and "%" not in location
+    ):
+        return location.rstrip("/")
+    if parts.scheme in {"file", ""} and not parts.netloc:
+        path = Path(unquote(parts.path))
+        if path.is_absolute() and path.resolve() != Path("/"):
+            return str(path.resolve())
+    raise ValueError("Specify a dedicated model directory or S3 prefix.")
+
+
 class SourceTarget(PlatformModel):
     dialect: Dialect
     host: str
@@ -68,6 +110,7 @@ TargetKind = Literal["local", "ray_cluster"]
 
 
 class ClusterTarget(PlatformModel):
+    serving: ServingPolicy | None = None
     dashboard: str
     kind: TargetKind | None = None
     instance: Name

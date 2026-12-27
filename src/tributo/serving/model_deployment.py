@@ -43,6 +43,7 @@ class ONNXModel:
     Args:
         model_path: ONNX model file path (legacy compat adapter).
         bundle_uri: Published bundle URI (stable serving entry point).
+        expected_manifest_sha256: Require this manifest digest on each replica.
         role: Artifact role to serve; defaults to ``inference``.
         unsafe: Permit loading bundles without typed signatures or
             flavors that are not safe.
@@ -54,6 +55,7 @@ class ONNXModel:
         model_path: str | None = None,
         *,
         bundle_uri: str | None = None,
+        expected_manifest_sha256: str | None = None,
         role: str = "inference",
         unsafe: bool = False,
         storage_profile: str | None = None,
@@ -63,6 +65,8 @@ class ONNXModel:
                 "exactly one of 'model_path' (legacy) or 'bundle_uri' must be provided"
             )
 
+        if expected_manifest_sha256 is not None and bundle_uri is None:
+            raise ValueError("A manifest digest requires a Bundle URI")
         bootstrap_producer()
         self.model_path: str
         self._runtime: Any = None
@@ -76,7 +80,11 @@ class ONNXModel:
 
         if bundle_uri is not None:
             self._open_bundle(
-                bundle_uri, role=role, unsafe=unsafe, storage_profile=storage_profile
+                bundle_uri,
+                role=role,
+                unsafe=unsafe,
+                storage_profile=storage_profile,
+                expected_manifest_sha256=expected_manifest_sha256,
             )
             self.model_path = bundle_uri
             return
@@ -92,6 +100,7 @@ class ONNXModel:
         role: str,
         unsafe: bool,
         storage_profile: str | None,
+        expected_manifest_sha256: str | None,
     ) -> None:
         """Load the model through the shared BundleModelLoader."""
         from tributo.exporting.runtime import BundleModelLoader
@@ -102,6 +111,7 @@ class ONNXModel:
             role=role,
             unsafe=unsafe,
             storage_profile=storage_profile,
+            expected_manifest_sha256=expected_manifest_sha256,
             _allow_fitted_preprocessing=True,
         )
         self.input_name = self._runtime.model.input_names[0]

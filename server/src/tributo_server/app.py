@@ -146,6 +146,16 @@ def create_app(
             **({"local_examples": True} if local_dir and local_preview else {}),
             "catalog": True,
             "config_validation": True,
+            **(
+                {"model_serving": True}
+                if deployment
+                and store
+                and any(
+                    t.serving and t.supports_local_prediction
+                    for t in deployment.clusters.values()
+                )
+                else {}
+            ),
             "preferences_storage": "project"
             if store is not None and deployment is not None
             else "browser",

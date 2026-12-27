@@ -551,7 +551,7 @@ export function Studio() {
                   validationAvailable={session.capabilities.config_validation} draft={drafts[draftKey]}
                   editDraft={(update) => editAlgorithm(draftKey, update)} />,
               }} />}
-            {workspace === "models" && <ModelWorkspace token={token} openRun={session.capabilities.submit ? openRun : undefined}
+            {workspace === "models" && <ModelWorkspace token={token} serving={session.capabilities.model_serving} openRun={session.capabilities.submit ? openRun : undefined}
               predict={session.capabilities.batch_prediction ? (version) => {
                 navigate("predictions", { model: version });
               } : undefined} />}
