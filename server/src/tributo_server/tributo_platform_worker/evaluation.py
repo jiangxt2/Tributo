@@ -90,6 +90,22 @@ def uplift(y, score, treatment):
     }
 
 
+def cohorts(values):
+    """Keep tied CATEs together and show achieved group sizes."""
+    boundaries = np.unique(np.quantile(values, [0.2, 0.4, 0.6, 0.8]))
+    group = np.searchsorted(boundaries, values, side="left")
+    return [
+        {
+            "count": int(len(rows)),
+            "mean": float(rows.mean()),
+            "low": float(rows.min()),
+            "high": float(rows.max()),
+        }
+        for i in np.unique(group)
+        if len(rows := values[group == i])
+    ]
+
+
 def _truth(path: Path, ids):
     table = pq.read_table(path)
     keys = table["row_id"].to_numpy()
@@ -153,8 +169,14 @@ def summarize(execution, manifest, seconds):
     columns = [name]
     if execution.example:
         columns.append("row_id")
-    if label:
-        columns.append(label)
+    identity = getattr(execution, "evaluation_id", None)
+    treatment = getattr(execution, "treatment_column", None)
+    actual = getattr(execution, "truth_column", None)
+    columns = list(
+        dict.fromkeys(
+            [*columns, *(v for v in (label, identity, treatment, actual) if v)]
+        )
+    )
     remaining = _LIMIT
     pieces = []
     for fragment in manifest.fragments:
@@ -185,6 +207,16 @@ def summarize(execution, manifest, seconds):
         }
         return result
     result["distribution"] = _histogram(values)
+    if algorithm == "x_learner" and choice == "cate":
+        result["cohorts"] = cohorts(values)
+    if identity:
+        keys = table[identity]
+        if (
+            keys.null_count
+            or len(keys.unique()) != len(keys)
+            or len(keys) != manifest.rows
+        ):
+            return {**result, "unavailable": True}
     truth = None
     if execution.example:
         source = Path(execution.request.input.source.path)
@@ -202,15 +234,33 @@ def summarize(execution, manifest, seconds):
     if not np.isfinite(y).all():
         return result
     if algorithm == "x_learner":
-        if truth is not None:
-            result.update(uplift(y, values, truth["treatment"].to_numpy()))
+        if truth is not None or (treatment and choice == "cate"):
+            groups = (
+                truth["treatment"].to_numpy()
+                if truth is not None
+                else table[treatment].to_numpy()
+            )
+            gain = uplift(y, values, groups)
+            if not gain:
+                result["evaluation_reason"] = (
+                    "Uplift requires binary outcomes and both treatment groups."
+                )
+            result.update(gain)
     elif task == "regression":
         result.update(regression(y, values))
     elif (
         classification and choice != "label" and values.min() >= 0 and values.max() <= 1
     ):
+        measured = {}
         if algorithm != "pu" or truth is not None:
-            result.update(binary(y, values))
+            measured = binary(y, values)
+        elif actual:
+            measured = binary(table[actual].to_numpy(), values)
+            if not measured:
+                result["evaluation_reason"] = (
+                    "Independent truth must contain only binary labels."
+                )
+        result.update(measured)
         if algorithm == "pu" and execution.class_prior:
             from tributo.algorithms.builtin.tabular_torch.pu_metrics import (
                 compute_pu_metrics,
@@ -218,6 +268,12 @@ def summarize(execution, manifest, seconds):
 
             observed = truth["positive"].to_numpy() if truth is not None else y
             if np.isin(observed, [0, 1]).all():
+                result["pu"] = {
+                    "prior": execution.class_prior,
+                    "observed": float(observed.mean()),
+                    "independent_truth": bool(measured),
+                }
+            if np.isin(observed, [0, 1]).all() and np.unique(observed).size == 2:
                 result.setdefault("metrics", {}).update(
                     compute_pu_metrics(observed, values, execution.class_prior)
                 )

@@ -327,7 +327,8 @@ def test_recovery_rejects_another_cluster_or_request():
 
 
 @pytest.mark.parametrize("result", ["missing", "wrong_attempt", "valid"])
-def test_completed_ray_job_preserves_attempt_on_result_failure(result):
+@pytest.mark.parametrize("cursor", ["", "\x1b[A" * 11])
+def test_completed_ray_job_preserves_attempt_on_result_failure(result, cursor):
     execution = _execution()
     receipt = TrainingReceipt(
         run_id=execution.run_id,
@@ -347,7 +348,9 @@ def test_completed_ray_job_preserves_attempt_on_result_failure(result):
     )
     client = Mock()
     client.get_job_logs.return_value = (
-        "" if result == "missing" else RECEIPT_PREFIX + receipt.model_dump_json()
+        ""
+        if result == "missing"
+        else cursor + RECEIPT_PREFIX + receipt.model_dump_json()
     )
     store = Mock()
     controller = TrainingController(store, _deployment())

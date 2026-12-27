@@ -10,6 +10,7 @@ import { ConnectionPicker, type Choice } from "./connectionPicker";
 import { PredictionBindings, signatureBindings, TrainingSourceEditor } from "./bindingForms";
 import { DatasetLocation } from "./datasetLocation";
 import { Dashboard, MetricHistory, MetricNumber, MetricValue, Plot, primaryMetric, useReport } from "./analytics";
+import { ExplainPanel, setTreeShap } from "./insights";
 import { FeatureReport, ModelComparison, ModelEvaluation, PredictionLineage, analysisPath, type ModelAnalysis } from "./modelAnalytics";
 import { AlgorithmIllustration } from "./algorithmIllustration";
 import { useAlgorithmGuide } from "./algorithmGuide";
@@ -577,6 +578,7 @@ export interface TrainingSetup extends TrainingResources {
   profile: string; binding: string; inputMode: "sdk" | "binding" | "dataset";
   datasetInputs?: string; identity?: string; treatment?: string;
   step?: typeof trainingSteps[number];
+  explain?: boolean;
   grid?: [string, number[]];
   tune?: boolean;
 }
@@ -766,6 +768,10 @@ export function TrainingInputs({ token, workflow, spec, configuration, draft, on
           </section>
           <section className="model-parameters" hidden={step !== "Algorithm"}>
             {step === "Algorithm" && guided.chooseAlgorithm?.(library.items)}
+            {workflow==="xgboost" && <label className="example-tune"><input type="checkbox"
+              checked={setup.explain ?? (isConfigObject(configuration) && JSON.parse(configuration).output?.explainability?.enabled === true)} onChange={e=>updateSetup({explain:e.target.checked})}/>
+              {t("Include Tree SHAP artifact")}</label>}
+            {workflow==="pu" && <p>{t("1 means confirmed positive. 0 means unlabeled. Set the prior for the unlabeled population.")}</p>}
             {guided.parameters}
           </section>
           <section hidden={step !== "Runtime"}>
@@ -777,7 +783,7 @@ export function TrainingInputs({ token, workflow, spec, configuration, draft, on
             {!profiles.items.length && <p>{t("Save a profile in Settings → Runtime to check the target environment.")}</p>}
           </section>
           {selected && <div hidden={step !== "Runtime" && step !== "Review"}>
-            <RuntimeCheckPanel key={`${workflow}/${selected.revision}/${trainRevision}`} token={token}
+            <RuntimeCheckPanel key={`${workflow}/${selected.revision}/${trainRevision}/${!!setup.explain}`} token={token}
               profile={selected} datasets={choices} initialDatasetRevision={trainRevision} algorithm={workflow} spec={spec}
               guided={{ formId: "training-runtime", resources: setup, update: updateSetup, busy: setBusy, failed: setPreflightFailed,
                 showControls: step === "Runtime" }}
@@ -901,6 +907,9 @@ function RuntimeCheckPanel({ token, profile, datasets, initialDatasetRevision = 
           request.tune = !!guided.resources.tune;
         }
         const objects: Record<string, string> = { config: training.configuration };
+        if (algorithm==="xgboost" && guided?.resources.explain !== undefined) {
+          objects.config=setTreeShap(training.configuration,guided.resources.explain);
+        }
         if (training.inputMode !== "binding") {
           if (!isConfigObject(training.sdkInputs)) throw new Error("Enter SDK inputs as a JSON object.");
           objects.sdk_inputs = training.sdkInputs;
@@ -1460,6 +1469,7 @@ interface ModelVersion {
 }
 
 interface ModelAsset {
+  tree_shap?: boolean;
   dataset_name?:string; example?:boolean; fitted?:{output:string[]};
   storage_profile?: string | null;
   attempt_id: string;
@@ -1598,6 +1608,7 @@ function ModelDetails({ token, asset, openRun, predict, refresh, back }: ModelLi
     </>}
     {tab!=="Overview"&&!data&&!analysis.error&&<p role="status">{t("Loading…")}</p>}
     {tab==="Evaluation"&&data?.predictions&&<ModelEvaluation token={token} data={data}/>}
+    {tab==="Evaluation" && version && asset.tree_shap && data && <ExplainPanel token={token} analysis={data}/>}
     {tab==="Features"&&data?.features&&<FeatureReport data={data} output={asset.fitted?.output}/>}
     {tab==="Parameters"&&<>
       <div className="dashboard-panel">
@@ -1760,6 +1771,7 @@ export interface PredictionDraft {
   dataset?: string;
   model: string; profile: string; connection?: Choice; binding: string;
   inputDraft?: string; outputDraft?: string; appliedVersion: string; preprocessing: string;
+  evaluationId?: string; treatmentColumn?: string; truthColumn?: string;
   path?: string; label?: string; concurrency?: string; cpus?: string; gpus?: string; logLevel?: string;
   savedId?: string;
 }
@@ -1791,7 +1803,7 @@ function PredictionForm({ token, session, initialModel = "", initialBinding = ""
     setTrusted(false);
     update({ dataset: revision, connection: undefined, binding: "", inputDraft: undefined, appliedVersion: "",
       ...(revision?.startsWith("builtin-") || builtinMode ? { model: initialModel, outputDraft: undefined } : {}),
-      preprocessing: "", label: undefined, path: undefined, savedId: undefined });
+      preprocessing: "", label: undefined, evaluationId: undefined, treatmentColumn: undefined, truthColumn: undefined, path: undefined, savedId: undefined });
   }
   useEffect(() => {
     setTrusted(false);
@@ -1894,6 +1906,9 @@ function PredictionForm({ token, session, initialModel = "", initialBinding = ""
       const fields = {
         profile_revision: selectedProfile.revision,
         log_level: String(form.get("log_level") ?? "INFO"),
+        ...Object.fromEntries(["truth_column","treatment_column","evaluation_id"].flatMap(key=>{
+          const value=String(form.get(key)??"").trim(); return value?[[key,value]]:[];
+        })),
         ...(form.get("label_column") ? { label_column: String(form.get("label_column")).trim() } : {}),
         resources: {
           concurrency: Number(form.get("concurrency")),
@@ -2029,6 +2044,19 @@ function PredictionForm({ token, session, initialModel = "", initialBinding = ""
           <PredictionBindings automaticPreprocessing={!!draft.dataset} key={(selected?.id ?? "unselected") + (draft.dataset ?? "")} input={inputBinding} output={outputBinding}
             preprocessing={preprocessing} setPreprocessing={(preprocessing) => update({ preprocessing })} setOutput={setOutputBinding}
             setInput={(value) => { setInputBinding(value); setAppliedVersion(""); }} />
+          {!builtinMode && (!selected?.example || connection || draft.dataset) && selected?.algorithm==="x_learner" &&
+            <div className="field-grid">
+              <label>{t("Outcome column")}<input name="label_column" value={draft.label??""} onChange={e=>update({label:e.target.value})}/></label>
+              <label>{t("Treatment column")}<input name="treatment_column" value={draft.treatmentColumn??""} onChange={e=>update({treatmentColumn:e.target.value})}/></label>
+              <label>{t("Evaluation row ID")}<input name="evaluation_id" value={draft.evaluationId??""} onChange={e=>update({evaluationId:e.target.value})}/></label>
+              <small>{t("Supply all three columns for uplift, or leave them blank for CATE only.")}</small>
+            </div>}
+          {!builtinMode && (!selected?.example || connection || draft.dataset) && selected?.algorithm==="pu" &&
+            <div className="field-grid">
+              <label>{t("Independent truth (optional)")}<input name="truth_column" value={draft.truthColumn??""} onChange={e=>update({truthColumn:e.target.value})}/></label>
+              {draft.truthColumn && <label>{t("Evaluation row ID")}<input name="evaluation_id" value={draft.evaluationId??""} onChange={e=>update({evaluationId:e.target.value})}/></label>}
+              <small>{t("The evaluation label marks confirmed positives. Supply independent truth only when available.")}</small>
+            </div>}
           {!builtinMode && (!selected?.example || connection || draft.dataset) && selected?.algorithm !== "kmeans" && selected?.algorithm !== "x_learner" &&
             <label key={"label-" + selected?.id}>{t("Evaluation label column (optional)")}
               <input name="label_column" placeholder="label" value={draft.label ?? ""} onChange={(e) => update({ label: e.target.value })} />

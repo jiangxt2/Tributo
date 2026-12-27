@@ -15,6 +15,7 @@ from .bindings import validate_binding
 from .connections import connection_routes
 from .dataset_library import dataset_routes
 from .demo import demo_activity
+from .insights import insight_routes
 from .model_api import model_routes, versions
 from .platform_probe import ProbeEvidence, ProbeRequest, probe
 from .platform_store import PlatformStore
@@ -102,6 +103,8 @@ def platform_routes(
     router.include_router(draft_routes(store))
     router.include_router(dataset_routes(store, deployment, manual_connections))
     router.include_router(analytics_routes(store, versions))
+    if deployment.prediction_output is not None:
+        router.include_router(insight_routes(store, deployment, start_runtime))
 
     @router.get("/overview")
     def overview(

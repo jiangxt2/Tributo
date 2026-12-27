@@ -51,6 +51,7 @@ interface Configuration {
   output_binding: object;
   preprocessing?: object;
   label_column?: string;
+  treatment_column?: string; truth_column?: string; evaluation_id?:string;
   log_level?: string;
   resources?: { concurrency: number; num_cpus_per_actor: number; num_gpus_per_actor: number };
 }
@@ -101,6 +102,7 @@ function useOperations({ token, session }: Props, refresh: () => void) {
           binding: "",
           appliedVersion: "",
           label: c.label_column,
+          treatmentColumn:c.treatment_column,truthColumn:c.truth_column,evaluationId:c.evaluation_id,
           logLevel: c.log_level,
           preprocessing: c.preprocessing ? JSON.stringify(c.preprocessing, null, 2) : "",
           cpus: String(c.resources?.num_cpus_per_actor ?? 1),

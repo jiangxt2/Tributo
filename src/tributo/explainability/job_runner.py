@@ -21,6 +21,12 @@ logger = logging.getLogger(__name__)
 
 
 @PublicAPI(stability="alpha")
+def explainability_submission_id(config_path: str) -> str:
+    """Return the Ray Jobs identity used for this immutable request path."""
+    return generate_submission_id("explain", str(Path(config_path).resolve()))
+
+
+@PublicAPI(stability="alpha")
 def submit_explainability_job(
     config_path: str,
     *,
@@ -44,7 +50,7 @@ def submit_explainability_job(
     if config.suffix.lower() in {".yaml", ".yml"}:
         raise ValueError("YAML config is no longer supported; please use JSON")
     runtime_env = build_runtime_env(project_root=project_root, env_vars=env_vars)
-    submission_id = generate_submission_id("explain", str(config.resolve()))
+    submission_id = explainability_submission_id(config_path)
     client = JobSubmissionClient(dashboard_url)
     with ExitStack() as stack:
         if "working_dir" not in runtime_env and config.is_file():
@@ -68,4 +74,4 @@ def submit_explainability_job(
     return job_id
 
 
-__all__ = ["submit_explainability_job"]
+__all__ = ["explainability_submission_id", "submit_explainability_job"]

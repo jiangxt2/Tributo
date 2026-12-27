@@ -78,6 +78,9 @@ class PredictionRequest(PlatformModel):
     profile_revision: UUID
     log_level: Level = "INFO"
     label_column: Identifier | None = None
+    treatment_column: Identifier | None = None
+    evaluation_id: Identifier | None = None
+    truth_column: Identifier | None = None
     model_version: UUID | None = None
     alias: Identifier | None = None
     input_path: Path | None = None
@@ -317,12 +320,47 @@ def prediction_routes(
                 engine="tributo.ray_data",
             )
         binding = body.input_binding
-        if body.label_column:
-            if any(
-                body.label_column in tensor.columns for tensor in binding.tensors
-            ) or any(
-                body.label_column == tensor.column
-                for tensor in body.output_binding.tensors
+        roles = [
+            name
+            for name in (
+                body.label_column,
+                body.evaluation_id,
+                body.treatment_column,
+                body.truth_column,
+            )
+            if name
+        ]
+        if body.treatment_column and (
+            details.get("algorithm") != "x_learner"
+            or not body.label_column
+            or not body.evaluation_id
+        ):
+            raise PlatformError(
+                "Select a unique row ID, treatment and outcome together.", 422
+            )
+        if body.truth_column and (
+            details.get("algorithm") != "pu"
+            or not body.label_column
+            or not body.evaluation_id
+        ):
+            raise PlatformError(
+                "PU truth requires an observed label and unique row ID.", 422
+            )
+        if body.evaluation_id and not (body.truth_column or body.treatment_column):
+            raise PlatformError("Choose an evaluation role for this ID.", 422)
+        if (
+            details.get("algorithm") == "x_learner"
+            and body.label_column
+            and not body.treatment_column
+        ):
+            raise PlatformError(
+                "Uplift evaluation also needs a treatment and row ID.", 422
+            )
+        if len(set(roles)) != len(roles):
+            raise PlatformError("Use distinct evaluation roles.", 422)
+        for column in roles:
+            if any(column in tensor.columns for tensor in binding.tensors) or any(
+                column == tensor.column for tensor in body.output_binding.tensors
             ):
                 raise PlatformError(
                     "Keep the evaluation label separate from features and outputs.", 422
@@ -330,7 +368,7 @@ def prediction_routes(
             binding = binding.model_copy(
                 update={
                     "passthrough_columns": tuple(
-                        dict.fromkeys((*binding.passthrough_columns, body.label_column))
+                        dict.fromkeys((*binding.passthrough_columns, column))
                     )
                 }
             )
@@ -411,7 +449,19 @@ def prediction_routes(
         if cluster_id is not None and observed_cluster != cluster_id:
             raise PlatformError("The pinned Ray cluster instance changed.")
         submission_id = generate_submission_id("infer", str(run_id), str(attempt_id))
+        passthrough = body.input_binding.passthrough_columns
+        identity = passthrough[0] if passthrough else None
+        if (
+            not details.get("tree_shap")
+            or request.preprocessing
+            or identity == body.label_column
+            or any(
+                identity in tensor.columns for tensor in request.input_binding.tensors
+            )
+        ):
+            identity = None
         execution = PredictionExecution(
+            explanation_id=identity,
             destination=destination,
             project=platform.project,
             run_id=run_id,
@@ -430,6 +480,9 @@ def prediction_routes(
             task_type=details.get("task_type"),
             class_prior=details.get("class_prior"),
             label_column=body.label_column,
+            treatment_column=body.treatment_column,
+            evaluation_id=body.evaluation_id,
+            truth_column=body.truth_column,
             example_dataset=details.get("example", {}).get("dataset"),
             example=bool(
                 start_runtime
@@ -452,6 +505,9 @@ def prediction_routes(
                         "destination",
                         "resources",
                         "label_column",
+                        "treatment_column",
+                        "evaluation_id",
+                        "truth_column",
                         "dataset_revision",
                     )
                     if getattr(body, name) is None
