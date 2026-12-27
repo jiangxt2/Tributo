@@ -595,6 +595,10 @@ const titles: Record<string, string> = {
   precision: "Precision",
   recall: "Recall",
   f1: "F1",
+  pu_recall: "Recall on labeled positives",
+  pu_precision: "Estimated PU precision",
+  pu_f1: "Estimated PU F1",
+  pu_auc: "Estimated PU AUC",
 };
 export function metricLabel(name: string, t: (k: string) => string) {
   const prefix = metricPart.exec(name)?.[1]?.toLowerCase();
@@ -840,6 +844,25 @@ export function EvaluationCharts({ result }: { result: Evaluation }) {
     <div>
       <Scores values={{ [t("Seconds")]: result.seconds, [t("Rows / second")]: result.throughput, ...result.metrics }} />
       {result.unavailable && <p>{t("Evaluation unavailable")}</p>}
+      {result.evaluation_reason && <p role="status">{t(result.evaluation_reason)}</p>}
+      {result.pu && (
+        <p>
+          {t("Observed positive share")} {(result.pu.observed * 100).toFixed(1)}%
+          {" · "}{t("Unlabeled class prior")} {result.pu.prior.toPrecision(3)}
+          {" · "}{t(result.pu.independent_truth ? "Independent labels available" : "No independent labels")}
+        </p>
+      )}
+      {result.pu && result.metrics?.pu_precision != null && (
+        <p className="muted">{t("PU precision, F1 and AUC depend on the assumed positive rate among unlabeled samples.")}</p>
+      )}
+      {result.cohorts && <section className="dashboard-panel">
+        <h3>{t("Estimated treatment effect by group")}</h3>
+        <table className="record-table"><thead><tr>
+          <th>{t("Rows")}</th><th>Min CATE</th><th>Max CATE</th><th>{t("Mean CATE")}</th>
+        </tr></thead><tbody>{result.cohorts.map(c=><tr key={c.low}>
+          <td>{c.count}</td><td>{c.low.toPrecision(4)}</td><td>{c.high.toPrecision(4)}</td><td>{c.mean.toPrecision(4)}</td>
+        </tr>)}</tbody></table>
+      </section>}
       {result.evaluated != null && (
         <p className="muted">
           {t("Rows analyzed")} · {result.evaluated.toLocaleString(locale)}

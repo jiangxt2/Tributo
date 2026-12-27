@@ -73,6 +73,9 @@ a public annotation or moving a public object.
 
 ## `tributo.explainability.job_runner`
 
+```{autofunction} tributo.explainability.job_runner.explainability_submission_id
+```
+
 ```{autofunction} tributo.explainability.job_runner.submit_explainability_job
 ```
 

@@ -102,6 +102,9 @@ export interface Evaluation {
   metrics?: Record<string, number>; confusion?: number[]; clusters?: Record<string, number>;
   distribution?: { counts: number[]; edges: number[] };
   roc?: number[][]; pr?: number[][]; scatter?: number[][]; uplift?: number[][];
+  evaluation_reason?:string;
+  cohorts?: {count:number;mean:number;low:number;high:number}[];
+  pu?: {observed:number;prior:number;independent_truth:boolean};
   residuals?: { counts:number[]; edges:number[] };
 }
 

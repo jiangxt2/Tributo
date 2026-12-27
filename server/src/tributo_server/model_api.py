@@ -151,6 +151,8 @@ def _bundle_details(
         "bundle": bundle.model_dump(mode="json"),
         **({"fitted": fitted} if fitted else {}),
         "flavor": descriptor.flavor_id,
+        "tree_shap": getattr(getattr(manifest, "explainability", None), "backend", None)
+        == "tree",
         "task_type": manifest.source_info.task_type,
         "batch_supported": batch_supported,
         "input_signature": manifest.input_signature.model_dump(mode="json"),
@@ -353,6 +355,7 @@ def model_routes(platform: PlatformStore) -> APIRouter:
                 "flavor",
                 "storage_profile",
                 "batch_supported",
+                "tree_shap",
                 "input_signature",
                 "output_signature",
                 "fitted",

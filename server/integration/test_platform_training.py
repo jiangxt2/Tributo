@@ -146,6 +146,11 @@ async def test_studio_training_delivers_local_file_bundle(
                 "output": {"bundle_uri": bundle_path},
             }
             features = ["signal", "secondary"]
+            if algorithm == "xgboost":
+                config["output"]["explainability"] = {
+                    "enabled": True,
+                    "backend": "auto",
+                }
             if algorithm == "x_learner":
                 features.extend(("row_id", "treatment"))
                 config.update(
@@ -285,6 +290,8 @@ async def test_studio_training_delivers_local_file_bundle(
                 pa.table(
                     {
                         "row_id": expected_ids,
+                        "treatment": [i % 2 for i in range(16)],
+                        "outcome": [int(i % 2 and i >= 8) for i in range(16)],
                         "signal": pa.array(range(16), type=pa.float32()),
                         "secondary": pa.array(reversed(range(16)), type=pa.float32()),
                     }
@@ -302,6 +309,15 @@ async def test_studio_training_delivers_local_file_bundle(
                     "profile_revision": profile["revision"],
                     "alias": "current",
                     "input_path": str(test_path),
+                    **(
+                        {
+                            "label_column": "outcome",
+                            "evaluation_id": "row_id",
+                            "treatment_column": "treatment",
+                        }
+                        if algorithm == "x_learner"
+                        else {}
+                    ),
                     "input_binding": {
                         "tensors": [
                             {
@@ -349,14 +365,14 @@ async def test_studio_training_delivers_local_file_bundle(
             assert sorted(table["row_id"].to_pylist()) == expected_ids
             assert set(output_names) <= set(table.column_names)
             inputs = pq.read_table(test_path)
-            features = np.column_stack([inputs["signal"], inputs["secondary"]])
+            feature_matrix = np.column_stack([inputs["signal"], inputs["secondary"]])
             ordered = table.sort_by("row_id")
             with BundleModelLoader().open(
                 ref.canonical_uri,
                 expected_manifest_sha256=ref.manifest_sha256,
                 use_case="batch",
             ) as runtime:
-                expected = runtime.predict({input_name: features})
+                expected = runtime.predict({input_name: feature_matrix})
             for name in output_names:
                 np.testing.assert_allclose(
                     np.asarray(ordered[name].to_pylist()),
@@ -367,5 +383,201 @@ async def test_studio_training_delivers_local_file_bundle(
             if algorithm == "x_learner":
                 assert len(output_names) == 7
                 assert all(-1 <= value <= 1 for value in table["cate"].to_pylist())
+                assert (
+                    sum(row["count"] for row in output["evaluation"]["cohorts"]) == 16
+                )
+                assert np.isfinite(output["evaluation"]["metrics"]["Qini"])
+            else:
+                assert first["tree_shap"]
+                explain = {
+                    "request_key": str(uuid4()),
+                    "model_version": first["id"],
+                    "run_id": prediction["id"],
+                    "attempt_id": current["id"],
+                    "rows": 16,
+                    "feature_values": True,
+                }
+                job = await create("explanations", explain)
+                assert (await create("explanations", explain))["revision"] == job[
+                    "revision"
+                ]
+                conflict = await client.post(
+                    "/api/platform/explanations", json={**explain, "rows": 1}
+                )
+                assert conflict.status_code == 409
+                deadline = time.monotonic() + 90
+                while time.monotonic() < deadline:
+                    check = await client.get(
+                        "/api/platform/explanations/" + job["revision"]
+                    )
+                    assert check.is_success, check.text
+                    report = check.json()
+                    if report["state"] not in ("pending", "running", "unconfirmed"):
+                        break
+                    await asyncio.sleep(1)
+                assert report["state"] == "succeeded", report["state"]
+                assert report["rows"] == 16
+                assert report["exactness"] == "exact"
+                pq.write_table(
+                    inputs.set_column(
+                        inputs.schema.get_field_index("signal"),
+                        "signal",
+                        pa.array([3.0] * 16, type=pa.float32()),
+                    ),
+                    test_path,
+                )
+                changed = await client.post(
+                    "/api/platform/explanations",
+                    json={**explain, "request_key": str(uuid4())},
+                )
+                assert changed.status_code == 409 and "source changed" in changed.text
+                for group in report["outputs"].values():
+                    assert set(group["importance"]) == set(features)
+                    assert len(group["samples"]) == 16
+                    for sample in group["samples"].values():
+                        assert len(sample["features"]) == 2
+                        assert all(v["value"] is not None for v in sample["features"])
+                        if sample["prediction"] is not None:
+                            assert sample["base"] + sum(
+                                v["contribution"] for v in sample["features"]
+                            ) == pytest.approx(sample["prediction"], abs=1e-5)
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.timeout(360)
+async def test_pu_roles_and_independent_labels(deployment, tmp_path):
+    import secrets
+
+    from tributo_server import catalog
+
+    token = secrets.token_urlsafe(24)
+    engine = postgres_engine(os.environ["TRIBUTO_TEST_PLATFORM_POSTGRES"])
+    try:
+        migrate(engine)
+        project = deployment.model_copy(update={"project": deployment.project})
+        store = PlatformStore(engine, project.project)
+        controller = TrainingController(RunStore(store), project)
+        app = create_app(token, store=store, deployment=project)
+        train = tmp_path / "pu-train.parquet"
+        test = tmp_path / "pu-test.parquet"
+        for path, offset in ((train, 0), (test, 1024)):
+            ids = np.arange(1024) + offset
+            pq.write_table(
+                pa.table(
+                    {
+                        "row_id": ids,
+                        "f": (ids % 11 / 11).astype(np.float32),
+                        "g": (ids % 19 / 19).astype(np.float32),
+                        "observed": (ids % 4 == 0).astype(np.int64),
+                        "actual": (ids % 2 == 0).astype(np.int64),
+                    }
+                ),
+                path,
+            )
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://localhost/api/platform/",
+            headers={"Authorization": "Bearer " + token},
+        ) as client:
+
+            async def post(route, payload):
+                resp = await client.post(route, json=payload)
+                assert resp.is_success, resp.text
+                return resp.json()
+
+            async def wait(route):
+                deadline = time.monotonic() + 145
+                while time.monotonic() < deadline:
+                    await asyncio.to_thread(controller.check_one)
+                    row = (
+                        (await client.get(route))
+                        .raise_for_status()
+                        .json()["attempts"][0]
+                    )
+                    if row["state"] in (
+                        "failed",
+                        "succeeded",
+                        "cancelled",
+                        "result_unconfirmed",
+                    ):
+                        assert row["state"] == "succeeded", (
+                            row.get("diagnostic"),
+                            row.get("first_error"),
+                        )
+                        return row
+                    await asyncio.sleep(1)
+                pytest.fail("PU job timed out")
+
+            profile = (await post("profiles", {"target": "cpu", "name": "PU"}))[
+                "revision"
+            ]
+            params = catalog.training_example(catalog.default_fit("pu"))
+            params["output"]["bundle_uri"] = str(tmp_path / "pu-model")
+            params["loss"]["class_prior"] = 1 / 3
+            params["training"]["batch_size"] = 128
+            run = await post(
+                "runs",
+                {
+                    "request_key": uuid4().hex,
+                    "algorithm": "pu",
+                    "profile_revision": profile,
+                    "workers": 2,
+                    "cpus_per_worker": 1,
+                    "config": params,
+                    "sdk_inputs": {
+                        "train": {
+                            "ingestion": {
+                                "engine": "tributo.ray_data",
+                                "source": {"type": "parquet", "path": str(train)},
+                            },
+                            "features": ["f", "g"],
+                            "label": "observed",
+                        }
+                    },
+                },
+            )
+            fit = await wait("runs/" + run["id"])
+            model = await post("models", {"run_id": run["id"], "attempt_id": fit["id"]})
+            inp = model["input_signature"]["input_fields"][0]["name"]
+            output = model["output_signature"]["output_fields"][0]["name"]
+            result = await post(
+                "predictions",
+                {
+                    "request_key": uuid4().hex,
+                    "model_version": model["id"],
+                    "profile_revision": profile,
+                    "input_path": str(test),
+                    "label_column": "observed",
+                    "truth_column": "actual",
+                    "evaluation_id": "row_id",
+                    "input_binding": {
+                        "tensors": [
+                            {
+                                "tensor_name": inp,
+                                "columns": ["f", "g"],
+                                "dtype": "float32",
+                            }
+                        ]
+                    },
+                    "output_binding": {
+                        "tensors": [
+                            {
+                                "tensor_name": output,
+                                "column": "score",
+                                "semantic": "score",
+                            }
+                        ]
+                    },
+                },
+            )
+            row = await wait("predictions/" + result["id"])
+            evaluation = row["result"]["evaluation"]
+            assert (
+                evaluation["evaluated"] == 1024 and evaluation["pu"]["observed"] == 0.25
+            )
+            assert evaluation["pu"]["independent_truth"]
+            assert "AUC" in evaluation["metrics"] and "pu_auc" in evaluation["metrics"]
     finally:
         engine.dispose()

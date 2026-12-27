@@ -1,6 +1,7 @@
 """Reconcile durable training attempts and their SDK results against Ray Jobs."""
 
 import logging
+import re
 import time
 from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
@@ -60,8 +61,12 @@ def _receipt(
     raw = next(
         (
             line[len(RECEIPT_PREFIX) :]
-            for line in reversed(lines)
-            if line.startswith(RECEIPT_PREFIX)
+            for raw_line in reversed(lines)
+            # Ray Data may restore the progress cursor on the same line as the receipt.
+            if RECEIPT_PREFIX in raw_line
+            and (line := re.sub(r"^(?:\x1b\[[0-9]*A)+", "", raw_line)).startswith(
+                RECEIPT_PREFIX
+            )
         ),
         None,
     )

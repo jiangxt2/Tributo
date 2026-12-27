@@ -37,6 +37,10 @@ class PredictionExecution(PlatformModel):
     algorithm: str | None = None
     task_type: str | None = None
     label_column: str | None = None
+    treatment_column: str | None = None
+    truth_column: str | None = None
+    evaluation_id: str | None = None
+    explanation_id: str | None = None
     example: bool = False
     example_dataset: Literal["Covertype", "Criteo Uplift"] | None = None
     class_prior: float | None = None
@@ -76,6 +80,30 @@ class PredictionManifest(PlatformModel):
     rows: int = Field(ge=0)
 
 
+def source_fingerprint(source) -> str | None:
+    """Pin eligible local inputs. A missing fingerprint only disables explanations."""
+    if source.type not in {"parquet", "csv"} or not Path(source.path).is_absolute():
+        return None
+    root = Path(source.path)
+    try:
+        if root.is_symlink():
+            return None
+        if root.is_file():
+            return _digest(root)
+        digest = hashlib.sha256()
+        for path in sorted(root.iterdir()):
+            if (
+                path.is_symlink()
+                or not path.is_file()
+                or path.suffix.lower() != "." + source.type
+            ):
+                return None
+            digest.update(path.name.encode() + b"\0" + bytes.fromhex(_digest(path)))
+        return digest.hexdigest()
+    except OSError:
+        return None
+
+
 class PredictionReceipt(PlatformModel):
     delivery: Delivery | None = None
     version: Literal[1] = 1
@@ -87,6 +115,7 @@ class PredictionReceipt(PlatformModel):
     bundle_id: str | None = None
     manifest_sha256: Digest | None = None
     sdk_plan_digest: Digest | None = None
+    input_sha256: Digest | None = None
     status: Literal["succeeded", "failed", "cancelled"]
     sink: ResultSinkReceipt | None = None
     fragments_sha256: Digest | None = None
@@ -266,6 +295,11 @@ def main() -> int:
         if execution.request.preprocessing:
             event("preprocess")
         event("batch")
+        fingerprint = (
+            source_fingerprint(execution.request.input.source)
+            if execution.explanation_id
+            else None
+        )
         started = monotonic()
         sink = LocalParquetResultSink(execution.destination)
         result = run_resolved_inference(plan, sink=sink)
@@ -285,6 +319,10 @@ def main() -> int:
             )
             event("rows", manifest.rows)
             event("fragments", len(manifest.fragments), "DEBUG")
+            if fingerprint and fingerprint == source_fingerprint(
+                execution.request.input.source
+            ):
+                fields["input_sha256"] = fingerprint
             try:
                 from .evaluation import summarize
 

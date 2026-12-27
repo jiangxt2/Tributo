@@ -427,6 +427,54 @@ cluster sizes. The uplift example shows cumulative response differences
 weighted by coverage, their area and the area above the random baseline.
 A missing evaluation does not invalidate successfully written predictions.
 
+## Explain a batch prediction
+
+Train XGBoost with **Include Tree SHAP artifact** enabled and the matching
+explainability dependencies on the Jobs runtime. Register the verified
+Bundle. Run an independent CSV or Parquet prediction with a unique ID as
+the first passthrough column. For the first version, use a fixed file and
+a loopback Ray Jobs target with a common prediction directory. The source
+is read again. Eligible predictions record a file fingerprint before and
+after inference. A changed source, missing fingerprint or duplicate ID
+requires a new prediction. If submission is uncertain, refresh the original
+operation. Retry submission only when Jobs confirms it is missing.
+
+Open **Models → Evaluation → Explain predictions**. Select the run and a
+row limit (1–1,000). **Run SHAP** submits a named batch job. Raw feature
+values are omitted by default. Opt in only when those values may be stored
+in the workspace. Inspect the selected output, the mean absolute contributions
+and the per-row waterfall on the declared output scale. The beeswarm shows
+a bounded sample. The dependency plot requires numeric feature values.
+An XGBoost margin is not a probability. Native tree explanations require a
+compatible descriptor and no executable preprocessing. For reference-based
+or approximate models, use the
+[SDK and CLI explanation guide](../docs/how-to/explainability.md).
+
+![Per-feature contributions for 16 synthetic inputs](../docs/images/studio-shap.png)
+
+Reopen a result using **Explanation history**. Partial output is not a
+confirmed report. The operation record names the attempt and receipt.
+The dashboard and result directory must be available to cancel a running
+explanation. Canceling does not alter the prediction or trained model.
+
+## Evaluate treatment effects and positive-unlabeled results
+
+For an X-Learner prediction, select the CATE output. To evaluate the ranking
+on your own holdout, provide distinct row ID, binary treatment and binary
+outcome columns. Keep them separate from the features. Without these bindings,
+inspect the estimated effect distribution only. Equal estimates stay in the
+same group. Read the count, range and mean CATE before interpreting the
+uplift curve. A positive estimate alone does not establish a causal benefit
+in observational data. The Covertype intervention is simulated.
+
+For PU training, label confirmed positives as 1 and unlabeled examples as 0.
+Set the prior to the expected positive fraction among the unlabeled examples.
+Supply the observed indicator as the evaluation label. A separate, truly
+labeled holdout can also supply an independent truth column and unique row ID.
+Only this second case supports ordinary classification scores alongside PU
+estimates. The preview is bounded to 100,000 rows. An incomplete set cannot
+establish unique evaluation IDs for a full cohort.
+
 ## Local examples
 
 Start local Studio with the default Server installation or its `full` extra.

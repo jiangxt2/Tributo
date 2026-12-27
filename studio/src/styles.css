@@ -1389,6 +1389,11 @@ label { display: grid; gap: 5px; margin-bottom: 12px; }
 .insight-stats dd { margin: 2px 0 0; font-weight: 650; font-size: clamp(1.45rem,1.9vw,2rem); font-variant-numeric: tabular-nums; }
 .insight-grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit,minmax(min(23rem,100%),1fr)); min-width: 0; }
 .insight-grid:empty { display: none; }
+.explanation-grid { display: grid; gap: 12px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.explanation-grid svg { display: block; }
+@media (max-width: 900px) {
+  .explanation-grid { grid-template-columns: minmax(0, 1fr); }
+}
 .insight-grid:has(> :nth-child(4)) { grid-template-columns: repeat(3,minmax(0,1fr)); }
 .insight-grid .dashboard-panel pre { max-height: 20rem; overflow: auto; }
 .insight-grid + .insight-grid, .insight-grid + table { margin-top: 12px; }
