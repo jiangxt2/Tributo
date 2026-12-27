@@ -509,16 +509,9 @@ def test_worker_reports_missing_file_without_the_exception_payload(monkeypatch, 
     )
 
 
-def test_slow_prediction_verification_allows_submission_and_cancel(monkeypatch):
-    from threading import Event
-
-    started, release, finished = Event(), Event(), Event()
-    slow = _prediction_execution()
-    other = _execution().model_copy(update={"submission_id": "other"})
-    store = Mock()
-    store.mark_confirming.return_value = datetime.now(UTC) + timedelta(minutes=2)
+def _completed_prediction(monkeypatch, job):
     client = Mock()
-    client.cluster_id.return_value = slow.cluster_id
+    client.cluster_id.return_value = job.cluster_id
     client.get_job_logs.return_value = ""
     client.get_job_info.side_effect = lambda job: SimpleNamespace(
         job_id=job,
@@ -530,7 +523,7 @@ def test_slow_prediction_verification_allows_submission_and_cancel(monkeypatch):
         prediction.PredictionExecution, "check_storage", lambda *_: None
     )
     receipt = prediction.PredictionReceipt(
-        **slow.model_dump(
+        **job.model_dump(
             include={
                 "run_id",
                 "attempt_id",
@@ -543,6 +536,81 @@ def test_slow_prediction_verification_allows_submission_and_cancel(monkeypatch):
         status="succeeded",
     )
     monkeypatch.setattr(prediction, "read_prediction", lambda _: receipt)
+    return client
+
+
+@pytest.mark.parametrize(
+    "available", [True, False], ids=["valid-receipt", "ray-missing"]
+)
+def test_prediction_recheck_deadline_after_queue(tmp_path, monkeypatch, available):
+    from concurrent.futures import Future
+
+    import sqlalchemy as sa
+    from tributo_server.platform_store import PlatformStore, database_engine, migrate
+    from tributo_server.run_store import RESULT_WINDOW, AttemptSpec
+
+    job = _prediction_execution()
+    client = _completed_prediction(monkeypatch, job)
+    monkeypatch.setattr(
+        prediction,
+        "read_fragments",
+        lambda *args, **kwargs: prediction.PredictionManifest(fragments=(), rows=0),
+    )
+    engine = database_engine("sqlite:///" + str(tmp_path / "runs.sqlite"))
+    store = RunStore(PlatformStore(engine, job.project), kind="prediction")
+    controller = TrainingController(store, _deployment())
+    now = datetime.now(UTC) + timedelta(seconds=1)
+    monkeypatch.setattr(
+        store, "_clock", lambda delay=timedelta(): sa.literal(now + delay)
+    )
+    monkeypatch.setattr(
+        training_controller, "datetime", SimpleNamespace(now=lambda tz: now)
+    )
+    try:
+        migrate(engine)
+        store.create(
+            job.run_id,
+            "prediction",
+            job.request_digest,
+            {"kind": "prediction"},
+            AttemptSpec(job.attempt_id, job.submission_id, job.model_dump(mode="json")),
+        )
+        claim = store.claim(training_controller._LEASE)
+        assert store.mark_confirming(claim)
+        assert store.complete_check(claim, "result_unconfirmed")
+        store.recheck_result(job.run_id)
+
+        # Another scan holds the verifier for longer than the receipt window.
+        busy = controller._active = Future()
+        if not available:
+            client.get_job_info.side_effect = RayJobNotFound()
+        assert controller.check_one()
+        now += RESULT_WINDOW + timedelta(seconds=1)
+        busy.set_result(None)
+        assert controller.check_one()
+        if available:
+            controller._active.result(timeout=5)
+        else:
+            assert store.read(job.run_id)[1][0]["state"] == "confirming"
+            now += RESULT_WINDOW
+            assert controller.check_one()
+        [attempt] = store.read(job.run_id)[1]
+        assert attempt["id"] == job.attempt_id
+        assert attempt["state"] == ("succeeded" if available else "result_unconfirmed")
+    finally:
+        controller.close()
+        engine.dispose()
+
+
+def test_slow_prediction_verification_allows_submission_and_cancel(monkeypatch):
+    from threading import Event
+
+    started, release, finished = Event(), Event(), Event()
+    slow = _prediction_execution()
+    other = _execution().model_copy(update={"submission_id": "other"})
+    store = Mock()
+    store.mark_confirming.return_value = datetime.now(UTC) + timedelta(minutes=2)
+    client = _completed_prediction(monkeypatch, slow)
 
     def scan(*args, progress):
         started.set()

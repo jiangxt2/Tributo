@@ -367,7 +367,10 @@ class RunStore:
                     state="confirming",
                     stages=self._record_stage("confirming"),
                     check_after=self._clock(),
-                    result_deadline=self._clock(RESULT_WINDOW),
+                    # Prediction rechecks share the first confirmation's verifier queue.
+                    result_deadline=None
+                    if self.kind == "prediction"
+                    else self._clock(RESULT_WINDOW),
                 )
             )
 
@@ -583,6 +586,9 @@ class RunStore:
                 is not None
             )
 
+    def _result_deadline(self) -> sa.ColumnElement:
+        return sa.func.coalesce(attempts.c.result_deadline, self._clock(RESULT_WINDOW))
+
     def mark_confirming(self, claim: Mapping[str, Any]) -> datetime | None:
         with write_transaction(self.engine) as connection:
             before = connection.scalar(
@@ -595,10 +601,7 @@ class RunStore:
                 .values(
                     state="confirming",
                     submission_confirmed=True,
-                    result_deadline=sa.func.coalesce(
-                        attempts.c.result_deadline,
-                        self._clock(RESULT_WINDOW),
-                    ),
+                    result_deadline=self._result_deadline(),
                     stages=sa.case(
                         (
                             attempts.c.state != "confirming",
@@ -623,6 +626,7 @@ class RunStore:
         ray_job_id: str | None = None,
         diagnostic: str | None = None,
         receipt: dict[str, Any] | None = None,
+        waiting_for_verifier: bool = False,
     ) -> bool:
         values: dict[str, Any] = {
             "state": state,
@@ -634,6 +638,9 @@ class RunStore:
                 else_=attempts.c.stages,
             ),
         }
+        if state == "confirming" and not waiting_for_verifier:
+            # A failed Ray lookup can precede mark_confirming. Bound those retries too.
+            values["result_deadline"] = self._result_deadline()
         if ray_job_id is not None:
             values["ray_job_id"] = ray_job_id
         if state == "failed" and diagnostic is not None:

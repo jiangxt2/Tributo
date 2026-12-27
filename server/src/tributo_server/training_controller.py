@@ -153,6 +153,20 @@ class TrainingController:
         finally:
             self.close()
 
+    def _defer_verification(
+        self, claim: Mapping[str, Any], *, ray_job_id: str | None = None
+    ) -> bool:
+        if self._active is None or self._active.done():
+            return False
+        self.store.complete_check(
+            claim,
+            "confirming",
+            delay=_POLL,
+            ray_job_id=ray_job_id,
+            waiting_for_verifier=True,
+        )
+        return True
+
     def check_one(self) -> bool:
         claim = self.store.claim(_LEASE)
         if claim is None:
@@ -173,6 +187,14 @@ class TrainingController:
                 delay=_POLL,
                 diagnostic="Invalid stored run request. Review required.",
             )
+            return True
+        # A queued recheck must not start its lookup window on a Ray outage.
+        if (
+            state == "confirming"
+            and isinstance(execution, prediction.PredictionExecution)
+            and claim["result_deadline"] is None
+            and self._defer_verification(claim)
+        ):
             return True
         target = self.deployment.clusters.get(execution.profile.target)
         if (
@@ -422,12 +444,7 @@ class TrainingController:
             )
         elif status == "SUCCEEDED":
             is_prediction = isinstance(execution, prediction.PredictionExecution)
-            if is_prediction and self._active is not None and not self._active.done():
-                # Queue in the durable store, never behind an active scan with
-                # a ticking lease or a newly started result deadline.
-                self.store.complete_check(
-                    claim, "confirming", delay=_POLL, **observation
-                )
+            if is_prediction and self._defer_verification(claim, **observation):
                 return
             deadline = self.store.mark_confirming(claim)
             if deadline is None:
