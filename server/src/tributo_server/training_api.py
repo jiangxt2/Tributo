@@ -23,7 +23,12 @@ from tributo.exceptions import TributoError
 from tributo.training.config import apply_dot_overrides
 
 from . import catalog
-from .analytics import dataset_names, effective_parameters, training_summaries
+from .analytics import (
+    dataset_names,
+    effective_parameters,
+    training_summaries,
+    tuning_view,
+)
 from .bindings import validate_binding, validate_sdk_inputs
 from .connections import Selection, resolve_selection
 from .dataset_library import DatasetRole, check_fields, check_types, resolve_dataset
@@ -134,9 +139,11 @@ def _attempt_view(row: Mapping[str, Any], platform: PlatformStore) -> dict[str, 
     execution = TrainingExecution.model_validate(row["execution"])
     output = execution.config.get("output", {})
     ray = execution.config.get("ray", {})
-    effective = effective_parameters(
-        execution.config, (row["receipt"] or {}).get("tuning")
-    )
+    receipt = row["receipt"]
+    tuning = (receipt or {}).get("tuning")
+    effective = effective_parameters(execution.config, tuning)
+    if tuning:
+        receipt = {**receipt, "tuning": tuning_view(tuning)}
     model = effective.get("model", {})
     training = effective.get("training", {})
     return {
@@ -151,7 +158,7 @@ def _attempt_view(row: Mapping[str, Any], platform: PlatformStore) -> dict[str, 
         "stages": row["stages"],
         "bundle_root": output.get("bundle_uri"),
         "storage_path": ray.get("storage_path") if isinstance(ray, dict) else None,
-        "receipt": row["receipt"],
+        "receipt": receipt,
         "series": recorded_series(history),
         "metric_points": recorded_points(history),
         "example": execution.example,

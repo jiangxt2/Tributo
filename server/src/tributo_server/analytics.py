@@ -1,5 +1,6 @@
 """Read-only Studio analytics based on recorded attempts and confirmed receipts."""
 
+import json
 from collections import Counter
 from collections.abc import Mapping
 from datetime import datetime, time, timedelta
@@ -32,6 +33,35 @@ def effective_parameters(config: dict, tuning: dict | None) -> dict:
     """Reconstruct the final fit without modifying the submitted configuration."""
     overrides = (tuning or {}).get("parameters")
     return apply_dot_overrides(config, overrides) if overrides else config
+
+
+def tuning_view(tuning: dict | None) -> dict | None:
+    """Keep exact parameter tokens and identify the winner before browser rounding."""
+    if not tuning or not tuning.get("trials") or not tuning.get("parameters"):
+        return tuning
+    best = tuning["parameters"]
+    trials = []
+    best_index = None
+    for index, trial in enumerate(tuning["trials"]):
+        params = trial.get("parameters")
+        if params is None and len(best) == 1:
+            # Older example receipts only stored the single parameter value.
+            params = {next(iter(best)): trial.get("parameter")}
+        score = trial.get("score")
+        if (
+            best_index is None
+            and score is not None
+            and score == tuning.get("objective_value", score)
+            and params == best
+        ):
+            best_index = index
+        trials.append({**trial, "parameters_json": json.dumps(params, allow_nan=False)})
+    return {
+        **tuning,
+        "parameters_json": json.dumps(best, allow_nan=False),
+        "best_index": best_index,
+        "trials": trials,
+    }
 
 
 def assets_query(project: str, versions: sa.Table, *columns):
@@ -544,7 +574,7 @@ def analytics_routes(store: PlatformStore, versions: sa.Table):
                 for key, value in config.items()
                 if key not in ("output", "ray")
             },
-            "tuning": row.tuning,
+            "tuning": tuning_view(row.tuning),
             **_feature_rows(store, execution, row.dataset_revision),
             "predictions": _history(store, row.version) if row.version else [],
         }

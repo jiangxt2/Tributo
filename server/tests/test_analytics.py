@@ -1,5 +1,6 @@
 """Analytics over recorded metadata. No Ray runtime, filesystem model reads or jobs."""
 
+import json
 from datetime import UTC, datetime
 from uuid import uuid4
 
@@ -126,6 +127,82 @@ async def test_model_reports_effective_tuning_parameters(analytics):
     assert detail["parameters"] == {"model": asset["model"]}
     assert detail["tuning"] == tuning
     assert RunStore(store).read(run)[1][0]["execution"]["config"] == config
+
+
+@pytest.mark.asyncio
+async def test_completed_search_preserves_exact_parameters_in_both_views(analytics):
+    store, client = analytics
+    seeds = [9007199254740992, 9007199254740993]
+    tuning = {
+        "metric": "inertia",
+        "mode": "min",
+        "objective_value": 0.1,
+        "parameters": {"seed": seeds[1]},
+        "trials": [
+            {
+                "parameter": seed,
+                "parameters": {"seed": seed},
+                "score": score,
+                "status": "completed",
+            }
+            for seed, score in zip(seeds, (0.2, 0.1), strict=True)
+        ],
+    }
+    execution = {
+        "algorithm": "kmeans",
+        "config": {"seed": 1},
+        "project": "local",
+        "run_id": str(uuid4()),
+        "attempt_id": str(uuid4()),
+        "submission_id": "job",
+        "request_digest": "a" * 64,
+        "cluster_id": "local",
+        "workers": 1,
+        "cpus_per_worker": 1,
+        "profile": {
+            "id": str(uuid4()),
+            "revision": str(uuid4()),
+            "name": "CPU",
+            "target": "cpu",
+            "instance": "local",
+            "environment": "cpu",
+        },
+        "search": {"action": "fit", "grid": {"seed": seeds}},
+    }
+    run, attempt = record(
+        store,
+        execution,
+        {
+            "status": "succeeded",
+            "bundle": {"canonical_uri": "/tmp/model", "bundle_id": "m"},
+            "tuning": tuning,
+        },
+    )
+    detail = (await client.get(f"runs/{run}")).raise_for_status().json()
+    model = (await client.get(f"analytics/models/{attempt}")).raise_for_status().json()
+    for result in (detail["attempts"][0]["receipt"]["tuning"], model["tuning"]):
+        assert json.loads(result["parameters_json"]) == {"seed": seeds[1]}
+        assert [
+            json.loads(t["parameters_json"])["seed"] for t in result["trials"]
+        ] == seeds
+        assert result["best_index"] == 1
+    assert RunStore(store).read(run)[1][0]["receipt"]["tuning"] == tuning
+
+
+def test_legacy_single_parameter_trials_mark_only_the_first_winning_score():
+    from tributo_server.analytics import tuning_view
+
+    view = tuning_view(
+        {
+            "parameters": {"seed": 7},
+            "objective_value": 0.1,
+            "trials": [
+                {"parameter": 7, "score": score} for score in (None, 0.2, 0.1, 0.1)
+            ],
+        }
+    )
+    assert view["best_index"] == 2
+    assert json.loads(view["trials"][2]["parameters_json"]) == {"seed": 7}
 
 
 @pytest.mark.asyncio

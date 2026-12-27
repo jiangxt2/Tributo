@@ -2,8 +2,31 @@ import {cleanup, fireEvent,render,screen, waitFor} from "@testing-library/react"
 import {expect,test,vi,afterEach} from "vitest";
 import {Experiments,SearchSettings,searchBody,restoreSearch} from "./experiments";
 import {atThreshold} from "./analytics";
+import {TrialResults} from "./examples";
 
 afterEach(()=>{cleanup();vi.unstubAllGlobals();});
+test("completed search shows and copies exact integers and marks only the winner after sorting", () => {
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal("navigator", {clipboard: {writeText}, userAgent: "test", platform: "test"});
+  const seeds = ["9007199254740992", "9007199254740993"];
+  const trials = seeds.map((seed, i) => ({
+    parameter: Number(seed), parameters: {seed: Number(seed)},
+    parameters_json: `{"seed":${seed}}`, score: i ? 0.1 : 0.2,
+  }));
+  const result = {metric: "inertia", mode: "min", best_index: 1, trials,
+    parameters: trials[1].parameters, parameters_json: trials[1].parameters_json};
+  render(<TrialResults result={result} />);
+  expect(screen.getByText("seed = 9007199254740993")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", {name: "Copy best parameters"}));
+  expect(writeText).toHaveBeenCalledWith('{"seed":9007199254740993}');
+  const rows = screen.getAllByRole("row").slice(1);
+  expect(rows[0].textContent).toContain("9007199254740993 ✓");
+  expect(rows[1].textContent).toContain("9007199254740992");
+  expect(rows[1].textContent).not.toContain("✓");
+  expect(screen.queryByRole("img", {name: "Parameter impact"})).toBeNull();
+  expect(screen.getByRole("img", {name: "Trial ranking"})).toBeTruthy();
+});
+
 test("threshold exploration changes only the selected confusion counts",()=>{
   const data={seconds:1,throughput:4,metrics:{AUC:0.75,Recall:1},threshold_counts:[[1,1,0,2],[2,0,1,1]]};
   expect(atThreshold(data,0).metrics?.Precision).toBeCloseTo(2/3);

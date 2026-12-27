@@ -785,7 +785,9 @@ export function TrialPlots({ result }: { result: SearchResult }) {
   const progress = list.map(
     ({ score }) => (best = result.mode === "min" ? Math.min(best, score) : Math.max(best, score)),
   );
-  const points = list.flatMap(({ parameter, score }) => (finite(parameter) ? [[parameter, score]] : []));
+  // A numeric axis would collapse distinct integers outside the safe range.
+  const unsafeAxis = list.some(({ parameter }) => Number.isInteger(parameter) && !Number.isSafeInteger(parameter));
+  const points = unsafeAxis ? [] : list.flatMap(({ parameter, score }) => (finite(parameter) ? [[parameter, score]] : []));
   return (
     <div className="insight-grid">
       <Plot
