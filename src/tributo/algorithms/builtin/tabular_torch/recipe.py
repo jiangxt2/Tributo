@@ -219,7 +219,15 @@ class PURecipe(_BaseDenseRecipe):
     """Positive-unlabeled classifier using the Wheel-owned global reducer."""
 
     quality_metric = "observed_positive_recall"
+    unlabeled_metric = "unlabeled_predicted_positive_rate"
     component_schema_id = "tributo.official.tabular_torch.pu-risk-components.v1"
+
+    @classmethod
+    def metric_reducers(cls) -> dict[str, MetricReduction]:
+        return {
+            **super().metric_reducers(),
+            cls.unlabeled_metric: MetricReduction.SUM_COUNT,
+        }
 
     def configure_optimizers(
         self, modules: TorchModuleSet, context: TorchBuildContext
@@ -249,7 +257,11 @@ class PURecipe(_BaseDenseRecipe):
             self.quality_metric: TorchMetricContribution(
                 float((torch.sigmoid(predictions[positive]) >= 0.5).sum().item()),
                 positive_count,
-            )
+            ),
+            self.unlabeled_metric: TorchMetricContribution(
+                float(((predictions >= 0) & unlabeled).sum().item()),
+                unlabeled_count,
+            ),
         }
         return TorchStepResult(
             outputs={"output": predictions.reshape(-1, 1)},
