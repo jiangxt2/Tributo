@@ -25,6 +25,10 @@ from tributo.algorithms.spi import (
     TorchStepContext,
     TorchStepResult,
 )
+from tributo.algorithms.torch_components import (
+    mean_absolute_error,
+    mean_squared_error_loss,
+)
 
 
 def _config(context: TorchRuntimeContext | TorchBuildContext) -> Mapping[str, Any]:
@@ -46,7 +50,9 @@ def _feature_and_label_names(
     return tuple(feature_names), label_name
 
 
-def _dense_batch(batch: object, context: TorchBatchContext) -> TorchBatch:
+def _dense_batch(
+    batch: object, context: TorchBatchContext, *, binary: bool
+) -> TorchBatch:
     import torch
 
     if not isinstance(batch, Mapping):
@@ -62,12 +68,15 @@ def _dense_batch(batch: object, context: TorchBatchContext) -> TorchBatch:
             ],
             dim=1,
         )
-        labels = torch.as_tensor(batch[label_name], dtype=torch.float32).reshape(-1, 1)
+        labels = torch.as_tensor(batch[label_name], dtype=torch.float32)
     except (KeyError, TypeError, ValueError) as exc:
         raise ValueError("tabular-torch batch columns are malformed") from exc
+    if labels.shape not in {(features.shape[0],), (features.shape[0], 1)}:
+        raise ValueError("tabular-torch requires one label per row")
+    labels = labels.reshape(-1, 1)
     if not torch.isfinite(features).all() or not torch.isfinite(labels).all():
         raise ValueError("tabular-torch features and labels must be finite")
-    if not bool(((labels == 0) | (labels == 1)).all()):
+    if binary and not bool(((labels == 0) | (labels == 1)).all()):
         raise ValueError("tabular-torch labels must be 0 or 1")
     rows = int(features.shape[0])
     return TorchBatch(
@@ -107,9 +116,10 @@ def _model(config: Mapping[str, Any]) -> object:
 
 
 class _BaseDenseRecipe(TorchRecipe):
-    """Shared typed hooks for dense binary classifiers."""
+    """Shared hooks for single-output tabular models."""
 
     quality_metric: str
+    task_type: str | None = None
 
     @classmethod
     def metric_reducers(cls) -> dict[str, MetricReduction]:
@@ -136,7 +146,7 @@ class _BaseDenseRecipe(TorchRecipe):
         )
 
     def adapt_batch(self, batch: object, context: TorchBatchContext) -> TorchBatch:
-        return _dense_batch(batch, context)
+        return _dense_batch(batch, context, binary=self.task_type != "regression")
 
     def configure_optimizers(
         self, modules: TorchModuleSet, context: TorchBuildContext
@@ -169,6 +179,7 @@ class _BaseDenseRecipe(TorchRecipe):
         )
         return TorchArtifactPlan(
             source_kind="torch_module",
+            task_type=self.task_type,
             input_signature=(
                 {
                     "name": "features",
@@ -212,6 +223,28 @@ class DNNRecipe(_BaseDenseRecipe):
             outputs={"output": predictions},
             loss=TorchLossContribution(numerator, batch.local_rows),
             metrics={self.quality_metric: _binary_metric(predictions, targets)},
+        )
+
+
+class DNNRegressionRecipe(_BaseDenseRecipe):
+    """Single-target regression with unconstrained model outputs."""
+
+    quality_metric = "mae"
+    task_type = "regression"
+
+    def training_step(
+        self, modules: TorchModuleSet, batch: TorchBatch, context: TorchStepContext
+    ) -> TorchStepResult:
+        del context
+        import torch
+
+        model = cast(torch.nn.Module, modules["model"])
+        predictions = model(batch.keyword["features"])
+        targets = cast(torch.Tensor, batch.targets)
+        return TorchStepResult(
+            outputs={"output": predictions},
+            loss=mean_squared_error_loss(predictions, targets),
+            metrics={self.quality_metric: mean_absolute_error(predictions, targets)},
         )
 
 
@@ -277,4 +310,4 @@ class PURecipe(_BaseDenseRecipe):
         )
 
 
-__all__ = ["DNNRecipe", "PURecipe"]
+__all__ = ["DNNRecipe", "DNNRegressionRecipe", "PURecipe"]

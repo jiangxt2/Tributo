@@ -195,6 +195,28 @@ def test_xgboost_regression_uses_task_or_legacy_signature(tmp_path, task):
         assert "metrics" not in summarize(execution, manifest, 1)
 
 
+def test_dnn_task_metadata_distinguishes_raw_regression_from_legacy_logits(tmp_path):
+    pq.write_table(
+        pa.table({"target": [0, 1], "score": [[-2.0], [3.0]]}),
+        tmp_path / "part.parquet",
+    )
+    tensor = SimpleNamespace(tensor_name="output", column="score")
+    execution = SimpleNamespace(
+        algorithm="dnn",
+        task_type="regression",
+        example=False,
+        label_column="target",
+        output=tmp_path,
+        request=SimpleNamespace(output_binding=SimpleNamespace(tensors=[tensor])),
+    )
+    manifest = SimpleNamespace(rows=2, fragments=[SimpleNamespace(name="part.parquet")])
+    result = summarize(execution, manifest, 1)
+    assert result["metrics"] == pytest.approx({"RMSE": 2.0, "MAE": 2.0, "R²": -15.0})
+    assert "confusion" not in result
+    execution.task_type = None
+    assert summarize(execution, manifest, 1)["metrics"]["Accuracy"] == 1.0
+
+
 def test_undefined_binary_metrics_are_omitted():
     metrics = binary(np.zeros(2), np.zeros(2))["metrics"]
     assert metrics == {"Accuracy": 1.0}

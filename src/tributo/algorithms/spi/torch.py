@@ -371,7 +371,12 @@ class TorchModuleSet:
 @PublicAPI(stability="alpha")
 @dataclass(frozen=True)
 class TorchArtifactPlan:
-    """Typed export declaration consumed by Core BundleExportService."""
+    """Typed export declaration consumed by Core BundleExportService.
+
+    Set ``task_type`` when consumers need explicit task semantics, for example
+    to distinguish regression values from classification logits. Omit it to
+    preserve the existing artifact declaration.
+    """
 
     source_kind: str
     input_signature: tuple[Mapping[str, object], ...]
@@ -379,6 +384,7 @@ class TorchArtifactPlan:
     targets: tuple[Mapping[str, object], ...]
     roles: Mapping[str, str]
     required: bool = True
+    task_type: str | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.source_kind, str) or not self.source_kind:
@@ -414,6 +420,10 @@ class TorchArtifactPlan:
             raise ValueError("TorchArtifactPlan requires an output signature")
         if not isinstance(self.required, bool):
             raise ValueError("TorchArtifactPlan required must be boolean")
+        if self.task_type is not None and (
+            not isinstance(self.task_type, str) or not self.task_type.strip()
+        ):
+            raise ValueError("TorchArtifactPlan task_type must be a nonempty string")
         roles = dict(self.roles)
         if any(
             not isinstance(name, str)
@@ -435,6 +445,7 @@ class TorchArtifactPlan:
             "targets": [dict(value) for value in self.targets],
             "roles": dict(self.roles),
             "required": self.required,
+            **({"task_type": self.task_type} if self.task_type is not None else {}),
         }
 
 

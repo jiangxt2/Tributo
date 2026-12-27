@@ -163,6 +163,7 @@ tributo = "tributo.cli:main"
 
 [project.entry-points."tributo.algorithms"]
 "dnn" = "tributo.algorithms.builtin.tabular_torch.descriptor:DNN_DESCRIPTOR"
+"dnn.regression" = "tributo.algorithms.builtin.tabular_torch.descriptor:DNN_REGRESSION_DESCRIPTOR"
 "kmeans.iterative" = "tributo.algorithms.builtin.classical.kmeans_descriptor:KMEANS_DESCRIPTOR"
 "lightgbm.framework_native" = "tributo.algorithms.builtin.lightgbm.lightgbm_descriptor:LIGHTGBM_DESCRIPTOR"
 "linear_regression.iterative" = "tributo.algorithms.builtin.classical.descriptors:LINEAR_REGRESSION_DESCRIPTOR"
