@@ -98,6 +98,7 @@ export function RunningTasks({ token, kind, open, refresh }: {
 }
 
 export interface Evaluation {
+  threshold_counts?: number[][]; lift?: number[][];
   seconds: number; throughput: number; evaluated?: number; unavailable?: boolean;
   metrics?: Record<string, number>; confusion?: number[]; clusters?: Record<string, number>;
   distribution?: { counts: number[]; edges: number[] };

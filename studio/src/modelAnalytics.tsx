@@ -239,6 +239,7 @@ export function ModelEvaluation({ token, data }: { token: string; data: ModelAna
 
 const directions: Record<string, number> = {
   AUC: 1,
+  KS: 1,
   F1: 1,
   Accuracy: 1,
   Precision: 1,

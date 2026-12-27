@@ -535,3 +535,80 @@ def test_cancel_stops_only_the_owned_submission_and_waits_for_stop(monkeypatch):
     controller._observe(client, claim, execution)
     assert store.complete_check.call_args.args[1] == "cancelled"
     client.stop_job.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "grid",
+    [
+        {"bad": [True]},
+        {"bad": ["2"]},
+        {"bad": []},
+        {"x": [float("nan")]},
+        {"x": list(range(129))},
+    ],
+)
+def test_invalid_search_grids_fail_early(grid):
+    from tributo_server.tributo_platform_worker.training import Search
+
+    with pytest.raises(ValueError):
+        Search(action="search", grid=grid)
+
+
+def test_standalone_receipt_requires_selected_trial_without_bundle(monkeypatch):
+    from tributo_server.tributo_platform_worker.training import Search
+
+    record = _execution().model_copy(
+        update={"search": Search(action="search", grid={"model.max_depth": [2, 3]})}
+    )
+    store = Mock()
+    controller = TrainingController(store, _deployment())
+    receipt = TrainingReceipt(
+        run_id=record.run_id,
+        attempt_id=record.attempt_id,
+        submission_id=record.submission_id,
+        request_digest=record.request_digest,
+        sdk_version="2.4.0.dev0",
+        status="succeeded",
+        tuning={
+            "parameters": {"model.max_depth": 3},
+            "objective_value": 0.1,
+            "trials": [],
+        },
+    )
+    monkeypatch.setattr(training_controller, "_receipt", lambda *_: receipt)
+    controller._deliver(
+        Mock(), {"id": record.attempt_id}, record, datetime.now(UTC), None
+    )
+    assert store.complete_check.call_args.args[1] == "result_unconfirmed"
+
+
+@pytest.mark.parametrize("mode", ["min", "max"])
+def test_search_receipt_requires_winner_in_resolved_grid(mode):
+    from tributo_server.training_controller import _verify_search
+
+    search = training.Search(
+        action="search", grid={"p": [2, 3]}, metric="score", mode=mode
+    )
+    trials = [
+        {"parameters": {"p": value}, "score": value / 10, "status": "completed"}
+        for value in (2, 3)
+    ]
+    best = trials[0 if mode == "min" else 1]
+    summary = {
+        "metric": "score",
+        "mode": mode,
+        "parameters": best["parameters"],
+        "objective_value": best["score"],
+        "trials": trials,
+    }
+    _verify_search(search, summary)
+    for changes in (
+        {"metric": "other"},
+        {"mode": "min" if mode == "max" else "max"},
+        {"trials": [{**best, "status": "ineligible"}]},
+        {"parameters": {"p": 4}, "trials": [{**best, "parameters": {"p": 4}}]},
+        {"trials": [{**best, "score": float("inf")}]},
+        {"parameters": trials[1 if mode == "min" else 0]["parameters"]},
+    ):
+        with pytest.raises(ValueError):
+            _verify_search(search, {**summary, **changes})

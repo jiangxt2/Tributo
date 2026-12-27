@@ -55,6 +55,35 @@ def record(store, execution, receipt=None, state="succeeded", monitor=None, run=
 
 
 @pytest.mark.asyncio
+async def test_project_experiments_pin_revisions_and_preserve_attempts(analytics):
+    store, client = analytics
+    run, attempt = record(store, {"algorithm": "logistic_regression"})
+    other = PlatformStore(store.engine, "another")
+    hidden, _ = record(other, {"algorithm": "xgboost"})
+    route = "runs/experiments"
+    body = {"name": "Retention", "tags": ["sample"], "runs": [str(run)]}
+    invalid = await client.post(route, json={**body, "runs": [str(hidden)]})
+    assert invalid.status_code == 404
+    result = (await client.post(route, json=body)).raise_for_status().json()
+    edited = {**body, "name": "Trial", "base": result["revision"]}
+    changed = (await client.post(route, json=edited)).raise_for_status().json()
+    assert changed["id"] == result["id"]
+    assert (await client.post(route, json=edited)).status_code == 409
+    assert (await client.get(route)).json() == [changed]
+    assert RunStore(store).read(run)[1][0]["id"] == attempt
+
+
+def test_threshold_sweep_groups_ties_and_keeps_ks_exact():
+    report = binary(np.array([1, 0, 1, 0]), np.array([0.9, 0.6, 0.6, 0.1]))
+    assert report["threshold_counts"][60] == [1, 1, 0, 2]
+    assert report["threshold_counts"][61] == [2, 0, 1, 1]
+    assert report["metrics"]["KS"] == 0.5
+    assert report["lift"][1] == pytest.approx([0.75, 4 / 3])
+    single = binary(np.array([0, 0]), np.array([0.2, 0.6]))
+    assert "KS" not in single["metrics"] and "lift" not in single
+
+
+@pytest.mark.asyncio
 async def test_overview_sums_successful_predictions_across_algorithms(analytics):
     store, client = analytics
     for algorithm, state in [
@@ -241,3 +270,42 @@ def test_pr_groups_ties_and_residual_sign():
     assert "pr" not in binary(np.ones(4), labels)
     hist = regression(labels, labels - 2)["residuals"]
     assert sum(hist["counts"]) == 4 and hist["edges"][0] > 0
+
+
+@pytest.mark.asyncio
+async def test_fixed_test_split_is_comparable_only_with_full_coverage(analytics):
+    from tributo_server.analytics import _history
+
+    store, _ = analytics
+    version = uuid4()
+    for role in ("train", "test"):
+        split = store.save(
+            "dataset_plan",
+            {
+                "name": role,
+                "split": {
+                    "role": role,
+                    "rows": 10,
+                    "files": {"part": "a" * 64},
+                    "id": "family",
+                },
+            },
+        )
+        record(
+            store,
+            {
+                "model_version": str(version),
+                "algorithm": "xgboost",
+                "dataset_revision": str(split["revision"]),
+                "label_column": "target",
+            },
+            {
+                "status": "succeeded",
+                "model_version": str(version),
+                "evaluation": {"evaluated": 10, "metrics": {"Accuracy": 1}},
+                "sink": {"rows_written": 10},
+            },
+        )
+    assert [
+        row["benchmark"] for row in _history(store, version) if row["benchmark"]
+    ] == ["split/family/binary/target/10"]

@@ -4,6 +4,7 @@ import { DraftPicker, saveDraft } from "./drafts";
 import { LogLevel, RunningTasks } from "./monitoring";
 import { JobLogs, RunHeading, RunFacts, activeState, elapsed } from "./runConsole";
 import { lazy, Suspense } from "react";
+import { Experiments, SearchSettings, searchBody, type SearchDraft, type SearchConfig } from "./experiments";
 import { builtinId, TrialResults, useBuiltinDatasets, type SearchResult } from "./examples";
 import { useConnections } from "./connections";
 import { ConnectionPicker, type Choice } from "./connectionPicker";
@@ -574,6 +575,7 @@ export interface TrainingSession {
 
 interface TrainingResources { logLevel?: string; workers: string; cpus: string }
 export interface TrainingSetup extends TrainingResources {
+  search?: SearchDraft;
   profile: string; binding: string; inputMode: "sdk" | "binding" | "dataset";
   datasetInputs?: string; identity?: string; treatment?: string;
   step?: typeof trainingSteps[number];
@@ -767,6 +769,7 @@ export function TrainingInputs({ token, workflow, spec, configuration, draft, on
           <section className="model-parameters" hidden={step !== "Algorithm"}>
             {step === "Algorithm" && guided.chooseAlgorithm?.(library.items)}
             {guided.parameters}
+            {!setup.grid && usesSDKInputs && <SearchSettings algorithm={workflow} value={setup.search} change={search=>updateSetup({search})}/>}
           </section>
           <section hidden={step !== "Runtime"}>
             <h2>{t("Training environment")}</h2>
@@ -786,6 +789,7 @@ export function TrainingInputs({ token, workflow, spec, configuration, draft, on
           </div>}
           <section hidden={step !== "Review"}>
             <h2>{t("Review")}</h2>
+            {setup.search && usesSDKInputs && <p>{t(setup.search.action==="search"?"Search only":"Search and train")} · <code>{setup.search.grid}</code></p>}
             <LogLevel value={setup.logLevel} change={(logLevel) => updateSetup({ logLevel })} />
             <dl className="facts">
               <div><dt>{t("Bundle location")}</dt><dd><code>{output}</code></dd></div>
@@ -826,7 +830,7 @@ export function TrainingInputs({ token, workflow, spec, configuration, draft, on
             <button type="submit" form="training-runtime" value="validate" disabled={busy || !validInput || !validRuntime || !validConfig}>
               {t("Check parameters")}</button>
             <button className="primary" type="submit" form="training-runtime" value="train"
-              disabled={busy || !validInput || !validConfig || !validRuntime || preflightFailed || missingOutput}>{t("Submit training")}</button></div>
+              disabled={busy || !validInput || !validConfig || !validRuntime || preflightFailed || missingOutput}>{t(usesSDKInputs && setup.search?.action==="search"?"Start search":"Submit training")}</button></div>
           : <button className="primary" disabled={busy || !(step === "Data" ? validInput : step === "Algorithm" ? validConfig : validRuntime)}
               onClick={() => setStep(trainingSteps[stage + 1])}>{t("Next")} · {t(trainingSteps[stage + 1])}</button>}
       </footer>
@@ -870,7 +874,7 @@ function RuntimeCheckPanel({ token, profile, datasets, initialDatasetRevision = 
     checking.clear();
     failed?.(false);
   }, [failed, training?.configuration, training?.sdkInputs, training?.binding, training?.inputMode,
-    guided?.resources.tune, guided?.resources.logLevel, guided?.resources.workers, guided?.resources.cpus]);
+    guided?.resources.search, guided?.resources.tune, guided?.resources.logLevel, guided?.resources.workers, guided?.resources.cpus]);
   useEffect(() => {
     setBusy?.(checking.pending);
     return () => setBusy?.(false);
@@ -899,6 +903,8 @@ function RuntimeCheckPanel({ token, profile, datasets, initialDatasetRevision = 
         if (guided?.resources.grid) {
           request.example = true;
           request.tune = !!guided.resources.tune;
+        } else if (guided?.resources.search && training.inputMode !== "binding") {
+          request.search = searchBody(guided.resources.search);
         }
         const objects: Record<string, string> = { config: training.configuration };
         if (training.inputMode !== "binding") {
@@ -996,6 +1002,7 @@ function RuntimeCheckPanel({ token, profile, datasets, initialDatasetRevision = 
 }
 
 interface RunSummary {
+  search_only?: boolean;
   id: string; created_at: string; state: string;
   algorithm?: string | null; profile_revision?: string | null;
   attempt_id?:string; dataset_name?:string; duration?:number|null; metrics?:JsonObject; has_model?:boolean;
@@ -1030,7 +1037,7 @@ function RunTable({ runs, selected, open, comparison, duplicate, model, retry, p
         <td><button className={training?"text-button asset-name":""} aria-current={selected === id ? "true" : undefined}
           aria-label={t("Open run")+" "+id} data-run-id={id} onClick={() => open(id)}>
           {training&&algorithm&&<AlgorithmIcon name={algorithm}/>}<span>
-          {training&&algorithm&&<strong>{algorithmName(algorithm)}</strong>}<code title={id}>{id.slice(0, 8)}</code></span></button></td>
+          {training&&algorithm&&<strong>{algorithmName(algorithm)}{row.search_only?" · "+t("Search only"):""}</strong>}<code title={id}>{id.slice(0, 8)}</code></span></button></td>
         {training?<td data-label={t("Dataset")}>{row.dataset_name || t("SDK inputs")}</td>:
           showAlgorithm&&<td>{algorithm??"—"}</td>}
         <td><span className="insight-state" data-state={state}>{t(state.replaceAll("_", " "))}</span></td>
@@ -1078,6 +1085,7 @@ interface AttemptTiming {
 }
 
 export interface RunDraft {
+  search?: SearchConfig | null;
   grid?: [string, number[]] | null;
   tune?: boolean;
   log_level?: string;
@@ -1225,7 +1233,8 @@ export function TrainingRuns({ token, run, select, duplicate, start, visible = t
       ? `runs/${encodeURIComponent(run)}/attempts/${encodeURIComponent(viewed.id)}/timing` : "",
     viewed && ["pending_submission", "submitting", "queued", "running"].includes(viewed.state) ? generation : 0);
   const states = Array.from(new Set(history.items?.map((item) => item.state) ?? [])).sort();
-  const matching = history.items?.filter((item) =>
+  const [members, setMembers] = useState<string[] | null>(null);
+  const matching = history.items?.filter((item) => (!members || members.includes(item.id)) &&
     (!state || item.state === state) && [item.id,item.dataset_name, item.algorithm && algorithmName(item.algorithm),item.algorithm].join(" ").toLowerCase().includes(query.trim().toLowerCase())) ?? [];
   const visibleRuns = sort === "oldest" ? [...matching].reverse() : matching;
   const refresh = () => setGeneration((value) => value + 1);
@@ -1331,7 +1340,7 @@ export function TrainingRuns({ token, run, select, duplicate, start, visible = t
           {current?.state === "result_unconfirmed" &&
             <button disabled={action.pending} onClick={() => operate("recheck-result")}>{t("Check result again")}</button>}
         </>}
-          {viewed && duplicate && <button disabled={action.pending} onClick={()=>duplicateRun(run,viewed.id)}>{t("Duplicate run")}</button>}
+          {viewed && duplicate && <button disabled={action.pending} onClick={()=>duplicateRun(run,viewed.id)}>{t(viewed.receipt?.tuning && !viewed.receipt.bundle ? "Use best parameters" : "Duplicate run")}</button>}
           {viewed && <button onClick={()=>setTab("Configuration")}>{t("Configuration")}</button>}
       </RunHeading>
       {detail.error && <p role="alert">{t(detail.error)}</p>}
@@ -1381,6 +1390,7 @@ export function TrainingRuns({ token, run, select, duplicate, start, visible = t
   return <article className="platform">
     {visible&&navigation&&<Dashboard token={token} area="training" revision={generation}/>}
     {visible && monitoring && <RunningTasks token={token} kind="runs" open={select} refresh={refresh} />}
+    <Experiments token={token} selected={compareIds} filter={setMembers} />
     <section ref={runList}>
       {(history.error || detail.error) && <p role="alert">{history.error || detail.error}</p>}
       {history.items && history.items.length === 0 && <p>{t(offset ? "No matching runs." : "No training runs yet.")}</p>}

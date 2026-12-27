@@ -153,6 +153,8 @@ def training_summaries(
                 "duration": _duration(item.started, item.ended),
                 "metrics": _final(item.metrics),
                 "has_model": bool(item.uri and item.state == "succeeded"),
+                "search_only": (row["request"].get("search") or {}).get("action")
+                == "search",
             }
         )
     dataset_names(store, result)
@@ -343,7 +345,7 @@ def _evaluation(row, version: UUID):
     return None
 
 
-def _benchmark(row, evaluation: dict) -> str | None:
+def _benchmark(row, evaluation: dict, split=None) -> str | None:
     # Only complete, repeatable evaluation splits with a known task and target can be ranked.
     if (
         not row.rows
@@ -369,6 +371,16 @@ def _benchmark(row, evaluation: dict) -> str | None:
         if row.algorithm == "x_learner" and dataset == "Covertype":
             return f"Covertype-v2/{task}/outcome/{row.rows}"
         return f"{dataset}-v1/{task}/{target}/{row.rows}"
+    if (
+        row.dataset_revision
+        and row.label
+        and split
+        and split.get("role") == "test"
+        and split.get("rows") == row.rows
+        and split.get("files")
+        and split.get("id")
+    ):
+        return f"split/{split['id']}/{task}/{row.label}/{row.rows}"
     if row.dataset_revision and row.snapshot and row.label:
         return f"{row.dataset_revision}/{row.snapshot}/{task}/{row.label}/{row.rows}"
     return None
@@ -377,7 +389,27 @@ def _benchmark(row, evaluation: dict) -> str | None:
 def _history(store: PlatformStore, version: UUID):
     result = []
     with store.engine.connect() as db:
-        for row in db.execute(_predictions(store, version)):
+        rows = db.execute(_predictions(store, version)).all()
+        ids = {
+            UUID(row.dataset_revision)
+            for row in rows
+            if row.dataset_revision and not row.snapshot
+        }
+        splits = (
+            {
+                str(key): value
+                for key, value in db.execute(
+                    sa.select(revisions.c.revision, revisions.c.payload["split"]).where(
+                        revisions.c.project == store.project,
+                        revisions.c.kind == "dataset_plan",
+                        revisions.c.revision.in_(ids),
+                    )
+                )
+            }
+            if ids
+            else {}
+        )
+        for row in rows:
             evaluation = _evaluation(row, version)
             result.append(
                 {
@@ -395,7 +427,11 @@ def _history(store: PlatformStore, version: UUID):
                     if evaluation and row.rows is not None
                     else None,
                     "has_evaluation": bool(evaluation),
-                    "benchmark": _benchmark(row, evaluation) if evaluation else None,
+                    "benchmark": _benchmark(
+                        row, evaluation, splits.get(row.dataset_revision)
+                    )
+                    if evaluation
+                    else None,
                     **(
                         {
                             key: evaluation.get(key)

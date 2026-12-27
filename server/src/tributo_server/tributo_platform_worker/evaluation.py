@@ -33,11 +33,23 @@ def binary(y, score):
     }
     confusion = [n for row in report["confusion_matrix"] for n in row]
     result = {"metrics": metrics, "confusion": confusion}
+    # Use the complete score vector, never interpolate the sampled ROC plot.
+    uppers = np.arange(101) / 100
+    positive = np.sort(score[pos])
+    negative = np.sort(score[~pos])
+    fn = np.searchsorted(positive, uppers, side="left")
+    tn = np.searchsorted(negative, uppers, side="left")
+    result["threshold_counts"] = np.column_stack(
+        (tn, len(negative) - tn, fn, len(positive) - fn)
+    ).tolist()
     if pos.any() and not pos.all():
         order = np.argsort(-score, kind="stable")
         ends = np.r_[np.flatnonzero(np.diff(score[order])), len(y) - 1]
         tpr = np.r_[0, pos[order].cumsum()[ends] / pos.sum()]
         fpr = np.r_[0, (~pos[order]).cumsum()[ends] / (~pos).sum()]
+        metrics["KS"] = float(np.max(np.abs(tpr - fpr)))
+        coverage = (ends + 1) / len(y)
+        result["lift"] = _points(coverage, tpr[1:] / coverage)
         metrics["AUC"] = float(np.sum(np.diff(fpr) * (tpr[1:] + tpr[:-1]) / 2))
         result["roc"] = _points(fpr, tpr)
         # Group tied scores at the same threshold, as for ROC.

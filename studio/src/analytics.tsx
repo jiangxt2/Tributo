@@ -814,7 +814,20 @@ export function TrialPlots({ result }: { result: SearchResult }) {
   );
 }
 
-export function EvaluationCharts({ result }: { result: Evaluation }) {
+export function atThreshold(original: Evaluation, index: number): Evaluation {
+  const counts=original.threshold_counts?.[index];
+  if (!counts || counts.length!==4) return original;
+  const [tn,fp,fn,tp]=counts;
+  const metrics={...original.metrics};
+  const ratio=(name:string,a:number,b:number)=>{if(b) metrics[name]=a/b;else delete metrics[name];};
+  ratio("Accuracy",tp+tn,tp+tn+fp+fn);
+  ratio("Precision",tp,tp+fp); ratio("Recall",tp,tp+fn); ratio("F1",2*tp,2*tp+fp+fn);
+  return {...original,metrics,confusion:counts};
+}
+
+export function EvaluationCharts({ result: original }: { result: Evaluation }) {
+  const [threshold, setThreshold]=useState(50);
+  const result=atThreshold(original,threshold);
   const { t, locale } = useStudioText();
   const scores = Object.entries(result.metrics ?? {}).filter(
     ([k, v]) => finite(v) && ["Accuracy", "Precision", "Recall", "F1", "AUC", "Average precision"].includes(k),
@@ -838,12 +851,13 @@ export function EvaluationCharts({ result }: { result: Evaluation }) {
     );
   return (
     <div>
+      {original.threshold_counts && <label>{t("Threshold")} · {(threshold/100).toFixed(2)}<input aria-label={t("Threshold")} type="range" min="0" max="100" step="1" value={threshold} onChange={e=>setThreshold(Number(e.target.value))}/></label>}
       <Scores values={{ [t("Seconds")]: result.seconds, [t("Rows / second")]: result.throughput, ...result.metrics }} />
       {result.unavailable && <p>{t("Evaluation unavailable")}</p>}
       {result.evaluated != null && (
         <p className="muted">
           {t("Rows analyzed")} · {result.evaluated.toLocaleString(locale)}
-          {result.confusion && " · " + t("Threshold") + " 0.5"}
+          {result.confusion && !original.threshold_counts && " · " + t("Threshold") + " 0.5"}
         </p>
       )}
       <div className="insight-grid">
@@ -866,6 +880,7 @@ export function EvaluationCharts({ result }: { result: Evaluation }) {
             series={[{ name: t("Rows"), data: result.confusion.map((v, i) => [i % 2, Math.floor(i / 2), v]) }]}
           />
         )}
+        {curves(result.lift, "Lift", [t("Coverage"),"Lift"], 2)}
         {curves(result.roc, "ROC", ["FPR", "TPR"], 0, true)}
         {curves(result.pr, t("Precision–recall"), [t("Recall"), t("Precision")], 1, true)}
         {curves(result.uplift, t("Uplift by coverage"), [t("Coverage"), t("Gain")], 2)}

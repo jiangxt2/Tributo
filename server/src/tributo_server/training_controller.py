@@ -4,6 +4,7 @@ import logging
 import time
 from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
+from math import isfinite, prod
 from typing import Any
 
 from ray.dashboard.modules.job.pydantic_models import JobDetails
@@ -25,6 +26,7 @@ from .tributo_platform_worker.contracts import Deployment
 from .tributo_platform_worker.training import (
     RECEIPT_PREFIX,
     REQUEST_ENV,
+    Search,
     TrainingExecution,
     TrainingReceipt,
 )
@@ -83,6 +85,53 @@ def _receipt(
     ):
         raise ValueError("The training receipt does not belong to this Attempt.")
     return receipt
+
+
+def _verify_search(search: Search, summary: dict | None) -> None:
+    """Accept only a finite winning score from this attempt's resolved grid."""
+    if (
+        not summary
+        or not search.metric
+        or search.mode not in {"min", "max"}
+        or summary.get("metric") != search.metric
+        or summary.get("mode") != search.mode
+    ):
+        raise ValueError("Search objective mismatch.")
+    trials = summary.get("trials")
+    if not isinstance(trials, list) or len(trials) > prod(
+        map(len, search.grid.values())
+    ):
+        raise ValueError("Invalid trial count.")
+
+    def valid_score(value):
+        return type(value) in (int, float) and isfinite(value)
+
+    eligible = []
+    for trial in trials:
+        if not isinstance(trial, dict):
+            raise ValueError("Malformed trial.")
+        if trial.get("status") == "ineligible" and trial.get("score") is None:
+            continue
+        params = trial.get("parameters")
+        if (
+            trial.get("status") != "completed"
+            or not valid_score(trial.get("score"))
+            or not isinstance(params, dict)
+            or params.keys() != search.grid.keys()
+            or any(
+                not valid_score(v) or v not in search.grid[k] for k, v in params.items()
+            )
+        ):
+            raise ValueError("Invalid completed trial.")
+        eligible.append(trial)
+    if not eligible or not valid_score(summary.get("objective_value")):
+        raise ValueError("No eligible trial.")
+    best = (min if search.mode == "min" else max)(eligible, key=lambda t: t["score"])
+    if (
+        best["parameters"] != summary.get("parameters")
+        or best["score"] != summary["objective_value"]
+    ):
+        raise ValueError("Trial selection mismatch.")
 
 
 def _verify_delivery(receipt: TrainingReceipt) -> None:
@@ -355,6 +404,7 @@ class TrainingController:
         elif status == "STOPPED":
             self.store.complete_check(claim, "cancelled", **observation)
         elif status == "FAILED":
+            search_receipt = None
             diagnostic = (
                 "Ray reported a training failure."
                 if isinstance(execution, TrainingExecution)
@@ -371,6 +421,17 @@ class TrainingController:
                     and failure.diagnostic is not None
                 ):
                     diagnostic = failure.diagnostic
+                    if isinstance(failure, TrainingReceipt) and failure.tuning:
+                        if (
+                            isinstance(execution, TrainingExecution)
+                            and execution.search
+                        ):
+                            try:
+                                _verify_search(execution.search, failure.tuning)
+                            except ValueError:
+                                pass
+                            else:
+                                search_receipt = failure.model_dump(mode="json")
                     if (
                         isinstance(failure, TrainingReceipt)
                         and failure.failure is not None
@@ -382,6 +443,7 @@ class TrainingController:
                 claim,
                 "failed",
                 diagnostic=diagnostic,
+                receipt=search_receipt,
                 **observation,
             )
         elif status == "SUCCEEDED":
@@ -402,7 +464,20 @@ class TrainingController:
         try:
             receipt = _receipt(client, execution)
             if isinstance(receipt, TrainingReceipt):
-                _verify_delivery(receipt)
+                search = (
+                    execution.search
+                    if isinstance(execution, TrainingExecution)
+                    else None
+                )
+                if search:
+                    _verify_search(search, receipt.tuning)
+                if search and search.action == "search":
+                    if receipt.status != "succeeded" or receipt.bundle:
+                        raise ValueError(
+                            "Standalone search returned an unexpected result."
+                        )
+                else:
+                    _verify_delivery(receipt)
             elif isinstance(receipt, prediction.PredictionReceipt):
                 if (
                     receipt.status != "succeeded"
@@ -449,6 +524,7 @@ class TrainingController:
                 completed
                 and isinstance(execution, TrainingExecution)
                 and execution.example
+                and not execution.search
             ):
                 from .model_api import ModelRegistration, register_model
                 from .platform_store import PlatformStore

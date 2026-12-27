@@ -4,6 +4,7 @@ import hashlib
 import json
 from collections.abc import Callable, Mapping
 from copy import deepcopy
+from itertools import product
 from typing import Any, Literal
 from uuid import UUID, uuid4
 
@@ -16,9 +17,10 @@ from tributo.algorithms import validate_worker_environment
 from tributo.algorithms.api.models import (
     _credential_paths as _algorithm_credential_paths,
 )
-from tributo.config import AlgorithmInputConfig
+from tributo.config import AlgorithmExecutionConfig, AlgorithmInputConfig
 from tributo.data.refs import _credential_paths as _data_credential_paths
 from tributo.exceptions import TributoError
+from tributo.training.config import apply_dot_overrides
 
 from . import catalog
 from .analytics import dataset_names, effective_parameters, training_summaries
@@ -47,9 +49,18 @@ from .tributo_platform_worker.contracts import (
 from .tributo_platform_worker.events import Level
 from .tributo_platform_worker.training import (
     GRIDS,
+    Search,
     TrainingExecution,
     TrainingInput,
+    tuning_plan,
 )
+
+
+class Experiment(PlatformModel):
+    name: Name
+    tags: list[Name] = Field(default_factory=list, max_length=32)
+    runs: list[UUID] = Field(default_factory=list, max_length=500)
+    base: UUID | None = None
 
 
 class ConnectedInput(PlatformModel):
@@ -60,6 +71,7 @@ class ConnectedInput(PlatformModel):
 
 
 class TrainingRequest(PlatformModel):
+    search: Search | None = None
     version: Literal[1] = 1
     request_key: Name
     log_level: Level = "INFO"
@@ -100,6 +112,7 @@ def _digest(request: TrainingRequest) -> str:
             request.model_dump(
                 mode="json",
                 exclude={"request_key"}
+                | ({"search"} if request.search is None else set())
                 | ({"log_level"} if request.log_level == "INFO" else set())
                 | {key for key in ("example", "tune") if not getattr(request, key)},
             ),
@@ -187,6 +200,7 @@ def _run_draft(row: Mapping[str, Any], request: Mapping[str, Any]) -> dict[str, 
         "example": execution.example,
         "log_level": execution.log_level,
         "tune": execution.tune,
+        "search": execution.search,
         "grid": GRIDS.get(execution.algorithm) if execution.example else None,
         "configuration_json": json.dumps(configuration, ensure_ascii=False, indent=2),
         "binding_revision": request.get("binding_revision"),
@@ -229,6 +243,7 @@ def training_routes(
         dict[str, AlgorithmInputConfig],
         dict[str, str],
         dict[str, Any] | None,
+        Search | None,
     ]:
         _check_client_config(body.config)
         inputs: dict[TrainingRole, TrainingInput] = {}
@@ -372,6 +387,51 @@ def training_routes(
             raise PlatformError("Set output.bundle_uri for the training Bundle.", 422)
         validate_model_destination(output["bundle_uri"], output.get("storage_profile"))
         profile = resolve_profile(body.profile_revision)
+        search = body.search
+        if body.search:
+            if body.example or body.tune or not sdk_inputs or "test" in sdk_inputs:
+                raise PlatformError(
+                    "Use custom training inputs without a test role for search.", 422
+                )
+            target = deployment.clusters[profile.target]
+            if target.tuning_output is None and not (
+                target.supports_local_prediction and deployment.prediction_output
+            ):
+                raise PlatformError(
+                    "Configure a shared Tune directory on this target.", 422
+                )
+            if "train" in sdk_inputs and any(
+                (item.ingestion.source, item.ingestion.transforms)
+                == (
+                    sdk_inputs["train"].ingestion.source,
+                    sdk_inputs["train"].ingestion.transforms,
+                )
+                for role, item in sdk_inputs.items()
+                if role != "train"
+            ):
+                raise PlatformError("Use separate training and validation inputs.", 422)
+            _check_client_config(body.search.model_dump(mode="json"))
+            try:
+                config = AlgorithmExecutionConfig(
+                    algorithm=algorithm,
+                    profile="cluster",
+                    worker_count=body.workers,
+                    resources_per_worker={"num_cpus": body.cpus_per_worker},
+                    inputs=sdk_inputs,
+                    algorithm_config=body.config,
+                    preprocessing=preprocessing,
+                )
+                _, _, metric, mode = tuning_plan(config, body.search)
+                search = body.search.model_copy(update={"metric": metric, "mode": mode})
+                for values in product(*search.grid.values()):
+                    candidate = apply_dot_overrides(
+                        body.config, dict(zip(search.grid, values, strict=True))
+                    )
+                    validate_sdk_inputs(algorithm, sdk_inputs, candidate)
+            except (TributoError, ValueError, KeyError, TypeError) as exc:
+                raise PlatformError(
+                    "Check tuning paths, values, objective and validation inputs.", 422
+                ) from exc
         if body.example or body.tune:
             from .examples import validate_example
 
@@ -403,12 +463,19 @@ def training_routes(
             sdk_inputs,
             credential_refs,
             preprocessing,
+            search,
         )
 
     def prepare(run_id: UUID, body: TrainingRequest, digest: str) -> AttemptSpec:
-        algorithm, inputs, profile, sdk_inputs, credential_refs, preprocessing = (
-            validate_request(body)
-        )
+        (
+            algorithm,
+            inputs,
+            profile,
+            sdk_inputs,
+            credential_refs,
+            preprocessing,
+            search,
+        ) = validate_request(body)
         if start_runtime:
             start_runtime()
         target = deployment.clusters[profile.target]
@@ -434,6 +501,7 @@ def training_routes(
             else None,
             log_level=body.log_level,
             tune=body.tune,
+            search=search,
             project=deployment.project,
             run_id=run_id,
             attempt_id=attempt_id,
@@ -502,6 +570,26 @@ def training_routes(
     def active():
         return store.active()
 
+    @router.get("/experiments")
+    def experiments():
+        return platform.list("experiment")
+
+    @router.post("/experiments", status_code=201)
+    def save_experiment(body: Experiment):
+        if len(set(body.runs)) != len(body.runs):
+            raise PlatformError("Choose unique runs.", 422)
+        for key in body.runs:
+            store.read(key)
+        previous = platform.read("experiment", body.base) if body.base else None
+        value = body.model_dump(mode="json", exclude={"base"})
+        _check_client_config(value)
+        return platform.save(
+            "experiment",
+            value,
+            entity=previous["id"] if previous else None,
+            expected=body.base,
+        )
+
     @router.get("/{run_id}")
     def detail(run_id: UUID) -> dict[str, Any]:
         run, attempts = store.read(run_id)
@@ -522,7 +610,19 @@ def training_routes(
         )
         if attempt is None:
             raise PlatformError("The selected Attempt was not found.", 404)
-        return _run_draft(attempt, run["request"])
+        draft = _run_draft(attempt, run["request"])
+        if attempt["execution"].get("search") and (attempt.get("receipt") or {}).get(
+            "tuning"
+        ):
+            draft["configuration_json"] = json.dumps(
+                effective_parameters(
+                    json.loads(draft["configuration_json"]),
+                    attempt["receipt"]["tuning"],
+                ),
+                allow_nan=False,
+            )
+            draft["search"] = None
+        return draft
 
     def attempt_record(run_id: UUID, attempt_id: UUID) -> Mapping[str, Any]:
         _, attempts = store.read(run_id)

@@ -250,7 +250,7 @@ export function BuiltinDetails({ item, children }: { item: BuiltinDataset; child
 
 export interface SearchResult {
   metric: string; mode: string; parameters: Record<string, number>;
-  trials: { parameter: number; score: number | null }[];
+  trials: { parameter: number; parameters?: Record<string, number>; status?: string; score: number | null }[];
 }
 
 export function TrialResults({ result }: { result: SearchResult }) {
@@ -261,11 +261,12 @@ export function TrialResults({ result }: { result: SearchResult }) {
 
   return <section className="dashboard-panel">
     <h3>{t("Hyperparameter tuning")} · {t("Best parameters")}</h3>
-    <p><code>{path} = {best}</code></p>
+    <p><code>{Object.entries(result.parameters).map(([key,value])=>key+" = "+value).join(" · ")}</code></p>
+    <p><button onClick={()=>void navigator.clipboard.writeText(JSON.stringify(result.parameters))}>{t("Copy best parameters")}</button></p>
     <TrialPlots result={result} />
-    <table><thead><tr><th>{t("Rank")}</th><th>{path}</th><th>{result.metric} {result.mode === "min" ? "↓" : "↑"}</th></tr></thead>
-      <tbody>{ranked.map(({ parameter, score }, i) => <tr key={i}><td>{score == null ? "—" : i + 1}</td>
-        <td>{parameter}{best === parameter ? " ✓" : ""}</td><td>{score == null ? "—" : <MetricNumber name={result.metric} value={score} />}</td>
+    <table className="record-table"><thead><tr><th>{t("Rank")}</th><th>{Object.keys(result.parameters).length>1?t("Parameters"):path}</th><th>{result.metric} {result.mode === "min" ? "↓" : "↑"}</th></tr></thead>
+      <tbody>{ranked.map(({ parameter, parameters, status, score }, i) => <tr key={i}><td>{score == null ? "—" : i + 1}</td>
+        <td>{parameters && Object.keys(parameters).length>1?JSON.stringify(parameters):parameter}{score !== null && best===parameter && (!parameters || Object.keys(result.parameters).every(k=>parameters[k]===result.parameters[k])) ? " ✓" : ""}{status==="ineligible" && " · "+t("Ineligible")}</td><td>{score == null ? "—" : <MetricNumber name={result.metric} value={score} />}</td>
       </tr>)}</tbody></table>
   </section>;
 }

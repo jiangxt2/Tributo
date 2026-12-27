@@ -369,3 +369,156 @@ async def test_studio_training_delivers_local_file_bundle(
                 assert all(-1 <= value <= 1 for value in table["cate"].to_pylist())
     finally:
         engine.dispose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.timeout(490)
+async def test_experiment_search_and_formal_fit(deployment, tmp_path):
+    """Search alone produces parameters. Training applies them exactly once."""
+    import secrets
+
+    engine = postgres_engine(os.environ["TRIBUTO_TEST_PLATFORM_POSTGRES"])
+    try:
+        migrate(engine)
+        store = PlatformStore(engine, deployment.project)
+        token = secrets.token_urlsafe(24)
+        app = create_app(token, store=store, deployment=deployment)
+        inputs = {}
+        for i, role in enumerate(["train", "validation"]):
+            path = tmp_path / (role + ".parquet")
+            pq.write_table(
+                pa.table(
+                    {
+                        "signal": [x % 7 for x in range(160)],
+                        "secondary": [x % 5 for x in range(160)],
+                        "label": [int(x % 7 > 2 + i) for x in range(160)],
+                    }
+                ),
+                path,
+            )
+            inputs[role] = {
+                "ingestion": {
+                    "engine": "tributo.ray_data",
+                    "source": {"type": "parquet", "path": str(path)},
+                },
+                "features": ["signal", "secondary"],
+                "label": "label",
+            }
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://localhost/api/platform/",
+            headers={"Authorization": "Bearer " + token},
+        ) as client:
+
+            async def post(route, payload):
+                r = await client.post(route, json=payload)
+                assert r.is_success, (route, r.text)
+                return r.json()
+
+            profile = await post("profiles", {"target": "cpu", "name": "search"})
+            run_ids = []
+            for action in ["search", "fit"]:
+                output = tmp_path / action / "bundle"
+                params = {
+                    "algorithm": "xgboost",
+                    "workers": 1,
+                    "cpus_per_worker": 1,
+                    "profile_revision": profile["revision"],
+                    "request_key": uuid4().hex,
+                    "sdk_inputs": inputs,
+                    "config": {
+                        "model": {
+                            "objective": "binary:logistic",
+                            "eval_metric": ["logloss"],
+                        },
+                        "data": {"label_col": "label"},
+                        "training": {"num_rounds": 2},
+                        "output": {"bundle_uri": str(output)},
+                        "ray": {"storage_path": str(tmp_path / action / "train")},
+                    },
+                    "search": {
+                        "action": action,
+                        "grid": {"model.max_depth": [2, 3]},
+                        "metric": "validation-logloss",
+                        "concurrency": 1,
+                        "time_budget_s": 180,
+                    },
+                }
+                if action == "search":
+                    for field, values in (
+                        ("training.num_rounds", [2, 0]),
+                        ("training.unknown", [1]),
+                        ("training.num_rounds", [1.5]),
+                    ):
+                        invalid = {
+                            **params,
+                            "search": {**params["search"], "grid": {field: values}},
+                        }
+                        assert (
+                            await client.post("runs/validate", json=invalid)
+                        ).status_code == 422
+                await post("runs/validate", params)
+                run = await post("runs", params)
+                assert await post("runs", params) == run
+                run_ids.append(run["id"])
+                route = "runs/" + run["id"]
+                stop = time.monotonic() + 215
+                while time.monotonic() < stop:
+                    controller = TrainingController(RunStore(store), deployment)
+                    await asyncio.to_thread(controller.check_one)
+                    current = (
+                        (await client.get(route))
+                        .raise_for_status()
+                        .json()["attempts"][0]
+                    )
+                    if current["state"] in {
+                        "succeeded",
+                        "failed",
+                        "cancelled",
+                        "result_unconfirmed",
+                    }:
+                        break
+                    await asyncio.sleep(1)
+                assert current["state"] == "succeeded", (
+                    current["diagnostic"],
+                    current.get("first_error"),
+                )
+                receipt = current["receipt"]
+                summary = receipt["tuning"]
+                assert (summary["metric"], summary["mode"]) == (
+                    "validation-logloss",
+                    "min",
+                )
+                assert len(summary["trials"]) == 2
+                assert summary["objective_value"] == min(
+                    t["score"] for t in summary["trials"]
+                )
+                print(
+                    action,
+                    summary["metric"],
+                    summary["mode"],
+                    summary["parameters"],
+                    flush=True,
+                )
+                import json
+
+                draft = (await client.get(route + "/draft")).raise_for_status().json()
+                assert (
+                    json.loads(draft["configuration_json"])["model"]["max_depth"]
+                    == summary["parameters"]["model.max_depth"]
+                )
+                model = {"run_id": run["id"], "attempt_id": current["id"]}
+                if action == "search":
+                    assert not receipt["bundle"] and not output.exists()
+                    assert (await client.post("models", json=model)).status_code == 422
+                else:
+                    assert receipt["bundle"] and output.is_dir()
+                    a = await post("models", model)
+                    assert a["id"] == (await post("models", model))["id"]
+            group = await post(
+                "runs/experiments",
+                {"name": "Recovery", "tags": ["cpu"], "runs": run_ids},
+            )
+            assert group["runs"] == run_ids
+    finally:
+        engine.dispose()

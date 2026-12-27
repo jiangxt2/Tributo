@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { api, isConfigObject } from "./api";
 import type { Algorithm, AlgorithmDetail, Capabilities } from "./api";
+import { restoreSearch } from "./experiments";
 import { ConfigEditor } from "./editor";
 import type { ConfigurationDraft } from "./editor";
 import { DatasetLibrary, roleInput, type LibraryDataset } from "./datasetLibrary";
@@ -390,7 +391,7 @@ export function Studio() {
         revision: mapping.revision, features: mapping.features.join(", "), label: mapping.label ?? "",
         identity: mapping.identity ?? "", treatment: mapping.treatment ?? "",
       }])),
-      setup: { grid: draft.grid ?? undefined, tune: draft.tune, logLevel: draft.log_level, profile: draft.profile_revision, workers: String(draft.workers), cpus: String(draft.cpus_per_worker),
+      setup: { search: restoreSearch(draft.search), grid: draft.grid ?? undefined, tune: draft.tune, logLevel: draft.log_level, profile: draft.profile_revision, workers: String(draft.workers), cpus: String(draft.cpus_per_worker),
         datasetInputs: libraryInput ? draft.sdk_inputs_json ?? "" : undefined,
         ...(libraryInput && draft.algorithm === "x_learner" ? {
           identity: JSON.parse(draft.configuration_json).data?.identity_col,

@@ -70,6 +70,7 @@ TargetKind = Literal["local", "ray_cluster"]
 class ClusterTarget(PlatformModel):
     dashboard: str
     kind: TargetKind | None = None
+    tuning_output: Path | None = None
     instance: Name
     environment: Name
     retain_training_jobs: bool = False
@@ -81,6 +82,13 @@ class ClusterTarget(PlatformModel):
     @property
     def runtime_kind(self) -> TargetKind:
         return self.kind or "ray_cluster"
+
+    @field_validator("tuning_output")
+    @classmethod
+    def validate_tuning_storage(cls, path):
+        if path is not None and (not path.is_absolute() or path == Path("/")):
+            raise ValueError("Choose a dedicated absolute shared Tune directory.")
+        return path
 
 
 class Deployment(PlatformModel):
