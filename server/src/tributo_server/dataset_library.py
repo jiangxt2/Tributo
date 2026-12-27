@@ -1,5 +1,6 @@
 """Versioned logical datasets shared by Studio training and inference."""
 
+import re
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
@@ -35,6 +36,7 @@ from .tributo_platform_worker.contracts import (
 )
 
 KIND = "dataset_plan"
+_SPLIT_FOLDER = re.compile(r"split-[0-9a-f]{32}")
 
 
 class DatasetRole(PlatformModel):
@@ -105,17 +107,25 @@ def require_split_revision(deployment: Deployment, source) -> None:
         if uri.scheme not in ("", "file", "local"):
             return
         path = Path(unquote(uri.path) if uri.scheme else value).resolve()
+        workspace = deployment.prediction_output.parent
+        if workspace.is_relative_to(path):
+            # Ray scans directories recursively. Splits are always published
+            # directly under the workspace, so only inspect that one level.
+            protected = workspace.is_dir() and any(
+                _SPLIT_FOLDER.fullmatch(child.name) and child.is_dir()
+                for child in workspace.iterdir()
+            )
+        elif path.is_relative_to(workspace):
+            protected = (
+                _SPLIT_FOLDER.fullmatch(path.relative_to(workspace).parts[0])
+                is not None
+            )
+        else:
+            return
     except (OSError, RuntimeError, ValueError):
         raise PlatformError("Check the local input path.", 422) from None
-    workspace = deployment.prediction_output.parent
-    if path.is_relative_to(workspace):
-        folder = next(iter(path.relative_to(workspace).parts), "")
-        if (
-            folder.startswith("split-")
-            and len(folder) == 38
-            and all(c in "0123456789abcdef" for c in folder[6:])
-        ):
-            raise PlatformError("Use the original Studio split revision.", 422)
+    if protected:
+        raise PlatformError("Use the original Studio split revision.", 422)
 
 
 def resolve_dataset(store, deployment, revision, *, manual):

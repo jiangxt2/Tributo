@@ -998,9 +998,12 @@ async def test_direct_training_inputs_cannot_rebind_saved_split_files(
 ):
     client, _, plan, profile, _ = workspace
     original, split = saved_splits
+    body = training(profile, original["revision"])
+    root = {**plan["connection"], "resource": "."}
+    body["sdk_inputs"]["train"] = {"features": plan["features"], "connection": root}
+    assert (await client.post(ROOT + "/runs/validate", json=body)).is_success
     connection = split("test")["definition"]["connection"]
     folder = tmp_path / connection["resource"]
-    body = training(profile, original["revision"])
 
     def direct(path):
         return {
@@ -1014,6 +1017,9 @@ async def test_direct_training_inputs_cannot_rebind_saved_split_files(
         {"connection": connection},
         direct(str(folder / "data.parquet")),
         direct(folder.as_uri()),
+        {"connection": root},
+        direct(str(tmp_path)),
+        direct(tmp_path.parent.as_uri()),
     ):
         body["sdk_inputs"]["train"] = {"features": plan["features"], **source}
         for route in ("/runs/validate", "/runs"):
@@ -1023,6 +1029,12 @@ async def test_direct_training_inputs_cannot_rebind_saved_split_files(
         "features": plan["features"],
         "connection": plan["connection"],
     }
+    assert (await client.post(ROOT + "/runs/validate", json=body)).is_success
+
+    sibling = tmp_path / "ordinary"
+    sibling.mkdir()
+    (sibling / "data.parquet").write_bytes((tmp_path / "input.parquet").read_bytes())
+    body["sdk_inputs"]["train"] = {"features": plan["features"], **direct(str(sibling))}
     assert (await client.post(ROOT + "/runs/validate", json=body)).is_success
 
 
