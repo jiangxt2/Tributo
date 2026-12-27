@@ -98,7 +98,7 @@ def test_prediction_actor_resources():
             PredictionResources.model_validate(invalid)
 
 
-def test_prediction_submits_through_existing_probe_client(monkeypatch):
+def _prediction_execution():
     training_execution = _execution()
     identity = training_execution.model_dump(
         include={
@@ -111,7 +111,7 @@ def test_prediction_submits_through_existing_probe_client(monkeypatch):
             "profile",
         }
     )
-    execution = prediction.PredictionExecution.model_validate(
+    return prediction.PredictionExecution.model_validate(
         {
             **identity,
             "model_version": uuid4(),
@@ -138,6 +138,10 @@ def test_prediction_submits_through_existing_probe_client(monkeypatch):
             },
         }
     )
+
+
+def test_prediction_submits_through_existing_probe_client(monkeypatch):
+    execution = _prediction_execution()
     monkeypatch.setattr(
         training_controller,
         "build_runtime_env",
@@ -503,6 +507,89 @@ def test_worker_reports_missing_file_without_the_exception_payload(monkeypatch, 
         TrainingReceipt.model_validate_json(payload).failure.diagnostic_code
         == "file_not_found"
     )
+
+
+def test_slow_prediction_verification_allows_submission_and_cancel(monkeypatch):
+    from threading import Event
+
+    started, release, finished = Event(), Event(), Event()
+    slow = _prediction_execution()
+    other = _execution().model_copy(update={"submission_id": "other"})
+    store = Mock()
+    store.mark_confirming.return_value = datetime.now(UTC) + timedelta(minutes=2)
+    client = Mock()
+    client.cluster_id.return_value = slow.cluster_id
+    client.get_job_logs.return_value = ""
+    client.get_job_info.side_effect = lambda job: SimpleNamespace(
+        job_id=job,
+        status=SimpleNamespace(value="RUNNING" if job == "other" else "SUCCEEDED"),
+    )
+    monkeypatch.setattr(training_controller, "ProbeClient", lambda _: client)
+    monkeypatch.setattr(training_controller, "owns_job", lambda *_: True)
+    monkeypatch.setattr(
+        prediction.PredictionExecution, "check_storage", lambda *_: None
+    )
+    receipt = prediction.PredictionReceipt(
+        **slow.model_dump(
+            include={
+                "run_id",
+                "attempt_id",
+                "submission_id",
+                "request_digest",
+                "model_version",
+                "bundle_id",
+            }
+        ),
+        status="succeeded",
+    )
+    monkeypatch.setattr(prediction, "read_prediction", lambda _: receipt)
+
+    def scan(*args, progress):
+        started.set()
+        if not release.wait(5):
+            raise TimeoutError
+        progress()
+        return prediction.PredictionManifest(fragments=(), rows=0)
+
+    monkeypatch.setattr(prediction, "read_fragments", scan)
+
+    def complete(claim, state, **kwargs):
+        if claim["id"] == slow.attempt_id and state == "succeeded":
+            finished.set()
+        return True
+
+    store.complete_check.side_effect = complete
+    controller = TrainingController(store, _deployment())
+    submit = Mock()
+    monkeypatch.setattr(controller, "_submit", submit)
+
+    def poll(job, state, cancel=False):
+        store.claim.return_value = {
+            "id": job.attempt_id,
+            "execution": job.model_dump(mode="json"),
+            "state": state,
+            "cancel_requested_at": datetime.now(UTC) if cancel else None,
+        }
+        assert controller.check_one()
+
+    try:
+        poll(slow, "running")
+        assert started.wait(2)
+        waiting = _prediction_execution()
+        poll(waiting, "running")
+        assert store.complete_check.call_args.args[0]["id"] == waiting.attempt_id
+        assert store.complete_check.call_args.args[1] == "confirming"
+        assert store.mark_confirming.call_count == 1
+        poll(other, "pending_submission")
+        submit.assert_called_once_with(client, other)
+        poll(other, "running", cancel=True)
+        client.stop_job.assert_called_once_with("other")
+        assert not finished.is_set()
+        release.set()
+        assert finished.wait(2)
+    finally:
+        release.set()
+        controller.close()
 
 
 def test_cancel_stops_only_the_owned_submission_and_waits_for_stop(monkeypatch):

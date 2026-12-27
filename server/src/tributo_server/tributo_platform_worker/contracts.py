@@ -67,12 +67,80 @@ class SourceTarget(PlatformModel):
 TargetKind = Literal["local", "ray_cluster"]
 
 
+class PredictionStorage(PlatformModel):
+    """Explicit opt-in to distributed writes on a trusted cluster."""
+
+    root: str
+    read_roots: tuple[str, ...] = Field(min_length=1)
+    storage_profile: Identifier | None = None
+
+    @field_validator("root")
+    @classmethod
+    def normalize_root(cls, root: str) -> str:
+        return cls._prefix(root)
+
+    @field_validator("read_roots")
+    @classmethod
+    def normalize_inputs(cls, roots: tuple[str, ...]) -> tuple[str, ...]:
+        return tuple(cls._prefix(root) for root in roots)
+
+    @staticmethod
+    def _prefix(root: str) -> str:
+        parts = urlsplit(root)
+        if (
+            parts.query
+            or parts.fragment
+            or "%" in root
+            or "\\" in root
+            or ".." in parts.path.split("/")
+            or "//" in parts.path
+        ):
+            raise ValueError("Invalid storage prefix.")
+        if (
+            parts.scheme == "s3"
+            and parts.netloc
+            and all(c in "abcdefghijklmnopqrstuvwxyz0123456789.-" for c in parts.netloc)
+            and parts.path.strip("/")
+        ):
+            return root.rstrip("/")
+        if (
+            not parts.scheme
+            and not parts.netloc
+            and Path(root).is_absolute()
+            and root.strip("/")
+        ):
+            resolved = Path(root).resolve()
+            if resolved == Path("/"):
+                raise ValueError("Do not grant the file system root.")
+            return str(resolved)
+        raise ValueError("Expected a dedicated shared directory or S3 prefix.")
+
+    @model_validator(mode="after")
+    def check_backend(self):
+        if self.root.startswith("s3://") != bool(self.storage_profile):
+            raise ValueError("Only S3 output requires a storage profile.")
+        return self
+
+    def permits(self, value: str) -> bool:
+        if value.startswith("file:///"):
+            value = value[7:]
+        try:
+            path = self._prefix(value)
+        except ValueError:
+            return False
+        return any(
+            path == prefix or path.startswith(prefix + "/")
+            for prefix in self.read_roots
+        )
+
+
 class ClusterTarget(PlatformModel):
     dashboard: str
     kind: TargetKind | None = None
     instance: Name
     environment: Name
     retain_training_jobs: bool = False
+    prediction: PredictionStorage | None = None
 
     @property
     def supports_local_prediction(self) -> bool:
@@ -88,6 +156,22 @@ class Deployment(PlatformModel):
     sources: dict[Identifier, SourceTarget]
     clusters: dict[Identifier, ClusterTarget] = Field(default_factory=dict)
     prediction_output: Path | None = None
+
+    def can_predict(self, target: ClusterTarget) -> bool:
+        return target.prediction is not None or (
+            self.prediction_output is not None and target.supports_local_prediction
+        )
+
+    def result_uri(self, target: ClusterTarget, attempt: UUID) -> str:
+        if target.prediction:
+            remote = target.prediction
+            uri = f"{remote.root}/{self.project}/{attempt}"
+            if not remote.storage_profile and str(Path(uri).resolve()) != uri:
+                raise ValueError("The shared output directory was redirected.")
+            return uri
+        if target.supports_local_prediction and self.prediction_output:
+            return str(self.prediction_output / str(attempt))
+        raise ValueError("No authorized prediction storage.")
 
     @field_validator("prediction_output")
     @classmethod
@@ -211,6 +295,7 @@ class RuntimeProfile(ProfileInput):
     environment: Name
     kind: TargetKind | None = None
     prediction_available: bool | None = None
+    prediction_storage: Literal["shared", "s3"] | None = None
 
 
 class MappingInput(PlatformModel):

@@ -373,8 +373,12 @@ def platform_routes(
         return profile.model_copy(
             update={
                 "kind": target.runtime_kind,
-                "prediction_available": deployment.prediction_output is not None
-                and target.supports_local_prediction,
+                "prediction_available": deployment.can_predict(target),
+                "prediction_storage": (
+                    "s3" if target.prediction.storage_profile else "shared"
+                )
+                if target.prediction
+                else None,
             }
         )
 
@@ -466,7 +470,7 @@ def platform_routes(
                 manual_connections,
             )
         )
-        if deployment.prediction_output is not None:
+        if any(deployment.can_predict(item) for item in deployment.clusters.values()):
             router.include_router(
                 prediction_routes(
                     store,

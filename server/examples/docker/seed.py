@@ -39,7 +39,10 @@ def check_counts(name, table, count, unique):
     print(name, count, "rows, all IDs unique", flush=True)
 
 
-def doris(values, parts):
+def doris(values, parts, *, preserve_float32=False):
+    # MySQL text output for Doris FLOAT can move values across tree thresholds.
+    # The cross-store fixture must round-trip to the exact source float32.
+    feature_type = "DOUBLE" if preserve_float32 else "FLOAT"
     with pymysql.connect(
         host="127.0.0.1",
         port=19030,
@@ -56,7 +59,7 @@ def doris(values, parts):
             )
             cur.execute("GRANT SELECT_PRIV ON studio.* TO 'studio'@'%'")
             ddl = ", ".join(
-                f"`{c}` {'BIGINT' if c in ('label', 'positive') else 'INT' if c == 'row_id' else 'FLOAT'} NOT NULL"
+                f"`{c}` {'BIGINT' if c in ('label', 'positive') else 'INT' if c == 'row_id' else feature_type} NOT NULL"
                 for c in NAMES
             )
             for name, table in parts:

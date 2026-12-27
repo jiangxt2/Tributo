@@ -476,6 +476,19 @@ class RunStore:
                 )
             return changed
 
+    def renew_confirmation(self, claim: Mapping[str, Any], duration: timedelta) -> bool:
+        """Never revive an expired or superseded verification lease."""
+        with write_transaction(self.engine) as connection:
+            return (
+                connection.scalar(
+                    self._claimed_update(claim)
+                    .where(attempts.c.state == "confirming")
+                    .values(lease_until=self._clock(duration))
+                    .returning(attempts.c.id)
+                )
+                is not None
+            )
+
     def holds_claim(self, claim: Mapping[str, Any]) -> bool:
         with self.engine.connect() as connection:
             return (

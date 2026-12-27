@@ -413,6 +413,31 @@ test("lists saved connections immediately and offers empty types only when addin
   expect(screen.queryByRole("dialog")).toBeNull();
 });
 
+test("cluster inference only offers authorized targets and exposes the primary storage", async () => {
+  vi.stubGlobal("fetch", vi.fn(async (path: string) => {
+    if (path.endsWith("/capabilities")) return Response.json({platform_metadata:true, batch_prediction:true});
+    if (path.endsWith("/profiles")) return Response.json([
+      {id:"a",name:"No storage",revision:"r1",kind:"ray_cluster",prediction_available:false},
+      {id:"b",name:"Shared data",revision:"r2",kind:"ray_cluster",prediction_available:true,prediction_storage:"s3"},
+    ]);
+    if (path.endsWith("/models")) return Response.json({versions:[],aliases:{}});
+    return Response.json([]);
+  }));
+  render(<Studio/>);
+  fireEvent.change(await screen.findByLabelText("Local access token"),{target:{value:"fixture"}});
+  fireEvent.click(screen.getByRole("button",{name:"Connect"}));
+  fireEvent.click(await screen.findByRole("link",{name:"Inference"}));
+  fireEvent.click(await screen.findByRole("button",{name:"New inference"}));
+  const field = await screen.findByLabelText("Runtime profile") as HTMLSelectElement;
+  await waitFor(()=>expect(field.textContent).toContain("Shared data"));
+  fireEvent.change(field,{ target: {value:"r2"} });
+  expect(field.value).toBe("r2");
+  expect(field.textContent).not.toContain("No storage");
+  expect(screen.getByText(/Use an approved cluster input and model/).textContent).toContain("Cluster S3");
+  expect(screen.getByText("Cluster S3").tagName).toBe("DD");
+  expect(screen.getByLabelText("Shared Parquet path")).toBeTruthy();
+});
+
 test("saves a default from Settings and applies it only to tasks without an override", async () => {
   const patches: unknown[] = [];
   vi.stubGlobal("fetch", vi.fn(async (path: string, options: RequestInit = {}) => {

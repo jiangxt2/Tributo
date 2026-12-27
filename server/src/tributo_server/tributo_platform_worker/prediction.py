@@ -1,9 +1,10 @@
 """Execute a pinned inference request and commit its local Parquet results."""
 
 import hashlib
+import io
 import os
 from pathlib import Path
-from tempfile import NamedTemporaryFile
+from tempfile import NamedTemporaryFile, TemporaryFile
 from time import monotonic
 from typing import Literal
 from uuid import UUID, uuid4
@@ -22,8 +23,9 @@ from tributo.inference.contracts import (
     ResultSinkReceipt,
 )
 
+from . import result_storage as storage
 from .contracts import PlatformModel, RuntimeProfile, credentials, read_deployment
-from .destinations import Delivery, Destination, deliver
+from .destinations import Delivery, Destination, S3Destination, deliver
 from .events import Level, event, trace
 from .training import Digest, verify_worker_target
 
@@ -62,8 +64,85 @@ class PredictionExecution(PlatformModel):
         return model.expected_manifest_sha256
 
     @property
-    def output(self) -> Path:
-        return Path(self.request.result_sink.uri)
+    def output(self) -> storage.Directory:
+        sink = self.request.result_sink
+        return storage.location(sink.uri, sink.storage_profile)
+
+    def result_manifest(self, receipt):
+        """Authenticate the manifest without fetching the referenced objects."""
+        if (
+            receipt.run_id,
+            receipt.attempt_id,
+            receipt.request_digest,
+            receipt.submission_id,
+            receipt.model_version,
+            receipt.status,
+        ) != (
+            self.run_id,
+            self.attempt_id,
+            self.request_digest,
+            self.submission_id,
+            self.model_version,
+            "succeeded",
+        ):
+            raise ValueError("Prediction attempt mismatch.")
+        return _manifest(self.output, receipt)
+
+    def result_reader(self, deployment):
+        """Return access to approved members of this attempt only."""
+        from functools import partial
+
+        self.check_storage(deployment)
+        return partial(storage.reader, self.output)
+
+    def check_storage(self, deployment) -> None:
+        target = deployment.clusters.get(self.profile.target)
+        if target is None or (target.instance, target.environment) != (
+            self.profile.instance,
+            self.profile.environment,
+        ):
+            raise ValueError("The registered cluster has changed.")
+        policy = target.prediction
+        sink = self.request.result_sink
+        if (
+            self.project != deployment.project
+            or sink.uri != deployment.result_uri(target, self.attempt_id)
+            or sink.storage_profile != (policy.storage_profile if policy else None)
+        ):
+            raise ValueError("The prediction result location changed.")
+        if policy:
+            source = self.request.input.source
+            if source.type == "sql" and not any(
+                s.host == source.host
+                and s.database == source.database
+                and s.port == source.port
+                and s.http_port == source.http_port
+                and s.dialect == source.dialect
+                and self.credential_ref == s.worker_ref
+                for s in deployment.sources.values()
+            ):
+                raise ValueError("The prediction source is no longer authorized.")
+            check_remote_input(self.request, policy)
+            if self.destination or self.example:
+                raise ValueError(
+                    "Secondary destinations and local examples require a local runtime."
+                )
+
+
+def check_remote_input(request, policy) -> None:
+    model = request.model
+    if (
+        not isinstance(model, BundleModelReference)
+        or model.unsafe
+        or not policy.permits(model.uri)
+    ):
+        raise ValueError("Use a safe model under an authorized storage root.")
+    source = request.input.source
+    if source.type == "sql":
+        return
+    path = getattr(source, "path", None)
+    if not isinstance(path, str) or not policy.permits(path):
+        raise ValueError("Choose a managed database or an authorized shared file.")
 
 
 class Fragment(PlatformModel):
@@ -99,6 +178,13 @@ def _digest(path: Path) -> str:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+def commit_member(directory: storage.Directory, name: str, payload: str) -> None:
+    if isinstance(directory, S3Destination):
+        storage.put(directory, name, io.BytesIO(payload.encode()))
+    else:
+        _commit(directory / name, payload)
+
+
 def _commit(path: Path, payload: str) -> None:
     with NamedTemporaryFile(dir=path.parent, mode="w", encoding="utf-8") as stream:
         stream.write(payload)
@@ -108,10 +194,8 @@ def _commit(path: Path, payload: str) -> None:
 
 
 def read_prediction(execution: PredictionExecution) -> PredictionReceipt | None:
-    path = execution.output / "receipt.json"
     try:
-        with path.open("rb") as stream:
-            raw = stream.read((1 << 20) + 1)
+        raw = storage.metadata(execution.output, "receipt.json", 1 << 20)
     except FileNotFoundError:
         return None
     if len(raw) > 1 << 20:
@@ -128,14 +212,16 @@ def read_prediction(execution: PredictionExecution) -> PredictionReceipt | None:
     return receipt
 
 
-def read_fragments(output: Path, receipt: PredictionReceipt) -> PredictionManifest:
+def _manifest(
+    output: storage.Directory, receipt: PredictionReceipt
+) -> PredictionManifest:
     if (
         receipt.sink is None
-        or receipt.sink.uri != str(output)
+        or receipt.sink.uri != storage.uri(output)
         or receipt.fragments_sha256 is None
     ):
         raise ValueError("The prediction receipt is missing its result reference.")
-    raw = (output / "fragments.json").read_bytes()
+    raw = storage.metadata(output, "fragments.json")
     if hashlib.sha256(raw).hexdigest() != receipt.fragments_sha256:
         raise ValueError("The prediction manifest changed.")
     if receipt.sink.result_id != receipt.fragments_sha256:
@@ -154,22 +240,29 @@ def read_fragments(output: Path, receipt: PredictionReceipt) -> PredictionManife
         manifest.fragments
     ):
         raise ValueError("The prediction manifest repeats a fragment.")
+    return manifest
+
+
+def read_fragments(
+    output: storage.Directory, receipt: PredictionReceipt, *, progress=None
+) -> PredictionManifest:
+    manifest = _manifest(output, receipt)
     for fragment in manifest.fragments:
-        path = output / fragment.name
-        if path.is_symlink() or _digest(path) != fragment.sha256:
-            raise ValueError("A prediction fragment changed.")
+        storage.verify(output, fragment, progress)
     return manifest
 
 
 class LocalParquetDatasink(Datasink):
     supports_distributed_writes = False
 
-    def __init__(self, directory: Path, compression: str) -> None:
+    def __init__(self, directory: storage.Directory, compression: str) -> None:
         self.directory = directory
         self.compression = compression
         self.manifest = PredictionManifest(fragments=(), rows=0)
 
     def write(self, blocks, ctx) -> list[Fragment]:
+        if not isinstance(self.directory, Path):
+            raise ValueError("Local output requires a file path.")
         fragments = []
         for block in blocks:
             path = self.directory / f"{uuid4().hex}.parquet"
@@ -198,11 +291,34 @@ class LocalParquetDatasink(Datasink):
         )
 
 
+class ClusterParquetDatasink(LocalParquetDatasink):
+    supports_distributed_writes = True
+
+    def write(self, blocks, ctx) -> list[Fragment]:
+        if isinstance(self.directory, Path):
+            return super().write(blocks, ctx)
+        fragments = []
+        for block in blocks:
+            name = f"{uuid4().hex}.parquet"
+            with TemporaryFile() as stream:
+                pq.write_table(
+                    BlockAccessor.for_block(block).to_arrow(),
+                    stream,
+                    compression=self.compression,
+                )
+                stream.seek(0)
+                digest = hashlib.file_digest(stream, "sha256").hexdigest()
+                storage.put(self.directory, name, stream)
+            fragments.append(Fragment(name=name, sha256=digest))
+        return fragments
+
+
 class LocalParquetResultSink:
     api_version = 1
     sink_id = "parquet-v1"
 
-    def __init__(self, destination: Destination | None = None):
+    def __init__(self, destination: Destination | None = None, *, distributed=False):
+        self.distributed = distributed
         self.destination = destination
         self.delivery: Delivery | None = None
 
@@ -211,13 +327,18 @@ class LocalParquetResultSink:
     ) -> ResultSinkReceipt:
         if not isinstance(request, ParquetResultSinkRequest):
             raise ValueError("Expected the built-in Parquet result configuration.")
-        directory = Path(request.uri)
+        directory = storage.location(request.uri, request.storage_profile)
         event("write")
-        writer = LocalParquetDatasink(directory, request.compression)
+        writer_type = (
+            ClusterParquetDatasink if self.distributed else LocalParquetDatasink
+        )
+        writer = writer_type(directory, request.compression)
         dataset.write_datasink(writer)
         manifest = writer.manifest.model_dump_json()
-        _commit(directory / "fragments.json", manifest)
+        commit_member(directory, "fragments.json", manifest)
         if self.destination:
+            if not isinstance(directory, Path):
+                raise ValueError("External delivery needs a local file.")
             event("external")
             self.delivery = deliver(self.destination, directory, writer.manifest)
             event("delivered", self.delivery.rows)
@@ -239,12 +360,9 @@ def main() -> int:
     deployment = read_deployment(os.environ["TRIBUTO_PLATFORM_CONFIG"])
     verify_worker_target(execution, deployment)
     directory = execution.output
-    if (
-        deployment.prediction_output is None
-        or directory != deployment.prediction_output / str(execution.attempt_id)
-    ):
-        raise ValueError("The prediction output is outside the configured directory.")
-    directory.mkdir(parents=True, exist_ok=False)
+    execution.check_storage(deployment)
+    if isinstance(directory, Path):
+        directory.mkdir(parents=True, exist_ok=False)
     ray.init(address="auto")
     fields = {}
     try:
@@ -267,7 +385,11 @@ def main() -> int:
             event("preprocess")
         event("batch")
         started = monotonic()
-        sink = LocalParquetResultSink(execution.destination)
+        sink = LocalParquetResultSink(
+            execution.destination,
+            distributed=deployment.clusters[execution.profile.target].prediction
+            is not None,
+        )
         result = run_resolved_inference(plan, sink=sink)
         status = result.status
         fields = {
@@ -279,10 +401,9 @@ def main() -> int:
         }
         if status == "succeeded":
             seconds = monotonic() - started
-            fields["fragments_sha256"] = _digest(directory / "fragments.json")
-            manifest = PredictionManifest.model_validate_json(
-                (directory / "fragments.json").read_bytes()
-            )
+            raw = storage.metadata(directory, "fragments.json")
+            fields["fragments_sha256"] = hashlib.sha256(raw).hexdigest()
+            manifest = PredictionManifest.model_validate_json(raw)
             event("rows", manifest.rows)
             event("fragments", len(manifest.fragments), "DEBUG")
             try:
@@ -318,7 +439,7 @@ def main() -> int:
     if status == "failed":
         event("failure", level="ERROR")
     event("published")
-    _commit(directory / "receipt.json", receipt.model_dump_json())
+    commit_member(directory, "receipt.json", receipt.model_dump_json())
     return 0 if status == "succeeded" else 1
 
 

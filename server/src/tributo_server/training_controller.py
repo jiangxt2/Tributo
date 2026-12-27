@@ -3,6 +3,7 @@
 import logging
 import time
 from collections.abc import Mapping
+from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -103,19 +104,54 @@ def _verify_delivery(receipt: TrainingReceipt) -> None:
         )
 
 
+def _verification_guard(store, claim, stopping=None):
+    """Renew during I/O. The receipt lookup window is separate from this bounded scan."""
+    started = next_check = time.monotonic()
+
+    def check():
+        nonlocal next_check
+        if stopping is not None and stopping.is_set():
+            raise InterruptedError("Controller is stopping.")
+        now = time.monotonic()
+        if now - started >= 1800:
+            raise TimeoutError("Prediction verification took too long.")
+        if now >= next_check:
+            if not store.renew_confirmation(claim, _LEASE):
+                raise TimeoutError("Lost the prediction verification lease.")
+            next_check = now + _LEASE.total_seconds() / 3
+
+    return check
+
+
 class TrainingController:
     def __init__(self, store: RunStore, deployment: Deployment) -> None:
+        from threading import Event
+
         self.store = store
         self.deployment = deployment
+        self._verifier = ThreadPoolExecutor(
+            max_workers=1, thread_name_prefix="prediction-check"
+        )
+        self._active: Future[None] | None = None
+        self._stopping = Event()
 
-    def run(self) -> None:
-        while True:
-            try:
-                if self.check_one():
-                    continue
-            except Exception:
-                _LOG.warning("The training Controller could not complete a check.")
-            time.sleep(1)
+    def close(self) -> None:
+        self._stopping.set()
+        self._verifier.shutdown(wait=True)
+
+    def run(self, stop=None) -> None:
+        if stop is not None:
+            self._stopping = stop
+        try:
+            while not self._stopping.is_set():
+                try:
+                    if self.check_one():
+                        continue
+                except Exception:
+                    _LOG.warning("The training Controller could not complete a check.")
+                self._stopping.wait(1)
+        finally:
+            self.close()
 
     def check_one(self) -> bool:
         claim = self.store.claim(_LEASE)
@@ -385,11 +421,33 @@ class TrainingController:
                 **observation,
             )
         elif status == "SUCCEEDED":
+            is_prediction = isinstance(execution, prediction.PredictionExecution)
+            if is_prediction and self._active is not None and not self._active.done():
+                # Queue in the durable store, never behind an active scan with
+                # a ticking lease or a newly started result deadline.
+                self.store.complete_check(
+                    claim, "confirming", delay=_POLL, **observation
+                )
+                return
             deadline = self.store.mark_confirming(claim)
-            if deadline is not None:
+            if deadline is None:
+                return
+            if is_prediction:
+                self._active = self._verifier.submit(
+                    self._deliver, client, claim, execution, deadline, info.job_id
+                )
+                self._active.add_done_callback(self._check_verification)
+            else:
                 self._deliver(client, claim, execution, deadline, info.job_id)
         else:
             raise ValueError("Unsupported Ray job status.")
+
+    @staticmethod
+    def _check_verification(result: Future[None]) -> None:
+        if result.exception() is not None:
+            # Storage errors are handled in _deliver. A failed database update
+            # leaves the attempt eligible for recovery when the lease expires.
+            _LOG.warning("Could not persist prediction verification.")
 
     def _deliver(
         self,
@@ -400,6 +458,8 @@ class TrainingController:
         ray_job_id: str | None,
     ) -> None:
         try:
+            if isinstance(execution, prediction.PredictionExecution):
+                execution.check_storage(self.deployment)
             receipt = _receipt(client, execution)
             if isinstance(receipt, TrainingReceipt):
                 _verify_delivery(receipt)
@@ -412,7 +472,14 @@ class TrainingController:
                     raise ValueError(
                         "The prediction receipt does not match the pinned model."
                     )
-                manifest = prediction.read_fragments(execution.output, receipt)
+                if _result_expired(deadline):
+                    raise TimeoutError("Result confirmation expired.")
+                check = _verification_guard(self.store, claim, self._stopping)
+                check()
+                manifest = prediction.read_fragments(
+                    execution.output, receipt, progress=check
+                )
+                check()
                 if execution.destination and (
                     not receipt.delivery
                     or receipt.delivery.uri != execution.destination.uri
