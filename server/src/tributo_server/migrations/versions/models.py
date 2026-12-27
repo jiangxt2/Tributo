@@ -14,7 +14,9 @@ def upgrade() -> None:
         sa.Column("project", sa.String(128), primary_key=True),
         sa.Column("id", sa.Uuid(), primary_key=True),
         sa.Column("attempt_id", sa.Uuid(), nullable=False),
-        sa.Column("details", JSONB, nullable=False),
+        sa.Column(
+            "details", sa.JSON().with_variant(JSONB(), "postgresql"), nullable=False
+        ),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         sa.ForeignKeyConstraint(
             ("project", "attempt_id"),

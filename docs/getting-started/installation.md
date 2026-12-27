@@ -31,6 +31,20 @@ full XGBoost packages share an import namespace. Choose one distribution for
 each environment. Install the same release and task extras on the driver and
 Ray workers.
 
+## Studio from a development checkout
+
+The SDK installs independently. For Studio, use the Server project in the
+development checkout. The 2.3.0 release above predates Studio. Build the web
+assets with `npm` and choose the default Server installation for four
+algorithms or add `--extra full` for all nine.
+See [Start Studio](../studio.md) for the commands.
+
+```{toctree}
+:hidden:
+
+../studio
+```
+
 ## Use a source release
 
 Use the 2.3.0 documentation branch for the verified repository examples and

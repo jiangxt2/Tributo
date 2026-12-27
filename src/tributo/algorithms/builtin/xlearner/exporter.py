@@ -398,6 +398,7 @@ def export_result(
         source,
         BundleOutputConfig(
             bundle_uri=str(output["bundle_uri"]),
+            storage_profile=output.get("storage_profile"),
             request_id=run_id,
             run_id=run_id,
             targets=[

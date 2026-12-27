@@ -7,13 +7,18 @@ from uuid import uuid4
 
 import httpx
 import pytest
-from tributo_server import training_api, training_controller
+from tributo_server import prediction_api, training_api, training_controller
 from tributo_server.app import create_app
 from tributo_server.platform_probe import ProbeClient, RayJobNotFound
+from tributo_server.prediction_api import PredictionResources
 from tributo_server.run_store import RunStore
 from tributo_server.training_controller import TrainingController, owns_job
 from tributo_server.tributo_platform_worker import prediction, training
-from tributo_server.tributo_platform_worker.contracts import Deployment, RuntimeProfile
+from tributo_server.tributo_platform_worker.contracts import (
+    Deployment,
+    PlatformError,
+    RuntimeProfile,
+)
 from tributo_server.tributo_platform_worker.training import (
     RECEIPT_PREFIX,
     TrainingExecution,
@@ -62,6 +67,35 @@ def _execution():
         workers=1,
         cpus_per_worker=1,
     )
+
+
+def test_local_prediction_rejects_missing_runtime():
+    with pytest.raises(PlatformError, match="local inference dependencies") as exc:
+        prediction_api._check_local_dependencies("unknown-flavor")
+    assert exc.value.status == 422
+
+
+def test_prediction_actor_resources():
+    assert PredictionResources().policy().concurrency == 1
+    policy = PredictionResources(
+        concurrency=3, num_cpus_per_actor=2, num_gpus_per_actor=0.5
+    ).policy()
+    assert (
+        policy.concurrency,
+        policy.num_cpus_per_actor,
+        policy.num_gpus_per_actor,
+    ) == (
+        3,
+        2,
+        0.5,
+    )
+    for invalid in (
+        {"concurrency": 0},
+        {"num_gpus_per_actor": -1},
+        {"executor_id": "x"},
+    ):
+        with pytest.raises(ValueError):
+            PredictionResources.model_validate(invalid)
 
 
 def test_prediction_submits_through_existing_probe_client(monkeypatch):
@@ -193,6 +227,84 @@ async def test_training_api_passes_sdk_paths_without_rewriting(
     assert config.algorithm_config["output"]["bundle_uri"] == bundle_path
     assert config.algorithm_config["ray"]["storage_path"] == storage_path
     assert config.inputs["train"].ingestion.source.path == source_path
+
+
+@pytest.mark.parametrize(
+    "algorithm",
+    [
+        "xgboost",
+        "lightgbm",
+        "kmeans",
+        "linear_regression",
+        "logistic_regression",
+        "random_forest",
+        "pu",
+        "dnn",
+        "x_learner",
+    ],
+)
+@pytest.mark.asyncio
+async def test_studio_submits_catalog_fit_to_worker(monkeypatch, algorithm):
+    profile = _profile()
+    platform = SimpleNamespace(
+        engine=None, project="ml", read=lambda *_: profile.model_dump()
+    )
+    monkeypatch.setattr(RunStore, "find_request", lambda *_: None)
+    monkeypatch.setattr(
+        training_api,
+        "ProbeClient",
+        lambda _: SimpleNamespace(cluster_id=lambda: "local"),
+    )
+    persisted = []
+
+    def capture(_store, run_id, request_key, digest, request, attempt):
+        persisted.append(TrainingExecution.model_validate(attempt.execution))
+        return run_id
+
+    monkeypatch.setattr(RunStore, "create", capture)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(
+            app=create_app("test-token", store=platform, deployment=_deployment())
+        ),
+        base_url="http://localhost",
+        headers={"Authorization": "Bearer test-token"},
+    ) as api:
+        detail = (
+            (await api.get(f"/api/algorithms/{algorithm}")).raise_for_status().json()
+        )
+        spec = detail["training"]
+        source = {"type": "parquet", "path": "/tmp/train.parquet"}
+        entry = {
+            "ingestion": {"engine": "tributo.ray_data", "source": source},
+            "features": ["signal", "secondary"],
+        }
+        if algorithm != "kmeans":
+            entry["label"] = "label"
+        if algorithm == "x_learner":
+            entry["features"].extend(["row_id", "treatment"])
+        inputs = {role["name"]: entry for role in spec["roles"]}
+        request = {
+            "algorithm": algorithm,
+            "request_key": "catalog",
+            "profile_revision": str(profile.revision),
+            "sdk_inputs": inputs,
+            "config": detail["example"],
+            "workers": spec["min_workers"],
+            "cpus_per_worker": spec["min_cpus"],
+        }
+        preflight = await api.post("/api/platform/runs/validate", json=request)
+        assert preflight.json() == {"valid": True}
+        assert not persisted
+        response = await api.post("/api/platform/runs", json=request)
+        assert response.status_code == 202, response.text
+        (execution,) = persisted
+        config = execution.sdk_config()
+        assert config.algorithm == algorithm
+        assert set(config.inputs) == set(inputs)
+        assert config.worker_count == (2 if algorithm in ("dnn", "pu") else 1)
+        request["sdk_inputs"] = {"train": entry, "unknown": entry}
+        assert (await api.post("/api/platform/runs", json=request)).status_code == 422
+        assert len(persisted) == 1
 
 
 def test_recovery_rejects_another_cluster_or_request():
@@ -391,3 +503,35 @@ def test_worker_reports_missing_file_without_the_exception_payload(monkeypatch, 
         TrainingReceipt.model_validate_json(payload).failure.diagnostic_code
         == "file_not_found"
     )
+
+
+def test_cancel_stops_only_the_owned_submission_and_waits_for_stop(monkeypatch):
+    execution = _execution()
+    client = Mock()
+    info = SimpleNamespace(
+        status=SimpleNamespace(value="RUNNING"),
+        job_id="job",
+        start_time=1,
+        end_time=None,
+    )
+    client.get_job_info.return_value = info
+    client.get_job_logs.return_value = (
+        "TRIBUTO_EVENT 2026-01-01T00:00:00+00:00 INFO workers 2"
+    )
+    store = Mock()
+    controller = TrainingController(store, _deployment())
+    claim = {"state": "running", "cancel_requested_at": datetime.now(UTC)}
+    monkeypatch.setattr(training_controller, "owns_job", lambda *_: False)
+    controller._observe(client, claim, execution)
+    client.stop_job.assert_not_called()
+    monkeypatch.setattr(training_controller, "owns_job", lambda *_: True)
+    controller._observe(client, claim, execution)
+    client.stop_job.assert_called_once_with(execution.submission_id)
+    assert store.complete_check.call_args.args[1] == "running"
+    assert store.mark_submission_confirmed.call_args.args[1]["lines"][-1].endswith(
+        "Workers · 2"
+    )
+    info.status.value = "STOPPED"
+    controller._observe(client, claim, execution)
+    assert store.complete_check.call_args.args[1] == "cancelled"
+    client.stop_job.assert_called_once()

@@ -5,12 +5,14 @@ from contextlib import suppress
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
+from urllib.parse import urlsplit
 from uuid import uuid4
 
 from ray.job_submission import JobSubmissionClient
 from requests import Response
 
 from .tributo_platform_worker.__main__ import _RECEIPT, ProbeEvidence, ProbeRequest
+from .tributo_platform_worker.contracts import Deployment, PlatformError
 
 _TIMEOUT = 30
 _WORKER_PACKAGE = Path(__file__).with_name("tributo_platform_worker")
@@ -45,6 +47,19 @@ class ProbeClient(JobSubmissionClient):
         if not isinstance(value, str) or not value:
             raise ValueError("Ray did not report a cluster identity.")
         return value
+
+
+def local_result_cluster(deployment: Deployment) -> str:
+    """A fresh local cluster cannot recover a job from a stopped launcher."""
+    dashboard = deployment.clusters["local"].dashboard
+    if urlsplit(dashboard).port == 0:
+        raise PlatformError(
+            "The original local runtime stopped. Its result cannot be rechecked."
+        )
+    try:
+        return ProbeClient(dashboard).cluster_id()
+    except Exception:
+        raise PlatformError("The local Ray cluster is unavailable.", 503) from None
 
 
 def probe(dashboard: str, payload: ProbeRequest) -> ProbeEvidence:

@@ -15,7 +15,9 @@ def upgrade() -> None:
         sa.Column("id", sa.Uuid(), primary_key=True),
         sa.Column("request_key", sa.String(128), nullable=False),
         sa.Column("request_digest", sa.String(64), nullable=False),
-        sa.Column("request", JSONB, nullable=False),
+        sa.Column(
+            "request", sa.JSON().with_variant(JSONB(), "postgresql"), nullable=False
+        ),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         sa.UniqueConstraint("project", "request_key"),
     )
@@ -26,7 +28,9 @@ def upgrade() -> None:
         sa.Column("run_id", sa.Uuid(), nullable=False),
         sa.Column("number", sa.Integer, nullable=False),
         sa.Column("submission_id", sa.String(64), nullable=False),
-        sa.Column("execution", JSONB, nullable=False),
+        sa.Column(
+            "execution", sa.JSON().with_variant(JSONB(), "postgresql"), nullable=False
+        ),
         sa.Column("state", sa.String(24), nullable=False),
         sa.Column("cancel_requested_at", sa.DateTime(timezone=True)),
         sa.Column("generation", sa.BigInteger, nullable=False, server_default="0"),
@@ -35,8 +39,10 @@ def upgrade() -> None:
         sa.Column("ray_job_id", sa.String(128)),
         sa.Column("diagnostic", sa.Text),
         sa.Column("first_error", sa.Text),
-        sa.Column("stages", JSONB, nullable=False),
-        sa.Column("receipt", JSONB),
+        sa.Column(
+            "stages", sa.JSON().with_variant(JSONB(), "postgresql"), nullable=False
+        ),
+        sa.Column("receipt", sa.JSON().with_variant(JSONB(), "postgresql")),
         sa.ForeignKeyConstraint(
             ("project", "run_id"), ("platform_runs.project", "platform_runs.id")
         ),

@@ -1527,6 +1527,8 @@ def _recipe_worker(config: Mapping[str, Any]) -> bool | None:
 
     epoch_micro_batch_cursor = 0
     for _epoch in range(epochs):
+        if rank == 0:
+            logger.info("Torch epoch %d of %d", _epoch + 1, epochs)
         epoch_loss_numerator_start = loss_numerator_total
         epoch_loss_normalizer_start = loss_normalizer_total
         epoch_metric_totals_start = {
@@ -2974,6 +2976,7 @@ def export_ray_train_torch_result(
             source,
             BundleOutputConfig(
                 bundle_uri=output["bundle_uri"],
+                storage_profile=output.get("storage_profile"),
                 request_id=run_id,
                 run_id=run_id,
                 targets=list(targets),

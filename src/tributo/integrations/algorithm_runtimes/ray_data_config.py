@@ -179,33 +179,15 @@ class TorchRoleDataConfig(ExactCoverageDataConfig):
             for role, route in routes.items()
             if getattr(route, "mode", None) == "split_exact"
         ]
-        super().__init__(datasets_to_split=split_roles, **kwargs)
-        self._train_shards = train_shards
-
-    def configure(
-        self,
-        datasets: dict[str, Dataset],
-        world_size: int,
-        worker_handles: list[ActorHandle] | None,
-        worker_node_ids: list[NodeIdStr] | None,
-        **kwargs: Any,
-    ) -> list[dict[str, DataIterator]]:
-        if self._train_shards is None:
-            return super().configure(
-                datasets, world_size, worker_handles, worker_node_ids, **kwargs
-            )
-
-        other_roles = dict(datasets)
-        other_roles.pop("train")
-        output = super().configure(
-            other_roles, world_size, worker_handles, worker_node_ids, **kwargs
+        # Ray Train can configure one role at a time, including validation
+        # without train after empty-shard recovery.
+        super().__init__(
+            datasets_to_split=split_roles,
+            assigned_shards={"train": train_shards}
+            if train_shards is not None
+            else None,
+            **kwargs,
         )
-        for assignment, shard in zip(output, self._train_shards, strict=True):
-            configured = self._configured_copy("train", shard)
-            if configured.name is None:
-                configured.set_name("train")
-            assignment["train"] = configured.iterator()
-        return output
 
 
 __all__ = [

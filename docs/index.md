@@ -51,6 +51,7 @@ overwrite mode. Use a new directory if the output path contains data you need.
 
 ## Continue with a task
 
+- [Try Studio](studio.md) to train and run batch inference in a browser from a development checkout.
 - [Read and write data](data/index.md), including files and databases.
 - [Train a model](how-to/training.md) and [tune its hyperparameters](how-to/tuning.md).
 - [Run batch inference](how-to/inference.md) or [serve an ONNX Bundle](how-to/serving.md).

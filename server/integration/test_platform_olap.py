@@ -121,7 +121,7 @@ def test_algorithm_probe_detects_a_missing_dependency_on_another_ray_node(monkey
         assert len(set(node_ids)) == 2
 
         def make_environment_check(missing_on):
-            def check():
+            def check(algorithm):
                 import ray
 
                 from tributo.algorithms import validate_worker_environment
@@ -130,6 +130,7 @@ def test_algorithm_probe_detects_a_missing_dependency_on_another_ray_node(monkey
                     EnvironmentSpec,
                 )
 
+                assert algorithm == "xgboost"
                 node_id = ray.get_runtime_context().get_node_id()
                 dependencies = ("tributo",)
                 if node_id == missing_on:
@@ -147,12 +148,12 @@ def test_algorithm_probe_detects_a_missing_dependency_on_another_ray_node(monkey
             return check
 
         monkeypatch.setattr(
-            worker, "_xgboost_environment", make_environment_check(None)
+            worker, "_algorithm_environment", make_environment_check(None)
         )
         assert worker._worker_algorithm_dependency(node_ids) == "verified"
 
         monkeypatch.setattr(
-            worker, "_xgboost_environment", make_environment_check(other.node_id)
+            worker, "_algorithm_environment", make_environment_check(other.node_id)
         )
         assert (
             worker._worker_algorithm_dependency(node_ids) == "missing_or_incompatible"

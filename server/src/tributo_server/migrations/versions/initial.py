@@ -22,7 +22,9 @@ def upgrade() -> None:
         sa.Column("kind", sa.String(20), primary_key=True),
         sa.Column("revision", sa.Uuid(), primary_key=True),
         sa.Column("entity", sa.Uuid(), nullable=False),
-        sa.Column("payload", JSONB(), nullable=False),
+        sa.Column(
+            "payload", sa.JSON().with_variant(JSONB(), "postgresql"), nullable=False
+        ),
         sa.ForeignKeyConstraint(
             ["project", "kind", "entity"],
             [

@@ -1078,6 +1078,7 @@ def export_result(
                 "framework": "xgboost",
                 "framework_versions": {"xgboost": xgboost.__version__},
                 "objective": objective,
+                "task_type": checkpoint_contract.task_type,
                 "producer_distribution": "tributo",
                 **({"training_metadata": metadata} if metadata is not None else {}),
             },
@@ -1096,6 +1097,7 @@ def export_result(
             source,
             BundleOutputConfig(
                 bundle_uri=str(output["bundle_uri"]),
+                storage_profile=output.get("storage_profile"),
                 request_id=run_id,
                 run_id=run_id,
                 targets=[

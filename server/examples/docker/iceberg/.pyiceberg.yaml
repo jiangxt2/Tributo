@@ -1,0 +1,5 @@
+catalog:
+  studio:
+    auth:
+      type: noop
+    header.X-Iceberg-Access-Delegation: ""
