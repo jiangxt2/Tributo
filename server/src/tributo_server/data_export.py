@@ -42,11 +42,15 @@ def _config(row, kind: str) -> dict:
         config = train.sdk_config().model_dump(mode="json", exclude_none=True)
         config["profile"] = "local"
         params = effective_parameters(config["algorithm_config"], tuning)
-        for group, field in (("output", "bundle_uri"), ("ray", "storage_path")):
-            if params.get(group, {}).get(field):
-                params[group][field] = (
-                    params[group][field].rstrip("/") + "-copy-" + suffix
-                )
+        for group, field in (
+            ("output", "bundle_uri"),
+            ("ray", "storage_path"),
+            ("runtime", "checkpoint_dir"),
+        ):
+            options = params.get(group)
+            path = options.get(field) if isinstance(options, dict) else None
+            if isinstance(path, str) and path:
+                options[field] = path.rstrip("/") + "-copy-" + suffix
         config["algorithm_config"] = params
     else:
         predict = PredictionExecution.model_validate(row["execution"])

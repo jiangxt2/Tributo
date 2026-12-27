@@ -470,13 +470,13 @@ async def test_iceberg_metadata_is_lazy_and_uses_pinned_snapshot(
     ] == "studio.studio.train"
 
 
-def training(profile, revision):
-    registration = catalog.default_fit("kmeans")
+def training(profile, revision, algorithm="kmeans"):
+    registration = catalog.default_fit(algorithm)
     spec = catalog.training_spec(registration)
     return {
         "request_key": "request",
         "profile_revision": profile,
-        "algorithm": "kmeans",
+        "algorithm": algorithm,
         "workers": spec.min_workers,
         "cpus_per_worker": spec.min_cpus,
         "config": catalog.training_example(registration),
@@ -531,6 +531,32 @@ def prediction(store, profile, revision, attempt, *, fitted=None, preprocessing=
             ]
         },
     }
+
+
+@pytest.mark.asyncio
+async def test_export_isolates_iterative_checkpoints(workspace, tmp_path):
+    client, store, plan, profile, _ = workspace
+    saved = (await client.post(LIB, json=plan)).raise_for_status().json()
+    body = training(profile, saved["revision"], "logistic_regression")
+    config = body["config"]
+    checkpoint = str(tmp_path / "checkpoints")
+    config["runtime"] = {"checkpoint_dir": checkpoint + "/"}
+    body["sdk_inputs"]["train"]["label"] = "label"
+    run = UUID(
+        (await client.post(ROOT + "/runs", json=body)).raise_for_status().json()["id"]
+    )
+    history = RunStore(store)
+    [attempt] = history.read(run)[1]
+    url = f"{ROOT}/runs/{run}/attempts/{attempt['id']}/configuration.json"
+
+    async def exported_checkpoint():
+        exported = (await client.get(url)).raise_for_status().json()
+        return exported["algorithm_config"]["runtime"]["checkpoint_dir"]
+
+    first, second = await exported_checkpoint(), await exported_checkpoint()
+    assert first != second
+    assert all(path.startswith(checkpoint + "-copy-") for path in (first, second))
+    assert history.read(run)[1][0]["execution"]["config"] == config
 
 
 @pytest.mark.asyncio
