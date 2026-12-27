@@ -54,8 +54,9 @@ from .tributo_platform_worker.events import Level
 from .tributo_platform_worker.prediction import (
     PredictionExecution,
     PredictionReceipt,
-    read_fragments,
+    check_remote_input,
 )
+from .tributo_platform_worker.result_storage import check_content
 
 
 class PredictionResources(PlatformModel):
@@ -203,8 +204,6 @@ def prediction_routes(
 ) -> APIRouter:
     router = APIRouter(prefix="/predictions")
     store = RunStore(platform, kind="prediction")
-    root = deployment.prediction_output
-    assert root is not None
 
     def select_model(body: PredictionRequest) -> tuple[UUID, dict[str, Any]]:
         with platform.engine.connect() as connection:
@@ -300,9 +299,19 @@ def prediction_routes(
         model_id, details = select_model(body)
         bundle = BundleRef.model_validate(details["bundle"])
         profile = resolve_profile(body.profile_revision)
-        if not deployment.clusters[profile.target].supports_local_prediction:
+        target = deployment.clusters[profile.target]
+        policy = target.prediction
+        if not deployment.can_predict(target):
             raise PlatformError(
                 "Local predictions require a loopback Ray Jobs target.", 422
+            )
+        if policy and (
+            body.destination
+            or body.trust_preprocessing
+            or (body.connection and not body.connection.managed)
+        ):
+            raise PlatformError(
+                "Use the cluster result storage and approved inputs.", 422
             )
         if start_runtime:
             _check_local_dependencies(details["flavor"])
@@ -393,10 +402,15 @@ def prediction_routes(
                 input_binding=binding,
                 output_binding=body.output_binding,
                 preprocessing=preprocessing,
-                result_sink=ParquetResultSinkRequest(uri=str(root / str(attempt_id))),
+                result_sink=ParquetResultSinkRequest(
+                    uri=deployment.result_uri(target, attempt_id),
+                    storage_profile=policy.storage_profile if policy else None,
+                ),
                 execution=(body.resources or PredictionResources()).policy(),
                 run_id=str(run_id),
             )
+            if policy:
+                check_remote_input(request, policy)
             _validate_bindings(
                 request,
                 input_signature=ManifestSignature.model_validate(
@@ -559,32 +573,26 @@ def prediction_routes(
         try:
             execution = PredictionExecution.model_validate(row["execution"])
             receipt = PredictionReceipt.model_validate(row["receipt"])
-            folder = execution.output
-            if (
-                receipt.run_id != run_id
-                or receipt.attempt_id != attempt_id
-                or receipt.model_version != execution.model_version
-                or receipt.status != "succeeded"
-                or folder != root / str(attempt_id)
-                or folder.is_symlink()
-                or (folder / "fragments.json").is_symlink()
-            ):
-                raise ValueError
-            manifest = read_fragments(folder, receipt)
+            read_member = execution.result_reader(deployment)
+            manifest = execution.result_manifest(receipt)
             # Show only explicitly mapped prediction outputs, never arbitrary input columns.
             columns = [
                 item.column for item in execution.request.output_binding.tensors
             ][:32]
             rows = []
             for fragment in manifest.fragments:
-                with pq.ParquetFile(folder / fragment.name) as reader:
-                    for batch in reader.iter_batches(batch_size=20, columns=columns):
-                        for record in batch.slice(0, 20 - len(rows)).to_pylist():
-                            rows.append(
-                                [_display(record.get(name)) for name in columns]
-                            )
-                        if len(rows) >= 20:
-                            break
+                with read_member(fragment.name) as stream:
+                    check_content(stream, fragment)
+                    with pq.ParquetFile(stream) as reader:
+                        for batch in reader.iter_batches(
+                            batch_size=20, columns=columns
+                        ):
+                            for record in batch.slice(0, 20 - len(rows)).to_pylist():
+                                rows.append(
+                                    [_display(record.get(name)) for name in columns]
+                                )
+                            if len(rows) >= 20:
+                                break
                 if len(rows) >= 20:
                     break
             return {"columns": columns, "rows": rows}
@@ -620,14 +628,15 @@ def prediction_routes(
             if row["state"] == "succeeded":
                 try:
                     receipt = PredictionReceipt.model_validate(row["receipt"])
-                    manifest = read_fragments(execution.output, receipt)
-                except (ValueError, OSError):
+                    execution.check_storage(deployment)
+                    manifest = execution.result_manifest(receipt)
+                except (ValueError, OSError, KeyError):
                     attempt["diagnostic"] = (
                         "The published prediction result is unavailable."
                     )
                 else:
                     attempt["result"] = {
-                        "directory": str(execution.output),
+                        "directory": execution.request.result_sink.uri,
                         "delivery": receipt.delivery,
                         "fragments": [item.name for item in manifest.fragments],
                         "rows": manifest.rows,

@@ -84,7 +84,10 @@ class LocalRuntime:
                     update={"dashboard": f"http://127.0.0.1:{url.port}"}
                 )
                 thread = threading.Thread(
-                    target=self._control, name="studio-controller", daemon=True
+                    target=self.controller.run,
+                    args=(self.stop,),
+                    name="studio-controller",
+                    daemon=True,
                 )
                 thread.start()
                 self.thread = thread
@@ -94,15 +97,6 @@ class LocalRuntime:
                 raise PlatformError(
                     "Could not start local Ray. Check the Studio logs.", 503
                 ) from None
-
-    def _control(self) -> None:
-        while not self.stop.is_set():
-            try:
-                if self.controller.check_one():
-                    continue
-            except Exception:
-                _LOG.exception("Local Studio controller check failed")
-            self.stop.wait(1)
 
     def close(self) -> None:
         if self.thread is None:

@@ -182,12 +182,17 @@ def summarize(execution, manifest, seconds):
     for fragment in manifest.fragments:
         if not remaining:
             break
-        file = pq.ParquetFile(execution.output / fragment.name)
-        for block in file.iter_batches(batch_size=4096, columns=columns):
-            pieces.append(block.slice(0, remaining))
-            remaining -= len(pieces[-1])
-            if not remaining:
-                break
+        from .result_storage import reader
+
+        with (
+            reader(execution.output, fragment.name) as source,
+            pq.ParquetFile(source) as file,
+        ):
+            for block in file.iter_batches(batch_size=4096, columns=columns):
+                pieces.append(block.slice(0, remaining))
+                remaining -= len(pieces[-1])
+                if not remaining:
+                    break
     import pyarrow as pa
 
     table = pa.Table.from_batches(pieces)

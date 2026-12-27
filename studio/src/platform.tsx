@@ -41,7 +41,7 @@ interface Dataset extends RecordRevision {
 type TargetKind = "local" | "ray_cluster";
 const runtimeNames: Record<TargetKind, string> = { local: "Local", ray_cluster: "Ray Cluster" };
 interface Profile extends Source {
-  instance: string; environment: string; kind?: TargetKind; prediction_available?: boolean;
+  instance: string; environment: string; kind?: TargetKind; prediction_available?: boolean; prediction_storage?: "shared" | "s3" | null;
 }
 export const RuntimeContext = createContext<{ defaultId?: string | null; generation: number }>({ generation: 0 });
 
@@ -1849,6 +1849,8 @@ function PredictionForm({ token, session, initialModel = "", initialBinding = ""
   const outputBinding = outputDraft ?? defaults.output;
   const predictionProfiles = profiles.items ?? [];
   const selectedProfile = profile ? predictionProfiles.find(({ revision }) => revision === profile) : profiles.preferred;
+  const remoteStorage = selectedProfile?.prediction_storage;
+  const storageLabel = remoteStorage === "s3" ? "Cluster S3" : remoteStorage === "shared" ? "Shared Parquet" : "Local Parquet";
   const options: [string, string][] = [
     ...versions.map(({ id, algorithm }): [string, string] => [id, `${algorithm} · ${id.slice(0, 8)}`]),
     ...Object.entries(models.items?.aliases ?? {}).filter(([, id]) =>
@@ -2003,7 +2005,8 @@ function PredictionForm({ token, session, initialModel = "", initialBinding = ""
           {selected && <p>{t("Resolved model version")} <code>{selected.id}</code></p>}
           <Selector label="Runtime profile" values={predictionProfiles.map(({ revision, name, kind }) =>
             [revision, kind ? `${name} · ${t(runtimeNames[kind])}` : name])}
-            value={selectedProfile?.revision ?? ""} update={(profile) => update({ profile })} optional />
+            value={selectedProfile?.revision ?? ""} update={(profile) => update({ profile, destination: undefined })} optional />
+          {remoteStorage && <p role="status">{t("Output destination")} · {t(storageLabel)}. {t("Use an approved cluster input and model.")}</p>}
           <LogLevel value={draft.logLevel} change={(logLevel) => update({ logLevel })} />
           <details className="actor-resources">
             <summary>{t("Inference resources")}</summary>
@@ -2032,7 +2035,7 @@ function PredictionForm({ token, session, initialModel = "", initialBinding = ""
           </div>}
           {!draft.dataset && <>
           <ConnectionPicker token={token} value={connection} change={(connection) => update({ connection })} />
-          {!connection && <label>{t("Local test Parquet path")}
+          {!connection && <label>{t(remoteStorage ? "Shared Parquet path" : "Local test Parquet path")}
             <input key={selected?.example?.path ?? "manual"} name="input_path" value={draft.path ?? selected?.example?.path ?? ""} onChange={(e) => update({ path: e.target.value })} required placeholder="/path/test.parquet" />
           </label>}
           {(!!bindings.items?.length || binding) && <div className="actions">
@@ -2066,7 +2069,7 @@ function PredictionForm({ token, session, initialModel = "", initialBinding = ""
               <input name="label_column" placeholder="label" value={draft.label ?? ""} onChange={(e) => update({ label: e.target.value })} />
               <small>{t("Included in the result, excluded from model features.")}</small>
             </label>}
-          {(outputs.length>0||draft.destination)&&<div className="ds-match">
+          {!remoteStorage && (outputs.length>0||draft.destination)&&<div className="ds-match">
             <label>{t("Output destination")}
               <select value={draft.destination?.revision??""} onChange={e=>{
                 const target=outputs.find(item=>item.revision===e.target.value);
@@ -2107,7 +2110,7 @@ function PredictionForm({ token, session, initialModel = "", initialBinding = ""
         <div><dt>{t("Model")}</dt><dd>{selected?algorithmName(selected.algorithm):"—"}</dd></div>
         <div><dt>{t("Dataset")}</dt><dd>{builtin?.name??dataset?.name??connection?.resource??draft.path??selected?.example?.path??"—"}</dd></div>
         <div><dt>{t("Runtime profile")}</dt><dd>{selectedProfile?.name??"—"}</dd></div>
-        <div><dt>{t("Output destination")}</dt><dd>{draft.destination?(destination?.name??t("Previous revision"))+" · "+draft.destination.resource:t("Local Parquet")}</dd></div>
+        <div><dt>{t("Output destination")}</dt><dd>{draft.destination?(destination?.name??t("Previous revision"))+" · "+draft.destination.resource:t(storageLabel)}</dd></div>
         <div><dt>{t("Concurrency")}</dt><dd>{draft.concurrency??1}</dd></div>
         <div><dt>{t("Log level")}</dt><dd>{draft.logLevel??"INFO"}</dd></div>
       </dl>

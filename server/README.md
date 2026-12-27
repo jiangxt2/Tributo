@@ -621,12 +621,51 @@ endpoint hosted on Kubernetes uses `ray_cluster`. Older Jobs configurations
 remain usable. Open **Settings → Runtime** to manage profiles and choose a project
 default. Train and Inference use the latest revision of that profile unless a
 task overrides it. Automatic selection prefers a local profile. The Inference
-page lists profiles with a loopback Jobs endpoint when `prediction_output`
-is configured. Inference resources default to one actor with one CPU and
+page lists local profiles with `prediction_output` and cluster profiles with
+an explicit prediction policy. Inference resources default to one actor with one CPU and
 zero GPUs. Local Studio checks the algorithm or model runtime dependencies
 before starting Ray. Remote worker checks remain on demand in Train.
 See [the SDK guide](../docs/how-to/kuberay-submission.md) for
 native RayJob submission.
+
+## Cluster predictions
+
+Enable remote prediction explicitly in a deployment-owned Ray Jobs target.
+For example, add this property inside the cluster entry:
+
+```json
+{
+  "prediction": {
+    "root": "s3://analytics/predictions",
+    "storage_profile": "RESULTS",
+    "read_roots": ["s3://analytics/models", "/mnt/readonly/features"]
+  }
+}
+```
+
+Configure the named SDK storage profile on the Server, Controller and every
+worker. Only administrators should control these settings. Use scoped accounts
+and immutable model locations. For shared storage, supply an absolute path
+such as `/mnt/shared/results` as `root` and omit `storage_profile`. Mount the
+same path everywhere. Keep shared input directories read-only during a job.
+Studio rejects symbolic links inside those directories before submission
+and on the worker before reading. A cluster without this option retains
+local behavior.
+
+Select a registered version, a cluster profile and a managed database source
+or authorized shared Parquet input. The cluster controls the primary output.
+The browser cannot select a second destination or grant executable preprocessing
+trust for this target. The job writes a dedicated project and attempt prefix.
+Only the fragments named by the confirmed manifest belong to that attempt.
+The controller verifies each fragment before confirming success and renews
+its lease during the scan (up to 30 minutes). The details page reads only
+the authenticated manifest. Preview checks the bytes of each fragment it
+uses. S3 verification uses temporary space for one fragment at a time.
+Keep the profile and objects available for later inspection. Rechecking a
+receipt does not resubmit a completed prediction.
+
+For a disposable integration example see
+[the two-node exercise](examples/docker/README.md#cluster-prediction-exercise).
 
 ## Reloading a workspace
 

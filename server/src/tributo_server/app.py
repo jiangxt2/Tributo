@@ -177,10 +177,9 @@ def create_app(
                 if store is not None
                 and deployment is not None
                 and any(
-                    target.supports_local_prediction
+                    deployment.can_predict(target)
                     for target in deployment.clusters.values()
                 )
-                and deployment.prediction_output is not None
                 else {}
             ),
             "runtime": "unchecked",

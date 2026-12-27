@@ -44,6 +44,41 @@ For linear regression predict `elevation` using only the first six features.
 The separate Criteo example remains subject to its own license.
 These tables are transformed [Covertype samples](../../src/tributo_server/samples/NOTICE.md).
 
+## Cluster prediction exercise
+
+Use a disposable local Docker environment with the four data source images
+for Doris FE/BE, ClickHouse and MinIO from this Compose file, plus PostgreSQL
+16.14. Preload these pinned images and leave the example subnet and database
+ports free. Use Python 3.12 with the matching SDK, Server, pytest, pytest-asyncio,
+pytest-timeout, XGBoost, boto3, ray-doris and ray-clickhouse available on PATH.
+From the repository root run:
+
+```sh
+bash server/examples/docker/check_cluster_prediction.sh
+```
+
+The script creates a separate Compose project, selects 1,024 rows from each of
+the independent training and inference sets and starts two local Ray nodes
+with three logical CPUs each. Two XGBoost workers train on Doris and publish
+one Bundle in MinIO. Both prediction jobs use that version. The test compares
+the S3 result from Doris against the shared-directory result from ClickHouse
+by row ID with the source and direct SDK predictions and checks preview
+through a new Server instance. A separate multi-block run on the same
+cluster records the actual predictor and writer nodes for the registered
+model. The two SQL jobs may use fewer nodes for small inputs. It prints node IDs,
+row counts and elapsed seconds from submission to observed completion for each
+prediction. The clock includes queueing and verification. The cross-store
+fixture uses DOUBLE in Doris to preserve the original float32 values over
+MySQL text transport. The test compares the model features after conversion
+to float32 before checking predictions. Small input changes near a tree
+threshold can change the class. These measurements
+also include different databases and cache states and cannot isolate a storage
+speedup. Two logical nodes on the same host do not test cross-host networking.
+
+The exit handler removes this project's containers, network and volumes.
+Keep the directory printed by the script for diagnostics if cleanup reports a
+remaining resource. The example does not use or remove the regular demo volumes.
+
 ## Model output
 
 Under **Train → Algorithm → Output → Model storage**, select a saved local

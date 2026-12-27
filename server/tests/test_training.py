@@ -98,7 +98,7 @@ def test_prediction_actor_resources():
             PredictionResources.model_validate(invalid)
 
 
-def test_prediction_submits_through_existing_probe_client(monkeypatch):
+def _prediction_execution():
     training_execution = _execution()
     identity = training_execution.model_dump(
         include={
@@ -111,7 +111,7 @@ def test_prediction_submits_through_existing_probe_client(monkeypatch):
             "profile",
         }
     )
-    execution = prediction.PredictionExecution.model_validate(
+    return prediction.PredictionExecution.model_validate(
         {
             **identity,
             "model_version": uuid4(),
@@ -138,6 +138,37 @@ def test_prediction_submits_through_existing_probe_client(monkeypatch):
             },
         }
     )
+
+
+@pytest.mark.parametrize("redirect", ["file", "directory"])
+def test_shared_prediction_checks_nested_inputs(tmp_path, redirect):
+    from tributo_server.tributo_platform_worker.contracts import PredictionStorage
+
+    shared = tmp_path / "shared"
+    nested = shared / "partition"
+    nested.mkdir(parents=True)
+    outside = tmp_path / "other"
+    outside.mkdir()
+    (outside / "part.parquet").touch()
+    job = _prediction_execution()
+    policy = PredictionStorage(
+        root=str(tmp_path / "results"), read_roots=(str(shared), job.request.model.uri)
+    )
+    source = job.request.input.source.model_copy(update={"path": str(shared)})
+    request = job.request.model_copy(
+        update={"input": job.request.input.model_copy(update={"source": source})}
+    )
+    prediction.check_remote_input(request, policy)
+    if redirect == "file":
+        (nested / "part.parquet").symlink_to(outside / "part.parquet")
+    else:
+        (nested / "subdir").symlink_to(outside, target_is_directory=True)
+    with pytest.raises(ValueError, match="shared"):
+        prediction.check_remote_input(request, policy)
+
+
+def test_prediction_submits_through_existing_probe_client(monkeypatch):
+    execution = _prediction_execution()
     monkeypatch.setattr(
         training_controller,
         "build_runtime_env",
@@ -506,6 +537,184 @@ def test_worker_reports_missing_file_without_the_exception_payload(monkeypatch, 
         TrainingReceipt.model_validate_json(payload).failure.diagnostic_code
         == "file_not_found"
     )
+
+
+def _completed_prediction(monkeypatch, job):
+    client = Mock()
+    client.cluster_id.return_value = job.cluster_id
+    client.get_job_logs.return_value = ""
+    client.get_job_info.side_effect = lambda job: SimpleNamespace(
+        job_id=job,
+        status=SimpleNamespace(value="RUNNING" if job == "other" else "SUCCEEDED"),
+    )
+    monkeypatch.setattr(training_controller, "ProbeClient", lambda _: client)
+    monkeypatch.setattr(training_controller, "owns_job", lambda *_: True)
+    monkeypatch.setattr(
+        prediction.PredictionExecution, "check_storage", lambda *_: None
+    )
+    receipt = prediction.PredictionReceipt(
+        **job.model_dump(
+            include={
+                "run_id",
+                "attempt_id",
+                "submission_id",
+                "request_digest",
+                "model_version",
+                "bundle_id",
+            }
+        ),
+        status="succeeded",
+    )
+    monkeypatch.setattr(prediction, "read_prediction", lambda _: receipt)
+    return client
+
+
+@pytest.mark.parametrize(
+    "available,requeued",
+    [
+        pytest.param(True, False, id="valid-receipt"),
+        pytest.param(False, False, id="ray-missing"),
+        pytest.param(True, True, id="storage-recovers-after-second-queue"),
+        pytest.param(False, True, id="second-queue-preserves-remaining-time"),
+    ],
+)
+def test_prediction_recheck_deadline_after_queue(
+    tmp_path, monkeypatch, available, requeued
+):
+    from concurrent.futures import Future
+
+    import sqlalchemy as sa
+    from tributo_server.platform_store import PlatformStore, database_engine, migrate
+    from tributo_server.run_store import RESULT_WINDOW, AttemptSpec
+
+    job = _prediction_execution()
+    client = _completed_prediction(monkeypatch, job)
+    monkeypatch.setattr(
+        prediction,
+        "read_fragments",
+        lambda *args, **kwargs: prediction.PredictionManifest(fragments=(), rows=0),
+    )
+    engine = database_engine("sqlite:///" + str(tmp_path / "runs.sqlite"))
+    store = RunStore(PlatformStore(engine, job.project), kind="prediction")
+    controller = TrainingController(store, _deployment())
+    now = datetime.now(UTC) + timedelta(seconds=1)
+    monkeypatch.setattr(
+        store, "_clock", lambda delay=timedelta(): sa.literal(now + delay)
+    )
+    monkeypatch.setattr(
+        training_controller, "datetime", SimpleNamespace(now=lambda tz: now)
+    )
+    try:
+        migrate(engine)
+        store.create(
+            job.run_id,
+            "prediction",
+            job.request_digest,
+            {"kind": "prediction"},
+            AttemptSpec(job.attempt_id, job.submission_id, job.model_dump(mode="json")),
+        )
+        claim = store.claim(training_controller._LEASE)
+        assert store.mark_confirming(claim)
+        assert store.complete_check(claim, "result_unconfirmed")
+        store.recheck_result(job.run_id)
+
+        # Another scan holds the verifier for longer than the receipt window.
+        busy = controller._active = Future()
+        if not available and not requeued:
+            client.get_job_info.side_effect = RayJobNotFound()
+        assert controller.check_one()
+        now += RESULT_WINDOW + timedelta(seconds=1)
+        busy.set_result(None)
+        remaining = RESULT_WINDOW
+        if requeued:
+            with monkeypatch.context() as delayed:
+                delayed.setattr(prediction, "read_prediction", lambda _: None)
+                assert controller.check_one()
+                controller._active.result(timeout=5)
+            elapsed = timedelta(seconds=30)
+            now += elapsed
+            remaining -= elapsed
+            busy = controller._active = Future()
+            assert controller.check_one()
+            now += RESULT_WINDOW
+            assert controller.check_one()
+            now += RESULT_WINDOW
+            busy.set_result(None)
+            if not available:
+                monkeypatch.setattr(prediction, "read_prediction", lambda _: None)
+        assert controller.check_one()
+        if available or requeued:
+            controller._active.result(timeout=5)
+        if not available:
+            assert store.read(job.run_id)[1][0]["state"] == "confirming"
+            now += remaining
+            assert controller.check_one()
+            if requeued:
+                controller._active.result(timeout=5)
+        [attempt] = store.read(job.run_id)[1]
+        assert attempt["id"] == job.attempt_id
+        assert attempt["state"] == ("succeeded" if available else "result_unconfirmed")
+    finally:
+        controller.close()
+        engine.dispose()
+
+
+def test_slow_prediction_verification_allows_submission_and_cancel(monkeypatch):
+    from threading import Event
+
+    started, release, finished = Event(), Event(), Event()
+    slow = _prediction_execution()
+    other = _execution().model_copy(update={"submission_id": "other"})
+    store = Mock()
+    store.mark_confirming.return_value = datetime.now(UTC) + timedelta(minutes=2)
+    client = _completed_prediction(monkeypatch, slow)
+
+    def scan(*args, progress):
+        started.set()
+        if not release.wait(5):
+            raise TimeoutError
+        progress()
+        return prediction.PredictionManifest(fragments=(), rows=0)
+
+    monkeypatch.setattr(prediction, "read_fragments", scan)
+
+    def complete(claim, state, **kwargs):
+        if claim["id"] == slow.attempt_id and state == "succeeded":
+            finished.set()
+        return True
+
+    store.complete_check.side_effect = complete
+    controller = TrainingController(store, _deployment())
+    submit = Mock()
+    monkeypatch.setattr(controller, "_submit", submit)
+
+    def poll(job, state, cancel=False):
+        store.claim.return_value = {
+            "id": job.attempt_id,
+            "execution": job.model_dump(mode="json"),
+            "state": state,
+            "cancel_requested_at": datetime.now(UTC) if cancel else None,
+        }
+        assert controller.check_one()
+
+    try:
+        poll(slow, "running")
+        assert started.wait(2)
+        waiting = _prediction_execution()
+        poll(waiting, "running")
+        assert store.complete_check.call_args.args[0]["id"] == waiting.attempt_id
+        assert store.complete_check.call_args.args[1] == "confirming"
+        assert store.mark_confirming.call_count == 1
+        poll(other, "pending_submission")
+        submit.assert_called_once_with(client, other)
+        poll(other, "running", cancel=True)
+        client.stop_job.assert_called_once_with("other")
+        assert not finished.is_set()
+        release.set()
+        assert finished.wait(2)
+    finally:
+        release.set()
+        controller.close()
 
 
 def test_cancel_stops_only_the_owned_submission_and_waits_for_stop(monkeypatch):
