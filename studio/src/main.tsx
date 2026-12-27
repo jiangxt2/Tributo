@@ -435,7 +435,10 @@ export function Studio() {
     const key = "copy." + crypto.randomUUID();
     editAlgorithm(key, { setup: { profile: "", workers: String(spec.min_workers), cpus: String(spec.min_cpus),
       inputMode: "dataset", identity: spec.column_mapping === "treatment" ? item.definition.identity : undefined,
-      treatment: spec.column_mapping === "treatment" ? item.definition.treatment : undefined, binding: "", datasetInputs: JSON.stringify({ train: roleInput(item, spec) }) } });
+      treatment: spec.column_mapping === "treatment" ? item.definition.treatment : undefined, binding: "", datasetInputs: JSON.stringify({ train: roleInput(item, spec),
+        ...Object.fromEntries(spec.roles.filter(r => ["validation", "val"].includes(r.name) &&
+          item.split?.role === "train" && item.split.revisions.validation).map(r =>
+          [r.name, {...roleInput(item, spec), dataset_revision: item.split?.revisions.validation}])) }) } });
     navigate("new-run", { algorithm: name, draft: key });
   }
   const dataTabs = ["Connections", "Datasets"];

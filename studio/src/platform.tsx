@@ -17,6 +17,7 @@ import { useStudioText } from "./preferences";
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import type { ReactNode } from "react";
+import { ExportTools } from "./dataTools";
 import { findNodeAtLocation, parseTree } from "jsonc-parser";
 import { api, isConfigObject, jsonWithObject, jsonWithObjects, modelDestinationIssue } from "./api";
 import type { Json, JsonObject, TrainingSpec } from "./api";
@@ -1338,7 +1339,8 @@ export function TrainingRuns({ token, run, select, duplicate, start, visible = t
       {!detail.items && !detail.error && <p role="status">{t("Loading training runs…")}</p>}
       {action.feedback}
       {viewed && <>
-        {visible && requestedTab==="Configuration" && <ConfigurationDrawer raw={viewed.configuration_json} close={()=>setTab("Overview")}/>}
+          <ExportTools key={viewed.id} token={token} kind="runs" run={run} attempt={viewed.id}/>
+          {visible && requestedTab==="Configuration" && <ConfigurationDrawer raw={viewed.configuration_json} close={()=>setTab("Overview")}/>}
         <div className="lifecycle-body">
             <RunFacts items={[
               ["Dataset",viewed.dataset_name??t("SDK inputs")],["Runtime",viewed.profile?.name],

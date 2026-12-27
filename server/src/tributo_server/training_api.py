@@ -274,6 +274,12 @@ def training_routes(
                 "Choose a training algorithm and provide SDK train inputs.", 422
             )
         else:
+            revisions_in_use = {
+                str(item.dataset_revision)
+                for item in body.sdk_inputs.values()
+                if isinstance(item, DatasetRole)
+            }
+            split_family = None
             for role, item in sorted(
                 body.sdk_inputs.items(), key=lambda pair: pair[0] != "train"
             ):
@@ -285,6 +291,24 @@ def training_routes(
                             item.dataset_revision,
                             manual=manual_connections,
                         )
+                        if split := row.get("split"):
+                            if split.get("source") in revisions_in_use:
+                                raise PlatformError(
+                                    "Do not combine a split with its source revision.",
+                                    422,
+                                )
+                            if split_family and split_family != split["id"]:
+                                raise PlatformError(
+                                    "Use training and validation from the same split.",
+                                    422,
+                                )
+                            split_family = split["id"]
+                            expected = {"val": "validation"}.get(role, role)
+                            if split["role"] != expected or expected == "test":
+                                raise PlatformError(
+                                    "Use training and validation splits in their assigned roles.",
+                                    422,
+                                )
                         data = body.config.get("data", {})
                         extra = (
                             [data.get("identity_col"), data.get("treatment_col")]

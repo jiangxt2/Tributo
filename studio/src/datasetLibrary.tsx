@@ -1,4 +1,5 @@
 import { useContext, useEffect, useState } from "react";
+import { SplitPanel, type Split } from "./dataTools";
 import { api, jsonProblem } from "./api";
 import { DatasetLocation, IcebergLocations } from "./datasetLocation";
 import type { TrainingSpec } from "./api";
@@ -67,6 +68,7 @@ type Plan = {
 };
 type Snapshot = { version: number; revision: string; updated_at: string; definition: Plan };
 export interface LibraryDataset extends Snapshot {
+  split?: Split;
   name: string;
   kind: Connection["settings"]["kind"];
   source_name: string;
@@ -85,7 +87,7 @@ interface Detail extends LibraryDataset {
 type Sample = {
   schema: Field[];
   rows: unknown[][];
-  stats: { name: string; missing: number; distinct: number; distribution: { label: string; count: number }[] }[];
+  stats: { name: string; missing: number; distinct: number; outliers?: number | null; distribution: { label: string; count: number }[] }[];
 };
 type Preview = { before: Sample; after: Sample };
 const blank: Plan = { name: "", connection: { revision: "", resource: "" }, columns: [], features: [], steps: [] };
@@ -262,6 +264,7 @@ function SourceStep({
   const kind = selected?.settings.kind;
   const file = kind && ["local", "hdfs", "s3"].includes(kind);
   const [tables, setTables] = useState<string[]>([]);
+  const [truncated, setTruncated] = useState(false);
   const [namespaces, setNamespaces] = useState<string[]>([]);
   const [namespace, setNamespace] = useState("");
   const [failure, setFailure] = useState("");
@@ -271,13 +274,14 @@ function SourceStep({
     setLoading(true);
     setFailure("");
     try {
-      const result = await post<{ tables?: string[]; namespaces?: string[] }>(
+      const result = await post<{ tables?: string[]; namespaces?: string[]; truncated?: boolean }>(
         token,
         "/resources?namespace=" + encodeURIComponent(ns),
         { ...c, resource: c.resource || "_" },
       );
       if (result.namespaces) setNamespaces(result.namespaces);
       setTables(result.tables ?? []);
+      setTruncated(!!result.truncated);
     } catch (err) {
       setFailure((err as Error).message);
     } finally {
@@ -303,6 +307,7 @@ function SourceStep({
           onChange={(e) => {
             const item = data?.items.find((row) => row.revision === e.target.value);
             setTables([]);
+            setTruncated(false);
             setNamespaces([]);
             setNamespace("");
             setFailure("");
@@ -362,16 +367,17 @@ function SourceStep({
               <input
                 list="dataset-tables"
                 value={c.resource}
-                onChange={(e) => set({ resource: e.target.value })}
+                onChange={(e) => set({ resource: e.target.value, ...(kind === "local" && /\.(csv|parquet)$/i.test(e.target.value) ? {format: e.target.value.split(".").pop()?.toLowerCase()} : {}) })}
                 placeholder={file ? "parquet/train.parquet" : kind === "iceberg" ? "studio.train" : "train"}
               />
             </label>
-            {!file && (
-              <button disabled={loading} onClick={() => void browse(namespace)}>
+            {(!file || kind === "local") && (
+              <button disabled={loading} onClick={() => void browse(kind === "local" ? c.resource.slice(0,c.resource.lastIndexOf("/") + 1) : namespace)}>
                 {t("Browse")}
               </button>
             )}
           </div>
+          {truncated && <small>{t("Showing the first 256 files. Enter a relative path for another file.")}</small>}
           <datalist id="dataset-tables">
             {tables.map((n) => (
               <option key={n} value={n} />
@@ -380,7 +386,7 @@ function SourceStep({
           {!!tables.length && (
             <div className="ds-chips">
               {tables.map((n) => (
-                <button key={n} aria-pressed={c.resource === n} onClick={() => set({ resource: n })}>
+                <button key={n} aria-pressed={c.resource === n} onClick={() => set({ resource: n, ...(kind === "local" ? {format: n.toLowerCase().endsWith(".csv") ? "csv" : "parquet"} : {}) })}>
                   {n}
                 </button>
               ))}
@@ -655,6 +661,8 @@ function SampleView({ sample }: { sample: Sample }) {
           <strong>{stats?.distinct ?? 0}</strong>
         </div>
       </div>
+      {!!sample.rows.length && stats && stats.distinct < 2 && <p role="status">{t("This sample has fewer than two distinct values.")}</p>}
+      {!!stats?.outliers && <p role="status">{t("Possible outliers in sample (1.5 × IQR)")} · {stats.outliers}</p>}
       {stats && stats.distribution.length > 0 && (
         <figure className="ds-histogram">
           {stats.distribution.map((d, i) => (
@@ -1246,7 +1254,9 @@ export function DatasetLibrary({
                     />
                   )}
                 </dl>
-                {!current.definition.connection.snapshot_id && <p>{t("Live reference · source rows can change.")}</p>}
+                {current.kind === "local" && !current.removed && <SplitPanel key={current.revision} token={token}
+                  revision={current.revision} split={current.split} open={id => {reload(); open(id);}} />}
+                {!current.split && !current.definition.connection.snapshot_id && <p>{t("Live reference · source rows can change.")}</p>}
                 <p>
                   {t("Last updated")} · {new Date(current.updated_at).toLocaleString(locale)}
                 </p>

@@ -55,7 +55,61 @@ examples use local Covertype data. X-Learner uses simulated treatment and
 outcomes. The optional `Criteo Uplift` dataset requires a separate download
 and is for non-commercial use only.
 
-For your own data,
-add a connection in **Data → Connections** and create a dataset with the
-required columns, filters and transformations. Select that dataset when
-configuring a run.
+## Train on your own data
+
+Use a local directory connection in **Data → Connections**. Keep source files
+separate from the Studio output directories. For a reproducible first run,
+the following creates a synthetic customer dataset in a new file.
+
+```python
+import csv
+
+with open("customers.csv", "x", newline="") as stream:
+    writer = csv.writer(stream)
+    writer.writerow(["customer_id", "calls", "tenure", "churn"])
+    for i in range(400):
+        writer.writerow([i, i % 9, i % 13, int(i % 9 > 4)])
+```
+
+1. Start local Studio. Choose **Data → Datasets → New dataset**, select the
+   connection and browse for `customers.csv`. Load its schema. Set the features
+   to `calls` and `tenure`, the label to `churn` and the row ID to `customer_id`.
+2. Preview and save. Missing values, distinct counts, constant columns and
+   numeric outliers (beyond 1.5 interquartile ranges from the quartiles)
+   describe up to 100 source rows. Review the selection for leakage.
+3. Open **Details → Overview → Split dataset**. Try 70/10/20 with seed 33.
+   These are target percentages. On this sample the split produces 261, 55
+   and 84 rows. The source stays unchanged. Stored Parquet inputs take
+   additional space and are checked before use. A different row order
+   requires stable unique string or integer IDs for identical assignments.
+   Without an ID, reuse the saved copies with their generated `studio_row_id`.
+4. Select **Train** on the training split. Use Logistic Regression and two
+   features. Choose an unused model output path. The validation split is
+   filled in for algorithms with a supported validation role. Learned
+   transforms fit on training data only. Keep the test split for inference.
+5. Register the completed Bundle in **Models**. Select **Inference** and
+   choose the test split. Keep the ordered input features and pass through
+   `customer_id`. Select the output tensors, check parameters and submit.
+   Choose **Results → Export** on the confirmed attempt. Select the ID
+   explicitly when joining the predictions back to your data.
+
+Local splitting accepts up to 1,000,000 rows and 256 MiB of decoded Arrow
+data. With 128 columns, select an existing row ID. Saved splits can be
+renamed. Edit the source to change the data and create a new split.
+Use the training and validation roles from the same split.
+
+Parquet preserves typed results. CSV uses UTF-8, empty fields for nulls and
+JSON for arrays. Formula-like text is prefixed with an apostrophe. Use
+Parquet when you need exact text values. Authenticated downloads over 32 MiB
+require streaming file support. Never share private identifiers accidentally.
+
+Use **Export → Configuration JSON** to reproduce a supported file-based run
+with `tributo algo run --master local --config training.json` or
+`tributo infer --master local --config inference.json` after saving the
+configuration with the corresponding name. Review absolute paths, resources
+and storage profiles on the destination host. Training exports use the final
+selected parameters. Each download generates new output paths. Managed
+credentials and executable-model trust require explicit setup in the target
+environment. Studio declines exports that cannot safely carry those bindings.
+
+![The test split produced 84 predictions](images/studio-holdout.png)
