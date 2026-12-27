@@ -22,9 +22,11 @@ processing, training, tuning, and inference.
 
 ## Local Studio
 
-From a development checkout, open [Tributo Studio](docs/studio.md) to train
-on built-in data and inspect predictions. Studio uses SQLite and starts Ray
-on demand. With Python 3.12 or 3.13, uv and Node.js 22.22.2:
+Use [Studio with Docker](docs/studio.md#run-with-docker) to train on built-in
+data and inspect predictions. The CPU image includes the web app, Server,
+SDK and local Ray runtime. Studio uses SQLite and starts Ray on demand.
+
+To run directly from a checkout with Python 3.12 or 3.13, uv and Node.js 22.22.2:
 
 ```bash
 npm --prefix studio ci
@@ -32,7 +34,8 @@ npm --prefix studio run build
 uv run --project server --locked tributo-server studio --studio-dist studio/dist
 ```
 
-Server includes four algorithms by default. Add `--extra full` before
+The image and the default Server installation include four algorithms.
+In the checkout, add `--extra full` before
 `tributo-server studio` for all nine. Each has a local Covertype example.
 
 ## SDK quick start

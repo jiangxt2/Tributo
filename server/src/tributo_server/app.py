@@ -31,11 +31,13 @@ from .tributo_platform_worker.contracts import (
 )
 
 
-def require_local_preview_request(request: Request) -> None:
+def require_loopback(request: Request) -> None:
     client = request.client
     if client is None or client.host not in {"127.0.0.1", "::1"}:
         raise HTTPException(403, "Local preview requires a loopback connection.")
 
+
+def require_same_origin(request: Request) -> None:
     origin = request.headers.get("origin")
     own_origin = f"{request.url.scheme}://{request.url.netloc}"
     fetch_site = request.headers.get("sec-fetch-site")
@@ -44,7 +46,16 @@ def require_local_preview_request(request: Request) -> None:
         "none",
         "same-origin",
     }:
-        raise HTTPException(403, "Local preview requires a same-origin request.")
+        raise HTTPException(403, "Studio requires a same-origin request.")
+
+
+def validate_access_token(access_token: str) -> None:
+    if (
+        not access_token
+        or not access_token.isascii()
+        or any(char.isspace() for char in access_token)
+    ):
+        raise ValueError("Set TRIBUTO_STUDIO_TOKEN to a nonempty ASCII token.")
 
 
 def create_app(
@@ -58,12 +69,8 @@ def create_app(
     start_runtime: Callable[[], None] | None = None,
     local_dir: Path | None = None,
 ) -> FastAPI:
-    if not local_preview and (
-        not access_token
-        or not access_token.isascii()
-        or any(char.isspace() for char in access_token)
-    ):
-        raise ValueError("Set TRIBUTO_STUDIO_TOKEN to a nonempty ASCII token.")
+    if not local_preview:
+        validate_access_token(access_token)
     bearer = HTTPBearer(auto_error=False)
 
     def require_token(
@@ -78,17 +85,20 @@ def create_app(
 
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1"])
-    preview_dependencies = (
-        [Depends(require_local_preview_request)] if local_preview else []
-    )
-    api = APIRouter(
-        prefix="/api",
-        dependencies=preview_dependencies
-        if local_preview
-        else [Depends(require_token)],
-    )
+    # Docker port forwarding changes the peer address. Only the native
+    # loopback preview can omit authentication.
+    local_workspace = local_dir is not None
+    session_checks = []
+    if local_preview:
+        session_checks.append(Depends(require_loopback))
+    if local_preview or local_workspace:
+        session_checks.append(Depends(require_same_origin))
+    api_checks = session_checks.copy()
+    if not local_preview:
+        api_checks.append(Depends(require_token))
+    api = APIRouter(prefix="/api", dependencies=api_checks)
 
-    @app.get("/api/session", dependencies=preview_dependencies)
+    @app.get("/api/session", dependencies=session_checks)
     def session() -> dict[str, bool]:
         return {"local_preview": local_preview}
 
@@ -116,7 +126,7 @@ def create_app(
                 store,
                 deployment,
                 demo_enabled=demo_enabled,
-                manual_connections=local_preview,
+                manual_connections=local_preview or local_workspace,
                 start_runtime=start_runtime,
             )
         )
@@ -143,7 +153,7 @@ def create_app(
                 else {}
             ),
             **({"demo_charts": True} if demo_enabled else {}),
-            **({"local_examples": True} if local_dir and local_preview else {}),
+            **({"local_examples": True} if local_workspace else {}),
             "catalog": True,
             "config_validation": True,
             "preferences_storage": "project"
@@ -200,7 +210,7 @@ def create_app(
             )
         return catalog.validate(registration, config)
 
-    if local_dir and local_preview:
+    if local_dir is not None:
         from .examples import example_routes
 
         api.include_router(example_routes(local_dir, algorithm))
@@ -229,7 +239,9 @@ def create_app(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Run Tributo Server on loopback.")
+    parser = argparse.ArgumentParser(
+        description="Run Tributo Server or a local Studio workspace."
+    )
     parser.add_argument("--studio-dist", type=Path)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--migrate", action="store_true")
@@ -256,7 +268,14 @@ def main() -> None:
         default=Path("~/.tributo/studio"),
         help="Workspace directory (default: ~/.tributo/studio).",
     )
-    studio.add_argument("--port", type=int, help="Loopback port (default: 8080).")
+    studio.add_argument("--port", type=int, help="Studio port (default: 8080).")
+    studio.add_argument(
+        "--container",
+        action="store_true",
+        default=False,
+        help="Listen on all IPv4 interfaces with TRIBUTO_STUDIO_TOKEN required. "
+        "Publish the port on host loopback only.",
+    )
     studio.add_argument(
         "--demo", action="store_true", help="Include 30 days of sample charts."
     )
@@ -281,8 +300,9 @@ def main() -> None:
                 args.data_dir.expanduser().resolve(),
                 args.port,
                 demo,
-                not args.no_browser,
+                not (args.no_browser or args.container),
                 args.studio_dist,
+                container=args.container,
             )
         except (ValueError, OSError) as exc:
             studio.error(str(exc))

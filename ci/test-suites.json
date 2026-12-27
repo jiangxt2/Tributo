@@ -291,6 +291,40 @@
       "rationale": "Bounded real DoWhy estimation, refutation, and GCM calls validate the locked SciPy closure without services."
     },
     {
+      "id": "studio-image",
+      "owner": "studio",
+      "domain": "studio",
+      "tier": "manual_external",
+      "workflow": "external",
+      "owns_tests": true,
+      "entrypoint": ["bash", "scripts/run_studio_image_it.sh"],
+      "args": [],
+      "extras": ["dev"],
+      "test_paths": [
+        "scripts/run_studio_image_it.sh",
+        "server/integration/test_studio_image.py"
+      ],
+      "trigger_domains": [],
+      "trigger_paths": [
+        "docker/tributo-studio/**",
+        "scripts/run_studio_image_it.sh",
+        "server/integration/test_studio_image.py",
+        "server/src/**",
+        "server/pyproject.toml",
+        "server/uv.lock",
+        "server/hatch_build.py",
+        "studio/**",
+        "pyproject.toml"
+      ],
+      "requires": ["docker", "single_node_ray", "ray_jobs"],
+      "budget_seconds": 1200,
+      "ci_allowed": false,
+      "forbid_skips": true,
+      "markers": ["manual_it"],
+      "log_contract": "Run-scoped pytest, JUnit, container and image logs in tributo-studio-image-it.*",
+      "rationale": "Test a local Studio image with CPU training, prediction and volume reuse across containers."
+    },
+    {
       "id": "runtime-image",
       "owner": "core",
       "domain": "runtime-image",

@@ -1,5 +1,6 @@
 """Local metadata and runtime ownership checks without starting Ray."""
 
+import os
 import sys
 import tomllib
 from datetime import timedelta
@@ -50,12 +51,16 @@ def test_sdk_does_not_expose_studio():
 
 def test_server_studio_command(tmp_path, monkeypatch):
     calls = []
-    monkeypatch.setattr(local, "launch", lambda *args: calls.append(args))
+    monkeypatch.setattr(
+        local, "launch", lambda *args, container: calls.append((*args, container))
+    )
     monkeypatch.delenv("TRIBUTO_STUDIO_DEMO", raising=False)
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setattr(sys, "argv", ["tributo-server", "studio"])
     app.main()
-    assert calls == [(tmp_path.resolve() / ".tributo/studio", 8080, False, True, None)]
+    assert calls == [
+        (tmp_path.resolve() / ".tributo/studio", 8080, False, True, None, False)
+    ]
 
     monkeypatch.setattr(
         sys,
@@ -74,7 +79,58 @@ def test_server_studio_command(tmp_path, monkeypatch):
         ],
     )
     app.main()
-    assert calls[-1] == (tmp_path.resolve(), 8123, True, False, Path("studio/dist"))
+    assert calls[-1] == (
+        tmp_path.resolve(),
+        8123,
+        True,
+        False,
+        Path("studio/dist"),
+        False,
+    )
+
+    monkeypatch.setattr(sys, "argv", ["tributo-server", "studio", "--container"])
+    app.main()
+    assert calls[-1] == (
+        tmp_path.resolve() / ".tributo/studio",
+        8080,
+        False,
+        False,
+        None,
+        True,
+    )
+
+
+@pytest.mark.parametrize("token", [None, "", "two words", "不合法"])
+def test_container_requires_token_before_creating_workspace(
+    tmp_path, monkeypatch, token
+):
+    directory = tmp_path / "workspace"
+    if token is None:
+        monkeypatch.delenv("TRIBUTO_STUDIO_TOKEN", raising=False)
+    else:
+        monkeypatch.setenv("TRIBUTO_STUDIO_TOKEN", token)
+    with pytest.raises(ValueError, match="TRIBUTO_STUDIO_TOKEN"):
+        local.launch(directory, 0, False, False, None, container=True)
+    assert not directory.exists()
+
+
+@pytest.mark.parametrize("container", [False, True])
+def test_studio_listener_and_runtime_environment(tmp_path, monkeypatch, container):
+    (tmp_path / "index.html").write_text("<h1>Studio</h1>")
+    if container:
+        monkeypatch.setenv("TRIBUTO_STUDIO_TOKEN", uuid4().hex)
+    observed = []
+
+    def inspect_server(server, *, sockets):
+        observed.append(sockets[0].getsockname()[0])
+        assert server.config.proxy_headers is False
+        if container:
+            assert "TRIBUTO_STUDIO_TOKEN" not in os.environ
+        assert not ray.is_initialized()
+
+    monkeypatch.setattr(local.uvicorn.Server, "run", inspect_server)
+    local.launch(tmp_path / "data", 0, False, False, tmp_path, container=container)
+    assert observed == ["0.0.0.0" if container else "127.0.0.1"]
 
 
 @pytest.mark.parametrize(
