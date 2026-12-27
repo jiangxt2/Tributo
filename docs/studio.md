@@ -7,7 +7,7 @@ starts Ray on demand. The built-in Covertype example needs no external services.
 
 The CPU image includes Studio, Server and the default four algorithms.
 While the first image release is pending, build the candidate once from the
-repository root with Docker BuildKit. No host Python or Node.js is required.
+repository root with Docker BuildKit. No host Python or `Node.js` is required.
 
 ```bash
 export TRIBUTO_STUDIO_IMAGE=tributo-studio:0.1.0-dev
@@ -53,7 +53,7 @@ Use a trusted, single-user Docker host. Docker administrators can inspect
 container environment variables. Publish only the Studio port on loopback.
 Keep Ray services private and use a dedicated bridge network if other
 containers are untrusted. See [Docker port publishing](https://docs.docker.com/engine/network/port-publishing/)
-for the localhost exposure caveat on Docker Engine versions before 28.0.0.
+for the `localhost` exposure caveat on Docker Engine versions before 28.0.0.
 
 ## Start Studio
 
