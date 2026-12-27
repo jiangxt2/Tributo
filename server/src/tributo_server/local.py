@@ -15,7 +15,7 @@ import sqlalchemy as sa
 import uvicorn
 from filelock import FileLock, Timeout
 
-from .app import create_app
+from .app import create_app, validate_access_token
 from .connections import Local
 from .demo import seed_demo
 from .platform_store import PlatformStore, database_engine, migrate
@@ -172,8 +172,20 @@ def local_workspace(directory: Path, demo: bool):
 
 
 def launch(
-    directory: Path, port: int, demo: bool, browser: bool, dist: Path | None
+    directory: Path,
+    port: int,
+    demo: bool,
+    browser: bool,
+    dist: Path | None,
+    *,
+    container: bool = False,
 ) -> None:
+    token = ""
+    if container:
+        # Validate before opening the workspace and keep the credential out
+        # of the environment inherited by Ray workers.
+        token = os.environ.pop("TRIBUTO_STUDIO_TOKEN", "")
+        validate_access_token(token)
     assets = dist or Path(__file__).with_name("static")
     if not (assets / "index.html").is_file() and dist is None:
         assets = Path(__file__).resolve().parents[3] / "studio" / "dist"
@@ -183,7 +195,7 @@ def launch(
         )
     with socket.socket() as listener:
         listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        listener.bind(("127.0.0.1", port))
+        listener.bind(("0.0.0.0" if container else "127.0.0.1", port))
         with local_workspace(directory, demo) as (store, deployment, runtime):
             target = deployment.clusters["local"]
             environment = {
@@ -198,17 +210,24 @@ def launch(
             os.environ.update(environment)
             try:
                 app = create_app(
-                    "",
+                    token,
                     assets,
                     store=store,
                     deployment=deployment,
-                    local_preview=True,
+                    local_preview=not container,
                     demo_enabled=demo,
                     start_runtime=runtime.start,
                     local_dir=directory,
                 )
                 url = f"http://127.0.0.1:{port}/"
-                print(f"Tributo Studio {url}", flush=True)
+                if container:
+                    print(
+                        f"Tributo Studio on container port {port}. "
+                        "Open the published port on 127.0.0.1.",
+                        flush=True,
+                    )
+                else:
+                    print(f"Tributo Studio {url}", flush=True)
                 listener.listen()
                 if browser:
                     webbrowser.open(url)

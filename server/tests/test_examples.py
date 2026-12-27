@@ -9,11 +9,36 @@ import pytest
 from tributo_server import catalog, examples
 from tributo_server.app import create_app
 from tributo_server.bindings import validate_sdk_inputs
+from tributo_server.local import local_workspace
 from tributo_server.tributo_platform_worker.contracts import PlatformError
 from tributo_server.tributo_platform_worker.training import tuning_plan
 
 from tributo.algorithms.api import EnvironmentSpec
 from tributo.config import AlgorithmExecutionConfig, AlgorithmInputConfig
+
+
+@pytest.mark.asyncio
+async def test_authenticated_local_workspace_keeps_examples_and_connections(tmp_path):
+    with local_workspace(tmp_path, demo=False) as (store, deployment, runtime):
+        app = create_app(
+            "test-token",
+            store=store,
+            deployment=deployment,
+            start_runtime=runtime.start,
+            local_dir=tmp_path,
+        )
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app, client=("192.0.2.10", 9000)),
+            base_url="http://localhost",
+            headers={"Authorization": "Bearer test-token"},
+        ) as client:
+            connections = await client.get("/api/platform/connections")
+            assert connections.json()["manual"] is True
+            example = await client.post("/api/examples/logistic_regression")
+            assert example.json()["config"]["output"]["bundle_uri"].startswith(
+                str(tmp_path / "models") + "/"
+            )
+            assert runtime.thread is None
 
 
 @pytest.mark.asyncio

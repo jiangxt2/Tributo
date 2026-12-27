@@ -3,6 +3,46 @@
 For a first local run, follow the [Studio guide](../docs/studio.md).
 The instructions below cover packaging and separate Server deployments.
 
+## Studio CPU image
+
+Follow [Run with Docker](../docs/studio.md#run-with-docker) to build and run
+the image from the repository root. The build installs the local SDK and
+Server from the same checkout with `server/uv.lock`. The Server wheel
+contains the compiled UI and the offline Covertype sample.
+
+The image runs `tributo-server studio --container --data-dir /data` as UID
+10001. A bind-mounted workspace must be writable by that user. Container
+mode listens on all IPv4 interfaces inside Docker and requires
+`TRIBUTO_STUDIO_TOKEN` before initializing the workspace. It accepts local
+Host names and same-origin browser requests. Publish the web port only on
+host loopback. Keep the default bridge free of untrusted peers or pass
+`--network` with a dedicated network. Do not use host networking or publish
+Ray ports. Native `tributo-server studio` retains its loopback-only behavior.
+
+### Validate and publish a candidate
+
+With Docker and the locked development environment available, set
+`TRIBUTO_STUDIO_IMAGE` to the local image reference from the quick start.
+Run from the repository root.
+
+```bash
+uv sync --locked --extra dev
+bash scripts/run_studio_image_it.sh
+```
+
+The suite uses the local image ID, an isolated network and a disposable
+volume. It trains logistic regression, checks automatic registration, runs
+batch prediction and reads the results in a replacement container. The
+script prints the log directory and retains the input image.
+
+For a manual release, record the tested image ID, source commit, Studio,
+Server, SDK and Ray versions and native platform. Use a versioned tag such
+as `<studio-version>-cpu-arm64` in the Studio repository. Tag the tested
+image ID, push it and verify that the public tag resolves to the recorded
+registry digest and platform. Check that an anonymous client can pull the
+image before advertising it. Keep existing release tags immutable. Publish a
+shared multi-platform tag only for platforms verified on native hosts.
+
 ## Local quick start
 
 Install the matching SDK and Server wheels together. A Server wheel built

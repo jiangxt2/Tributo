@@ -131,6 +131,39 @@ def test_token_is_required_unless_local_preview_is_explicit() -> None:
         create_app("")
 
 
+async def test_forwarded_studio_requires_token_and_same_origin(tmp_path: Path) -> None:
+    app = create_app("test-token", local_dir=tmp_path)
+    origin = "http://localhost:18080"
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app, client=("192.0.2.10", 9000)),
+        base_url=origin,
+    ) as client:
+        assert (await client.get("/api/session")).json() == {"local_preview": False}
+        for headers in (
+            {},
+            {"X-Forwarded-For": "127.0.0.1"},
+            {"Authorization": "Bearer wrong"},
+        ):
+            assert (
+                await client.get("/api/examples", headers=headers)
+            ).status_code == 401
+        client.headers["Authorization"] = "Bearer test-token"
+        response = await client.get("/api/capabilities", headers={"Origin": origin})
+        assert response.json()["local_examples"] is True
+        assert (
+            await client.get("/", headers={"Host": "example.org"})
+        ).status_code == 400
+        for headers in (
+            {"Origin": "http://localhost:8080"},
+            {"Sec-Fetch-Site": "cross-site"},
+        ):
+            response = await client.post(
+                "/api/examples/logistic_regression", headers=headers
+            )
+            assert response.status_code == 403
+        assert not (tmp_path / "examples").exists()
+
+
 async def test_catalog_projects_sdk_facts_without_a_running_cluster(
     client: httpx.AsyncClient,
 ) -> None:
