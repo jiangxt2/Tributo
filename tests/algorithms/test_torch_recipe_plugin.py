@@ -541,6 +541,25 @@ def test_metric_states_are_bounded_and_keep_threshold_ties() -> None:
         TorchMetricState(TorchMetricSpec("precision", 2, 0), (2, 1, 1, 0, 0, 0))
 
 
+@pytest.mark.parametrize(
+    "last_counts",
+    [
+        pytest.param((2, 0, 2, 1), id="positive-total-changed"),
+        pytest.param((2, 1, 2, 0), id="negative-total-changed"),
+        pytest.param((3, 0, 1, 0), id="same-size-different-class-totals"),
+        pytest.param((2, 0, 0, 2), id="true-positives-increased"),
+        pytest.param((0, 2, 2, 0), id="false-positives-increased"),
+    ],
+)
+def test_roc_auc_rejects_inconsistent_threshold_counts(
+    last_counts: tuple[int, int, int, int],
+) -> None:
+    spec = TorchMetricSpec("roc_auc", thresholds=(0.2, 0.5, 0.8))
+    # Each threshold contributes TN, FP, FN, TP for the same two positives and two negatives.
+    with pytest.raises(AlgorithmConfigurationError, match="ROC-AUC"):
+        TorchMetricState(spec, (0, 2, 0, 2, 1, 1, 1, 1, *last_counts))
+
+
 def test_regression_state_preserves_large_integer_labels_and_mixed_precision() -> None:
     torch = pytest.importorskip("torch")
     labels = torch.tensor([2**27, 2**27 + 2])

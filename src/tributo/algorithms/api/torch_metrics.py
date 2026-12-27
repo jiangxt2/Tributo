@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
+from itertools import batched, pairwise
 from typing import Any, Literal
 
 from tributo._common.immutable import FrozenDict
@@ -130,6 +131,21 @@ class TorchMetricState:
                 t > min(p, a) for t, p, a in zip(tp, predicted, actual, strict=True)
             ):
                 raise AlgorithmConfigurationError("Inconsistent multiclass counts")
+        elif self.spec.kind == "roc_auc":
+            for lower, higher in pairwise(batched(self.values, 4)):
+                low_tn, low_fp, low_fn, low_tp = lower
+                high_tn, high_fp, high_fn, high_tp = higher
+                if (
+                    low_tn + low_fp != high_tn + high_fp
+                    or low_fn + low_tp != high_fn + high_tp
+                ):
+                    raise AlgorithmConfigurationError(
+                        "ROC-AUC class totals must be constant across thresholds"
+                    )
+                if high_tp > low_tp or high_fp > low_fp:
+                    raise AlgorithmConfigurationError(
+                        "ROC-AUC true and false positives cannot increase at higher thresholds"
+                    )
 
 
 @dataclass(frozen=True, eq=False)

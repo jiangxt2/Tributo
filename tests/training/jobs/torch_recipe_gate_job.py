@@ -126,8 +126,10 @@ def _run_metric_recipe(root: Path, base: AlgorithmRegistration) -> dict[str, flo
         resolution_context=InputResolutionContext(values=values),
     )
     receipt = run.execution_receipt
-    assert receipt is not None and receipt.distributed and len(receipt.workers) == 2
-    assert sum(worker.input_rows["train"] for worker in receipt.workers) == 4
+    assert receipt is not None and receipt.distributed
+    assert sorted(worker.input_rows["train"] for worker in receipt.workers) == [1, 3]
+    # With batch size two, the shorter shard must join the second step with zero rows.
+    assert all(worker.collective_steps == 2 for worker in receipt.workers)
     return {name: float(run.execution.metrics[name]) for name in (*scores, "accuracy")}
 
 
