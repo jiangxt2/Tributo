@@ -1,5 +1,6 @@
 """Bounded, explicit Studio previews. Jobs always read from the SDK request."""
 
+import heapq
 import os
 import re
 from contextlib import closing
@@ -204,6 +205,23 @@ def resources(store, deployment, selection: Selection, namespace: str = ""):
     spec = target(store, deployment, selection)
     if isinstance(spec, Database):
         return {"tables": _sql(spec, None, 0)}
+    if isinstance(spec, Local):
+        root = Path(spec.root).resolve(strict=True)
+        folder = (root / namespace).resolve(strict=True)
+        if not folder.is_relative_to(root) or not folder.is_dir():
+            raise PlatformError("Choose a directory inside the connection root.", 422)
+        files = heapq.nsmallest(
+            257,
+            (
+                entry.relative_to(root).as_posix()
+                for entry in folder.iterdir()
+                if not entry.is_symlink()
+                and not entry.name.startswith(".")
+                and entry.suffix.lower() in (".csv", ".parquet")
+                and entry.is_file()
+            ),
+        )
+        return {"tables": files[:256], "truncated": len(files) > 256}
     if isinstance(spec, Iceberg):
         request, _ = resolve_selection(store, deployment, selection)
         catalog = _catalog(request)
@@ -293,6 +311,8 @@ def read_sample(
                     if selection.format == "parquet"
                     else reader.schema
                 ).empty_table()
+    if len(table.column_names) != len(set(table.column_names)):
+        raise PlatformError("Rename duplicate column headers in the input file.", 422)
     return table, request, ref, spec, snapshot
 
 

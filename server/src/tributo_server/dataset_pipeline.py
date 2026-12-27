@@ -327,11 +327,17 @@ def summary(table):
                 {"label": str(k), "count": n}
                 for k, n in Counter(present).most_common(8)
             ]
+        outliers = None
+        if len(present) >= 4 and all(type(v) in (int, float) for v in present):
+            lo, hi = np.quantile(present, [0.25, 0.75])
+            width = 1.5 * (hi - lo)
+            outliers = int(sum(v < lo - width or v > hi + width for v in present))
         stats.append(
             {
                 "name": name,
                 "missing": len(values) - len(present),
                 "distinct": len(set(present)),
+                "outliers": outliers,
                 "distribution": distribution,
             }
         )

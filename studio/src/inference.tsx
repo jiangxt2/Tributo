@@ -1,5 +1,6 @@
 import { useContext, useEffect, useRef, useState } from "react";
 import { api } from "./api";
+import { ExportTools } from "./dataTools";
 import { Dashboard, EvaluationCharts } from "./analytics";
 import { DatasetLocation } from "./datasetLocation";
 import { RunningTasks, type Evaluation } from "./monitoring";
@@ -38,7 +39,7 @@ interface Attempt {
   started_ms?: number;
   ended_ms?: number;
   log_level?: string;
-  result?: { delivery?: {uri:string;rows:number;kind:string}; directory: string; fragments: string[]; rows: number; evaluation?: Evaluation };
+  result?: { delivery?: {uri:string;rows:number;kind:string}; directory: string; fragments: string[]; columns?: string[]; extra_columns?: string[]; rows: number; evaluation?: Evaluation };
 }
 interface Configuration {
   model_version: string;
@@ -328,6 +329,7 @@ function Results({ token, run, attempt }: { token: string; run: string; attempt:
           {t("Preview results")}
         </button>
       </header>
+      <ExportTools key={attempt.id} token={token} kind="predictions" run={run} attempt={attempt.id} columns={result.columns} extra={result.extra_columns} />
       {result.delivery&&<><h3>{t("Output destination")} · {result.delivery.rows.toLocaleString(locale)} {t("rows")}</h3><DatasetLocation value={result.delivery.uri}/><h3>{t("Local Parquet")}</h3></>}
       <DatasetLocation value={result.directory} />
       <h3>

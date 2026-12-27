@@ -38,6 +38,11 @@ The image and the default Server installation include four algorithms.
 In the checkout, add `--extra full` before
 `tributo-server studio` for all nine. Each has a local Covertype example.
 
+[Use your own CSV or Parquet data](docs/studio.md#train-on-your-own-data)
+to prepare separate inputs, train a classifier and download predictions.
+
+![Studio prediction from an independent customer holdout](docs/images/studio-holdout.png)
+
 ## SDK quick start
 
 Install the Tributo 2.3.0 source release with uv and Python 3.12 or 3.13:

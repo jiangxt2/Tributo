@@ -24,7 +24,13 @@ from . import catalog
 from .analytics import dataset_names, effective_parameters, training_summaries
 from .bindings import validate_binding, validate_sdk_inputs
 from .connections import Selection, resolve_selection
-from .dataset_library import DatasetRole, check_fields, check_types, resolve_dataset
+from .dataset_library import (
+    DatasetRole,
+    check_fields,
+    check_types,
+    require_split_revision,
+    resolve_dataset,
+)
 from .model_api import validate_model_destination
 from .monitoring import attempt_logs, metric_history, recorded_points, recorded_series
 from .platform_probe import ProbeClient, local_result_cluster
@@ -274,9 +280,16 @@ def training_routes(
                 "Choose a training algorithm and provide SDK train inputs.", 422
             )
         else:
+            revisions_in_use = {
+                str(item.dataset_revision)
+                for item in body.sdk_inputs.values()
+                if isinstance(item, DatasetRole)
+            }
+            split_family = None
             for role, item in sorted(
                 body.sdk_inputs.items(), key=lambda pair: pair[0] != "train"
             ):
+                split = None
                 if isinstance(item, (ConnectedInput, DatasetRole)):
                     if isinstance(item, DatasetRole):
                         row, ingestion, ref = resolve_dataset(
@@ -285,6 +298,24 @@ def training_routes(
                             item.dataset_revision,
                             manual=manual_connections,
                         )
+                        if split := row.get("split"):
+                            if split.get("source") in revisions_in_use:
+                                raise PlatformError(
+                                    "Do not combine a split with its source revision.",
+                                    422,
+                                )
+                            if split_family and split_family != split["id"]:
+                                raise PlatformError(
+                                    "Use training and validation from the same split.",
+                                    422,
+                                )
+                            split_family = split["id"]
+                            expected = {"val": "validation"}.get(role, role)
+                            if split["role"] != expected or expected == "test":
+                                raise PlatformError(
+                                    "Use training and validation splits in their assigned roles.",
+                                    422,
+                                )
                         data = body.config.get("data", {})
                         extra = (
                             [data.get("identity_col"), data.get("treatment_col")]
@@ -328,6 +359,10 @@ def training_routes(
                         credential_refs[role] = ref
                 else:
                     sdk_inputs[role] = item
+                if not split:
+                    require_split_revision(
+                        deployment, sdk_inputs[role].ingestion.source
+                    )
             if preprocessing and any(
                 x.features != sdk_inputs["train"].features for x in sdk_inputs.values()
             ):

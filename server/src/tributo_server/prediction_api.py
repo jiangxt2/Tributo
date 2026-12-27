@@ -639,6 +639,12 @@ def prediction_routes(
                         "directory": execution.request.result_sink.uri,
                         "delivery": receipt.delivery,
                         "fragments": [item.name for item in manifest.fragments],
+                        "columns": [
+                            t.column for t in execution.request.output_binding.tensors
+                        ],
+                        "extra_columns": list(
+                            execution.request.input_binding.passthrough_columns
+                        ),
                         "rows": manifest.rows,
                         "evaluation": receipt.evaluation,
                     }

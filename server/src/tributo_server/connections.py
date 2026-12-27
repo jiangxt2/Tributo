@@ -269,6 +269,12 @@ def resolve_selection(
                 "type": choice.format,
                 "path": storage.location.rstrip("/") + "/" + resource,
             }
+        if isinstance(spec, Local):
+            root = Path(spec.root).resolve()
+            local = (root / resource).resolve()
+            if not local.is_relative_to(root):
+                raise PlatformError("Choose a file inside the connection root.", 422)
+            source["path"] = str(local)
         if isinstance(storage, ObjectStore):
             profile = storage.storage_profile
             options = {

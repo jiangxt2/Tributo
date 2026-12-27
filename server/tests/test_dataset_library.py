@@ -470,13 +470,13 @@ async def test_iceberg_metadata_is_lazy_and_uses_pinned_snapshot(
     ] == "studio.studio.train"
 
 
-def training(profile, revision):
-    registration = catalog.default_fit("kmeans")
+def training(profile, revision, algorithm="kmeans"):
+    registration = catalog.default_fit(algorithm)
     spec = catalog.training_spec(registration)
     return {
         "request_key": "request",
         "profile_revision": profile,
-        "algorithm": "kmeans",
+        "algorithm": algorithm,
         "workers": spec.min_workers,
         "cpus_per_worker": spec.min_cpus,
         "config": catalog.training_example(registration),
@@ -531,6 +531,32 @@ def prediction(store, profile, revision, attempt, *, fitted=None, preprocessing=
             ]
         },
     }
+
+
+@pytest.mark.asyncio
+async def test_export_isolates_iterative_checkpoints(workspace, tmp_path):
+    client, store, plan, profile, _ = workspace
+    saved = (await client.post(LIB, json=plan)).raise_for_status().json()
+    body = training(profile, saved["revision"], "logistic_regression")
+    config = body["config"]
+    checkpoint = str(tmp_path / "checkpoints")
+    config["runtime"] = {"checkpoint_dir": checkpoint + "/"}
+    body["sdk_inputs"]["train"]["label"] = "label"
+    run = UUID(
+        (await client.post(ROOT + "/runs", json=body)).raise_for_status().json()["id"]
+    )
+    history = RunStore(store)
+    [attempt] = history.read(run)[1]
+    url = f"{ROOT}/runs/{run}/attempts/{attempt['id']}/configuration.json"
+
+    async def exported_checkpoint():
+        exported = (await client.get(url)).raise_for_status().json()
+        return exported["algorithm_config"]["runtime"]["checkpoint_dir"]
+
+    first, second = await exported_checkpoint(), await exported_checkpoint()
+    assert first != second
+    assert all(path.startswith(checkpoint + "-copy-") for path in (first, second))
+    assert history.read(run)[1][0]["execution"]["config"] == config
 
 
 @pytest.mark.asyncio
@@ -795,6 +821,8 @@ async def test_prediction_summary_and_bounded_output_preview(workspace):
         submission_id=execution.submission_id,
         request_digest=execution.request_digest,
         model_version=execution.model_version,
+        bundle_id=execution.bundle_id,
+        manifest_sha256=execution.model_digest,
         status="succeeded",
         fragments_sha256=digest,
         sink={
@@ -834,5 +862,270 @@ async def test_prediction_summary_and_bounded_output_preview(workspace):
     assert payload["attempts"][0]["result"]["rows"] == 25
     sample = (await client.get(preview)).raise_for_status().json()
     assert sample == {"columns": ["distance"], "rows": [[i] for i in range(20)]}
+    url = preview.removesuffix("preview") + "export"
+    assert (await client.get(url + "?format=csv&column=secret")).status_code == 422
+    csv_result = (await client.get(url + "?format=csv")).raise_for_status()
+    assert csv_result.text.splitlines() == ["distance", *map(str, range(25))]
+    binary = (
+        await client.get(url + "?format=parquet&column=row_id&column=distance")
+    ).raise_for_status()
+    projected = pq.read_table(pa.BufferReader(binary.content))
+    assert projected.column_names == ["row_id", "distance"]
+    assert projected["row_id"].to_pylist() == list(range(25))
     part.write_bytes(b"changed")
     assert (await client.get(preview)).status_code == 422
+    assert (await client.get(url + "?format=parquet")).status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_browse_local_directory(workspace, tmp_path):
+    client, _, plan, _, _ = workspace
+    chosen = plan["connection"]
+    result = await client.post(LIB + "/resources", json=chosen)
+    assert result.raise_for_status().json()["tables"] == ["input.csv", "input.parquet"]
+    assert (
+        await client.post(LIB + "/resources?namespace=..", json=chosen)
+    ).status_code == 422
+    (tmp_path / "escaped").symlink_to(tmp_path.parent)
+    assert (
+        await client.post(
+            LIB + "/schema", json={**chosen, "resource": "escaped/out.csv"}
+        )
+    ).status_code == 422
+    assert (
+        await client.post(LIB + "/resources?namespace=escaped", json=chosen)
+    ).status_code == 422
+
+
+def test_split_binding_is_reproducible_and_rejects_duplicate_ids():
+    from tributo_server.dataset_split import SplitSpec, allocate
+    from tributo_server.tributo_platform_worker.contracts import PlatformError
+
+    table = pa.table({"key": range(240), "y": [i % 2 for i in range(240)]})
+
+    def assigned(batches):
+        return {
+            k: role
+            for role, sub in allocate(iter(batches), "key", SplitSpec())
+            for k in sub["key"].to_pylist()
+        }
+
+    keys = assigned([table])
+    assert set(keys.values()) == {"train", "validation", "test"}
+    assert keys == assigned([table.slice(56), table.slice(0, 56)])
+    assert set(keys) == set(range(240))
+    with pytest.raises(PlatformError, match="Duplicate"):
+        assigned([table, table.slice(0, 1)])
+    with pytest.raises(ValueError, match="100"):
+        SplitSpec(train=90)
+
+
+def test_csv_protects_headers_without_renaming_parquet_columns(tmp_path):
+    from csv import reader
+
+    from tributo_server.data_export import _download
+
+    columns = ["=1+2", " +score", "-name", "@field", "plain"]
+    path = tmp_path / (uuid4().hex + ".parquet")
+    pq.write_table(pa.table({column: [column] for column in columns}), path)
+    fragment = Fragment(
+        name=path.name, sha256=hashlib.sha256(path.read_bytes()).hexdigest()
+    )
+    parts = [(lambda name: (tmp_path / name).open("rb"), fragment)]
+    with _download(parts, columns, 1, "csv") as output:
+        rows = list(reader(output.read().decode().splitlines()))
+    protected = ["'=1+2", "' +score", "'-name", "'@field", "plain"]
+    assert rows == [protected, protected]
+    with _download(parts, columns, 1, "parquet") as output:
+        assert pq.ParquetFile(output).schema_arrow.names == columns
+
+
+def test_split_without_id_and_csv_formula():
+    from tributo_server.data_export import _cell
+    from tributo_server.dataset_split import SplitSpec, allocate
+
+    groups = allocate(
+        iter([pa.table({"x": [1, 2, 3]}), pa.table({"x": [4, 5]})]), None, SplitSpec()
+    )
+    assert sorted(
+        k for _, sub in groups for k in sub["studio_row_id"].to_pylist()
+    ) == list(range(5))
+    assert _cell(" +1") == "' +1"
+    assert _cell(-12) == -12
+    assert _cell([1, 2]) == "[1, 2]"
+
+
+@pytest_asyncio.fixture
+async def saved_splits(workspace, tmp_path):
+    from tributo_server.dataset_split import fingerprint
+
+    client, store, plan, profile, _ = workspace
+    original = (await client.post(LIB, json=plan)).raise_for_status().json()
+
+    def split(role, family=None):
+        folder = tmp_path / ("split-" + uuid4().hex) / role
+        folder.mkdir(parents=True)
+        pq.write_table(
+            pq.read_table(tmp_path / "input.parquet"), folder / "data.parquet"
+        )
+        definition = {
+            **plan,
+            "connection": {
+                **plan["connection"],
+                "resource": str(folder.relative_to(tmp_path)),
+            },
+        }
+        record = {
+            k: v for k, v in original.items() if k not in {"id", "revision", "location"}
+        }
+        record.update(
+            definition=definition,
+            split={
+                "id": family or str(uuid4()),
+                "source": original["revision"],
+                "role": role,
+                **fingerprint(folder),
+            },
+        )
+        return store.save("dataset_plan", record)
+
+    return original, split
+
+
+@pytest.mark.asyncio
+async def test_direct_training_inputs_cannot_rebind_saved_split_files(
+    workspace, saved_splits, tmp_path
+):
+    client, _, plan, profile, _ = workspace
+    original, split = saved_splits
+    body = training(profile, original["revision"])
+    root = {**plan["connection"], "resource": "."}
+    body["sdk_inputs"]["train"] = {"features": plan["features"], "connection": root}
+    assert (await client.post(ROOT + "/runs/validate", json=body)).is_success
+    connection = split("test")["definition"]["connection"]
+    folder = tmp_path / connection["resource"]
+
+    def direct(path):
+        return {
+            "ingestion": {
+                "engine": "tributo.ray_data",
+                "source": {"type": "parquet", "path": path},
+            }
+        }
+
+    for source in (
+        {"connection": connection},
+        direct(str(folder / "data.parquet")),
+        direct(folder.as_uri()),
+        {"connection": root},
+        direct(str(tmp_path)),
+        direct(tmp_path.parent.as_uri()),
+    ):
+        body["sdk_inputs"]["train"] = {"features": plan["features"], **source}
+        for route in ("/runs/validate", "/runs"):
+            response = await client.post(ROOT + route, json=body)
+            assert response.status_code == 422 and "split revision" in response.text
+    body["sdk_inputs"]["train"] = {
+        "features": plan["features"],
+        "connection": plan["connection"],
+    }
+    assert (await client.post(ROOT + "/runs/validate", json=body)).is_success
+
+    sibling = tmp_path / "ordinary"
+    sibling.mkdir()
+    (sibling / "data.parquet").write_bytes((tmp_path / "input.parquet").read_bytes())
+    body["sdk_inputs"]["train"] = {"features": plan["features"], **direct(str(sibling))}
+    assert (await client.post(ROOT + "/runs/validate", json=body)).is_success
+
+
+@pytest.mark.asyncio
+async def test_split_lineage_survives_rename_and_rejects_mixing(
+    workspace, saved_splits, tmp_path
+):
+    client, _, _, profile, _ = workspace
+    original, split = saved_splits
+    train, validation, test = map(split, ("train", "validation", "test"))
+    data = training(profile, str(train["revision"]))
+    data["sdk_inputs"]["validation"] = {
+        **data["sdk_inputs"]["train"],
+        "dataset_revision": str(validation["revision"]),
+    }
+    response = await client.post(ROOT + "/runs/validate", json=data)
+    assert response.status_code == 422 and "same split" in response.text
+    paired = split("validation", train["split"]["id"])
+
+    async def validate(left, right):
+        request = {
+            **data,
+            "algorithm": "xgboost",
+            "workers": 1,
+            "cpus_per_worker": 1,
+            "config": {
+                "data": {"label_col": "label"},
+                "training": {"num_rounds": 2},
+                "output": {"bundle_uri": str(tmp_path / "model")},
+                "ray": {"storage_path": str(tmp_path / "checkpoints")},
+            },
+            "sdk_inputs": {
+                role: {
+                    "features": ["a", "b"],
+                    "label": "label",
+                    "dataset_revision": str(item["revision"]),
+                }
+                for role, item in (("train", left), ("validation", right))
+            },
+        }
+        return await client.post(ROOT + "/runs/validate", json=request)
+
+    assert (await validate(train, paired)).is_success
+    for left, right in ((original, paired), (train, original)):
+        response = await validate(left, right)
+        assert response.status_code == 422 and "source revision" in response.text
+    renamed = {**test["definition"], "name": "renamed"}
+    result = (
+        (await client.post(LIB + "?base=" + str(test["revision"]), json=renamed))
+        .raise_for_status()
+        .json()
+    )
+    assert result["split"] == test["split"]
+    assert (await client.post(LIB, json=renamed)).status_code == 422
+    rejected = await client.post(
+        ROOT + "/runs/validate", json=training(profile, result["revision"])
+    )
+    assert rejected.status_code == 422 and "assigned roles" in rejected.text
+    (tmp_path / renamed["connection"]["resource"] / "extra.parquet").write_bytes(
+        (tmp_path / "input.parquet").read_bytes()
+    )
+    assert (
+        await client.post(
+            ROOT + "/runs/validate", json=training(profile, result["revision"])
+        )
+    ).status_code == 409
+
+
+def test_local_split_bounds_before_writing(monkeypatch):
+    from tributo_server import dataset_split
+    from tributo_server.tributo_platform_worker.contracts import PlatformError
+
+    batch = pa.table({f"f{i}": [1] for i in range(128)})
+    with pytest.raises(PlatformError, match="127 columns"):
+        list(dataset_split._bounded([batch], None))
+    assert list(dataset_split._bounded([batch], "f0")) == [batch]
+    monkeypatch.setattr(dataset_split, "_MAX_BYTES", batch.nbytes)
+    with pytest.raises(PlatformError, match="256 MiB"):
+        list(dataset_split._bounded([batch, batch], "f0"))
+
+
+@pytest.mark.asyncio
+async def test_browse_sorted_page(workspace, tmp_path):
+    client, _, plan, _, _ = workspace
+    for index in reversed(range(257)):
+        (tmp_path / f"file-{index:03}.csv").touch()
+    data = (
+        (await client.post(LIB + "/resources", json=plan["connection"]))
+        .raise_for_status()
+        .json()
+    )
+    assert data["truncated"] and data["tables"] == [
+        f"file-{i:03}.csv" for i in range(256)
+    ]

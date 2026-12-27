@@ -1,8 +1,11 @@
 """Versioned logical datasets shared by Studio training and inference."""
 
+import re
 from contextlib import contextmanager
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Annotated
+from urllib.parse import unquote, urlsplit
 from uuid import UUID
 
 from fastapi import APIRouter, Query
@@ -22,6 +25,7 @@ from .connections import (
 )
 from .dataset_pipeline import Definition, compile_plan, schema, summary
 from .dataset_preview import MAX_ROWS, iceberg_table, read_sample, resources, target
+from .dataset_split import SplitSpec, create_split, fingerprint
 from .platform_store import PlatformStore
 from .run_store import RunStore
 from .tributo_platform_worker.contracts import (
@@ -32,6 +36,7 @@ from .tributo_platform_worker.contracts import (
 )
 
 KIND = "dataset_plan"
+_SPLIT_FOLDER = re.compile(r"split-[0-9a-f]{32}")
 
 
 class DatasetRole(PlatformModel):
@@ -90,6 +95,39 @@ def _authorize(choice, manual):
         raise PlatformError("Select a deployment-owned connection.", 403)
 
 
+def require_split_revision(deployment: Deployment, source) -> None:
+    """A direct file reference must not discard a Studio split's role."""
+    if not deployment.prediction_output:
+        return
+    value = getattr(source, "path", None) or getattr(source, "uri", None)
+    if not isinstance(value, str):
+        return
+    try:
+        uri = urlsplit(value)
+        if uri.scheme not in ("", "file", "local"):
+            return
+        path = Path(unquote(uri.path) if uri.scheme else value).resolve()
+        workspace = deployment.prediction_output.parent
+        if workspace.is_relative_to(path):
+            # Ray scans directories recursively. Splits are always published
+            # directly under the workspace, so only inspect that one level.
+            protected = workspace.is_dir() and any(
+                _SPLIT_FOLDER.fullmatch(child.name) and child.is_dir()
+                for child in workspace.iterdir()
+            )
+        elif path.is_relative_to(workspace):
+            protected = (
+                _SPLIT_FOLDER.fullmatch(path.relative_to(workspace).parts[0])
+                is not None
+            )
+        else:
+            return
+    except (OSError, RuntimeError, ValueError):
+        raise PlatformError("Check the local input path.", 422) from None
+    if protected:
+        raise PlatformError("Use the original Studio split revision.", 422)
+
+
 def resolve_dataset(store, deployment, revision, *, manual):
     row = store.read(KIND, revision)
     head = store.revision_ids(KIND, row["id"])[0]
@@ -98,6 +136,11 @@ def resolve_dataset(store, deployment, revision, *, manual):
     plan = Definition.model_validate(row["definition"])
     _authorize(plan.connection, manual)
     info, ingestion, ref = _inspect(store, deployment, plan)
+    if split := row.get("split"):
+        with _safe_read():
+            current = fingerprint(Path(ingestion.source.path))
+        if any(current[k] != split[k] for k in current):
+            raise PlatformError("The saved split has changed. Prepare new inputs.", 409)
     expected = {c["name"]: c["type"] for c in row["input_schema"]}
     actual = {c["name"]: c["type"] for c in info["input_schema"]}
     for col in plan.columns:
@@ -146,7 +189,9 @@ def _location(spec: Connection, choice: Selection) -> str | None:
     return safe_location(spec.location.rstrip("/") + "/" + resource)
 
 
-def dataset_routes(store: PlatformStore, deployment: Deployment, manual: bool):
+def dataset_routes(
+    store: PlatformStore, deployment: Deployment, manual: bool, start_runtime=None
+):
     router = APIRouter(prefix="/dataset-library")
 
     def present(row, cache: dict[tuple[bool, UUID], Connection]):
@@ -202,14 +247,26 @@ def dataset_routes(store: PlatformStore, deployment: Deployment, manual: bool):
     def save(plan: Definition, base: UUID | None = None):
         _authorize(plan.connection, manual)
         entity = None
+        split = None
         version = 1
         if base:
             previous = store.read(KIND, base)
             if previous.get("removed"):
                 raise PlatformError("Dataset was removed.", 404)
+            split = previous.get("split")
+            if split:
+                original = Definition.model_validate(previous["definition"])
+                if original.model_copy(update={"name": plan.name}) != plan:
+                    raise PlatformError(
+                        "Only the name of a saved split can change. Edit the source and split again.",
+                        422,
+                    )
+                resolve_dataset(store, deployment, base, manual=manual)
             entity = previous["id"]
             version = previous["version"] + 1
-        details, _, _ = _inspect(store, deployment, plan)
+        details, ingestion, _ = _inspect(store, deployment, plan)
+        if not split and details["kind"] == "local":
+            require_split_revision(deployment, ingestion.source)
         definition = plan.model_dump(mode="json", exclude_none=True)
         if plan.connection.snapshot_id is not None:
             definition["connection"]["snapshot_id"] = str(plan.connection.snapshot_id)
@@ -217,6 +274,7 @@ def dataset_routes(store: PlatformStore, deployment: Deployment, manual: bool):
             KIND,
             {
                 **details,
+                **({"split": split} if split else {}),
                 "name": plan.name,
                 "definition": definition,
                 "version": version,
@@ -226,6 +284,21 @@ def dataset_routes(store: PlatformStore, deployment: Deployment, manual: bool):
             expected=base,
         )
         return present(saved, {})
+
+    @router.post("/{revision}/split", status_code=201)
+    def split(revision: UUID, spec: SplitSpec):
+        if not manual or not start_runtime or not deployment.prediction_output:
+            raise PlatformError("Splitting requires a local Studio workspace.", 403)
+        row, request, _ = resolve_dataset(store, deployment, revision, manual=True)
+        if row.get("kind") != "local" or row.get("split"):
+            raise PlatformError("Select an original local CSV or Parquet dataset.", 422)
+        if not row["definition"].get("features"):
+            raise PlatformError("Select model features before splitting.", 422)
+        start_runtime()
+        with _safe_read():
+            return create_split(
+                store, deployment.prediction_output.parent, row, request, spec
+            )
 
     @router.get("/{revision}/iceberg")
     def iceberg_metadata(revision: UUID):
