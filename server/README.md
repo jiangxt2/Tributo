@@ -434,7 +434,9 @@ explainability dependencies on the Jobs runtime. Register the verified
 Bundle. Run an independent CSV or Parquet prediction with a unique ID as
 the first passthrough column. For the first version, use a fixed file and
 a loopback Ray Jobs target with a common prediction directory. The source
-is read again. Eligible predictions record a file fingerprint before and
+is read again. Run the prediction without a `Limit` transform, which can
+select different rows on a second read. Set the sample size when running
+SHAP. Eligible predictions record a file fingerprint before and
 after inference. A changed source, missing fingerprint or duplicate ID
 requires a new prediction. If submission is uncertain, refresh the original
 operation. Retry submission only when Jobs confirms it is missing.
@@ -461,7 +463,9 @@ explanation. Canceling does not alter the prediction or trained model.
 
 For an X-Learner prediction, select the CATE output. To evaluate the ranking
 on your own holdout, provide distinct row ID, binary treatment and binary
-outcome columns. Keep them separate from the features. Without these bindings,
+outcome columns. Keep them separate from the features. To compare AUUC and
+Qini across models, use the same treatment and outcome columns on the same
+fixed holdout. Without these bindings,
 inspect the estimated effect distribution only. Equal estimates stay in the
 same group. Read the count, range and mean CATE before interpreting the
 uplift curve. A positive estimate alone does not establish a causal benefit

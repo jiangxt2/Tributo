@@ -64,6 +64,30 @@ def test_unlabeled_rows_never_count_as_confirmed_negative(tmp_path):
     assert "pu_auc" in result["metrics"] and "AUC" not in result["metrics"]
 
 
+def test_explanation_limits_only_after_replaying_stable_transforms():
+    from tributo_server.insights import _explanation_input
+    from tributo_server.tributo_platform_worker.contracts import PlatformError
+
+    from tributo.data.ingestion import IngestionRequest
+    from tributo.data.transform_ir import FilterNotNull, Limit, TransformPipeline
+
+    keep = FilterNotNull(column="signal")
+    prediction = IngestionRequest(
+        engine="tributo.ray_data",
+        source={"type": "parquet", "path": "/demo/test.parquet"},
+        transforms=TransformPipeline(steps=(keep,)),
+    )
+    sample = _explanation_input(prediction, 10)
+    assert sample.transforms.steps == (keep, Limit(count=10))
+    assert prediction.transforms.steps == (keep,)
+    limited = prediction.model_copy(
+        update={"transforms": TransformPipeline(steps=(Limit(count=50), keep))}
+    )
+    with pytest.raises(PlatformError, match="Limit") as error:
+        _explanation_input(limited, 10)
+    assert error.value.status == 422
+
+
 def test_explanation_does_not_disclose_values_or_mix_outputs(tmp_path):
     receipt = SimpleNamespace(
         model_digest="a" * 64,

@@ -13,6 +13,7 @@ from fastapi import APIRouter
 from filelock import FileLock
 from pydantic import Field
 
+from tributo.data.ingestion import IngestionRequest
 from tributo.data.persistence import inspect_parquet_output
 from tributo.data.transform_ir import Limit, TransformPipeline
 from tributo.explainability import (
@@ -210,6 +211,18 @@ def _check_input(info, folder):
         raise PlatformError("SHAP source changed. Run prediction again.", 409)
 
 
+def _explanation_input(original: IngestionRequest, rows: int) -> IngestionRequest:
+    steps = original.transforms.steps
+    if any(isinstance(step, Limit) for step in steps):
+        raise PlatformError(
+            "Run prediction without a Limit transform. Replaying it may select different rows.",
+            422,
+        )
+    return original.model_copy(
+        update={"transforms": TransformPipeline(steps=(*steps, Limit(count=rows)))}
+    )
+
+
 def insight_routes(store, deployment, start_runtime):
     router = APIRouter(prefix="/explanations")
     root = deployment.prediction_output / "explanations" / store.project
@@ -255,6 +268,7 @@ def insight_routes(store, deployment, start_runtime):
             raise PlatformError(
                 "Select an eligible XGBoost file prediction for this model.", 422
             )
+        source = _explanation_input(job.request.input, body.rows)
         target = deployment.clusters.get(job.profile.target)
         if not target or not target.supports_local_prediction:
             raise PlatformError("Select a loopback Jobs profile.", 422)
@@ -298,15 +312,6 @@ def insight_routes(store, deployment, start_runtime):
             if not columns or not job.request.input_binding.passthrough_columns:
                 raise PlatformError("Predict with a unique row ID for SHAP.", 422)
             folder = root / operation
-            original = job.request.input
-            steps = original.transforms.steps if original.transforms else ()
-            source = original.model_copy(
-                update={
-                    "transforms": TransformPipeline(
-                        steps=(*steps, Limit(count=body.rows))
-                    )
-                }
-            )
             request = ExplainabilityRequest(
                 bundle_uri=model.uri,
                 bundle_id=job.bundle_id,

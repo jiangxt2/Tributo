@@ -314,6 +314,7 @@ def _predictions(store: PlatformStore, version: UUID):
             _EXEC["example_dataset"].as_string().label("example_dataset"),
             _EXEC["algorithm"].as_string().label("algorithm"),
             _EXEC["label_column"].as_string().label("label"),
+            _EXEC["treatment_column"].as_string().label("treatment"),
             _EXEC["request"]["input"]["source"]["snapshot_id"]
             .as_string()
             .label("snapshot"),
@@ -363,6 +364,10 @@ def _benchmark(row, evaluation: dict) -> str | None:
     )
     if not task or row.algorithm == "pu":
         return None
+    if task == "uplift" and not row.example:
+        if not row.treatment:
+            return None
+        task = f"uplift/{row.treatment}"
     if row.example:
         target = "elevation" if row.algorithm == "linear_regression" else "label"
         dataset = row.example_dataset or _example(row.algorithm)

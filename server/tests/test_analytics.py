@@ -110,6 +110,36 @@ async def test_uplift_history_distinguishes_covertype_and_legacy_criteo(analytic
 
 
 @pytest.mark.asyncio
+async def test_custom_uplift_ranking_requires_matching_treatment(analytics):
+    from tributo_server.analytics import _history
+
+    store, _ = analytics
+    version = uuid4()
+    execution = {
+        "model_version": str(version),
+        "algorithm": "x_learner",
+        "dataset_revision": str(uuid4()),
+        "request": {"input": {"source": {"snapshot_id": 123}}},
+        "label_column": "purchase",
+    }
+    receipt = {
+        "status": "succeeded",
+        "model_version": str(version),
+        "evaluation": {"evaluated": 10, "metrics": {"AUUC": 0.2, "Qini": 0.1}},
+        "sink": {"rows_written": 10},
+    }
+    ids = [
+        record(store, {**execution, "treatment_column": treatment}, receipt)[1]
+        for treatment in ("coupon", "coupon", "sms", None)
+    ]
+    keys = {row["id"]: row["benchmark"] for row in _history(store, version)}
+    coupon, repeat, sms, missing = (keys[id_] for id_ in ids)
+    assert coupon and coupon == repeat
+    assert sms and sms != coupon
+    assert missing is None
+
+
+@pytest.mark.asyncio
 async def test_latest_attempt_and_all_deliveries(analytics):
     store, client = analytics
     dataset = store.save(
