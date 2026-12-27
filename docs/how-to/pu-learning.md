@@ -39,3 +39,15 @@ checks for one finite score per test row.
 
 For models trained with a fitted transformation, follow the
 [batch input preparation rules](inference.md#bundle-aware-request).
+
+## Interpret training and validation metrics
+
+The development version adds `unlabeled_predicted_positive_rate` alongside
+`observed_positive_recall`. It reports the fraction of unlabeled rows with a
+nonnegative logit. Tributo sums both counts across batches and
+workers before dividing. With a validation input, look for
+`val_unlabeled_predicted_positive_rate` in the results.
+
+For example, a rate of 0.2 means the model flagged 20% of the unlabeled rows.
+Their true labels are unknown, so this rate cannot measure false positives
+or estimate the class prior.

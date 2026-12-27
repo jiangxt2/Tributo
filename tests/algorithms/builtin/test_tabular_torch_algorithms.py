@@ -17,6 +17,7 @@ from tributo.algorithms import (
     TorchBuildContext,
     TorchCompositeGlobalState,
     TorchGlobalLossContext,
+    TorchModuleSet,
     TorchRuntimeContext,
     TorchStageContext,
     TorchStageRunIdentity,
@@ -191,14 +192,18 @@ def test_dnn_recipe_produces_sum_count_contribution() -> None:
 
 
 @pytest.mark.parametrize(
-    ("descriptor", "recipe", "quality_metric"),
+    ("descriptor", "recipe", "metrics"),
     [
-        (DNN_DESCRIPTOR, DNNRecipe(), "accuracy"),
-        (PU_DESCRIPTOR, PURecipe(), "observed_positive_recall"),
+        (DNN_DESCRIPTOR, DNNRecipe(), {"accuracy"}),
+        (
+            PU_DESCRIPTOR,
+            PURecipe(),
+            {"observed_positive_recall", "unlabeled_predicted_positive_rate"},
+        ),
     ],
 )
 def test_builtin_recipe_uses_shared_reducers_and_evaluation_step(
-    descriptor: Any, recipe: Any, quality_metric: str
+    descriptor: Any, recipe: Any, metrics: set[str]
 ) -> None:
     config = {
         "model": {"input_features": 2, "hidden_units": [4]},
@@ -213,7 +218,8 @@ def test_builtin_recipe_uses_shared_reducers_and_evaluation_step(
     assert recipe.metric_plan(build.runtime).reducers == {
         name: reducer.value for name, reducer in policy.metric_reducers.items()
     }
-    assert set(validation.metrics) == {quality_metric}
+    assert set(validation.metrics) == metrics
+    assert set(policy.metric_reducers) == metrics | {"train_loss"}
 
 
 @pytest.mark.parametrize(
@@ -234,6 +240,31 @@ def test_dense_recipe_passes_native_adam_options(descriptor, recipe) -> None:
     assert tuple(plan.optimizer.param_groups[0]["betas"]) == (0.8, 0.95)
     assert plan.optimizer.param_groups[0]["lr"] == 0.02
     assert plan.max_gradient_norm == 2.0
+
+
+def test_pu_positive_rate_counts_only_unlabeled_rows_across_batches() -> None:
+    recipe = PURecipe()
+    build, batch_context, step = _context(PU_DESCRIPTOR, {"loss": {"class_prior": 0.4}})
+    modules = TorchModuleSet(
+        {"model": torch.nn.Identity(), "loss": torch.nn.Identity()}
+    )
+    name = "unlabeled_predicted_positive_rate"
+    assert recipe.metric_plan(build.runtime).reducers[name] == "sum_count"
+    assert name not in {o.name for o in PU_DESCRIPTOR.registration.spec.tune_objectives}
+
+    def counts(logits: list[float], labels: list[int]) -> tuple[float, float]:
+        batch = recipe.adapt_batch(
+            {"x": torch.tensor(logits), "label": torch.tensor(labels)}, batch_context
+        )
+        result = recipe.training_step(modules, batch, step)
+        contribution = result.metrics[name]
+        return contribution.numerator, contribution.normalizer
+
+    # One positive prediction among four unlabeled rows, despite unequal shards.
+    assert counts([2.0, 0.0], [1, 0]) == (1, 1)
+    assert counts([-1e-8, -2.0, -1.0], [0, 0, 0]) == (0, 3)
+    assert counts([1.0], [1]) == (0, 0)
+    assert counts([], []) == (0, 0)
 
 
 @pytest.mark.parametrize("loss_type", ["nnpu", "upu"])
@@ -518,3 +549,10 @@ def test_official_recipe_runs_through_the_core_worker_contract(
         assert "accuracy" not in reports[0] and "val_accuracy" not in reports[0]
     assert reports[0]["execution_workers"][0]["input_rows"]["train"] == 4
     assert reports[0]["train_loss"] >= 0
+    if registration.spec.name == "pu":
+        for prefix in ("", "val_"):
+            assert reports[0][f"{prefix}unlabeled_predicted_positive_rate"] in {
+                0.0,
+                0.5,
+                1.0,
+            }
