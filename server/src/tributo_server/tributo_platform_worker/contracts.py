@@ -121,17 +121,30 @@ class PredictionStorage(PlatformModel):
             raise ValueError("Only S3 output requires a storage profile.")
         return self
 
-    def permits(self, value: str) -> bool:
+    def permits(self, value: str, *, scan: bool = True) -> bool:
         if value.startswith("file:///"):
             value = value[7:]
         try:
             path = self._prefix(value)
-        except ValueError:
+            if not any(
+                path == prefix or path.startswith(prefix + "/")
+                for prefix in self.read_roots
+            ):
+                return False
+            if scan and not path.startswith("s3://") and Path(path).is_dir():
+                # Arrow follows symlinks during discovery. Check the tree before
+                # handing it to Ray, including links to other directories.
+                pending = [path]
+                while pending:
+                    with os.scandir(pending.pop()) as entries:
+                        for entry in entries:
+                            if entry.is_symlink():
+                                return False
+                            if entry.is_dir(follow_symlinks=False):
+                                pending.append(entry.path)
+            return True
+        except (OSError, RuntimeError, ValueError):
             return False
-        return any(
-            path == prefix or path.startswith(prefix + "/")
-            for prefix in self.read_roots
-        )
 
 
 class ClusterTarget(PlatformModel):

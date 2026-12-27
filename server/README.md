@@ -499,7 +499,10 @@ Configure the named SDK storage profile on the Server, Controller and every
 worker. Only administrators should control these settings. Use scoped accounts
 and immutable model locations. For shared storage, supply an absolute path
 such as `/mnt/shared/results` as `root` and omit `storage_profile`. Mount the
-same path everywhere. A cluster without this option retains local behavior.
+same path everywhere. Keep shared input directories read-only during a job.
+Studio rejects symbolic links inside those directories before submission
+and on the worker before reading. A cluster without this option retains
+local behavior.
 
 Select a registered version, a cluster profile and a managed database source
 or authorized shared Parquet input. The cluster controls the primary output.

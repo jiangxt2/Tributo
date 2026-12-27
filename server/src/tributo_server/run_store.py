@@ -25,6 +25,7 @@ from .tributo_platform_worker.contracts import PlatformError
 
 TERMINAL = ("succeeded", "failed", "cancelled", "result_unconfirmed")
 RESULT_WINDOW = timedelta(seconds=120)
+_REMAINING = "result_seconds_remaining"
 
 runs = sa.Table(
     "platform_runs",
@@ -367,6 +368,11 @@ class RunStore:
                     state="confirming",
                     stages=self._record_stage("confirming"),
                     check_after=self._clock(),
+                    monitor={
+                        k: v
+                        for k, v in (current["monitor"] or {}).items()
+                        if k != _REMAINING
+                    },
                     # Prediction rechecks share the first confirmation's verifier queue.
                     result_deadline=None
                     if self.kind == "prediction"
@@ -589,6 +595,26 @@ class RunStore:
     def _result_deadline(self) -> sa.ColumnElement:
         return sa.func.coalesce(attempts.c.result_deadline, self._clock(RESULT_WINDOW))
 
+    def resume_confirmation(self, claim: Mapping[str, Any]) -> Mapping[str, Any] | None:
+        """Restore a paused receipt window before the next Ray or storage lookup."""
+        monitor = dict(claim.get("monitor") or {})
+        remaining = monitor.pop(_REMAINING, None)
+        if remaining is None:
+            return claim
+        with write_transaction(self.engine) as connection:
+            deadline = connection.scalar(
+                self._claimed_update(claim)
+                .where(attempts.c.state == "confirming")
+                .values(
+                    monitor=monitor,
+                    result_deadline=self._clock(timedelta(seconds=remaining)),
+                )
+                .returning(attempts.c.result_deadline)
+            )
+        if deadline is None:
+            return None
+        return {**claim, "monitor": monitor, "result_deadline": deadline}
+
     def mark_confirming(self, claim: Mapping[str, Any]) -> datetime | None:
         with write_transaction(self.engine) as connection:
             before = connection.scalar(
@@ -655,6 +681,18 @@ class RunStore:
             ).first()
             if before is None:
                 return False
+            if waiting_for_verifier and claim.get("result_deadline") is not None:
+                # Freeze once, under the same lease as the queue transition.
+                # Later polls (including after restart) keep this exact budget.
+                now = connection.scalar(
+                    sa.select(sa.type_coerce(self._clock(), UTCDateTime()))
+                )
+                remaining = (claim["result_deadline"] - now).total_seconds()
+                values["monitor"] = {
+                    **(claim.get("monitor") or {}),
+                    _REMAINING: max(0, remaining),
+                }
+                values["result_deadline"] = None
             saved = connection.scalar(
                 self._claimed_update(claim).values(values).returning(attempts.c.id)
             )

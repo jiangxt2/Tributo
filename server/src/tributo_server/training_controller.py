@@ -188,14 +188,14 @@ class TrainingController:
                 diagnostic="Invalid stored run request. Review required.",
             )
             return True
-        # A queued recheck must not start its lookup window on a Ray outage.
-        if (
-            state == "confirming"
-            and isinstance(execution, prediction.PredictionExecution)
-            and claim["result_deadline"] is None
-            and self._defer_verification(claim)
+        if state == "confirming" and isinstance(
+            execution, prediction.PredictionExecution
         ):
-            return True
+            if self._defer_verification(claim):
+                return True
+            claim = self.store.resume_confirmation(claim)
+            if claim is None:
+                return True
         target = self.deployment.clusters.get(execution.profile.target)
         if (
             target is None

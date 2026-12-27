@@ -140,6 +140,33 @@ def _prediction_execution():
     )
 
 
+@pytest.mark.parametrize("redirect", ["file", "directory"])
+def test_shared_prediction_checks_nested_inputs(tmp_path, redirect):
+    from tributo_server.tributo_platform_worker.contracts import PredictionStorage
+
+    shared = tmp_path / "shared"
+    nested = shared / "partition"
+    nested.mkdir(parents=True)
+    outside = tmp_path / "other"
+    outside.mkdir()
+    (outside / "part.parquet").touch()
+    job = _prediction_execution()
+    policy = PredictionStorage(
+        root=str(tmp_path / "results"), read_roots=(str(shared), job.request.model.uri)
+    )
+    source = job.request.input.source.model_copy(update={"path": str(shared)})
+    request = job.request.model_copy(
+        update={"input": job.request.input.model_copy(update={"source": source})}
+    )
+    prediction.check_remote_input(request, policy)
+    if redirect == "file":
+        (nested / "part.parquet").symlink_to(outside / "part.parquet")
+    else:
+        (nested / "subdir").symlink_to(outside, target_is_directory=True)
+    with pytest.raises(ValueError, match="shared"):
+        prediction.check_remote_input(request, policy)
+
+
 def test_prediction_submits_through_existing_probe_client(monkeypatch):
     execution = _prediction_execution()
     monkeypatch.setattr(
@@ -540,9 +567,17 @@ def _completed_prediction(monkeypatch, job):
 
 
 @pytest.mark.parametrize(
-    "available", [True, False], ids=["valid-receipt", "ray-missing"]
+    "available,requeued",
+    [
+        pytest.param(True, False, id="valid-receipt"),
+        pytest.param(False, False, id="ray-missing"),
+        pytest.param(True, True, id="storage-recovers-after-second-queue"),
+        pytest.param(False, True, id="second-queue-preserves-remaining-time"),
+    ],
 )
-def test_prediction_recheck_deadline_after_queue(tmp_path, monkeypatch, available):
+def test_prediction_recheck_deadline_after_queue(
+    tmp_path, monkeypatch, available, requeued
+):
     from concurrent.futures import Future
 
     import sqlalchemy as sa
@@ -582,18 +617,37 @@ def test_prediction_recheck_deadline_after_queue(tmp_path, monkeypatch, availabl
 
         # Another scan holds the verifier for longer than the receipt window.
         busy = controller._active = Future()
-        if not available:
+        if not available and not requeued:
             client.get_job_info.side_effect = RayJobNotFound()
         assert controller.check_one()
         now += RESULT_WINDOW + timedelta(seconds=1)
         busy.set_result(None)
-        assert controller.check_one()
-        if available:
-            controller._active.result(timeout=5)
-        else:
-            assert store.read(job.run_id)[1][0]["state"] == "confirming"
+        remaining = RESULT_WINDOW
+        if requeued:
+            with monkeypatch.context() as delayed:
+                delayed.setattr(prediction, "read_prediction", lambda _: None)
+                assert controller.check_one()
+                controller._active.result(timeout=5)
+            elapsed = timedelta(seconds=30)
+            now += elapsed
+            remaining -= elapsed
+            busy = controller._active = Future()
+            assert controller.check_one()
             now += RESULT_WINDOW
             assert controller.check_one()
+            now += RESULT_WINDOW
+            busy.set_result(None)
+            if not available:
+                monkeypatch.setattr(prediction, "read_prediction", lambda _: None)
+        assert controller.check_one()
+        if available or requeued:
+            controller._active.result(timeout=5)
+        if not available:
+            assert store.read(job.run_id)[1][0]["state"] == "confirming"
+            now += remaining
+            assert controller.check_one()
+            if requeued:
+                controller._active.result(timeout=5)
         [attempt] = store.read(job.run_id)[1]
         assert attempt["id"] == job.attempt_id
         assert attempt["state"] == ("succeeded" if available else "result_unconfirmed")

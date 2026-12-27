@@ -95,7 +95,7 @@ class PredictionExecution(PlatformModel):
         self.check_storage(deployment)
         return partial(storage.reader, self.output)
 
-    def check_storage(self, deployment) -> None:
+    def check_storage(self, deployment, *, scan_inputs: bool = False) -> None:
         target = deployment.clusters.get(self.profile.target)
         if target is None or (target.instance, target.environment) != (
             self.profile.instance,
@@ -122,26 +122,26 @@ class PredictionExecution(PlatformModel):
                 for s in deployment.sources.values()
             ):
                 raise ValueError("The prediction source is no longer authorized.")
-            check_remote_input(self.request, policy)
+            check_remote_input(self.request, policy, scan=scan_inputs)
             if self.destination or self.example:
                 raise ValueError(
                     "Secondary destinations and local examples require a local runtime."
                 )
 
 
-def check_remote_input(request, policy) -> None:
+def check_remote_input(request, policy, *, scan: bool = True) -> None:
     model = request.model
     if (
         not isinstance(model, BundleModelReference)
         or model.unsafe
-        or not policy.permits(model.uri)
+        or not policy.permits(model.uri, scan=scan)
     ):
         raise ValueError("Use a safe model under an authorized storage root.")
     source = request.input.source
     if source.type == "sql":
         return
     path = getattr(source, "path", None)
-    if not isinstance(path, str) or not policy.permits(path):
+    if not isinstance(path, str) or not policy.permits(path, scan=scan):
         raise ValueError("Choose a managed database or an authorized shared file.")
 
 
@@ -360,7 +360,7 @@ def main() -> int:
     deployment = read_deployment(os.environ["TRIBUTO_PLATFORM_CONFIG"])
     verify_worker_target(execution, deployment)
     directory = execution.output
-    execution.check_storage(deployment)
+    execution.check_storage(deployment, scan_inputs=True)
     if isinstance(directory, Path):
         directory.mkdir(parents=True, exist_ok=False)
     ray.init(address="auto")
