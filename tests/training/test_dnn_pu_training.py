@@ -192,6 +192,18 @@ def test_out_of_tree_torch_recipe_completes_on_ray_cluster(
         result = results[0]
         receipt = result["receipt"]
         assert result["algorithm"] == "third_party_binary_linear"
+        if not single_input_block:
+            assert result["distributed_scores"] == pytest.approx(
+                {
+                    # Logits [-1, -1, 1, 3] against [0, 1, 1, 1] give SSE 9 and SST 0.75.
+                    "rmse": 1.5,
+                    "r2": -11.0,
+                    "accuracy": 0.75,
+                    "macro": (2 / 3 + 4 / 5) / 2,
+                    "weighted": 0.75,
+                    "auc": 5 / 6,
+                }
+            )
         assert result["worker_count"] == 2
         assert receipt["execution_profile"] == "cluster"
         assert receipt["runtime_owned"] is False

@@ -442,6 +442,87 @@ def regression_step(predictions, targets):
     )
 ```
 
+### Report metrics that need global statistics
+
+Averaging batch scores can give the wrong answer. For example, two equally
+sized batches with mean squared errors of 0 and 8 have a global root mean
+squared error (RMSE) of 2. Compute the square root after merging the errors.
+
+Use the same `stateful_metrics` declarations in the Recipe's `TorchMetricPlan`
+and the `TorchPolicy` passed to `AlgorithmBuilder.from_torch()`. The following
+example extends an existing regression policy and keeps its scalar reducers.
+The step returns a separate mapping of detached, bounded statistics.
+
+```python
+from dataclasses import replace
+
+from tributo.algorithms import TorchMetricPlan, TorchMetricSpec, TorchStepResult
+from tributo.algorithms.torch_components import mean_squared_error_loss, metric_states
+
+scores = {"rmse": TorchMetricSpec("rmse"), "r2": TorchMetricSpec("r2")}
+
+
+def regression_policy(base_policy):
+    return replace(base_policy, stateful_metrics=scores)
+
+
+def metric_plan(self, context):
+    return TorchMetricPlan({"train_loss": "sum_count"}, stateful_metrics=scores)
+
+
+def regression_step(predictions, targets):
+    return TorchStepResult(
+        outputs={"prediction": predictions},
+        loss=mean_squared_error_loss(predictions, targets),
+        metric_states=metric_states(predictions, targets, scores),
+    )
+```
+
+This example assumes the base policy declares only `train_loss`. If the policy
+also declares scalar metrics, keep them in the plan and return their ordinary
+contributions in `metrics`. Use the same keys and specifications in training
+and validation, even for a batch with zero rows. Core reports each score
+under its declared name for training and adds `val_` or `test_` for a present
+evaluation role. Choose unique names that do not overlap those prefixes,
+the loss, progress attributes or Core evidence.
+
+For classification, pass raw logits and labels using the same shapes as
+the corresponding accuracy helpers. For example:
+
+```python
+from tributo.algorithms import TorchMetricSpec
+
+multiclass_scores = {
+    "precision_0": TorchMetricSpec("precision", num_classes=3, average=0),
+    "macro_f1": TorchMetricSpec("f1", num_classes=3, average="macro"),
+    "weighted_recall": TorchMetricSpec("recall", num_classes=3, average="weighted"),
+}
+binary_scores = {
+    "approx_auc": TorchMetricSpec("roc_auc", thresholds=(0.1, 0.5, 0.9)),
+}
+```
+
+- For precision, recall and F1, use 2 to 256 classes. An integer selects a
+  single zero-based class. A macro average weights each class equally.
+  A weighted average uses the number of actual examples in each class.
+- Binary ROC-AUC uses the trapezoidal approximation from the built-in
+  evaluator. Choose 1 to 256 strictly increasing probability thresholds in
+  [0, 1]. A sigmoid probability equal to the threshold counts as positive.
+  The result depends on the threshold grid.
+- R² requires at least two labels with nonzero variation. ROC-AUC requires
+  both binary classes. Undefined class scores make a macro average undefined.
+  Weighted averages ignore classes with no actual examples. Other undefined
+  scores with positive support make the weighted score undefined.
+
+Core omits undefined scores in periodic reports and raises an error for
+undefined final scores. Periodic training scores cover one epoch. The final
+training score includes all training batches across epochs. Tune objectives,
+optimization direction and reporting frequency remain separate declarations.
+
+These Python hooks work with in-memory tensors under a Core-owned
+`TorchRecipe`. SDK and CLI jobs use the same registered algorithm.
+`RayTorchAdapter` implementations retain their own metric reduction loop.
+
 ## Choose the state coordination strategy
 
 Implement exactly one interface:

@@ -95,6 +95,7 @@ from tributo.algorithms.api.support import (
     DistributedSemantics,
     SupportTier,
 )
+from tributo.algorithms.api.torch_metrics import TorchMetricSpec, TorchMetricState
 from tributo.algorithms.api.torch_runtime import (
     TorchAccumulationWindow,
     TorchBackwardContext,
@@ -219,6 +220,8 @@ __all__ = [
     "TorchMetricPolicy",
     "TorchMetricReductionContext",
     "TorchMetricReductionResult",
+    "TorchMetricSpec",
+    "TorchMetricState",
     "TorchStageRunIdentity",
     "TorchStepLoss",
     "apply_torch_loss_backward",

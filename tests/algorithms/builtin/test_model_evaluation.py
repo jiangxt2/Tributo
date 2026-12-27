@@ -127,3 +127,12 @@ def test_undefined_and_invalid_inputs() -> None:
         MulticlassClassificationEvaluator([0, 1, 2]).update([0], [[0.3, 0.3, 0.3]])
     with pytest.raises(ValueError):
         RegressionEvaluator().update([1], [float("inf")])
+
+
+def test_missing_class_preserves_weighted_and_undefined_macro_scores() -> None:
+    evaluator = MulticlassClassificationEvaluator([0, 1, 2])
+    evaluator.update([0, 1], [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]])
+    report = evaluator.report()
+    for metric in ("precision", "recall", "f1"):
+        assert report["per_class"][2][metric] is None
+        assert report["averages"][metric] == {"macro": None, "weighted": 1.0}

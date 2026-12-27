@@ -9,8 +9,13 @@ from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Any, cast
 
-from tributo._common.immutable import deep_freeze
+from tributo._common.immutable import FrozenDict, deep_freeze
 from tributo.algorithms.api.graph import GraphReadHandle
+from tributo.algorithms.api.torch_metrics import (
+    TorchMetricSpec,
+    TorchMetricState,
+    _metric_specs,
+)
 from tributo.algorithms.api.torch_runtime import (
     TorchCheckpointRef,
     TorchCompositeLossContribution,
@@ -299,6 +304,9 @@ class TorchStepResult:
     loss: TorchStepLoss
     coverage_counts: Mapping[str, int] = field(default_factory=dict)
     metrics: Mapping[str, TorchMetricContribution] = field(default_factory=dict)
+    metric_states: Mapping[str, TorchMetricState] = field(
+        default=FrozenDict(), kw_only=True, repr=False
+    )
 
     def __post_init__(self) -> None:
         if not isinstance(
@@ -328,6 +336,14 @@ class TorchStepResult:
             self, "coverage_counts", MappingProxyType(dict(self.coverage_counts))
         )
         object.__setattr__(self, "metrics", MappingProxyType(dict(self.metrics)))
+        if any(
+            not isinstance(k, str) or not k or not isinstance(v, TorchMetricState)
+            for k, v in self.metric_states.items()
+        ):
+            raise ValueError("TorchStepResult requires typed metric states")
+        object.__setattr__(
+            self, "metric_states", MappingProxyType(dict(self.metric_states))
+        )
 
 
 @PublicAPI(stability="alpha")
@@ -483,12 +499,18 @@ class TorchMetricPlan:
     """Metric names and reducer identities for one Torch Policy."""
 
     reducers: Mapping[str, str]
+    stateful_metrics: Mapping[str, TorchMetricSpec] = field(
+        default=FrozenDict(), kw_only=True, repr=False
+    )
 
     def __post_init__(self) -> None:
         normalized = dict(self.reducers)
         if any(not isinstance(k, str) or not k for k in normalized):
             raise ValueError("TorchMetricPlan reducer names must be non-empty")
         object.__setattr__(self, "reducers", MappingProxyType(normalized))
+        object.__setattr__(
+            self, "stateful_metrics", _metric_specs(self.stateful_metrics, normalized)
+        )
 
 
 @PublicAPI(stability="alpha")

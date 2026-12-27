@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from typing import cast
 
 from tributo.algorithms import (
     TorchArtifactPlan,
@@ -10,6 +11,7 @@ from tributo.algorithms import (
     TorchBatchContext,
     TorchLossContribution,
     TorchMetricPlan,
+    TorchMetricSpec,
     TorchModuleSet,
     TorchOptimizationPlan,
     TorchRecipe,
@@ -51,9 +53,10 @@ class BinaryLinearRecipe(TorchRecipe):
         import torch
 
         del context
-        predictions = modules["model"](batch.positional[0])
+        model = cast(torch.nn.Module, modules["model"])
+        predictions = model(batch.positional[0])
         numerator = torch.nn.functional.binary_cross_entropy_with_logits(
-            predictions, batch.targets.float(), reduction="sum"
+            predictions, cast(torch.Tensor, batch.targets).float(), reduction="sum"
         )
         return TorchStepResult(
             outputs={"prediction": predictions},
@@ -72,7 +75,9 @@ class BinaryLinearRecipe(TorchRecipe):
 
         del context
         return TorchOptimizationPlan(
-            torch.optim.SGD(modules["model"].parameters(), lr=0.1)
+            torch.optim.SGD(
+                cast(torch.nn.Module, modules["model"]).parameters(), lr=0.1
+            )
         )
 
     def metric_plan(self, context: object) -> TorchMetricPlan:
@@ -104,4 +109,69 @@ class BinaryLinearRecipe(TorchRecipe):
         )
 
 
-__all__ = ["BinaryLinearRecipe"]
+class StatefulMetricRecipe(BinaryLinearRecipe):
+    """Keep logits fixed so every global score has a partition-independent oracle."""
+
+    regression = {"r2": TorchMetricSpec("r2"), "rmse": TorchMetricSpec("rmse")}
+    binary = {"auc": TorchMetricSpec("roc_auc", thresholds=(0.5,))}
+    multiclass = {
+        "macro": TorchMetricSpec("f1", 2, "macro"),
+        "weighted": TorchMetricSpec("recall", 2, "weighted"),
+    }
+    scores = regression | binary | multiclass
+
+    def metric_plan(self, context: object) -> TorchMetricPlan:
+        return TorchMetricPlan(
+            super().metric_plan(context).reducers, stateful_metrics=self.scores
+        )
+
+    def build_modules(self, context: object) -> TorchModuleSet:
+        import torch
+
+        modules = super().build_modules(context)
+        model = cast(torch.nn.Linear, modules["model"])
+        with torch.no_grad():
+            model.weight.fill_(1.0)
+            model.bias.zero_()
+        return modules
+
+    def configure_optimizers(
+        self, modules: TorchModuleSet, context: object
+    ) -> TorchOptimizationPlan:
+        import torch
+
+        return TorchOptimizationPlan(
+            torch.optim.SGD(
+                cast(torch.nn.Module, modules["model"]).parameters(), lr=0.0
+            )
+        )
+
+    def training_step(
+        self, modules: TorchModuleSet, batch: TorchBatch, context: object
+    ) -> TorchStepResult:
+        import torch
+
+        from tributo.algorithms.torch_components import (
+            binary_accuracy,
+            binary_cross_entropy_loss,
+            metric_states,
+        )
+
+        model = cast(torch.nn.Module, modules["model"])
+        logits = model(cast(torch.Tensor, batch.positional[0]).float())
+        labels = cast(torch.Tensor, batch.targets).float()
+        return TorchStepResult(
+            outputs={"prediction": logits},
+            loss=binary_cross_entropy_loss(logits, labels),
+            metrics={"accuracy": binary_accuracy(logits, labels)},
+            metric_states={
+                **metric_states(logits, labels, self.regression),
+                **metric_states(logits, labels, self.binary),
+                **metric_states(
+                    torch.cat((-logits, logits), dim=1), labels.long(), self.multiclass
+                ),
+            },
+        )
+
+
+__all__ = ["BinaryLinearRecipe", "StatefulMetricRecipe"]

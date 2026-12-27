@@ -2,13 +2,19 @@
 
 from __future__ import annotations
 
+import pickle
 from dataclasses import replace
 from typing import Any
 
 import pytest
 
 from tests.support.runtime_versions import RAY_VERSION
-from tributo.algorithms import AlgorithmBuilder, TorchRecipe
+from tributo.algorithms import (
+    AlgorithmBuilder,
+    TorchMetricPlan,
+    TorchMetricSpec,
+    TorchRecipe,
+)
 from tributo.algorithms.api import (
     AlgorithmConfigurationError,
     DistributedAlgorithmDescriptor,
@@ -181,3 +187,84 @@ def test_adapter_builder_preserves_policy_backend(backend: str) -> None:
     assert distribution is not None
     assert isinstance(distribution.policy, TorchPolicy)
     assert distribution.policy.backend == backend
+
+
+@pytest.mark.parametrize(
+    "name", ["token", "CheckPoint", "model_PATH", "artifact_uri", "source_locator"]
+)
+def test_stateful_metrics_reject_checkpoint_fields_before_training(name: str) -> None:
+    policy = _descriptor().registration.distribution_spec.policy
+    specs = {name: TorchMetricSpec("rmse")}
+    with pytest.raises(AlgorithmConfigurationError, match="conflicting"):
+        replace(policy, stateful_metrics=specs)
+    with pytest.raises(AlgorithmConfigurationError, match="conflicting"):
+        TorchMetricPlan({"train_loss": "sum_count"}, stateful_metrics=specs)
+
+
+def test_stateful_metrics_are_explicit_and_round_trip_in_policy() -> None:
+    policy = _descriptor().registration.distribution_spec.policy
+    legacy = policy.to_dict()
+    assert "stateful_metrics" not in legacy
+    assert TorchPolicy.from_dict(legacy).to_dict() == legacy
+    specs = {"quality": TorchMetricSpec("roc_auc", thresholds=(0.0, 0.5, 1.0))}
+    updated = replace(policy, stateful_metrics=specs)
+    descriptor = _descriptor(policy=updated)
+    distribution = descriptor.registration.distribution_spec
+    assert distribution.policy == updated
+    assert (
+        type(distribution).from_dict(distribution.to_dict()).digest
+        == distribution.digest
+    )
+    assert TorchPolicy.from_dict(updated.to_dict()) == updated
+    assert pickle.loads(pickle.dumps(updated)) == updated
+    assert pickle.loads(pickle.dumps(policy)) == policy
+    assert updated.digest != policy.digest
+    assert replace(updated, stateful_metrics={}).digest == policy.digest
+    assert (
+        replace(
+            updated,
+            stateful_metrics={"quality": TorchMetricSpec("roc_auc", thresholds=(0.4,))},
+        ).digest
+        != updated.digest
+    )
+    with pytest.raises(AlgorithmConfigurationError, match="Core TorchRecipe"):
+        replace(updated, loop_owner="adapter")
+    with pytest.raises(AlgorithmConfigurationError, match="conflicting"):
+        TorchMetricPlan({"val_quality": "sum_count"}, stateful_metrics=specs)
+    with pytest.raises(AlgorithmConfigurationError, match="conflicting"):
+        replace(policy, stateful_metrics={"train_loss": TorchMetricSpec("rmse")})
+    with pytest.raises(AlgorithmConfigurationError):
+        TorchPolicy.from_dict(
+            {**legacy, "stateful_metrics": {"name": {"kind": "unknown"}}}
+        )
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        pytest.param(
+            {"kind": "precision", "num_classes": 2, "average": 2}, id="invalid-index"
+        ),
+        pytest.param(
+            {"kind": "f1", "num_classes": 2, "average": True}, id="boolean-index"
+        ),
+        pytest.param(
+            {"kind": "recall", "num_classes": 257, "average": "macro"},
+            id="unbounded-classes",
+        ),
+        pytest.param({"kind": "roc_auc", "thresholds": ()}, id="missing-thresholds"),
+        pytest.param(
+            {"kind": "roc_auc", "thresholds": (0.5, 0.5)}, id="duplicate-threshold"
+        ),
+        pytest.param(
+            {"kind": "roc_auc", "thresholds": (float("nan"),)},
+            id="non-finite-threshold",
+        ),
+        pytest.param({"kind": "r2", "thresholds": (0.3,)}, id="unexpected-thresholds"),
+    ],
+)
+def test_metric_declarations_reject_ambiguous_or_unbounded_options(
+    kwargs: dict[str, Any],
+) -> None:
+    with pytest.raises(AlgorithmConfigurationError):
+        TorchMetricSpec(**kwargs)

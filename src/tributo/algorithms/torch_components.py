@@ -6,6 +6,7 @@ import math
 from collections.abc import Mapping
 from typing import TYPE_CHECKING
 
+from tributo.algorithms.api.torch_metrics import TorchMetricSpec, TorchMetricState
 from tributo.algorithms.api.torch_runtime import (
     TorchLossContribution,
     TorchMetricContribution,
@@ -28,6 +29,7 @@ __all__ = [
     "mean_absolute_error_loss",
     "mean_squared_error",
     "mean_squared_error_loss",
+    "metric_states",
     "multiclass_accuracy",
     "multiclass_cross_entropy_loss",
 ]
@@ -364,3 +366,98 @@ def mean_squared_error(
         predictions, targets = _regression_inputs(predictions, targets)
         total = torch.nn.functional.mse_loss(predictions, targets, reduction="sum")
     return TorchMetricContribution(total.item(), predictions.shape[0])
+
+
+def _threshold_counts(
+    logits: torch.Tensor, targets: torch.Tensor, thresholds: tuple[float, ...]
+) -> tuple[float, ...]:
+    import torch
+
+    _check_binary_shapes(logits, targets)
+    if (
+        not logits.is_floating_point()
+        or targets.is_complex()
+        or not logits.isfinite().all()
+        or not ((targets == 0) | (targets == 1)).all()
+    ):
+        raise ValueError("ROC-AUC requires finite logits and binary labels")
+    # One histogram per label avoids allocating a rows-by-thresholds matrix.
+    boundaries = torch.tensor(thresholds, device=logits.device, dtype=torch.float64)
+    bins = torch.bucketize(logits.flatten().double().sigmoid(), boundaries, right=True)
+    width = len(thresholds) + 1
+    counts = torch.bincount(
+        bins + targets.flatten().long() * width, minlength=2 * width
+    ).reshape(2, width)
+    cumulative = counts.cumsum(dim=1)
+    tn, fn = cumulative[:, :-1]
+    fp, tp = cumulative[:, -1:] - cumulative[:, :-1]
+    return tuple(torch.stack((tn, fp, fn, tp), dim=1).flatten().tolist())
+
+
+@PublicAPI(stability="alpha")
+def metric_states(
+    predictions: torch.Tensor,
+    targets: torch.Tensor,
+    specs: Mapping[str, TorchMetricSpec],
+) -> dict[str, TorchMetricState]:
+    """Build detached batch states for a single output of a TorchRecipe.
+
+    Pass raw logits for classification and paired row values for regression.
+    Use matching specs on every worker, including on zero-row batches.
+    The returned mapping belongs in TorchStepResult.metric_states.
+    """
+    import torch
+
+    result: dict[str, TorchMetricState] = {}
+    class_counts: tuple[float, ...] | None = None
+    regression: tuple[float, ...] | None = None
+    with torch.no_grad():
+        for name, spec in specs.items():
+            if spec.num_classes is not None:
+                if predictions.ndim != 2 or predictions.shape[1] != spec.num_classes:
+                    raise ValueError("logit width must match num_classes")
+                if class_counts is None:
+                    indices = _class_indices(predictions, targets)
+                    if not predictions.isfinite().all():
+                        raise ValueError("classification logits must be finite")
+                    selected = predictions.argmax(dim=1)
+                    class_counts = tuple(
+                        torch.stack(
+                            [
+                                torch.bincount(items, minlength=spec.num_classes)
+                                for items in (
+                                    indices[selected == indices],
+                                    selected,
+                                    indices,
+                                )
+                            ],
+                            dim=1,
+                        )
+                        .flatten()
+                        .tolist()
+                    )
+                values = class_counts
+            elif spec.kind == "roc_auc":
+                values = _threshold_counts(predictions, targets, spec.thresholds)
+            else:
+                if regression is None:
+                    if not predictions.is_floating_point():
+                        raise ValueError(
+                            "regression predictions must be floating point"
+                        )
+                    predicted, actual = _regression_inputs(
+                        predictions.double(), targets
+                    )
+                    n = actual.numel()
+                    if n:
+                        variance, mean = torch.var_mean(actual, correction=0)
+                        error = (predicted - actual).square().sum()
+                        regression = (
+                            n,
+                            *torch.stack((error, mean, variance * n)).tolist(),
+                        )
+                    else:
+                        regression = (0, 0, 0, 0)
+                values = regression if spec.kind == "r2" else regression[:2]
+            result[name] = TorchMetricState(spec, values)
+    return result

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -16,6 +17,7 @@ from tributo.algorithms import (
     TorchLossContribution,
     TorchMetricContribution,
     TorchMetricPlan,
+    TorchMetricSpec,
     TorchModuleSet,
     TorchOptimizationPlan,
     TorchRecipe,
@@ -29,6 +31,7 @@ from tributo.algorithms.api import (
     DistributionStrategy,
     ResultPolicy,
 )
+from tributo.algorithms.torch_components import metric_states
 from tributo.integrations.algorithm_runtimes.ray_train_torch import (
     _reduce_metric_totals,
     _tune_reporter_for_stage,
@@ -120,6 +123,26 @@ class DropoutRecipe(BinaryLinearRecipe):
                 "model": torch.nn.Sequential(torch.nn.Dropout(), torch.nn.Linear(2, 1)),
                 "loss": torch.nn.MSELoss(),
             }
+        )
+
+
+class StatefulDropoutRecipe(DropoutRecipe):
+    scores = {"r2": TorchMetricSpec("r2"), "rmse": TorchMetricSpec("rmse")}
+
+    def metric_plan(self, context: TorchRuntimeContext) -> TorchMetricPlan:
+        return TorchMetricPlan(
+            {"train_loss": "sum_count"}, stateful_metrics=self.scores
+        )
+
+    def training_step(
+        self, modules: TorchModuleSet, batch: TorchBatch, context: object
+    ) -> TorchStepResult:
+        result = super().training_step(modules, batch, context)
+        return replace(
+            result,
+            metric_states=metric_states(
+                result.outputs["prediction"], batch.targets, self.scores
+            ),
         )
 
 
@@ -327,9 +350,13 @@ def test_recipe_worker_reports_typed_checkpoint_and_exact_coverage(
     } <= final_files
 
 
+@pytest.mark.parametrize("stateful", [False, True], ids=["legacy", "stateful"])
 def test_recipe_worker_runs_default_validation_in_eval_mode(
     monkeypatch: pytest.MonkeyPatch,
+    stateful: bool,
 ) -> None:
+    epochs = 3 if stateful else 1
+    recipe = StatefulDropoutRecipe if stateful else DropoutRecipe
     batch = {
         "x1": torch.tensor([0.0, 1.0]),
         "x2": torch.tensor([0.0, 1.0]),
@@ -387,16 +414,22 @@ def test_recipe_worker_runs_default_validation_in_eval_mode(
     stage = TorchStageContext(runtime, "train", 0, True, tuple(shards))
     torch_recipe_train_loop_per_worker(
         {
-            "training": {"epochs": 1, "batch_size": 2},
-            "_core_implementation_ref": "tests.algorithms.test_torch_recipe_worker:DropoutRecipe",
+            "training": {"epochs": epochs, "batch_size": 2},
+            "_core_implementation_ref": f"tests.algorithms.test_torch_recipe_worker:{recipe.__name__}",
+            "_core_stateful_metrics": {
+                k: v.to_dict() for k, v in StatefulDropoutRecipe.scores.items()
+            }
+            if stateful
+            else {},
+            "_core_tune_progress_attr": "epoch" if stateful else None,
             "_core_implementation_code_digest": "0" * 64,
             "_core_input_binding_digest": "3" * 64,
             "_core_stage_context": stage.to_dict(),
         }
     )
 
-    assert forward_modes == [(True, True), (False, False), (False, False)]
-    report.assert_called_once()
+    assert forward_modes == [(True, True)] * epochs + [(False, False), (False, False)]
+    assert report.call_count == epochs
     metrics = report.call_args.args[0]
     assert metrics["execution_workers"][0]["input_rows"] == {
         "train": 2,
@@ -406,11 +439,32 @@ def test_recipe_worker_runs_default_validation_in_eval_mode(
     val_targets = torch.tensor([0.0, 2.0]).reshape(-1, 1)
     test_targets = torch.tensor([2.0, 3.0]).reshape(-1, 1)
     assert metrics["val_loss"] == pytest.approx(
-        (predictions[1] - val_targets).square().mean().item()
+        (predictions[-2] - val_targets).square().mean().item()
     )
     assert metrics["test_loss"] == pytest.approx(
-        (predictions[2] - test_targets).square().mean().item()
+        (predictions[-1] - test_targets).square().mean().item()
     )
+    if not stateful:
+        assert "rmse" not in metrics and "r2" not in metrics
+        return
+    targets = batch["label"][:, None].double()
+    for i, call in enumerate(report.call_args_list[:-1]):
+        periodic = call.args[0]
+        assert periodic["epoch"] == i + 1
+        assert "val_rmse" not in periodic
+        residual = (predictions[i] - targets).square().sum().item()
+        assert periodic["r2"] == pytest.approx(1 - residual / 0.5)
+    for prefix, output, expected in (
+        ("", torch.cat(predictions[:epochs]), targets.repeat(epochs, 1)),
+        ("val_", predictions[-2], val_targets.double()),
+        ("test_", predictions[-1], test_targets.double()),
+    ):
+        error = (output - expected).square()
+        variation = (expected - expected.mean()).square().sum()
+        assert metrics[prefix + "rmse"] == pytest.approx(error.mean().sqrt().item())
+        assert metrics[prefix + "r2"] == pytest.approx(
+            1 - (error.sum() / variation).item()
+        )
 
 
 @pytest.mark.parametrize(
@@ -516,6 +570,18 @@ def test_torch_stage_repartitions_only_after_empty_shard_signal(
             # Stop where Runtime hands the successful fit to checkpoint handling.
             raise StageFitComplete
 
+    # A plugin may pass through a key that looks like a worker setting.
+    # Both the first attempt and the retry must use only the policy.
+    from tributo.integrations.algorithm_runtimes import ray_train_torch as runtime
+
+    original_config = runtime._torch_algorithm_context_config
+
+    def delegated_config(current: Any) -> dict[str, object]:
+        config = original_config(current)
+        config["_core_stateful_metrics"] = {"unexpected": {"kind": "rmse"}}
+        return config
+
+    monkeypatch.setattr(runtime, "_torch_algorithm_context_config", delegated_config)
     fit_configs: list[bool] = []
     reports = Mock()
     monkeypatch.setattr(ray.train, "report", reports)
@@ -543,6 +609,7 @@ def test_torch_stage_repartitions_only_after_empty_shard_signal(
     ):
         def fit():
             assert scaling_config.num_workers == 2
+            assert train_loop_config["_core_stateful_metrics"] == {}
             fit_configs.append(
                 train_loop_config.get("_core_rebalance_empty_train", False)
             )
@@ -658,8 +725,22 @@ def test_recipe_worker_replays_ray_retry_from_stage_start(
     assert reports[0]["model_state_digest"] == reports[1]["model_state_digest"]
 
 
+@pytest.mark.parametrize(
+    "recipe,specs",
+    [
+        pytest.param("UnexpectedMetricRecipe", {}, id="scalar-key"),
+        pytest.param("BinaryLinearRecipe", {"r2": {"kind": "r2"}}, id="missing-state"),
+        pytest.param(
+            "StatefulDropoutRecipe",
+            {"r2": {"kind": "rmse"}, "rmse": {"kind": "rmse"}},
+            id="wrong-state-kind",
+        ),
+    ],
+)
 def test_recipe_worker_rejects_metric_plan_drift(
     monkeypatch: pytest.MonkeyPatch,
+    recipe: str,
+    specs: dict[str, dict[str, str]],
 ) -> None:
     data = _Iterator(
         [
@@ -714,9 +795,8 @@ def test_recipe_worker_rejects_metric_plan_drift(
         torch_recipe_train_loop_per_worker(
             {
                 "training": {"epochs": 1, "batch_size": 1},
-                "_core_implementation_ref": (
-                    "tests.algorithms.test_torch_recipe_worker:UnexpectedMetricRecipe"
-                ),
+                "_core_implementation_ref": f"tests.algorithms.test_torch_recipe_worker:{recipe}",
+                "_core_stateful_metrics": specs,
                 "_core_implementation_code_digest": "0" * 64,
                 "_core_input_binding_digest": "3" * 64,
                 "_core_stage_context": stage.to_dict(),

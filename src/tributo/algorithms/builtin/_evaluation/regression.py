@@ -9,6 +9,15 @@ from typing import Any
 from ._common import finite, pairs, require_rows
 
 
+def _r2_score(count: int, squared_error: float, total_variation: float) -> float | None:
+    if count < 2 or total_variation <= 0:
+        return None
+    r2 = 1 - squared_error / total_variation
+    if not math.isfinite(r2):
+        raise ValueError("regression R² is not finite")
+    return r2
+
+
 class RegressionEvaluator:
     """Calculate regression scores without retaining individual predictions."""
 
@@ -44,10 +53,7 @@ class RegressionEvaluator:
     def report(self) -> dict[str, Any]:
         require_rows(self.count)
         mse = self.squared_error / self.count
-        valid_r2 = self.count >= 2 and self.total_variation > 0
-        r2 = 1 - self.squared_error / self.total_variation if valid_r2 else None
-        if r2 is not None and not math.isfinite(r2):
-            raise ValueError("regression R² is not finite")
+        r2 = _r2_score(self.count, self.squared_error, self.total_variation)
         return {
             "schema_version": 1,
             "task": "regression",
@@ -57,6 +63,6 @@ class RegressionEvaluator:
             "rmse": math.sqrt(mse),
             "r2": r2,
             "r2_status": "ok"
-            if valid_r2
+            if r2 is not None
             else "undefined_insufficient_or_constant_labels",
         }

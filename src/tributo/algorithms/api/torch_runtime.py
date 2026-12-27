@@ -25,6 +25,7 @@ from tributo.algorithms.api.errors import (
     AlgorithmExecutionError,
 )
 from tributo.algorithms.api.graph import GraphReadHandle
+from tributo.algorithms.api.torch_metrics import _is_checkpoint_reserved_key
 from tributo.util.annotations import PublicAPI
 
 if TYPE_CHECKING:
@@ -904,19 +905,7 @@ def _report_torch_checkpoint(
                     raise AlgorithmConfigurationError(
                         "Torch checkpoint metric keys must be strings"
                     )
-                key = raw_key.casefold()
-                if key in {
-                    "path",
-                    "uri",
-                    "locator",
-                    "checkpoint",
-                    "credential",
-                    "credentials",
-                    "secret",
-                    "secrets",
-                    "password",
-                    "token",
-                } or key.endswith(("_path", "_uri", "_locator")):
+                if _is_checkpoint_reserved_key(raw_key):
                     raise AlgorithmConfigurationError(
                         f"Torch checkpoint metrics contain a Core-owned field: {path}.{raw_key}"
                     )

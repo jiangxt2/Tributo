@@ -20,6 +20,7 @@ from typing import Any, cast
 from tributo._common.immutable import FrozenDict
 from tributo.algorithms.api.errors import AlgorithmConfigurationError
 from tributo.algorithms.api.graph import GraphInputSpec
+from tributo.algorithms.api.torch_metrics import TorchMetricSpec, _metric_specs
 from tributo.util.annotations import PublicAPI
 
 _REFERENCE = re.compile(
@@ -819,6 +820,9 @@ class TorchPolicy:
     capabilities: tuple[str, ...] = ()
     max_replicated_bytes_per_worker: int | None = None
     graph_input: GraphInputSpec | None = None
+    stateful_metrics: Mapping[str, TorchMetricSpec] = field(
+        default=FrozenDict(), kw_only=True, repr=False
+    )
 
     def __post_init__(self) -> None:
         if self.torch_runtime_api_version != 1:
@@ -980,6 +984,15 @@ class TorchPolicy:
             )
         object.__setattr__(self, "dataset_routing", routes)
         object.__setattr__(self, "metric_reducers", FrozenDict(metric_reducers))
+        if self.stateful_metrics and self.loop_owner != "core_recipe":
+            raise AlgorithmConfigurationError(
+                "Stateful metrics require a Core TorchRecipe"
+            )
+        object.__setattr__(
+            self,
+            "stateful_metrics",
+            _metric_specs(self.stateful_metrics, metric_reducers),
+        )
         object.__setattr__(self, "capabilities", tuple(sorted(set(self.capabilities))))
 
     def to_dict(self) -> dict[str, Any]:
@@ -1008,6 +1021,11 @@ class TorchPolicy:
         }
         if self.graph_input is not None:
             payload["graph_input"] = self.graph_input.to_dict()
+        if self.stateful_metrics:
+            payload["stateful_metrics"] = {
+                name: spec.to_dict()
+                for name, spec in sorted(self.stateful_metrics.items())
+            }
         return payload
 
     @property
@@ -1090,6 +1108,12 @@ class TorchPolicy:
                 execution_plan=execution_plan,
                 state_layout=value["state_layout"],
                 metric_reducers=metric_reducers,
+                stateful_metrics={
+                    name: TorchMetricSpec(**dict(_mapping(spec, "metric spec")))
+                    for name, spec in _mapping(
+                        value.get("stateful_metrics", {}), "stateful_metrics"
+                    ).items()
+                },
                 backend=value.get("backend", "auto"),
                 checkpoint_owner_rank=value.get("checkpoint_owner_rank", 0),
                 resume_supported=value.get("resume_supported", False),

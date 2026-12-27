@@ -825,6 +825,13 @@ def test_intermediate_report_uses_objective_and_actual_progress(
         None, [{"train_loss": 0.2, "epoch": 1, **torch_training}], None
     )
     assert forwarded[-1] == {"train_loss": 0.2, "epoch": 1}
+    stateful_callback = _IntermediateReportCallback("r2", "epoch")
+    stateful_callback.after_report(None, [{"epoch": 1, **torch_training}], None)
+    assert forwarded[-1] == {"train_loss": 0.2, "epoch": 1}
+    stateful_callback.after_report(
+        None, [{"r2": -0.5, "rmse": 1.2, "epoch": 2, **torch_training}], None
+    )
+    assert forwarded.pop() == {"r2": -0.5, "epoch": 2}
     validation_callback = _IntermediateReportCallback("val_loss", "epoch")
     validation_callback.after_report(
         None, [{"train_loss": 0.1, "epoch": 2, **torch_training}], None
