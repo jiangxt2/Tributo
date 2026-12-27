@@ -955,8 +955,8 @@ def test_split_without_id_and_csv_formula():
     assert _cell([1, 2]) == "[1, 2]"
 
 
-@pytest.mark.asyncio
-async def test_split_lineage_survives_rename_and_rejects_mixing(workspace, tmp_path):
+@pytest_asyncio.fixture
+async def saved_splits(workspace, tmp_path):
     from tributo_server.dataset_split import fingerprint
 
     client, store, plan, profile, _ = workspace
@@ -989,6 +989,49 @@ async def test_split_lineage_survives_rename_and_rejects_mixing(workspace, tmp_p
         )
         return store.save("dataset_plan", record)
 
+    return original, split
+
+
+@pytest.mark.asyncio
+async def test_direct_training_inputs_cannot_rebind_saved_split_files(
+    workspace, saved_splits, tmp_path
+):
+    client, _, plan, profile, _ = workspace
+    original, split = saved_splits
+    connection = split("test")["definition"]["connection"]
+    folder = tmp_path / connection["resource"]
+    body = training(profile, original["revision"])
+
+    def direct(path):
+        return {
+            "ingestion": {
+                "engine": "tributo.ray_data",
+                "source": {"type": "parquet", "path": path},
+            }
+        }
+
+    for source in (
+        {"connection": connection},
+        direct(str(folder / "data.parquet")),
+        direct(folder.as_uri()),
+    ):
+        body["sdk_inputs"]["train"] = {"features": plan["features"], **source}
+        for route in ("/runs/validate", "/runs"):
+            response = await client.post(ROOT + route, json=body)
+            assert response.status_code == 422 and "split revision" in response.text
+    body["sdk_inputs"]["train"] = {
+        "features": plan["features"],
+        "connection": plan["connection"],
+    }
+    assert (await client.post(ROOT + "/runs/validate", json=body)).is_success
+
+
+@pytest.mark.asyncio
+async def test_split_lineage_survives_rename_and_rejects_mixing(
+    workspace, saved_splits, tmp_path
+):
+    client, _, _, profile, _ = workspace
+    original, split = saved_splits
     train, validation, test = map(split, ("train", "validation", "test"))
     data = training(profile, str(train["revision"]))
     data["sdk_inputs"]["validation"] = {

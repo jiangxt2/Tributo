@@ -24,7 +24,13 @@ from . import catalog
 from .analytics import dataset_names, effective_parameters, training_summaries
 from .bindings import validate_binding, validate_sdk_inputs
 from .connections import Selection, resolve_selection
-from .dataset_library import DatasetRole, check_fields, check_types, resolve_dataset
+from .dataset_library import (
+    DatasetRole,
+    check_fields,
+    check_types,
+    require_split_revision,
+    resolve_dataset,
+)
 from .model_api import validate_model_destination
 from .monitoring import attempt_logs, metric_history, recorded_points, recorded_series
 from .platform_probe import ProbeClient, local_result_cluster
@@ -283,6 +289,7 @@ def training_routes(
             for role, item in sorted(
                 body.sdk_inputs.items(), key=lambda pair: pair[0] != "train"
             ):
+                split = None
                 if isinstance(item, (ConnectedInput, DatasetRole)):
                     if isinstance(item, DatasetRole):
                         row, ingestion, ref = resolve_dataset(
@@ -352,6 +359,10 @@ def training_routes(
                         credential_refs[role] = ref
                 else:
                     sdk_inputs[role] = item
+                if not split:
+                    require_split_revision(
+                        deployment, sdk_inputs[role].ingestion.source
+                    )
             if preprocessing and any(
                 x.features != sdk_inputs["train"].features for x in sdk_inputs.values()
             ):

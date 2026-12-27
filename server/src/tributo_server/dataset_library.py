@@ -4,6 +4,7 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated
+from urllib.parse import unquote, urlsplit
 from uuid import UUID
 
 from fastapi import APIRouter, Query
@@ -90,6 +91,31 @@ def _inspect(store, deployment, plan, preview=False):
 def _authorize(choice, manual):
     if not manual and not choice.managed:
         raise PlatformError("Select a deployment-owned connection.", 403)
+
+
+def require_split_revision(deployment: Deployment, source) -> None:
+    """A direct file reference must not discard a Studio split's role."""
+    if not deployment.prediction_output:
+        return
+    value = getattr(source, "path", None) or getattr(source, "uri", None)
+    if not isinstance(value, str):
+        return
+    try:
+        uri = urlsplit(value)
+        if uri.scheme not in ("", "file", "local"):
+            return
+        path = Path(unquote(uri.path) if uri.scheme else value).resolve()
+    except (OSError, RuntimeError, ValueError):
+        raise PlatformError("Check the local input path.", 422) from None
+    workspace = deployment.prediction_output.parent
+    if path.is_relative_to(workspace):
+        folder = next(iter(path.relative_to(workspace).parts), "")
+        if (
+            folder.startswith("split-")
+            and len(folder) == 38
+            and all(c in "0123456789abcdef" for c in folder[6:])
+        ):
+            raise PlatformError("Use the original Studio split revision.", 422)
 
 
 def resolve_dataset(store, deployment, revision, *, manual):
@@ -229,18 +255,8 @@ def dataset_routes(
             entity = previous["id"]
             version = previous["version"] + 1
         details, ingestion, _ = _inspect(store, deployment, plan)
-        if not split and details["kind"] == "local" and deployment.prediction_output:
-            # Copying a reserved workspace file cannot discard its holdout role.
-            workspace = deployment.prediction_output.parent
-            path = Path(ingestion.source.path)
-            if path.is_relative_to(workspace):
-                folder = next(iter(path.relative_to(workspace).parts), "")
-                if (
-                    folder.startswith("split-")
-                    and len(folder) == 38
-                    and all(c in "0123456789abcdef" for c in folder[6:])
-                ):
-                    raise PlatformError("Use the original Studio split revision.", 422)
+        if not split and details["kind"] == "local":
+            require_split_revision(deployment, ingestion.source)
         definition = plan.model_dump(mode="json", exclude_none=True)
         if plan.connection.snapshot_id is not None:
             definition["connection"]["snapshot_id"] = str(plan.connection.snapshot_id)
