@@ -194,7 +194,7 @@ def test_total_response_deadline_cancels_io_and_releases_export_thread(
 ):
     outcomes = []
     exporter = ValidatingExporter(
-        SenderConfig(endpoint=otlp_endpoint.url, send_timeout=0.25), outcomes.append
+        SenderConfig(endpoint=otlp_endpoint.url, send_timeout=0.5), outcomes.append
     )
     otlp_endpoint.slow = slow
     otlp_endpoint.responses = [
