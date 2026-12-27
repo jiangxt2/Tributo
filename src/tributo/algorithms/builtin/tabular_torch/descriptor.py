@@ -35,7 +35,12 @@ from tributo.algorithms.builtin.tabular_torch.contracts import (
     PUTorchBundleOutputValidator,
     TabularTorchConfigValidator,
 )
-from tributo.algorithms.builtin.tabular_torch.recipe import DNNRecipe, PURecipe
+from tributo.algorithms.builtin.tabular_torch.recipe import (
+    DNNRecipe,
+    DNNRegressionRecipe,
+    PURecipe,
+    _BaseDenseRecipe,
+)
 from tributo.training.algorithm_spec import (
     AlgorithmSpec,
     Capability,
@@ -110,7 +115,9 @@ def _spec(
         resource_hints=ResourceHints(gpu_required=False),
         extras_group=name,
         problem_types=(
-            (ProblemType.PU_LEARNING,) if pu else (ProblemType.BINARY_CLASSIFICATION,)
+            (ProblemType.PU_LEARNING,)
+            if pu
+            else (ProblemType.BINARY_CLASSIFICATION, ProblemType.REGRESSION)
         ),
         data_loading=DataLoadingMode.CANONICAL_TRAINER,
         learning_paradigm="positive_unlabeled" if pu else "supervised",
@@ -129,7 +136,7 @@ def _spec(
     )
 
 
-def _policy(recipe: type[DNNRecipe] | type[PURecipe]) -> TorchPolicy:
+def _policy(recipe: type[_BaseDenseRecipe]) -> TorchPolicy:
     pu = recipe is PURecipe
     routes = (
         TorchDatasetRoute("train", "split_exact", True, 1, 1, "reject"),
@@ -192,13 +199,19 @@ _ENVIRONMENT = EnvironmentSpec(
 
 
 def _descriptor(
-    name: str, recipe: type[DNNRecipe] | type[PURecipe]
+    name: str, recipe: type[_BaseDenseRecipe]
 ) -> DistributedAlgorithmDescriptor:
     pu = recipe is PURecipe
+    regression = recipe is DNNRegressionRecipe
     contracts = _contracts(name, pu=pu)
+    # Both DNN implementations share one algorithm spec and select their own policy.
+    quality_metric = PURecipe.quality_metric if pu else DNNRecipe.quality_metric
+    implementation_id = f"tributo.official.tabular_torch.{name}"
     return AlgorithmBuilder.from_torch(
-        spec=_spec(name, recipe.quality_metric, contracts, pu=pu),
-        implementation_id=f"tributo.official.tabular_torch.{name}",
+        spec=_spec(name, quality_metric, contracts, pu=pu),
+        implementation_id=f"{implementation_id}.regression"
+        if regression
+        else implementation_id,
         implementation_version="2.0.0",
         recipe=f"{recipe.__module__}:{recipe.__name__}",
         environment=_ENVIRONMENT,
@@ -209,11 +222,11 @@ def _descriptor(
         package_name=_PACKAGE,
         package_version=_VERSION,
         tributo_version_spec=">=1.1",
-        stability="stable",
-        tested=True,
-        supported=True,
-        validated_execution_profiles=(ExecutionProfile.CLUSTER,),
-        limitations=("scoped_stable_profile",),
+        stability="alpha" if regression else "stable",
+        tested=not regression,
+        supported=not regression,
+        validated_execution_profiles=() if regression else (ExecutionProfile.CLUSTER,),
+        limitations=() if regression else ("scoped_stable_profile",),
         policy=_policy(recipe),
         code_digest=_code_digest("recipe.py"),
         contract_bindings=contracts,
@@ -222,11 +235,12 @@ def _descriptor(
         if pu
         else ("model", "optimizer", "training"),
         descriptor_api_version=2,
-        is_default=True,
+        is_default=not regression,
     )
 
 
 DNN_DESCRIPTOR = _descriptor("dnn", DNNRecipe)
+DNN_REGRESSION_DESCRIPTOR = _descriptor("dnn", DNNRegressionRecipe)
 PU_DESCRIPTOR = _descriptor("pu", PURecipe)
 
-__all__ = ["DNN_DESCRIPTOR", "PU_DESCRIPTOR"]
+__all__ = ["DNN_DESCRIPTOR", "DNN_REGRESSION_DESCRIPTOR", "PU_DESCRIPTOR"]

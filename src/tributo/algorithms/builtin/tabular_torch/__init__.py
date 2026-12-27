@@ -6,11 +6,16 @@ from typing import Any
 
 from tributo.algorithms.builtin.tabular_torch.descriptor import (
     DNN_DESCRIPTOR,
+    DNN_REGRESSION_DESCRIPTOR,
     PU_DESCRIPTOR,
 )
 
 _LAZY_EXPORTS = {
     "DNNRecipe": ("tributo.algorithms.builtin.tabular_torch.recipe", "DNNRecipe"),
+    "DNNRegressionRecipe": (
+        "tributo.algorithms.builtin.tabular_torch.recipe",
+        "DNNRegressionRecipe",
+    ),
     "PURecipe": ("tributo.algorithms.builtin.tabular_torch.recipe", "PURecipe"),
     "PUGlobalLossReducer": (
         "tributo.algorithms.builtin.tabular_torch.pu_reducer",
@@ -40,7 +45,9 @@ def __getattr__(name: str) -> Any:
 
 __all__ = [
     "DNN_DESCRIPTOR",
+    "DNN_REGRESSION_DESCRIPTOR",
     "DNNRecipe",
+    "DNNRegressionRecipe",
     "PU_DESCRIPTOR",
     "PURecipe",
     "PUGlobalLossReducer",

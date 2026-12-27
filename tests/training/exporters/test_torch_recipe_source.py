@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 from contextlib import contextmanager
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -105,6 +106,11 @@ class BinaryLinearRecipe(TorchRecipe):
         )
 
 
+class RegressionLinearRecipe(BinaryLinearRecipe):
+    def artifact_plan(self, context):
+        return replace(super().artifact_plan(context), task_type="regression")
+
+
 class AdapterExportFixture(RayTorchAdapter):
     """Minimal Adapter proving Core attaches its typed Artifact Plan."""
 
@@ -137,6 +143,7 @@ class AdapterExportFixture(RayTorchAdapter):
             )
         return TorchArtifactPlan(
             source_kind="torch_module",
+            task_type=context.stage.runtime.algorithm_config.get("task_type"),
             input_signature=(
                 {"name": "features", "dtype": "float32", "shape": ("batch", 2)},
             ),
@@ -157,6 +164,7 @@ class AdapterExportFixture(RayTorchAdapter):
         yield ExportSource(
             source_kind="torch_module",
             model_object=torch.nn.Linear(2, 1),
+            metadata={"task_type": "regression"},
             sample_inputs={"features": torch.zeros((1, 2))},
         )
 
@@ -261,6 +269,8 @@ def test_recipe_source_reconstructs_model_and_checkpoint_contract(
         assert isinstance(source.model_object, torch.nn.Module)
         assert source.source_kind == "torch_module"
         assert source.architecture_id == "example.binary"
+        assert "task_type" not in source.metadata
+        assert "task_type" not in source.metadata["artifact_plan"]
         assert source.metadata["artifact_plan"]["roles"] == {"inference": "onnx-model"}
 
 
@@ -291,13 +301,30 @@ def test_recipe_source_rejects_input_binding_digest_drift(
             pass
 
 
-def test_recipe_source_uses_existing_onnx_bundle_pipeline(tmp_path: Path) -> None:
+def test_artifact_plan_rejects_empty_task_type() -> None:
+    with pytest.raises(ValueError, match="task_type"):
+        replace(BinaryLinearRecipe().artifact_plan(None), task_type=" ")
+
+
+@pytest.mark.parametrize("regression", [False, True], ids=["legacy", "regression"])
+def test_recipe_source_uses_existing_onnx_bundle_pipeline(
+    tmp_path: Path, regression: bool
+) -> None:
     checkpoint_dir = tmp_path / "checkpoint"
     checkpoint_dir.mkdir()
     bundle_dir = tmp_path / "bundle"
     provider = RayTorchSourceProvider()
 
-    with provider.open_source(_checkpoint(checkpoint_dir), _options()) as source:
+    options = _options()
+    if regression:
+        options = options.model_copy(
+            update={
+                "implementation_ref": "tests.training.exporters.test_torch_recipe_source:RegressionLinearRecipe"
+            }
+        )
+    with provider.open_source(_checkpoint(checkpoint_dir), options) as source:
+        if regression:
+            assert source.checkpoint_contract.task_type == "regression"
         result = BundleExportService().export_bundle(
             source,
             BundleOutputConfig(
@@ -317,6 +344,10 @@ def test_recipe_source_uses_existing_onnx_bundle_pipeline(tmp_path: Path) -> Non
 
     assert result.status == "succeeded"
     assert (Path(result.canonical_uri) / "manifest.json").is_file()
+    manifest = json.loads((Path(result.canonical_uri) / "manifest.json").read_text())
+    assert manifest["source_info"].get("task_type") == (
+        "regression" if regression else None
+    )
     assert any(artifact.format == "onnx" for artifact in result.artifacts)
 
 
@@ -403,3 +434,15 @@ def test_adapter_source_provider_attaches_typed_artifact_plan(tmp_path: Path) ->
 
     with provider.open_source(_adapter_checkpoint(tmp_path), options) as source:
         assert source.metadata["artifact_plan"]["roles"] == {"inference": "model"}
+        assert source.metadata["task_type"] == "regression"
+
+    def with_task(task: str) -> TorchSourceOptions:
+        return options.model_copy(
+            update={"algorithm_config": {**options.algorithm_config, "task_type": task}}
+        )
+
+    with provider.open_source(tmp_path, with_task("regression")) as source:
+        assert source.checkpoint_contract.task_type == "regression"
+    with pytest.raises(AlgorithmConfigurationError, match="task conflicts"):
+        with provider.open_source(tmp_path, with_task("classification")):
+            pytest.fail("Conflicting tasks must be rejected before export")

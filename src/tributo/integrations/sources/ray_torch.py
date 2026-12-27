@@ -94,7 +94,9 @@ def _checkpoint_contract_from_artifact_plan(
         for target in targets
         if isinstance(target, Mapping) and isinstance(target.get("name"), str)
     )
-    configured_task = options.algorithm_config.get("task_type")
+    configured_task = artifact_payload.get(
+        "task_type", options.algorithm_config.get("task_type")
+    )
     task_type = (
         configured_task
         if isinstance(configured_task, str) and configured_task
@@ -258,6 +260,14 @@ def _open_source(
                     )
                 metadata = dict(source.metadata)
                 metadata["artifact_plan"] = artifact_payload
+                if artifact_plan.task_type is not None:
+                    if (
+                        metadata.setdefault("task_type", artifact_plan.task_type)
+                        != artifact_plan.task_type
+                    ):
+                        raise AlgorithmConfigurationError(
+                            "Adapter export task conflicts with artifact plan"
+                        )
                 checkpoint_contract = _checkpoint_contract_from_artifact_plan(
                     artifact_payload,
                     descriptor,
@@ -506,6 +516,11 @@ def _export_source(
             "framework": "pytorch",
             "torch_runtime_api_version": 1,
             "artifact_plan": artifact_payload,
+            **(
+                {"task_type": checkpoint_contract.task_type}
+                if "task_type" in artifact_payload
+                else {}
+            ),
             "metrics": metrics,
         },
         source_fingerprint=_sha256_file(root / "model.pt"),

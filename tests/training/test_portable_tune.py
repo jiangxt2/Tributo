@@ -49,6 +49,7 @@ from tributo.algorithms.builtin.classical import (
 from tributo.algorithms.builtin.lightgbm.lightgbm_descriptor import LIGHTGBM_DESCRIPTOR
 from tributo.algorithms.builtin.tabular_torch.descriptor import (
     DNN_DESCRIPTOR,
+    DNN_REGRESSION_DESCRIPTOR,
     PU_DESCRIPTOR,
 )
 from tributo.algorithms.builtin.xgboost.descriptor import XGBOOST_DESCRIPTOR
@@ -1324,10 +1325,17 @@ def test_builtin_tune_accepts_missing_training_section(
 
 
 @pytest.mark.parametrize(
-    "descriptor", (DNN_DESCRIPTOR, PU_DESCRIPTOR), ids=("dnn", "pu")
+    "descriptor, explicit",
+    [
+        pytest.param(DNN_DESCRIPTOR, False, id="dnn"),
+        pytest.param(DNN_REGRESSION_DESCRIPTOR, False, id="dnn-regression"),
+        pytest.param(DNN_REGRESSION_DESCRIPTOR, True, id="dnn-regression-explicit"),
+        pytest.param(PU_DESCRIPTOR, False, id="pu"),
+    ],
 )
 def test_single_worker_fit_only_tune_is_accepted(
     descriptor: DistributedAlgorithmDescriptor,
+    explicit: bool,
     tmp_path: Path,
 ) -> None:
     resolver = IngestionInputResolver()
@@ -1347,9 +1355,12 @@ def test_single_worker_fit_only_tune_is_accepted(
     config: dict[str, object] = {"output": {"bundle_uri": str(tmp_path / "bundle")}}
     if descriptor.name == "pu":
         config["loss"] = {"type": "nnpu", "class_prior": 0.25}
+    expected_id = descriptor.registration.implementation.implementation_id
+    requested_id = expected_id if explicit else None
     request = ExecutionRequest(
         algorithm_request=AlgorithmRequest(
             algorithm=descriptor.name,
+            implementation_id=requested_id,
             operation=AlgorithmOperation.FIT,
             input_binding=InputBinding(
                 name="train",
@@ -1364,7 +1375,7 @@ def test_single_worker_fit_only_tune_is_accepted(
         worker_count=1,
     )
     resolution_context = InputResolutionContext(values=values)
-    PortableTuneRunner(
+    runner = PortableTuneRunner(
         descriptor,
         request,
         tune.TuneConfig(metric="train_loss", mode="min"),
@@ -1373,10 +1384,21 @@ def test_single_worker_fit_only_tune_is_accepted(
         resolution_context,
     )
     registry = AlgorithmRegistrationRegistry()
-    registry.register(descriptor.registration)
+    registry.register_many(
+        (
+            DNN_DESCRIPTOR.registration,
+            DNN_REGRESSION_DESCRIPTOR.registration,
+            PU_DESCRIPTOR.registration,
+        )
+    )
     planner = AlgorithmPlanner(registry, {resolver.resolver_id: resolver})
 
-    plan = planner.plan(request, resolution_context, fit_only=True)
+    trial = _trial_request(
+        runner._request, {}, checkpoint_dir=str(tmp_path / "checkpoint")
+    )
+    plan = planner.plan(trial, resolution_context, fit_only=True)
+    assert plan.implementation.implementation_id == expected_id
+    assert request.algorithm_request.implementation_id == requested_id
     assert plan.runtime.worker_count == 1
     assert plan.distribution_spec is not None
     assert plan.distribution_spec.result_policy is ResultPolicy.FIT_ONLY
@@ -1385,7 +1407,27 @@ def test_single_worker_fit_only_tune_is_accepted(
     plan.validate_integrity()
 
     with pytest.raises(AlgorithmConfigurationError, match="1 worker"):
-        planner.plan(request, resolution_context)
+        planner.plan(trial, resolution_context)
+
+
+def test_tune_rejects_request_for_a_different_dnn_implementation() -> None:
+    request = ExecutionRequest(
+        algorithm_request=replace(
+            request_for("dnn", AlgorithmOperation.FIT),
+            implementation_id=DNN_DESCRIPTOR.registration.implementation.implementation_id,
+        ),
+        profile=ExecutionProfile.CLUSTER,
+        worker_count=1,
+    )
+    with pytest.raises(JobConfigurationError, match="implementation_id"):
+        PortableTuneRunner(
+            DNN_REGRESSION_DESCRIPTOR,
+            request,
+            tune.TuneConfig(metric="train_loss", mode="min"),
+            {},
+            InputExecutionContext({}),
+            InputResolutionContext({}),
+        )
 
 
 def test_single_worker_fit_only_requires_an_explicit_declaration() -> None:
@@ -1555,6 +1597,9 @@ def test_declared_tune_objectives_validate_before_trial() -> None:
     ("descriptor", "metric", "mode"),
     [
         pytest.param(DNN_DESCRIPTOR, "val_loss", "min", id="dnn-loss"),
+        pytest.param(
+            DNN_REGRESSION_DESCRIPTOR, "val_loss", "min", id="regression-loss"
+        ),
         pytest.param(PU_DESCRIPTOR, "val_loss", "min", id="pu-loss"),
         pytest.param(DNN_DESCRIPTOR, "val_accuracy", "max", id="dnn-quality"),
         pytest.param(
@@ -1596,6 +1641,27 @@ def test_torch_tune_accepts_validation_metric_with_val_binding(
         InputResolutionContext({}),
         progress_attr="epoch",
     )
+
+
+def test_dnn_regression_tune_uses_loss_and_rejects_classification_metrics() -> None:
+    from tributo.training.portable_tune import resolve_tune_objective
+
+    descriptor = DNN_REGRESSION_DESCRIPTOR
+    request = ExecutionRequest(
+        algorithm_request=replace(
+            request_for("dnn", AlgorithmOperation.FIT),
+            implementation_id=descriptor.registration.implementation.implementation_id,
+        ),
+        profile=ExecutionProfile.LOCAL,
+        worker_count=1,
+    )
+    assert resolve_tune_objective(descriptor, request, None, None) == (
+        "train_loss",
+        "min",
+    )
+    for name in ("accuracy", "val_accuracy"):
+        with pytest.raises(JobConfigurationError, match="not reported"):
+            resolve_tune_objective(descriptor, request, name, None)
 
 
 def test_torch_tune_accepts_training_objective_with_required_role() -> None:

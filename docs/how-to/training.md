@@ -205,10 +205,25 @@ configuration, metrics, and worker receipt in `dnn/training-result.json`. The pr
 step reads the ONNX Bundle, binds the `features` tensor, and writes 128 scores
 to `dnn/predictions/`.
 
+## Predict a continuous target with DNN
+
+The default `dnn` implementation performs binary classification. For single-target
+regression, keep `"algorithm": "dnn"` and set the top-level `implementation_id`
+to `tributo.official.tabular_torch.dnn.regression` in the execution JSON.
+Use the same selection in the SDK and in `tributo algo run --config`.
+Check `tributo algo info dnn` for the regression implementation before running
+the job. The binary example above uses a release that predates this option.
+
+Bind one finite numeric target per row. The model minimizes mean squared error
+and reports `mae` in the target's units. A `val` binding adds `val_loss` and
+`val_mae`. The ONNX Bundle declares `regression` as its task type. Read the
+single `output` value for each row directly, including negative values and
+values above one.
+
 (stable-dnn-and-pu-cpu-training)=
 ## Validated DNN and PU CPU training
 
-The validated profile covers `tributo algo run` with `dnn` and `pu`, operation
+The validated profile covers `tributo algo run` with binary `dnn` and `pu`, operation
 `fit`, profile `cluster`, and `worker_count=2`. Formal DNN and PU fits reject a
 single worker during planning because distributed result validation requires
 two workers. Existing single-worker `fit_only` Tune trials remain supported.

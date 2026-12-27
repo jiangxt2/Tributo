@@ -182,7 +182,9 @@ configuration reports. XGBoost Tune keeps `model.objective`,
 trials. XGBoost validation objectives require a
 `validation` input binding. Use an independent evaluation dataset to assess
 generalization. With a `val` input binding, DNN supports `val_loss` and
-`val_accuracy`. PU supports `val_loss` and `val_observed_positive_recall`.
+`val_accuracy` for binary classification. For single-target DNN regression,
+minimize `train_loss` or, with a `val` binding, `val_loss`. PU supports
+`val_loss` and `val_observed_positive_recall`.
 X-Learner's cross-fitted `oof-auuc` and optional `oof-qini` measure
 uplift ranking and require defined normalization. Tune reverses the sign of
 `oof-auuc` when full-cohort gain is negative so a greater gain area ranks

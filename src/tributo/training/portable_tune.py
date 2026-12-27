@@ -36,6 +36,7 @@ from tributo.algorithms.api import (
     ExecutionRequest,
     FrameworkNativePolicy,
     ResolvedAlgorithmPlan,
+    TorchPolicy,
 )
 from tributo.algorithms.spi import InputExecutionContext, InputResolutionContext
 from tributo.exceptions import JobConfigurationError, JobExecutionError
@@ -284,6 +285,22 @@ def resolve_tune_objective(
     if objective is not None:
         role = objective.required_role
         default_mode = objective.mode
+        # Implementations share an AlgorithmSpec, but a Recipe can only report
+        # the losses and metrics declared by its own policy.
+        distribution = descriptor.registration.distribution_spec
+        policy = distribution.policy if distribution is not None else None
+        if isinstance(policy, TorchPolicy) and policy.loop_owner == "core_recipe":
+            reported = set(policy.metric_reducers) | set(
+                getattr(policy, "stateful_metrics", {})
+            )
+            split, _, base = selected.partition("_")
+            is_evaluation = split in {"val", "test"} and (
+                base == "loss" or (base != "train_loss" and base in reported)
+            )
+            if selected not in reported and not is_evaluation:
+                raise JobConfigurationError(
+                    f"Tune objective {selected!r} is not reported by the selected Torch Recipe"
+                )
     else:
         native_role, _, native_name = selected.partition("-")
         value: object = effective_config
@@ -390,6 +407,13 @@ class PortableTuneRunner:
             raise JobConfigurationError(
                 "portable Tune descriptor and request algorithm identities differ"
             )
+        implementation_id = descriptor.registration.implementation.implementation_id
+        requested_id = request.algorithm_request.implementation_id
+        if requested_id is not None and requested_id != implementation_id:
+            raise JobConfigurationError(
+                f"portable Tune request implementation_id {requested_id!r} "
+                f"conflicts with descriptor {implementation_id!r}"
+            )
         if Capability.TUNABLE not in descriptor.registration.spec.capabilities:
             raise JobConfigurationError(
                 f"Algorithm {descriptor.name!r} does not declare Capability.TUNABLE"
@@ -427,6 +451,7 @@ class PortableTuneRunner:
             request,
             algorithm_request=replace(
                 request.algorithm_request,
+                implementation_id=implementation_id,
                 algorithm_config=effective_config,
             ),
         )

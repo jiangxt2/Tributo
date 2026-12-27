@@ -22,10 +22,13 @@ from tributo.algorithms import (
     TorchStageRunIdentity,
     TorchStepContext,
 )
+from tributo.algorithms.api import AlgorithmOperation
 from tributo.algorithms.builtin.tabular_torch import (
     DNN_DESCRIPTOR,
+    DNN_REGRESSION_DESCRIPTOR,
     PU_DESCRIPTOR,
     DNNRecipe,
+    DNNRegressionRecipe,
     PURecipe,
 )
 from tributo.algorithms.builtin.tabular_torch.contracts import (
@@ -37,6 +40,8 @@ from tributo.algorithms.builtin.tabular_torch.pu_reducer import (
     PUGlobalLossReducer,
     PURiskReducerPlan,
 )
+from tributo.algorithms.core import AlgorithmRegistrationRegistry
+from tributo.algorithms.spi import TorchArtifactContext
 
 
 def _context(
@@ -80,7 +85,9 @@ def _batch() -> dict[str, torch.Tensor]:
     }
 
 
-@pytest.mark.parametrize("descriptor", [DNN_DESCRIPTOR, PU_DESCRIPTOR])
+@pytest.mark.parametrize(
+    "descriptor", [DNN_DESCRIPTOR, DNN_REGRESSION_DESCRIPTOR, PU_DESCRIPTOR]
+)
 def test_descriptor_uses_unified_torch_runtime(descriptor: object) -> None:
     registration = descriptor.registration
     assert (
@@ -94,6 +101,76 @@ def test_descriptor_uses_unified_torch_runtime(descriptor: object) -> None:
         for binding in registration.contract_bindings.to_dict().values()
         if binding
     )
+
+
+def test_dnn_regression_requires_explicit_selection() -> None:
+    registry = AlgorithmRegistrationRegistry()
+    binary = DNN_DESCRIPTOR.registration
+    regression = DNN_REGRESSION_DESCRIPTOR.registration
+    registry.register_many((regression, binary))
+    assert (
+        registry.resolve(
+            algorithm="dnn", operation=AlgorithmOperation.FIT, implementation_id=None
+        )
+        == binary
+    )
+    assert (
+        registry.resolve(
+            algorithm="dnn",
+            operation=AlgorithmOperation.FIT,
+            implementation_id="tributo.official.tabular_torch.dnn.regression",
+        )
+        == regression
+    )
+    assert not DNN_REGRESSION_DESCRIPTOR.validated_execution_profiles
+
+
+def test_dnn_regression_preserves_raw_predictions_and_uses_mse_and_mae() -> None:
+    recipe = DNNRegressionRecipe()
+    build, batch_context, step = _context(
+        DNN_REGRESSION_DESCRIPTOR, {"model": {"input_features": 2, "hidden_units": [1]}}
+    )
+    modules = recipe.build_modules(build)
+    model = modules["model"]
+    with torch.no_grad():
+        model[0].weight.copy_(torch.tensor([[1.0, 0.0]]))
+        model[0].bias.zero_()
+        model[2].weight.fill_(2.0)
+        model[2].bias.fill_(-1.0)
+    columns = {**_batch(), "label": torch.tensor([-2.5, 0.25, 1.5, 4.0])}
+    batch = recipe.adapt_batch(columns, batch_context)
+    result = recipe.training_step(modules, batch, step)
+    expected = torch.tensor([[-1.0], [-1.0], [1.0], [3.0]])
+    torch.testing.assert_close(result.outputs["output"], expected)
+    errors = expected - columns["label"].reshape(-1, 1)
+    torch.testing.assert_close(result.loss.numerator, errors.square().sum())
+    assert result.loss.normalizer == 4
+    result.loss.numerator.backward()
+    torch.testing.assert_close(model[2].bias.grad, 2 * errors.sum(dim=0))
+    assert set(result.metrics) == {"mae"}
+    assert result.metrics["mae"].numerator == errors.abs().sum().item()
+    assert result.metrics["mae"].normalizer == 4
+    assert (
+        recipe.artifact_plan(TorchArtifactContext(build.stage)).task_type
+        == "regression"
+    )
+    for classifier in (DNNRecipe(), PURecipe()):
+        with pytest.raises(ValueError, match="0 or 1"):
+            classifier.adapt_batch(columns, batch_context)
+
+
+@pytest.mark.parametrize(
+    ("labels", "error"),
+    [
+        (torch.tensor([1.0, 0.0, float("nan"), 2.0]), "finite"),
+        (torch.zeros(4, 2), "one label"),
+        (torch.ones(3), "one label"),
+    ],
+)
+def test_dnn_regression_rejects_invalid_targets(labels, error: str) -> None:
+    _, context, _ = _context(DNN_REGRESSION_DESCRIPTOR, {})
+    with pytest.raises(ValueError, match=error):
+        DNNRegressionRecipe().adapt_batch({**_batch(), "label": labels}, context)
 
 
 def test_dnn_recipe_produces_sum_count_contribution() -> None:
@@ -325,7 +402,9 @@ def test_pu_coverage_contract_proves_group_partition() -> None:
     assert PUCoverageValidator().validate(value) == value
 
 
-@pytest.mark.parametrize("descriptor", (DNN_DESCRIPTOR, PU_DESCRIPTOR))
+@pytest.mark.parametrize(
+    "descriptor", (DNN_DESCRIPTOR, DNN_REGRESSION_DESCRIPTOR, PU_DESCRIPTOR)
+)
 def test_official_recipe_runs_through_the_core_worker_contract(
     descriptor: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -433,5 +512,9 @@ def test_official_recipe_runs_through_the_core_worker_contract(
     torch_recipe_train_loop_per_worker(config)
 
     assert len(reports) == 1
+    if descriptor is DNN_REGRESSION_DESCRIPTOR:
+        assert reports[0]["mae"] >= 0
+        assert reports[0]["val_mae"] >= 0
+        assert "accuracy" not in reports[0] and "val_accuracy" not in reports[0]
     assert reports[0]["execution_workers"][0]["input_rows"]["train"] == 4
     assert reports[0]["train_loss"] >= 0
