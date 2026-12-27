@@ -262,6 +262,7 @@ scikit
 SDK
 SemVer
 serveable
+sha
 sigmoid
 sklearn
 softmax

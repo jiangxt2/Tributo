@@ -28,6 +28,12 @@ All serving replicas need read access to the Bundle. Use the
 [support matrix](../reference/support-matrix.md#serving-and-streaming) for
 transport and model compatibility.
 
+To pin a specific Bundle, pass its recorded manifest SHA-256 as
+`expected_manifest_sha256` to `start_serving` or use
+`tributo serve start --bundle-uri PATH --expected-manifest-sha256 DIGEST`.
+Each replica checks the digest before opening artifacts, including on restart.
+The option requires a Bundle and a 64-character lowercase hexadecimal digest.
+
 ## Serve a Bundle with fitted preprocessing
 
 Send a preprocessing mode with each prediction request. An HTTP request for

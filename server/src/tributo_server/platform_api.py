@@ -21,6 +21,7 @@ from .platform_probe import ProbeEvidence, ProbeRequest, probe
 from .platform_store import PlatformStore
 from .prediction_api import prediction_routes
 from .run_store import TERMINAL, run_activity
+from .serving_api import serving_routes
 from .training_api import training_routes
 from .tributo_platform_worker.contracts import (
     AlgorithmName,
@@ -479,6 +480,8 @@ def platform_routes(
                     manual_connections,
                 )
             )
+    if any(t.serving for t in deployment.clusters.values()):
+        router.include_router(serving_routes(store, deployment))
     router.include_router(model_routes(store))
     return router
 

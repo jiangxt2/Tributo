@@ -1116,7 +1116,12 @@ def serve():
     default=None,
     help="Ray cluster address (e.g., ray://127.0.0.1:10001)",
 )
+@click.option(
+    "--expected-manifest-sha256",
+    help="Require this Bundle manifest SHA-256 on every Serve replica.",
+)
 def serve_start(
+    expected_manifest_sha256: str | None,
     model_path: str | None,
     bundle_uri: str | None,
     role: str,
@@ -1140,6 +1145,7 @@ def serve_start(
 
     try:
         start_serving(
+            expected_manifest_sha256=expected_manifest_sha256,
             model_path=model_path,
             bundle_uri=bundle_uri,
             role=role,

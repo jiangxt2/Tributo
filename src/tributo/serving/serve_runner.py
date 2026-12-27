@@ -6,6 +6,7 @@ Wraps ``serve.run`` / ``serve.delete``, providing simple start/stop/query interf
 from __future__ import annotations
 
 import logging
+import re
 from typing import Any
 
 from tributo._common.serve_utils import (
@@ -27,6 +28,7 @@ def start_serving(
     model_path: str | None = None,
     *,
     bundle_uri: str | None = None,
+    expected_manifest_sha256: str | None = None,
     role: str = "inference",
     unsafe: bool = False,
     storage_profile: str | None = None,
@@ -45,6 +47,7 @@ def start_serving(
     Args:
         model_path: ONNX model file path (legacy compat adapter).
         bundle_uri: Published bundle URI (stable serving entry point).
+        expected_manifest_sha256: Pin the manifest on every replica load.
         role: Artifact role to serve; defaults to ``inference``.
         unsafe: Permit loading bundles without typed signatures or
             flavors that are not safe.
@@ -65,6 +68,12 @@ def start_serving(
         raise ValueError(
             "exactly one of 'model_path' (legacy) or 'bundle_uri' must be provided"
         )
+    if expected_manifest_sha256 is not None and (
+        not bundle_uri or not re.fullmatch("[0-9a-f]{64}", expected_manifest_sha256)
+    ):
+        raise ValueError(
+            "A manifest digest requires a Bundle URI and 64 lowercase hexadecimal characters"
+        )
     return deploy_serve_app(
         ONNXModel,
         app_name=app_name,
@@ -73,6 +82,7 @@ def start_serving(
         ray_address=ray_address,
         model_path=model_path,
         bundle_uri=bundle_uri,
+        expected_manifest_sha256=expected_manifest_sha256,
         role=role,
         unsafe=unsafe,
         storage_profile=storage_profile,

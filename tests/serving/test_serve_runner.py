@@ -79,6 +79,45 @@ def test_get_serving_status_not_found(mock_serve, mock_ray):
     assert status["status"] == "NOT_FOUND"
 
 
+def test_cli_and_sdk_pin_the_same_replica_digest():
+    from click.testing import CliRunner
+
+    from tributo.cli import main
+
+    digest = "a" * 64
+    with patch("tributo.serving.serve_runner.deploy_serve_app") as deploy:
+        start_serving(bundle_uri="/bundle", expected_manifest_sha256=digest)
+        expected = deploy.call_args
+        assert expected.kwargs["expected_manifest_sha256"] == digest
+        deploy.reset_mock()
+        result = CliRunner().invoke(
+            main,
+            [
+                "serve",
+                "start",
+                "--bundle-uri",
+                "/bundle",
+                "--expected-manifest-sha256",
+                digest,
+            ],
+        )
+        assert result.exit_code == 0, result.output
+        assert deploy.call_args == expected
+        with pytest.raises(ValueError, match="manifest digest"):
+            start_serving("/model.onnx", expected_manifest_sha256=digest)
+        assert deploy.call_count == 1
+
+
+def test_replica_rejects_changed_manifest(tmp_path):
+    from tests.serving.bundle_fixtures import build_test_bundle
+    from tributo.exceptions import ModelLoadError
+    from tributo.serving.model_deployment import ONNXModel
+
+    bundle = build_test_bundle(tmp_path)
+    with pytest.raises(ModelLoadError, match="digest mismatch"):
+        ONNXModel(bundle_uri=str(bundle), expected_manifest_sha256="0" * 64)
+
+
 if __name__ == "__main__":
     import sys
 
