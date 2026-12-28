@@ -955,8 +955,18 @@ def test_direct_doris_rejects_vectors_before_submission():
         )
 
 
-def test_unconfirmed_direct_write_is_not_resubmitted(monkeypatch, doris_job):
+@pytest.mark.parametrize(
+    ("direct", "error"),
+    [
+        pytest.param(True, RayJobNotFound, id="doris-missing"),
+        pytest.param(True, TimeoutError, id="doris-timeout"),
+        pytest.param(False, TimeoutError, id="parquet-timeout"),
+    ],
+)
+def test_unconfirmed_prediction_submission(monkeypatch, doris_job, direct, error):
     job, deployment = doris_job
+    if not direct:
+        job = _prediction_execution()
     deployment.clusters["cpu"] = deployment.clusters["cpu"].model_copy(
         update={"retain_training_jobs": True}
     )
@@ -970,13 +980,18 @@ def test_unconfirmed_direct_write_is_not_resubmitted(monkeypatch, doris_job):
     }
     client = Mock()
     client.cluster_id.return_value = job.cluster_id
-    client.get_job_info.side_effect = RayJobNotFound()
+    client.get_job_info.side_effect = error()
     monkeypatch.setattr(training_controller, "ProbeClient", lambda _: client)
     controller = TrainingController(store, deployment)
     try:
         assert controller.check_one()
         store.reserve_recovery.assert_not_called()
         assert store.complete_check.call_args.args[1] == "submitting"
+        diagnostic = store.complete_check.call_args.kwargs["diagnostic"]
+        if direct:
+            assert diagnostic == prediction.DIRECT_WRITE_WARNING
+        else:
+            assert "Verification pending" in diagnostic
     finally:
         controller.close()
 

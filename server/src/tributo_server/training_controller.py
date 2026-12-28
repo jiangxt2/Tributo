@@ -353,6 +353,8 @@ class TrainingController:
         )
         if next_state == "result_unconfirmed":
             diagnostic = "Ray completed the job. The SDK result is unavailable."
+        elif state == "submitting" and claim["execution"].get("doris_output"):
+            diagnostic = prediction.DIRECT_WRITE_WARNING
         elif state == "submitting" and claim.get("cancel_requested_at") is not None:
             diagnostic = (
                 "Waiting to confirm cancellation of the original Ray submission."
