@@ -1,12 +1,15 @@
 """External delivery uses only the files accepted by the per-attempt manifest."""
 
 import hashlib
+import json
 from unittest.mock import MagicMock, Mock
 from uuid import uuid4
 
+import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
+from ray.data.extensions import ArrowTensorArray
 from tributo_server.tributo_platform_worker import destinations as dest
 from tributo_server.tributo_platform_worker.prediction import (
     Fragment,
@@ -17,7 +20,17 @@ from tributo_server.tributo_platform_worker.prediction import (
 @pytest.fixture
 def manifest(tmp_path):
     file = tmp_path / (uuid4().hex + ".parquet")
-    pq.write_table(pa.table({"row_id": [1, 2], "label": [1, 0]}), file)
+    probabilities = np.array([[0.2487542, 0.7512458], [0.875, 0.125]], dtype=np.float32)
+    pq.write_table(
+        pa.table(
+            {
+                "row_id": [1, 2],
+                "label": [1, 0],
+                "probabilities": ArrowTensorArray.from_numpy(probabilities),
+            }
+        ),
+        file,
+    )
     return PredictionManifest(
         rows=2,
         fragments=(
@@ -31,7 +44,7 @@ def manifest(tmp_path):
 def test_sql_no_clobber_and_counts(tmp_path, manifest, monkeypatch):
     db = MagicMock()
     cursor = db.__enter__.return_value.cursor.return_value.__enter__.return_value
-    cursor.description = [("row_id",), ("label",)]
+    cursor.description = [("row_id",), ("label",), ("probabilities",)]
     cursor.fetchone.side_effect = [(1,), None, (2,)]
     monkeypatch.setattr(dest, "_database", lambda target: db)
     target = dest.DorisDestination(
@@ -48,7 +61,10 @@ def test_sql_no_clobber_and_counts(tmp_path, manifest, monkeypatch):
     assert (
         receipt.rows == 2 and receipt.uri == "doris://localhost:19030/studio/predicted"
     )
-    assert cursor.executemany.call_args.args[1] == [(1, 1), (2, 0)]
+    rows = cursor.executemany.call_args.args[1]
+    assert [(row_id, label) for row_id, label, _ in rows] == [(1, 1), (2, 0)]
+    assert json.loads(rows[0][2]) == pytest.approx([0.2487542, 0.7512458])
+    assert json.loads(rows[1][2]) == [0.875, 0.125]
 
 
 def test_s3_verified_manifest_last(tmp_path, manifest, monkeypatch):
