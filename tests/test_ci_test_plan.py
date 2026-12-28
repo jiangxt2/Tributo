@@ -112,6 +112,23 @@ def test_logging_changes_select_existing_runtime_environment_gate(manifest, path
     assert "ray-runtime-environment" in plan["selected"]["manual_external"]
 
 
+def test_log_reporting_validation_is_manual(manifest):
+    paths = sorted((ROOT / "tests/reporting").glob("test_*.py"))
+    paths.extend(
+        (
+            ROOT / "tests/tools/test_reporting_it.py",
+            ROOT / "tests/integrations/test_log_reporting.py",
+        )
+    )
+    for path in paths:
+        relative = path.relative_to(ROOT).as_posix()
+        suite = ci_test_plan.suite_for_test_path(manifest, relative)
+        assert suite.tier == "manual_external"
+        assert not suite.ci_allowed
+        assert "manual_it" in ci_test_plan.markers_for_test_path(manifest, relative)
+    assert not (ROOT / ".github/workflows/log-reporting-e2e.yml").exists()
+
+
 def test_manifest_rejects_non_positive_suite_budget(tmp_path: Path) -> None:
     payload = json.loads((ROOT / "ci" / "test-suites.json").read_text(encoding="utf-8"))
     payload["suites"][0]["budget_seconds"] = 0

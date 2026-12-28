@@ -24,11 +24,12 @@ The scheduled shard budgets sum to 30 minutes. Workflow timeouts are larger
 only to allow checkout and locked dependency preparation; the suite runner
 enforces the narrower test-command budget itself.
 
-The `log-reporting-cluster` suite additionally permits an operator to run
-`log-reporting-e2e.yml` through `workflow_dispatch`. That workflow calls the
-existing lifecycle-owned entry point with a 30-minute command deadline and
-always uploads diagnostics. It keeps `manual_external`/`ci_allowed=false`:
-PR, push, merge-queue and nightly matrices still cannot select it for execution.
+The `log-reporting-local` and `log-reporting-cluster` suites are manual-only.
+Run local checks with
+`python -m pytest tests/reporting tests/tools/test_reporting_it.py -m manual_it`.
+See [Lifecycle log reporting](../operations/log-reporting.md) for the
+external Collector/Doris/Ray validation command. Neither suite runs in
+GitHub Actions.
 
 The `xgboost-explainability-dispatch` suite runs through the manual
 [XGBoost Explainability E2E workflow](../../.github/workflows/xgboost-explainability-e2e.yml).

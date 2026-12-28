@@ -675,6 +675,33 @@
       "rationale": "Two CPU containers verify Ray placement, network isolation, and checkpoint and Bundle handoff with an owned S3-compatible store."
     },
     {
+      "id": "log-reporting-local",
+      "owner": "core",
+      "domain": "core",
+      "tier": "manual_external",
+      "workflow": "external",
+      "owns_tests": true,
+      "entrypoint": ["python", "-m", "pytest"],
+      "args": ["tests/reporting", "tests/tools/test_reporting_it.py", "-m", "manual_it"],
+      "extras": ["dev"],
+      "test_paths": [
+        "tests/reporting/test_config.py",
+        "tests/reporting/test_session.py",
+        "tests/reporting/test_streaming.py",
+        "tests/reporting/test_transport.py",
+        "tests/reporting/test_worker_policy.py",
+        "tests/tools/test_reporting_it.py"
+      ],
+      "trigger_domains": [],
+      "trigger_paths": ["src/tributo/_common/reporting/**", "src/tributo/observability.py", "tests/reporting/**", "tests/tools/test_reporting_it.py", "tools/reporting_it.py"],
+      "requires": [],
+      "budget_seconds": 300,
+      "ci_allowed": false,
+      "forbid_skips": true,
+      "log_contract": "pytest terminal output",
+      "rationale": "Log reporting tests run explicitly in a local environment, not in GitHub Actions."
+    },
+    {
       "id": "log-reporting-cluster",
       "owner": "core",
       "domain": "core",
@@ -695,7 +722,6 @@
         "tools/build_reporting_collector.py", "tests/integrations/reporting*.py",
         "tests/integrations/test_log_reporting.py",
         "tests/integrations/docker-compose.log-reporting.yml",
-        ".github/workflows/log-reporting-e2e.yml",
         "tests/integrations/runtime-profiles.json", "pyproject.toml", "uv.lock"
       ],
       "requires": ["docker", "multi_node_ray", "doris"],
@@ -703,7 +729,7 @@
       "ci_allowed": false,
       "forbid_skips": true,
       "log_contract": "Explicit --log-dir: tests.log, junit.xml, evidence.jsonl, versions.json, cleanup.log, result.json",
-      "rationale": "Requires a verified platform-matching Collector and owned Doris/Ray services. The dedicated log-reporting-e2e workflow permits explicit workflow_dispatch only; automatic CI selection remains disabled."
+      "rationale": "Requires a verified platform-matching Collector and owned Doris/Ray services. Run explicitly outside GitHub Actions."
     },
     {
       "id": "data-ingestion-cluster",
