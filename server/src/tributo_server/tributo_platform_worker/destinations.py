@@ -6,6 +6,8 @@ from contextlib import closing
 from pathlib import Path
 from typing import Literal
 
+import numpy as np
+
 from .contracts import Identifier, PlatformModel, credentials
 
 
@@ -99,6 +101,8 @@ def validate_destination(target: Destination, columns: list[str]) -> None:
 
 
 def _sql_value(value):
+    if isinstance(value, np.ndarray):
+        value = value.tolist()
     if isinstance(value, (dict, list)):
         return json.dumps(value, allow_nan=False, separators=(",", ":"))
     return value
