@@ -54,6 +54,10 @@ def _config(row, kind: str) -> dict:
         config["algorithm_config"] = params
     else:
         predict = PredictionExecution.model_validate(row["execution"])
+        if predict.doris_output:
+            raise PlatformError(
+                "Choose a new Doris target in your SDK environment.", 422
+            )
         if predict.credential_ref or getattr(predict.request.model, "unsafe", False):
             raise PlatformError(
                 "Supply credentials or model trust explicitly in your SDK environment.",
@@ -147,6 +151,10 @@ def _confirmed(deployment, run_id, attempt_id, row):
     try:
         job = PredictionExecution.model_validate(row["execution"])
         receipt = PredictionReceipt.model_validate(row["receipt"])
+        if job.doris_output:
+            raise PlatformError(
+                "Doris Stream Load results have no Parquet download.", 422
+            )
         folder = job.output
         if (
             receipt.status != "succeeded"

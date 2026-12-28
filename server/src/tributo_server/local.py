@@ -1,5 +1,6 @@
 """Single-user Studio launch with a file database and an owned local Ray runtime."""
 
+import json
 import logging
 import os
 import socket
@@ -27,18 +28,22 @@ _LOG = logging.getLogger(__name__)
 
 
 def local_deployment(directory: Path) -> Deployment:
+    try:
+        outputs = json.loads(os.environ.get("TRIBUTO_STUDIO_DORIS_OUTPUTS", "{}"))
+        target = ClusterTarget(
+            dashboard="http://127.0.0.1:0",
+            instance="studio-local",
+            environment="host-cpu",
+            kind="local",
+            doris_outputs=outputs,
+        )
+    except ValueError:
+        raise ValueError("Invalid TRIBUTO_STUDIO_DORIS_OUTPUTS.") from None
     return Deployment(
         project="local",
         sources={},
         prediction_output=directory / "predictions",
-        clusters={
-            "local": ClusterTarget(
-                dashboard="http://127.0.0.1:0",
-                instance="studio-local",
-                environment="host-cpu",
-                kind="local",
-            )
-        },
+        clusters={"local": target},
     )
 
 

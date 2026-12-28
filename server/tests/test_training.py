@@ -838,3 +838,235 @@ def test_search_receipt_requires_winner_in_resolved_grid(mode):
     ):
         with pytest.raises(ValueError):
             _verify_search(search, {**summary, **changes})
+
+
+@pytest.fixture
+def doris_job(tmp_path):
+    from tributo_server.tributo_platform_worker.contracts import DorisOutput
+
+    output = DorisOutput(
+        host="fe",
+        database="demo",
+        table="scores",
+        user="writer",
+        password_env="OUTPUT_PASSWORD",
+        redirect_hosts=("be",),
+    )
+    deployment = _deployment()
+    target = deployment.clusters["cpu"].model_copy(
+        update={
+            "dashboard": "http://localhost:8265",
+            "doris_outputs": {"scores": output},
+        }
+    )
+    deployment = deployment.model_copy(
+        update={"clusters": {"cpu": target}, "prediction_output": tmp_path}
+    )
+    job = _prediction_execution()
+    sink = output.request()
+    request = job.request.model_copy(update={"result_sink": sink})
+    job = job.model_copy(
+        update={
+            "request": request,
+            "doris_output": "scores",
+            "receipt_uri": deployment.result_uri(target, job.attempt_id),
+        }
+    )
+    return prediction.PredictionExecution.model_validate_json(
+        job.model_dump_json()
+    ), deployment
+
+
+def test_direct_doris_target_and_receipt_are_pinned(tmp_path, doris_job):
+    from tributo.inference.contracts import ResultSinkReceipt
+
+    job, deployment = doris_job
+    target = deployment.clusters["cpu"]
+    sink = job.request.result_sink
+    job.check_storage(deployment)
+    assert job.output == tmp_path / str(job.attempt_id)
+    assert sink.target == "doris://fe:8030/demo/scores"
+    assert sink.runtime_options["credential_ref"] == "env://OUTPUT_PASSWORD"
+    receipt = prediction.PredictionReceipt(
+        **job.model_dump(
+            include={
+                "run_id",
+                "attempt_id",
+                "submission_id",
+                "request_digest",
+                "model_version",
+                "bundle_id",
+            }
+        ),
+        status="succeeded",
+        sink=ResultSinkReceipt(
+            sink_id=sink.sink_id,
+            result_id="1" * 64,
+            uri=sink.target,
+            rows_written=2,
+            metadata={
+                "target_kind": "doris",
+                "binding_id": "tributo.ray.doris",
+                "committed": "true",
+            },
+        ),
+    )
+    assert job.direct_result(receipt).rows_written == 2
+    for invalid in (
+        {"uri": sink.target + "2"},
+        {"metadata": {}},
+        {"sink_id": "parquet-v1"},
+    ):
+        with pytest.raises(ValueError):
+            job.direct_result(
+                receipt.model_copy(
+                    update={"sink": receipt.sink.model_copy(update=invalid)}
+                )
+            )
+    with pytest.raises(ValueError):
+        job.model_copy(update={"receipt_uri": str(tmp_path)}).check_storage(deployment)
+    with pytest.raises(ValueError):
+        job.model_copy(update={"doris_output": None}).check_storage(deployment)
+    target.doris_outputs.clear()
+    with pytest.raises(ValueError):
+        job.check_storage(deployment)
+
+
+def test_direct_doris_rejects_vectors_before_submission():
+    binding = _prediction_execution().request.output_binding
+    for width in (1, 2):
+        with pytest.raises(PlatformError, match="scalar"):
+            prediction_api.validate_direct_outputs(
+                binding, {"output_fields": [{"name": "output", "shape": [None, width]}]}
+            )
+    squeezed = binding.model_copy(
+        update={
+            "tensors": (
+                binding.tensors[0].model_copy(update={"squeeze_singleton": True}),
+            )
+        }
+    )
+    prediction_api.validate_direct_outputs(
+        squeezed, {"output_fields": [{"name": "output", "shape": [None, 1]}]}
+    )
+    with pytest.raises(PlatformError, match="scalar"):
+        prediction_api.validate_direct_outputs(
+            squeezed, {"output_fields": [{"name": "output", "shape": [None, 2]}]}
+        )
+
+
+@pytest.mark.parametrize(
+    ("direct", "error"),
+    [
+        pytest.param(True, RayJobNotFound, id="doris-missing"),
+        pytest.param(True, TimeoutError, id="doris-timeout"),
+        pytest.param(False, TimeoutError, id="parquet-timeout"),
+    ],
+)
+def test_unconfirmed_prediction_submission(monkeypatch, doris_job, direct, error):
+    job, deployment = doris_job
+    if not direct:
+        job = _prediction_execution()
+    deployment.clusters["cpu"] = deployment.clusters["cpu"].model_copy(
+        update={"retain_training_jobs": True}
+    )
+    store = Mock()
+    store.claim.return_value = {
+        "id": job.attempt_id,
+        "state": "submitting",
+        "submission_confirmed": False,
+        "cancel_requested_at": None,
+        "execution": job.model_dump(mode="json"),
+    }
+    client = Mock()
+    client.cluster_id.return_value = job.cluster_id
+    client.get_job_info.side_effect = error()
+    monkeypatch.setattr(training_controller, "ProbeClient", lambda _: client)
+    controller = TrainingController(store, deployment)
+    try:
+        assert controller.check_one()
+        store.reserve_recovery.assert_not_called()
+        assert store.complete_check.call_args.args[1] == "submitting"
+        diagnostic = store.complete_check.call_args.kwargs["diagnostic"]
+        if direct:
+            assert diagnostic == prediction.DIRECT_WRITE_WARNING
+        else:
+            assert "Verification pending" in diagnostic
+    finally:
+        controller.close()
+
+
+@pytest.mark.parametrize("phase", ["acquisition", "materialization"])
+def test_direct_write_failure_never_falls_back(monkeypatch, doris_job, phase):
+    job, deployment = doris_job
+    monkeypatch.setenv(prediction.REQUEST_ENV, job.model_dump_json())
+    monkeypatch.setenv("TRIBUTO_PLATFORM_CONFIG", deployment.model_dump_json())
+    monkeypatch.setenv("TRIBUTO_PLATFORM_INSTANCE", job.profile.instance)
+    monkeypatch.setenv("TRIBUTO_PLATFORM_ENVIRONMENT", job.profile.environment)
+    monkeypatch.setattr(prediction.ray, "init", Mock())
+    monkeypatch.setattr(prediction, "validate_direct_table", Mock())
+    plan = SimpleNamespace(
+        run_id=str(job.run_id),
+        attempt_id=str(job.attempt_id),
+        submission_id=job.submission_id,
+    )
+    monkeypatch.setattr(prediction, "resolve_inference", lambda _: plan)
+    execute = Mock(
+        return_value=SimpleNamespace(
+            status="failed",
+            bundle_id=job.bundle_id,
+            manifest_sha256=None,
+            plan_digest="a" * 64,
+            sink_receipt=None,
+            failure=SimpleNamespace(
+                phase=phase,
+                error_type="DorisAmbiguousWriteError"
+                if phase == "materialization"
+                else "IngestionError",
+            ),
+        )
+    )
+    monkeypatch.setattr(prediction, "run_resolved_inference", execute)
+    monkeypatch.setattr(
+        prediction, "deliver", lambda *_: pytest.fail("unexpected SQL fallback")
+    )
+    assert prediction.main() == 1
+    execute.assert_called_once_with(plan)
+    receipt = prediction.read_prediction(job)
+    assert receipt.status == "failed" and receipt.sink is None
+    if phase == "materialization":
+        assert "Check the table" in receipt.diagnostic
+    else:
+        assert "acquisition" in receipt.diagnostic
+
+
+def test_doris_load_requires_credentials_and_ordered_columns(monkeypatch, doris_job):
+    from unittest.mock import MagicMock
+
+    from tributo_server.tributo_platform_worker import destinations
+
+    job, deployment = doris_job
+    target = deployment.clusters["cpu"].doris_outputs["scores"]
+    with pytest.raises(ValueError, match="dedicated password"):
+        type(target).model_validate(
+            {**target.model_dump(), "password_env": "TRIBUTO_DORIS_PASSWORD"}
+        )
+    monkeypatch.delenv(target.password_env, raising=False)
+    with pytest.raises(ValueError, match="credentials"):
+        destinations.validate_direct_table(target, job.request)
+    db = MagicMock()
+    cursor = db.__enter__.return_value.cursor.return_value.__enter__.return_value
+    cursor.fetchone.return_value = None
+    cursor.description = [("score",), ("signal",)]
+    monkeypatch.setattr(destinations, "_database", lambda _: db)
+    request = job.request.model_copy(
+        update={
+            "output_binding": job.request.output_binding.model_copy(
+                update={"preserve_features": True}
+            )
+        }
+    )
+    with pytest.raises(ValueError, match="order"):
+        destinations.validate_direct_table(target, request)
+    cursor.description.reverse()
+    destinations.validate_direct_table(target, request)

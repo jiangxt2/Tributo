@@ -11,6 +11,7 @@ import { WorkspaceState, readTab, useRouteField, useTabState, writeTab } from ".
 import { AlgorithmIcon, algorithmName } from "./workbench";
 
 interface Prediction {
+  doris_output?: string;
   id: string;
   attempt_id: string;
   algorithm?: string;
@@ -39,7 +40,7 @@ interface Attempt {
   started_ms?: number;
   ended_ms?: number;
   log_level?: string;
-  result?: { delivery?: {uri:string;rows:number;kind:string}; directory: string; fragments: string[]; columns?: string[]; extra_columns?: string[]; rows: number; evaluation?: Evaluation };
+  result?: { doris_output: string; rows: number | null; evaluation?: never } | { doris_output?: never; delivery?: {uri:string;rows:number;kind:string}; directory: string; fragments: string[]; columns?: string[]; extra_columns?: string[]; rows: number; evaluation?: Evaluation };
 }
 interface Configuration {
   model_version: string;
@@ -47,6 +48,7 @@ interface Configuration {
   dataset_revision?: string;
   connection?: PredictionDraft["connection"];
   destination?: PredictionDraft["destination"];
+  doris_output?: string;
   input_path?: string;
   input_binding: object;
   output_binding: object;
@@ -97,6 +99,7 @@ function useOperations({ token, session }: Props, refresh: () => void) {
           dataset,
           connection: c.connection,
           destination:c.destination,
+          doris_output:c.doris_output,
           inputDraft: JSON.stringify(c.input_binding, null, 2),
           outputDraft: JSON.stringify(c.output_binding, null, 2),
           path: c.input_path,
@@ -270,7 +273,7 @@ export function InferenceList({
                           {t("Results")}
                         </button>
                       )}
-                      {row.state === "failed" || row.state === "cancelled" ? (
+                      {!row.doris_output && (row.state === "failed" || row.state === "cancelled") ? (
                         <button disabled={pending} onClick={() => void operate(row.id, "retry")}>
                           {t("Retry prediction")}
                         </button>
@@ -319,6 +322,12 @@ function Results({ token, run, attempt }: { token: string; run: string; attempt:
   );
   const result = attempt.result;
   if (!result) return <p className="muted">{t("No confirmed result for this attempt.")}</p>;
+  if (result.doris_output !== undefined) return (
+    <div className="dashboard-panel">
+      <h2>{t("Results")} · {result.doris_output} · Doris Stream Load</h2>
+      <p>{t("Direct Doris writes have no Parquet preview, download or evaluation.")}</p>
+    </div>
+  );
   return (
     <div className="dashboard-panel">
       <header className="section-heading">
@@ -411,7 +420,7 @@ export function InferenceDetails({ token, session, run, back }: Props & { run: s
                 {t("Duplicate run")}
               </button>
             )}
-            {current && viewed === current && (current.state === "failed" || current.state === "cancelled") && (
+            {!items.configuration?.doris_output && current && viewed === current && (current.state === "failed" || current.state === "cancelled") && (
               <button disabled={pending} onClick={() => void operate(run, "retry")}>
                 {t("Retry prediction")}
               </button>
@@ -444,7 +453,7 @@ export function InferenceDetails({ token, session, run, back }: Props & { run: s
                     items={[
                       ["Dataset", viewed.dataset_name ?? viewed.source_type],
                       ["Runtime", viewed.profile],
-                      ["Rows written", result?.rows.toLocaleString(locale)],
+                      ["Rows written", result?.rows?.toLocaleString(locale)],
                       [
                         "Rows / second",
                         result?.evaluation?.throughput?.toLocaleString(locale, { maximumFractionDigits: 1 }),

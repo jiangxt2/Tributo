@@ -268,3 +268,21 @@ test("uses xterm for ANSI and literal search while copying the unmodified log", 
   expect(region.textContent).toContain("Training");
   expect(region.textContent).not.toContain("unclassified");
 });
+
+test("direct Doris receipts show the target without file or evaluation controls", async () => {
+  const fetch = backend();
+  const normal = fetch.getMockImplementation()!;
+  fetch.mockImplementation(async (path, options) => {
+    if (path.endsWith("/predictions/prediction-1")) return Response.json({
+      model_version: version, configuration: {...config, doris_output: "scores"},
+      attempts: [{...attempt, result: {doris_output: "scores", rows: 20}}],
+    });
+    return normal(path, options);
+  });
+  open("inference");
+  fireEvent.click(within(await screen.findByRole("row", {name: /Forest/})).getByRole("button", {name: "Details"}));
+  await screen.findByText(/scores · Doris Stream Load/);
+  expect(screen.queryByRole("button", {name: "Preview results"})).toBeNull();
+  expect(screen.queryByText("Parquet files")).toBeNull();
+  expect(screen.queryByRole("img", {name: "ROC"})).toBeNull();
+});

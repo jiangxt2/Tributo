@@ -1,4 +1,4 @@
-"""Execute a pinned inference request and commit its local Parquet results."""
+"""Execute a pinned inference request and publish its attempt receipt."""
 
 import hashlib
 import io
@@ -15,6 +15,7 @@ from pydantic import Field
 from ray.data.block import BlockAccessor
 from ray.data.datasource import Datasink
 
+from tributo.data import DataWriteTargetRequest
 from tributo.inference import resolve_inference, run_resolved_inference
 from tributo.inference.contracts import (
     BundleModelReference,
@@ -25,14 +26,24 @@ from tributo.inference.contracts import (
 
 from . import result_storage as storage
 from .contracts import PlatformModel, RuntimeProfile, credentials, read_deployment
-from .destinations import Delivery, Destination, S3Destination, deliver
+from .destinations import (
+    Delivery,
+    Destination,
+    S3Destination,
+    deliver,
+    validate_direct_table,
+)
 from .events import Level, event, trace
 from .training import Digest, verify_worker_target
 
 REQUEST_ENV = "TRIBUTO_PLATFORM_PREDICTION_REQUEST"
+DIRECT_WRITE_WARNING = "Doris write not confirmed. Some rows may have been written. Check the table before submitting again."
 
 
 class PredictionExecution(PlatformModel):
+    doris_output: str | None = None
+    receipt_uri: str | None = None
+    receipt_profile: str | None = None
     destination: Destination | None = None
     kind: Literal["prediction"] = "prediction"
     log_level: Level = "INFO"
@@ -70,26 +81,37 @@ class PredictionExecution(PlatformModel):
     @property
     def output(self) -> storage.Directory:
         sink = self.request.result_sink
+        if self.doris_output:
+            if not self.receipt_uri:
+                raise ValueError("Missing attempt receipt location.")
+            return storage.location(self.receipt_uri, self.receipt_profile)
+        if not isinstance(sink, ParquetResultSinkRequest):
+            raise ValueError("Expected a Parquet result.")
         return storage.location(sink.uri, sink.storage_profile)
 
-    def result_manifest(self, receipt):
-        """Authenticate the manifest without fetching the referenced objects."""
+    def direct_result(self, receipt) -> ResultSinkReceipt:
+        _check_attempt(self, receipt)
+        request = self.request.result_sink
+        sink = receipt.sink
         if (
-            receipt.run_id,
-            receipt.attempt_id,
-            receipt.request_digest,
-            receipt.submission_id,
-            receipt.model_version,
-            receipt.status,
-        ) != (
-            self.run_id,
-            self.attempt_id,
-            self.request_digest,
-            self.submission_id,
-            self.model_version,
-            "succeeded",
+            not isinstance(request, DataWriteTargetRequest)
+            or not self.doris_output
+            or receipt.bundle_id != self.bundle_id
+            or receipt.manifest_sha256 != self.model_digest
+            or receipt.delivery is not None
+            or receipt.fragments_sha256 is not None
+            or sink is None
+            or sink.sink_id != request.sink_id
+            or sink.uri != request.target
+            or sink.metadata.get("binding_id") != "tributo.ray.doris"
+            or sink.metadata.get("target_kind") != "doris"
+            or sink.metadata.get("committed") != "true"
         ):
-            raise ValueError("Prediction attempt mismatch.")
+            raise ValueError("Doris write was not confirmed.")
+        return sink
+
+    def result_manifest(self, receipt):
+        _check_attempt(self, receipt)
         return _manifest(self.output, receipt)
 
     def result_reader(self, deployment):
@@ -108,10 +130,19 @@ class PredictionExecution(PlatformModel):
             raise ValueError("The registered cluster has changed.")
         policy = target.prediction
         sink = self.request.result_sink
+        if self.doris_output:
+            output = target.doris_outputs.get(self.doris_output)
+            if output is None or self.destination or sink != output.request():
+                raise ValueError("The Doris output is no longer authorized.")
+            uri, profile = self.receipt_uri, self.receipt_profile
+        elif isinstance(sink, ParquetResultSinkRequest):
+            uri, profile = sink.uri, sink.storage_profile
+        else:
+            raise ValueError("Unexpected prediction output.")
         if (
             self.project != deployment.project
-            or sink.uri != deployment.result_uri(target, self.attempt_id)
-            or sink.storage_profile != (policy.storage_profile if policy else None)
+            or uri != deployment.result_uri(target, self.attempt_id)
+            or profile != (policy.storage_profile if policy else None)
         ):
             raise ValueError("The prediction result location changed.")
         if policy:
@@ -131,6 +162,25 @@ class PredictionExecution(PlatformModel):
                 raise ValueError(
                     "Secondary destinations and local examples require a local runtime."
                 )
+
+
+def _check_attempt(execution, receipt):
+    if (
+        receipt.run_id,
+        receipt.attempt_id,
+        receipt.request_digest,
+        receipt.submission_id,
+        receipt.model_version,
+        receipt.status,
+    ) != (
+        execution.run_id,
+        execution.attempt_id,
+        execution.request_digest,
+        execution.submission_id,
+        execution.model_version,
+        "succeeded",
+    ):
+        raise ValueError("Prediction attempt mismatch.")
 
 
 def check_remote_input(request, policy, *, scan: bool = True) -> None:
@@ -394,6 +444,7 @@ def main() -> int:
         directory.mkdir(parents=True, exist_ok=False)
     ray.init(address="auto")
     fields = {}
+    write_started = False
     try:
         if execution.credential_ref:
             # This Ray job owns the process. Resolve only here, after transport.
@@ -419,21 +470,33 @@ def main() -> int:
             else None
         )
         started = monotonic()
-        sink = LocalParquetResultSink(
-            execution.destination,
-            distributed=deployment.clusters[execution.profile.target].prediction
-            is not None,
-        )
-        result = run_resolved_inference(plan, sink=sink)
+        target = deployment.clusters[execution.profile.target]
+        if execution.doris_output:
+            # The SDK binds data-write-v1 through its registered result sink.
+            validate_direct_table(
+                target.doris_outputs[execution.doris_output], execution.request
+            )
+            write_started = True
+            result = run_resolved_inference(plan)
+            delivery = None
+        else:
+            sink = LocalParquetResultSink(
+                execution.destination, distributed=target.prediction is not None
+            )
+            result = run_resolved_inference(plan, sink=sink)
+            delivery = sink.delivery
         status = result.status
         fields = {
             "bundle_id": result.bundle_id,
             "manifest_sha256": result.manifest_sha256,
             "sdk_plan_digest": result.plan_digest,
             "sink": result.sink_receipt,
-            "delivery": sink.delivery,
+            "delivery": delivery,
         }
-        if status == "succeeded":
+        if status == "succeeded" and execution.doris_output:
+            if result.sink_receipt and result.sink_receipt.rows_written is not None:
+                event("rows", result.sink_receipt.rows_written)
+        elif status == "succeeded":
             seconds = monotonic() - started
             raw = storage.metadata(directory, "fragments.json")
             fields["fragments_sha256"] = hashlib.sha256(raw).hexdigest()
@@ -459,12 +522,18 @@ def main() -> int:
                 }
         elif result.failure is not None:
             fields["diagnostic"] = f"Prediction failed during {result.failure.phase}."
+            write_started = write_started and result.failure.phase in (
+                "materialization",
+                "sink",
+            )
     except Exception as error:
         trace(error)
         status = "failed"
         fields = {
             "diagnostic": f"Prediction could not complete ({type(error).__name__})."
         }
+    if write_started and status != "succeeded":
+        fields["diagnostic"] = DIRECT_WRITE_WARNING
     receipt = PredictionReceipt(
         run_id=execution.run_id,
         attempt_id=execution.attempt_id,

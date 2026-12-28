@@ -43,7 +43,7 @@ interface Dataset extends RecordRevision {
 type TargetKind = "local" | "ray_cluster";
 const runtimeNames: Record<TargetKind, string> = { local: "Local", ray_cluster: "Ray Cluster" };
 interface Profile extends Source {
-  instance: string; environment: string; kind?: TargetKind; prediction_available?: boolean; prediction_storage?: "shared" | "s3" | null;
+  instance: string; environment: string; kind?: TargetKind; prediction_available?: boolean; prediction_storage?: "shared" | "s3" | null; doris_outputs?: string[];
 }
 export const RuntimeContext = createContext<{ defaultId?: string | null; generation: number }>({ generation: 0 });
 
@@ -1785,6 +1785,7 @@ export function PredictionWorkspace(props:PredictionProps) {
 
 export interface PredictionDraft {
   destination?: {revision:string;resource:string};
+  doris_output?: string;
   dataset?: string;
   model: string; profile: string; connection?: Choice; binding: string;
   inputDraft?: string; outputDraft?: string; appliedVersion: string; preprocessing: string;
@@ -1863,6 +1864,8 @@ function PredictionForm({ token, session, initialModel = "", initialBinding = ""
   const predictionProfiles = profiles.items ?? [];
   const selectedProfile = profile ? predictionProfiles.find(({ revision }) => revision === profile) : profiles.preferred;
   const remoteStorage = selectedProfile?.prediction_storage;
+  const directOutputs = selectedProfile?.doris_outputs ?? [];
+  const direct = draft.doris_output;
   const storageLabel = remoteStorage === "s3" ? "Cluster S3" : remoteStorage === "shared" ? "Shared Parquet" : "Local Parquet";
   const options: [string, string][] = [
     ...versions.map(({ id, algorithm }): [string, string] => [id, `${algorithm} · ${id.slice(0, 8)}`]),
@@ -1935,7 +1938,7 @@ function PredictionForm({ token, session, initialModel = "", initialBinding = ""
           num_gpus_per_actor: Number(form.get("num_gpus_per_actor")),
         },
         ...source,
-        ...(draft.destination?{destination:draft.destination}:{}),
+        ...(direct ? { doris_output: direct } : draft.destination ? { destination: draft.destination } : {}),
         ...(builtinMode || model === selected.id || appliedVersion ? { model_version: selected.id } : { alias: model }),
       };
       const objects: Record<string, string> = { input_binding: input, output_binding: output };
@@ -2018,8 +2021,8 @@ function PredictionForm({ token, session, initialModel = "", initialBinding = ""
           {selected && <p>{t("Resolved model version")} <code>{selected.id}</code></p>}
           <Selector label="Runtime profile" values={predictionProfiles.map(({ revision, name, kind }) =>
             [revision, kind ? `${name} · ${t(runtimeNames[kind])}` : name])}
-            value={selectedProfile?.revision ?? ""} update={(profile) => update({ profile, destination: undefined })} optional />
-          {remoteStorage && <p role="status">{t("Output destination")} · {t(storageLabel)}. {t("Use an approved cluster input and model.")}</p>}
+            value={selectedProfile?.revision ?? ""} update={(profile) => update({ profile, destination: undefined, doris_output: undefined })} optional />
+          {remoteStorage && !direct && <p role="status">{t("Output destination")} · {t(storageLabel)}. {t("Use an approved cluster input and model.")}</p>}
           <LogLevel value={draft.logLevel} change={(logLevel) => update({ logLevel })} />
           <details className="actor-resources">
             <summary>{t("Inference resources")}</summary>
@@ -2082,15 +2085,21 @@ function PredictionForm({ token, session, initialModel = "", initialBinding = ""
               <input name="label_column" placeholder="label" value={draft.label ?? ""} onChange={(e) => update({ label: e.target.value })} />
               <small>{t("Included in the result, excluded from model features.")}</small>
             </label>}
-          {!remoteStorage && (outputs.length>0||draft.destination)&&<div className="ds-match">
+          {(direct || directOutputs.length > 0 || (!remoteStorage && (outputs.length > 0 || draft.destination))) && <div className="ds-match">
             <label>{t("Output destination")}
-              <select value={draft.destination?.revision??""} onChange={e=>{
-                const target=outputs.find(item=>item.revision===e.target.value);
-                update({destination:target?{revision:target.revision,resource:target.settings.kind==="s3"?"predictions":""}:undefined});
+              <select value={direct ? "direct:" + direct : draft.destination?.revision ?? ""} onChange={e=>{
+                const value = e.target.value;
+                const target = outputs.find(item => item.revision === value);
+                update({
+                  doris_output: value.startsWith("direct:") ? value.slice(7) : undefined,
+                  destination: target ? {revision:target.revision,resource:target.settings.kind==="s3"?"predictions":""} : undefined,
+                });
               }}>
-                <option value="">{t("Local Parquet")}</option>
+                <option value="">{t(storageLabel)}</option>
+                {direct && !directOutputs.includes(direct) && <option value={"direct:" + direct} disabled>{direct} · {t("Unavailable")}</option>}
+                {directOutputs.map(name => <option key={name} value={"direct:" + name}>{name} · Doris Stream Load</option>)}
                 {draft.destination&&!destination&&<option value={draft.destination.revision}>{t("Previous revision")}</option>}
-                {outputs.map(item=><option key={item.revision} value={item.revision}>{item.name} · {item.settings.kind==="s3"?"S3":"Doris"}</option>)}
+                {!remoteStorage && outputs.map(item=><option key={item.revision} value={item.revision}>{item.name} · {item.settings.kind==="s3"?"S3":"Doris"}</option>)}
               </select>
             </label>
             {draft.destination&&<><code>{destination?.display_location??destination?.location}</code>
@@ -2100,7 +2109,8 @@ function PredictionForm({ token, session, initialModel = "", initialBinding = ""
             <small>{t(destination?.settings.kind==="doris"?"Use an existing empty table matching the output columns.":"A separate directory is created per attempt.")}</small>
             </>}
           </div>}
-          <p className="muted">{t(draft.destination?"A local Parquet copy is retained for preview and evaluation.":"Results are written to a separate Parquet directory for each attempt.")}</p>
+          {direct && <small>{t("Use an empty table with matching columns in order. Only scalar outputs are supported.")}</small>}
+          <p className="muted">{t(direct ? "Direct Doris writes have no Parquet preview, download or evaluation." : draft.destination?"A local Parquet copy is retained for preview and evaluation.":"Results are written to a separate Parquet directory for each attempt.")}</p>
           <div className="actions">
             {session.scope && <button type="button" disabled={!selected || action.pending} onClick={() => void action.run(async () => {
               const { savedId, ...content } = draft;
@@ -2123,7 +2133,7 @@ function PredictionForm({ token, session, initialModel = "", initialBinding = ""
         <div><dt>{t("Model")}</dt><dd>{selected?algorithmName(selected.algorithm):"—"}</dd></div>
         <div><dt>{t("Dataset")}</dt><dd>{builtin?.name??dataset?.name??connection?.resource??draft.path??selected?.example?.path??"—"}</dd></div>
         <div><dt>{t("Runtime profile")}</dt><dd>{selectedProfile?.name??"—"}</dd></div>
-        <div><dt>{t("Output destination")}</dt><dd>{draft.destination?(destination?.name??t("Previous revision"))+" · "+draft.destination.resource:t(storageLabel)}</dd></div>
+        <div><dt>{t("Output destination")}</dt><dd>{direct ? direct + " · Doris Stream Load" : draft.destination?(destination?.name??t("Previous revision"))+" · "+draft.destination.resource:t(storageLabel)}</dd></div>
         <div><dt>{t("Concurrency")}</dt><dd>{draft.concurrency??1}</dd></div>
         <div><dt>{t("Log level")}</dt><dd>{draft.logLevel??"INFO"}</dd></div>
       </dl>

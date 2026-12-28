@@ -246,3 +246,27 @@ test("recovers a Doris submission after remount without rechecking the now popul
   expect(fetch.mock.calls.filter(([url]) => url.endsWith("/predictions/validate"))).toHaveLength(1);
   expect(Object.keys(sessionStorage).some((key) => key.includes(".pending."))).toBe(false);
 });
+
+test.each([undefined, "shared"])("selects a deployment-approved Doris output on %s storage", async (storage) => {
+  const fetch = backend();
+  const normal = fetch.getMockImplementation()!;
+  fetch.mockImplementation(async (url, options) => {
+    if (url.endsWith("/profiles")) return Response.json([{
+      revision: "r1", kind: storage ? "ray_cluster" : "local", name: "CPU",
+      prediction_available: true, prediction_storage: storage, doris_outputs: ["scores"],
+    }]);
+    return normal(url, options);
+  });
+  window.history.replaceState(null, "", "/inference?model=version-1");
+  render(<Studio />);
+  if (storage) {
+    await screen.findByRole("option", {name: /CPU · Ray Cluster/});
+    fireEvent.change(screen.getByLabelText("Runtime profile"), {target: {value: "r1"}});
+  }
+  const select = await screen.findByLabelText("Output destination");
+  fireEvent.change(select, {target: {value: "direct:scores"}});
+  await screen.findByText(/Direct Doris writes have no Parquet/);
+  expect(screen.queryByLabelText("Output table")).toBeNull();
+  fireEvent.change(select, {target: {value: ""}});
+  expect(screen.queryByText(/Direct Doris writes have no Parquet/)).toBeNull();
+});

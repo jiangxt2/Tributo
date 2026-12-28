@@ -307,6 +307,10 @@ class TrainingController:
                 and not claim["submission_confirmed"]
                 and claim["cancel_requested_at"] is None
                 and target.retain_training_jobs
+                and not (
+                    isinstance(execution, prediction.PredictionExecution)
+                    and execution.doris_output
+                )
             ):
                 self._recover_missing(client, claim, execution)
             else:
@@ -349,6 +353,8 @@ class TrainingController:
         )
         if next_state == "result_unconfirmed":
             diagnostic = "Ray completed the job. The SDK result is unavailable."
+        elif state == "submitting" and claim["execution"].get("doris_output"):
+            diagnostic = prediction.DIRECT_WRITE_WARNING
         elif state == "submitting" and claim.get("cancel_requested_at") is not None:
             diagnostic = (
                 "Waiting to confirm cancellation of the original Ray submission."
@@ -465,12 +471,19 @@ class TrainingController:
                 **observation,
             )
         elif status == "STOPPED":
+            if (
+                isinstance(execution, prediction.PredictionExecution)
+                and execution.doris_output
+            ):
+                observation["diagnostic"] = prediction.DIRECT_WRITE_WARNING
             self.store.complete_check(claim, "cancelled", **observation)
         elif status == "FAILED":
             search_receipt = None
             diagnostic = (
                 "Ray reported a training failure."
                 if isinstance(execution, TrainingExecution)
+                else prediction.DIRECT_WRITE_WARNING
+                if execution.doris_output
                 else "Ray reported a prediction failure."
             )
             try:
@@ -573,17 +586,20 @@ class TrainingController:
                     raise TimeoutError("Result confirmation expired.")
                 check = _verification_guard(self.store, claim, self._stopping)
                 check()
-                manifest = prediction.read_fragments(
-                    execution.output, receipt, progress=check
-                )
+                if execution.doris_output:
+                    execution.direct_result(receipt)
+                else:
+                    manifest = prediction.read_fragments(
+                        execution.output, receipt, progress=check
+                    )
+                    if execution.destination and (
+                        not receipt.delivery
+                        or receipt.delivery.uri != execution.destination.uri
+                        or receipt.delivery.kind != execution.destination.kind
+                        or receipt.delivery.rows != manifest.rows
+                    ):
+                        raise ValueError("External delivery was not confirmed.")
                 check()
-                if execution.destination and (
-                    not receipt.delivery
-                    or receipt.delivery.uri != execution.destination.uri
-                    or receipt.delivery.kind != execution.destination.kind
-                    or receipt.delivery.rows != manifest.rows
-                ):
-                    raise ValueError("External delivery was not confirmed.")
         except (ValueError, FileNotFoundError):
             self.store.complete_check(
                 claim,

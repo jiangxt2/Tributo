@@ -1,6 +1,7 @@
-"""External delivery of the Parquet fragments produced by the Studio result sink."""
+"""Validate prediction destinations and deliver staged Parquet results."""
 
 import json
+import os
 import re
 from contextlib import closing
 from pathlib import Path
@@ -8,7 +9,7 @@ from typing import Literal
 
 import numpy as np
 
-from .contracts import Identifier, PlatformModel, credentials
+from .contracts import DorisOutput, Identifier, PlatformModel, credentials
 
 
 class DorisDestination(PlatformModel):
@@ -47,16 +48,26 @@ class Delivery(PlatformModel):
     kind: Literal["doris", "s3"]
 
 
-def _database(target: DorisDestination):
+def _database(target: DorisDestination | DorisOutput):
     import pymysql
 
-    auth = credentials(target.credential_ref)
+    if isinstance(target, DorisOutput):
+        user = target.user
+        password = os.environ.get(target.password_env)
+        if not password:
+            raise ValueError("Doris output credentials are unavailable.")
+        port = target.mysql_port
+    else:
+        auth = credentials(target.credential_ref)
+        user = auth.username
+        password = auth.password.get_secret_value()
+        port = target.port
     return pymysql.connect(
         host=target.host,
-        port=target.port,
+        port=port,
         database=target.database,
-        user=auth.username,
-        password=auth.password.get_secret_value(),
+        user=user,
+        password=password,
         autocommit=True,
         connect_timeout=5,
         read_timeout=90,
@@ -64,7 +75,7 @@ def _database(target: DorisDestination):
     )
 
 
-def _empty_table(cursor, target: DorisDestination) -> list[str]:
+def _empty_table(cursor, target: DorisDestination | DorisOutput) -> list[str]:
     cursor.execute(f"SELECT * FROM `{target.table}` LIMIT 1")
     if cursor.fetchone() is not None:
         raise ValueError("Choose an empty output table.")
@@ -87,6 +98,23 @@ def _client(target: S3Destination):
         path_style=profile.path_style,
         profile_name=profile.profile_name,
     )
+
+
+def validate_direct_table(target: DorisOutput, request) -> None:
+    # Full-row load requires the SDK output order, including retained inputs.
+    inputs = request.input_binding
+    columns = list(inputs.passthrough_columns)
+    if request.output_binding.preserve_features:
+        if request.preprocessing and request.preprocessing.mode == "raw":
+            columns.extend(request.preprocessing.raw_columns)
+        else:
+            columns.extend(name for tensor in inputs.tensors for name in tensor.columns)
+    columns = list(dict.fromkeys(columns)) + [
+        t.column for t in request.output_binding.tensors
+    ]
+    with _database(target) as db, db.cursor() as cursor:
+        if _empty_table(cursor, target) != columns:
+            raise ValueError("Doris output columns must match in order.")
 
 
 def validate_destination(target: Destination, columns: list[str]) -> None:
