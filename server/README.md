@@ -404,9 +404,53 @@ explicitly. Trust in executable preprocessing must be granted again.
 
 Open a prediction to see evaluation charts, results and logs together.
 Select **Configuration** to inspect the submitted parameters in a side panel.
-Only successful attempts with a verified
-manifest expose results. **Preview results** checks fragment identities and
+File results require a successful attempt and a verified manifest. **Preview results** checks fragment identities and
 reads up to 20 rows and 32 mapped output columns, excluding passthrough data.
+
+### Write predictions directly to Doris
+
+Choose **Output destination** and select an approved **Doris Stream Load**
+target to write from Ray workers without staging result files. Selecting a
+saved local Doris connection still uses SQL and retains Parquet files.
+
+Install the matching SDK with its `mysql` extra in the Ray environment
+(including local Studio when it owns Ray). For a source checkout, run
+`uv pip install --python server/.venv/bin/python -e '.[mysql]'` after setting
+up the Server environment. Set `doris_outputs` on each authorized cluster in
+`TRIBUTO_PLATFORM_CONFIG` on Server and Ray. For the local launcher, set
+`TRIBUTO_STUDIO_DORIS_OUTPUTS` to the same map before startup. Example map:
+
+```json
+{
+  "scores": {
+    "host": "doris-fe", "mysql_port": 9030, "http_port": 8030,
+    "database": "analytics", "table": "scores", "user": "prediction_writer",
+    "password_env": "SCORES_WRITER_PASSWORD",
+    "redirect_hosts": ["doris-be"], "redirect_ports": [8040]
+  }
+}
+```
+
+Provision the named password variable separately on Server, the Ray driver
+and workers. Use a dedicated variable and account with SELECT and LOAD on
+the target. Server and Ray need SQL access. Workers also need HTTP access
+to the Stream Load endpoint and any allowed BE redirect addresses. Configure
+the exact host names or IPs Doris advertises. Keep the usual attempt storage
+configured for receipts. A cluster still requires its prediction storage
+and approved input and model roots.
+
+Submit `"doris_output": "scores"` instead of `destination` in the prediction
+request. Use a dedicated empty table matching the SDK column order:
+passthrough columns, any retained features, then bound outputs. Use scalar
+outputs or set `squeeze_singleton` for a single value per row with shape
+`[batch, 1]`. Choose Parquet or local SQL for probability vectors.
+
+Studio shows the target and confirmed row count when available. Direct
+writes have no file preview, download or evaluation. Batches may commit
+independently. After failure, cancellation or missing confirmation, check
+the table before submitting a new run to an empty target. Checking a
+result again only reads the receipt. Studio never replays an uncertain
+write or falls back to SQL.
 
 ## Serve a registered ONNX version
 

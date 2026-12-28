@@ -295,6 +295,7 @@ def prediction_summaries(store: PlatformStore, offset: int):
             runs.c.created_at,
             attempts.c.state,
             attempts.c.id.label("attempt_id"),
+            _EXEC["doris_output"].as_string().label("doris_output"),
             _EXEC["algorithm"].as_string().label("algorithm"),
             _EXEC["model_version"].as_string().label("model_version"),
             _EXEC["example"].as_boolean().label("example"),

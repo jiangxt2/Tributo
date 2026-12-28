@@ -381,6 +381,9 @@ def platform_routes(
             update={
                 "kind": target.runtime_kind,
                 "prediction_available": deployment.can_predict(target),
+                "doris_outputs": tuple(target.doris_outputs)
+                if deployment.can_predict(target)
+                else (),
                 "prediction_storage": (
                     "s3" if target.prediction.storage_profile else "shared"
                 )

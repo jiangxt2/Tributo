@@ -49,9 +49,11 @@ from .tributo_platform_worker.destinations import (
     DorisDestination,
     S3Destination,
     validate_destination,
+    validate_direct_table,
 )
 from .tributo_platform_worker.events import Level
 from .tributo_platform_worker.prediction import (
+    DIRECT_WRITE_WARNING,
     PredictionExecution,
     PredictionReceipt,
     check_remote_input,
@@ -73,7 +75,22 @@ class OutputSelection(PlatformModel):
     resource: str = Field(min_length=1, max_length=512)
 
 
+def validate_direct_outputs(binding: OutputBindingSpec, signature: dict) -> None:
+    shapes = {field["name"]: field["shape"] for field in signature["output_fields"]}
+    for output in binding.tensors:
+        shape = shapes.get(output.tensor_name) or ()
+        if len(shape) == 1 or (
+            output.squeeze_singleton and len(shape) == 2 and shape[1] == 1
+        ):
+            continue
+        raise PlatformError(
+            "Doris Stream Load requires scalar outputs. For vectors, choose Parquet or local SQL.",
+            422,
+        )
+
+
 class PredictionRequest(PlatformModel):
+    doris_output: Identifier | None = None
     destination: OutputSelection | None = None
     request_key: str = Field(min_length=1, max_length=112)
     profile_revision: UUID
@@ -95,6 +112,8 @@ class PredictionRequest(PlatformModel):
 
     @model_validator(mode="after")
     def validate_selection(self):
+        if self.doris_output and self.destination:
+            raise ValueError("Select only one prediction output.")
         if (self.model_version is None) == (self.alias is None):
             raise ValueError("Choose a model version or alias.")
         if (
@@ -313,6 +332,12 @@ def prediction_routes(
             raise PlatformError(
                 "Use the cluster result storage and approved inputs.", 422
             )
+        direct = None
+        if body.doris_output:
+            direct = target.doris_outputs.get(body.doris_output)
+            if direct is None:
+                raise PlatformError("Choose an authorized Doris output.", 403)
+            validate_direct_outputs(body.output_binding, details["output_signature"])
         if start_runtime:
             _check_local_dependencies(details["flavor"])
         ref = None
@@ -402,7 +427,9 @@ def prediction_routes(
                 input_binding=binding,
                 output_binding=body.output_binding,
                 preprocessing=preprocessing,
-                result_sink=ParquetResultSinkRequest(
+                result_sink=direct.request()
+                if direct
+                else ParquetResultSinkRequest(
                     uri=deployment.result_uri(target, attempt_id),
                     storage_profile=policy.storage_profile if policy else None,
                 ),
@@ -425,6 +452,14 @@ def prediction_routes(
             raise PlatformError(
                 "Check the input and output bindings against the model signature.", 422
             ) from None
+        if direct:
+            try:
+                validate_direct_table(direct, request)
+            except Exception:
+                raise PlatformError(
+                    "Check Doris credentials and choose an empty table matching the output columns in order.",
+                    422,
+                ) from None
         return (
             model_id,
             profile,
@@ -475,7 +510,14 @@ def prediction_routes(
         ):
             identity = None
         execution = PredictionExecution(
-            explanation_id=identity,
+            doris_output=body.doris_output,
+            receipt_uri=deployment.result_uri(target, attempt_id)
+            if body.doris_output
+            else None,
+            receipt_profile=target.prediction.storage_profile
+            if body.doris_output and target.prediction
+            else None,
+            explanation_id=None if body.doris_output else identity,
             destination=destination,
             project=platform.project,
             run_id=run_id,
@@ -517,6 +559,7 @@ def prediction_routes(
                     for name in (
                         "connection",
                         "destination",
+                        "doris_output",
                         "resources",
                         "label_column",
                         "treatment_column",
@@ -573,6 +616,10 @@ def prediction_routes(
         try:
             execution = PredictionExecution.model_validate(row["execution"])
             receipt = PredictionReceipt.model_validate(row["receipt"])
+            if execution.doris_output:
+                raise PlatformError(
+                    "Doris Stream Load results have no Parquet preview.", 422
+                )
             read_member = execution.result_reader(deployment)
             manifest = execution.result_manifest(receipt)
             # Show only explicitly mapped prediction outputs, never arbitrary input columns.
@@ -625,10 +672,20 @@ def prediction_routes(
                 cancel_requested=row["cancel_requested_at"] is not None,
                 log_level=execution.log_level,
             )
+            if execution.doris_output and row["state"] == "result_unconfirmed":
+                attempt["diagnostic"] = DIRECT_WRITE_WARNING
             if row["state"] == "succeeded":
                 try:
                     receipt = PredictionReceipt.model_validate(row["receipt"])
                     execution.check_storage(deployment)
+                    if execution.doris_output:
+                        sink = execution.direct_result(receipt)
+                        attempt["result"] = {
+                            "doris_output": execution.doris_output,
+                            "rows": sink.rows_written,
+                        }
+                        result.append(attempt)
+                        continue
                     manifest = execution.result_manifest(receipt)
                 except (ValueError, OSError, KeyError):
                     attempt["diagnostic"] = (
@@ -675,6 +732,10 @@ def prediction_routes(
         if history[0]["state"] not in ("failed", "cancelled"):
             raise PlatformError("Only a failed or cancelled run can be retried.")
         body = PredictionRequest.model_validate(run["request"]["configuration"])
+        if body.doris_output:
+            raise PlatformError(
+                "Check the Doris table and submit a new prediction.", 409
+            )
         attempt = prepare(
             run_id,
             body,

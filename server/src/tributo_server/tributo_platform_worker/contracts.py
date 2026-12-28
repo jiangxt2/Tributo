@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any, Literal, Self
 from urllib.parse import urlsplit
@@ -189,7 +190,49 @@ class PredictionStorage(PlatformModel):
             return False
 
 
+class DorisOutput(PlatformModel):
+    """One deployment-approved table. Passwords stay in the runtime environment."""
+
+    host: str = Field(pattern=r"^[A-Za-z0-9.:-]+$")
+    database: Identifier
+    table: Identifier
+    user: Name
+    password_env: Identifier
+    mysql_port: int = Field(default=9030, ge=1, le=65535)
+    http_port: int = Field(default=8030, ge=1, le=65535)
+    redirect_hosts: tuple[str, ...] = ()
+    redirect_ports: tuple[Annotated[int, Field(ge=1, le=65535)], ...] = (8040,)
+
+    @field_validator("password_env")
+    @classmethod
+    def separate_input_credentials(cls, name: str) -> str:
+        # Prediction workers set these variables from the input connection.
+        if re.fullmatch(r"TRIBUTO_(DORIS|CLICKHOUSE|POSTGRESQL)_(USER|PASSWORD)", name):
+            raise ValueError("Use a dedicated password variable for Doris output.")
+        return name
+
+    def request(self):
+        from tributo.data import DataWriteTargetRequest
+
+        host = f"[{self.host}]" if ":" in self.host else self.host
+        return DataWriteTargetRequest(
+            target_kind="doris",
+            target=f"doris://{host}:{self.http_port}/{self.database}/{self.table}",
+            options={
+                "operation": "load",
+                "mysql_port": self.mysql_port,
+                "redirect_hosts": list(self.redirect_hosts),
+                "redirect_ports": list(self.redirect_ports),
+            },
+            runtime_options={
+                "user": self.user,
+                "credential_ref": f"env://{self.password_env}",
+            },
+        )
+
+
 class ClusterTarget(PlatformModel):
+    doris_outputs: dict[Identifier, DorisOutput] = Field(default_factory=dict)
     serving: ServingPolicy | None = None
     dashboard: str
     kind: TargetKind | None = None
@@ -358,6 +401,7 @@ class RuntimeProfile(ProfileInput):
     instance: Name
     environment: Name
     kind: TargetKind | None = None
+    doris_outputs: tuple[Identifier, ...] = ()
     prediction_available: bool | None = None
     prediction_storage: Literal["shared", "s3"] | None = None
 
