@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { AlgorithmDetail } from "./api";
+import { useAlgorithmGuide } from "./algorithmGuide";
 import { ConfigEditor } from "./editor";
 
 const algorithm: AlgorithmDetail = {
@@ -49,6 +50,26 @@ function setup(detail = algorithm) {
 function jsonEditor(): HTMLTextAreaElement {
   return screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Configuration JSON" });
 }
+
+it.each(["linear_regression", "logistic_regression", "kmeans"])("edits the %s round limit as a top-level integer", async (name) => {
+  const limit = name === "kmeans" ? 100 : 200;
+  const fetch = vi.fn().mockResolvedValue(Response.json({ valid: true, issues: [] }));
+  vi.stubGlobal("fetch", fetch);
+  function GuideLimit() {
+    const parameter = useAlgorithmGuide(name)?.parameters.find((entry) => entry.key === "max_iter");
+    return <span>{parameter?.value}</span>;
+  }
+  render(<GuideLimit />);
+  expect(screen.getByText(String(limit))).toBeTruthy();
+  setup({ ...algorithm, name, example: { max_iter: limit },
+    form_schema: { properties: { max_iter: { type: "integer", title: "Max iterations", minimum: 1 } } } });
+  const input = screen.getByRole<HTMLInputElement>("spinbutton", { name: "Max iterations" });
+  expect(input.value).toBe(String(limit));
+  fireEvent.change(input, { target: { value: "250" } });
+  fireEvent.click(screen.getByRole("button", { name: "Validate configuration" }));
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalled());
+  expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({ max_iter: 250 });
+});
 
 it("preserves extra fields and the last valid object across editing modes", () => {
   setup();

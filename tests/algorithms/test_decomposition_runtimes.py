@@ -341,6 +341,119 @@ def test_parallel_ensemble_checkpoint_resumes_and_rejects_corruption(
 
 
 @pytest.mark.slow
+@pytest.mark.timeout(120)
+def test_iteration_limit_in_sdk_cli_and_resume(tmp_path: Path) -> None:
+    import numpy as np
+
+    from tests.training.jobs.tune_objectives_gate_job import (
+        Case,
+        configuration,
+        write_input,
+    )
+    from tributo.algorithms import build_algorithm_dispatcher
+    from tributo.algorithms.api import AlgorithmConfigurationError
+    from tributo.cli import _algorithm_execution_inputs, main
+    from tributo.exporting.runtime import BundleModelLoader
+
+    case = Case("linear_regression", "max_iter", (1, 2))
+    config = configuration(case, tmp_path, write_input(tmp_path))
+    checkpoint = tmp_path / "checkpoint"
+    options = {
+        "max_iter": 2,
+        "runtime": {"checkpoint_dir": str(checkpoint)},
+        "output": {"bundle_uri": str(tmp_path / "sdk")},
+    }
+    config = config.model_copy(update={"algorithm_config": options})
+    request, inputs, resolution = _algorithm_execution_inputs(config)
+    dispatcher = build_algorithm_dispatcher()
+    result = dispatcher.execute(request, inputs, resolution_context=resolution)
+    assert result.execution_receipt is not None
+    assert result.execution_receipt.state.details["rounds_completed"] == 2
+    bundles = {"sdk": result.execution.outputs["bundle_uri"]}
+    with pytest.raises(AlgorithmConfigurationError, match="already completed 2 rounds"):
+        dispatcher.execute(
+            replace(request, resume_from=str(checkpoint)),
+            inputs,
+            resolution_context=resolution,
+        )
+    path = tmp_path / "execution.json"
+    for name, limit in (("cli", 2), ("resumed", 201)):
+        payload = config.model_dump(mode="json", exclude_none=True)
+        payload["algorithm_config"] = {
+            "max_iter": limit,
+            "output": {"bundle_uri": str(tmp_path / name)},
+        }
+        if name == "resumed":
+            payload["resume_from"] = str(checkpoint)
+        path.write_text(json.dumps(payload))
+        run = CliRunner().invoke(main, ["algo", "run", "--config", str(path)])
+        assert run.exit_code == 0, run.output
+        response = json.loads(run.stdout)
+        bundles[name] = response["outputs"]["bundle_uri"]
+        details = response["execution_receipt"]["state"]["details"]
+        assert details["rounds_completed"] == limit
+        assert details["resumed"] is (name == "resumed")
+    predictions = {}
+    for name, uri in bundles.items():
+        with BundleModelLoader().open(str(uri), use_case="batch") as model:
+            predictions[name] = model.predict(
+                {"float_input": np.array([[1.0, 0.0]], dtype=np.float32)}
+            )["variable"]
+    np.testing.assert_allclose(predictions["sdk"], predictions["cli"])
+    assert abs(predictions["resumed"].item() - 2) < abs(predictions["sdk"].item() - 2)
+
+
+@pytest.mark.slow
+@pytest.mark.timeout(150)
+@pytest.mark.parametrize(
+    ("name", "limit"), [("kmeans", 101), ("logistic_regression", 2)]
+)
+def test_iteration_limit_controls_tune_trial_progress(
+    tmp_path: Path, name: str, limit: int
+) -> None:
+    import numpy as np
+    from ray import tune
+
+    from tests.training.jobs.tune_objectives_gate_job import Case, configuration
+    from tributo.cli import _algorithm_execution_inputs
+    from tributo.training.portable_tune import PortableTuneRunner
+    from tributo.training.registry import _registry
+
+    # Spread the data beyond the initial centers so K-Means needs over 100 rounds.
+    x = np.linspace(-12, 12, 2048)
+    path = tmp_path / "data.parquet"
+    pq.write_table(pa.table({"x": x, "z": x * 0, "label": (x > 0).astype(int)}), path)
+    case = Case(name, "max_iter", (1, limit))
+    config = configuration(case, tmp_path, path)
+    if name == "kmeans":
+        assert config.input is not None
+        config.input.features = ["x"]
+        config.algorithm_config.update(n_clusters=20, seed=0)
+    request, inputs, resolution = _algorithm_execution_inputs(config)
+    runner = PortableTuneRunner(
+        _registry.distributed_descriptor(name, AlgorithmOperation.FIT, None),
+        request,
+        tune.TuneConfig(max_concurrent_trials=1),
+        {"max_iter": tune.grid_search(list(case.candidates))},
+        inputs,
+        resolution,
+        progress_attr="round",
+    )
+    trials = runner.run(
+        run_config=tune.RunConfig(
+            name="limits",
+            storage_path=str(tmp_path),
+            verbose=0,
+            failure_config=tune.FailureConfig(fail_fast=True),
+        )
+    )
+    assert {r.config["max_iter"]: r.metrics["round"] for r in trials} == {
+        1: 1,
+        limit: limit,
+    }
+
+
+@pytest.mark.slow
 def test_iterative_runtime_proves_round_coverage_and_checkpoint(tmp_path) -> None:
     checkpoint = tmp_path / "logistic-checkpoint"
     reports = []

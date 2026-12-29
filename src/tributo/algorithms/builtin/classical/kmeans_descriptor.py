@@ -51,6 +51,7 @@ def _spec(name: str) -> AlgorithmSpec:
     return AlgorithmSpec(
         name=name,
         tune_objectives=(objective,),
+        iteration_limit_config_key="max_iter",
         tune_intermediate_reporting=partial(
             _iterative_tune_reporting, reported_metric=objective.name
         ),

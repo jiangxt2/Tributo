@@ -24,6 +24,12 @@ from tributo.training.algorithm_spec import (
 
 
 class TestAlgorithmSpec:
+    def test_iteration_limit_requires_an_explicit_config_key(self) -> None:
+        spec = AlgorithmSpec(name="test", trainer_cls=None)
+        assert spec.iteration_limit_config_key is None
+        with pytest.raises(ValueError, match="iteration_limit_config_key"):
+            AlgorithmSpec(name="test", trainer_cls=None, iteration_limit_config_key="")
+
     def test_capabilities_default_to_empty(self) -> None:
         assert AlgorithmSpec(name="test", trainer_cls=None).capabilities == ()
 

@@ -22,6 +22,7 @@ from tributo.algorithms.api import (
     WorkerRange,
     WorkerResources,
 )
+from tributo.algorithms.builtin.classical.contracts import validate_max_iter
 from tributo.training.algorithm_spec import (
     AlgorithmSpec,
     Capability,
@@ -74,7 +75,7 @@ def _contracts(
 
 
 def _iterative_tune_reporting(
-    _config: Mapping[str, object],
+    config: Mapping[str, object],
     metric: str,
     _progress_attr: str,
     distribution: DistributionSpec,
@@ -84,7 +85,10 @@ def _iterative_tune_reporting(
     policy = distribution.policy
     if metric != reported_metric or not isinstance(policy, IterativeOptimizationPolicy):
         return None
-    return TuneIntermediateReporting(max_steps=policy.max_rounds)
+    return TuneIntermediateReporting(
+        max_steps=validate_max_iter(config.get("max_iter", policy.max_rounds)),
+        fixed_config_paths=("max_iter",),
+    )
 
 
 def _spec(
@@ -102,6 +106,7 @@ def _spec(
     return AlgorithmSpec(
         name=name,
         tune_objectives=(objective,),
+        iteration_limit_config_key="max_iter" if iterative else None,
         tune_intermediate_reporting=(
             partial(_iterative_tune_reporting, reported_metric=objective.name)
             if iterative

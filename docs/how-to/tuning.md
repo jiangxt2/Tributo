@@ -140,6 +140,25 @@ only at completion. You can use them with `progress_attr`, but they cannot
 drive early pruning. A periodic report is skipped when the selected objective
 has no value for that step.
 
+## Tune the iteration limit
+
+For linear regression, logistic regression, and K-Means, use FIFO to search
+the [iteration limit](training.md#limit-iterative-training-rounds). For example,
+use this search file with `tributo tune run --space` and the training config.
+
+```json
+{
+  "search_space": {
+    "max_iter": {"type": "grid_search", "values": [50, 100, 250]}
+  }
+}
+```
+
+With ASHA, keep `max_iter` fixed across trials and search other parameters.
+The CLI uses the configured round limit as its default `max_t`. When passing
+an `ASHAScheduler` directly to `PortableTuneRunner`, set `max_t` in rounds.
+Use at least two rounds so that an intermediate report is possible.
+
 ## Use the selected parameters
 
 ```bash

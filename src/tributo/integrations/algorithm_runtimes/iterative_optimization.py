@@ -583,6 +583,11 @@ class RayIterativeOptimizationRuntime:
             state_digest, _, resumed, start_round = ray.get(
                 coordinator.initialize.remote()
             )
+            if start_round >= policy.max_rounds:
+                raise AlgorithmConfigurationError(
+                    f"checkpoint already completed {start_round} rounds; "
+                    f"the iteration limit must be greater than {start_round}"
+                )
             if policy.max_retries > 0 and not ray.get(coordinator.retry_safe.remote()):
                 raise AlgorithmConfigurationError(
                     "iterative policy requests retries for an unsafe algorithm"

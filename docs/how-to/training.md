@@ -15,6 +15,19 @@ for the training dataset. To consume the winning parameters of an independent
 search, pass `--best-params` to `tributo algo run`.
 See [Tune hyperparameters](tuning.md#run-and-export-a-search-from-the-cli).
 
+## Limit iterative training rounds
+
+Set `algorithm_config.max_iter` to a positive integer in the execution JSON
+used by the SDK or `tributo algo run`. Linear and logistic regression default
+to 200 rounds. K-Means defaults to 100. For example, add `"max_iter": 300`
+to the existing `algorithm_config` to allow up to 300 rounds.
+
+K-Means stores the limit as a signed 64-bit integer in checkpoints.
+Training can stop earlier on convergence. When resuming, completed rounds
+count toward the limit. Choose a limit greater than the number already completed.
+K-Means now honors values above 100, so existing jobs requesting more rounds
+may run longer. Set the limit to 100 to retain the previous ceiling.
+
 ## Tune hyperparameters during training
 
 Add the optional `tuning` object to the same execution JSON used by

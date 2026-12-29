@@ -435,6 +435,16 @@ class PortableTuneRunner:
         effective_config = deep_thaw(descriptor.registration.spec.default_config)
         effective_config.update(deep_thaw(request.algorithm_request.algorithm_config))
         validate_tuning_paths(descriptor, effective_config, search_space)
+        limit_key = descriptor.registration.spec.iteration_limit_config_key
+        if isinstance(tune_config.scheduler, ASHAScheduler) and limit_key is not None:
+            if limit_key in search_space:
+                raise JobConfigurationError(
+                    f"ASHA requires a fixed {limit_key}; use FIFO to tune it"
+                )
+            if effective_config.get(limit_key) == 1:
+                raise JobConfigurationError(
+                    "ASHA needs at least two rounds for intermediate reporting; use FIFO"
+                )
         for value in search_space.values():
             if isinstance(value, Mapping) and set(value) != {"grid_search"}:
                 raise JobConfigurationError(

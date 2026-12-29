@@ -69,12 +69,12 @@ def algorithm_form(name: str) -> dict[str, Any] | None:
     elif name in ("linear_regression", "logistic_regression", "kmeans"):
         fields.update(
             feature_count=number("Feature count", 1, integer=True),
+            max_iter=number("Max iterations", 1, integer=True),
             tolerance=number("Tolerance"),
         )
         if name == "kmeans":
             fields.update(
                 n_clusters=number("Clusters", 1, integer=True),
-                max_iter=number("Max iterations", 1, integer=True),
                 seed=number("Seed", integer=True),
             )
         else:
