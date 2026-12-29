@@ -37,6 +37,8 @@ class BinaryL2LogisticRegression(
 ):
     """Synchronous full-gradient binary logistic regression."""
 
+    final_state_objective = "loss"
+
     def initialize_state(
         self,
         config: Mapping[str, Any],

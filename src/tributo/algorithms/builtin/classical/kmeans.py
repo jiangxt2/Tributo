@@ -54,6 +54,8 @@ class DistributedKMeans(
 ):
     """Fit centroids through synchronous full-data rounds."""
 
+    final_state_objective = "inertia"
+
     def __init__(self, plan: ResolvedAlgorithmPlan, *, variant: str) -> None:
         if variant != "kmeans":
             raise AlgorithmConfigurationError("unsupported KMeans variant")

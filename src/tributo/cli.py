@@ -1689,7 +1689,7 @@ def algo_run(
     """Run one formal algorithm through a local or attached Ray runtime.
 
     For linear regression, logistic regression and K-Means, set
-    algorithm_config.max_iter in the JSON file to limit training rounds.
+    ``algorithm_config.max_iter`` in the JSON file to limit training rounds.
     """
     from pydantic import ValidationError
     from ray.exceptions import RayError
