@@ -189,6 +189,30 @@ async def test_catalog_projects_sdk_facts_without_a_running_cluster(
     assert not ray.is_initialized()
 
 
+@pytest.mark.parametrize(
+    ("name", "default"),
+    [("linear_regression", 200), ("logistic_regression", 200), ("kmeans", 100)],
+)
+async def test_iteration_limit_form_and_cli(
+    client: httpx.AsyncClient, tmp_path: Path, name: str, default: int
+) -> None:
+    endpoint = f"/api/algorithms/{name}"
+    detail = (await client.get(endpoint)).raise_for_status().json()
+    field = detail["form_schema"]["properties"]["max_iter"]
+    assert field["type"] == "integer" and field["minimum"] == 1
+    assert detail["example"]["max_iter"] == default
+    path = tmp_path / "config.json"
+    for limit, valid in [(default + 1, True), (0, False)]:
+        config = {**detail["example"], "max_iter": limit}
+        result = (await client.post(f"{endpoint}/validate", json=config)).json()
+        assert result["valid"] is valid
+        path.write_text(json.dumps(config))
+        cli = CliRunner().invoke(
+            main, ["algo", "validate", "--algo", name, "--config", str(path)]
+        )
+        assert cli.exit_code == (0 if valid else 1), cli.output
+
+
 @pytest.mark.parametrize("name", ["dnn", "pu"])
 async def test_torch_fit_input_roles_and_form(
     client: httpx.AsyncClient, name: str

@@ -295,6 +295,22 @@ def test_interrupt_aborts_strict_search_and_restores_signal_handler() -> None:
         ),
         pytest.param(KMEANS_DESCRIPTOR, "inertia", "round", {}, 100, id="kmeans"),
         pytest.param(
+            KMEANS_DESCRIPTOR,
+            "inertia",
+            "round",
+            {"max_iter": 101},
+            101,
+            id="kmeans-limit",
+        ),
+        pytest.param(
+            LOGISTIC_REGRESSION_DESCRIPTOR,
+            "loss",
+            "round",
+            {"max_iter": 50},
+            50,
+            id="logistic-limit",
+        ),
+        pytest.param(
             LINEAR_REGRESSION_DESCRIPTOR, "loss", "round", {}, 200, id="linear"
         ),
         pytest.param(
@@ -334,6 +350,78 @@ def test_portable_asha_uses_reporting_declarations_without_algorithm_names(
     scheduler.assert_called_once_with(
         time_attr=progress_attr, max_t=max_steps, stop_last_trials=False
     )
+
+
+@pytest.mark.parametrize(
+    ("descriptor", "default"),
+    [
+        (LINEAR_REGRESSION_DESCRIPTOR, 200),
+        (LOGISTIC_REGRESSION_DESCRIPTOR, 200),
+        (KMEANS_DESCRIPTOR, 100),
+    ],
+    ids=["linear", "logistic", "kmeans"],
+)
+def test_iteration_limit_is_scoped_to_the_request_and_trial(
+    tmp_path: Path, descriptor, default: int
+) -> None:
+    from tests.training.jobs.tune_objectives_gate_job import Case, configuration
+    from tributo.algorithms import build_algorithm_dispatcher
+    from tributo.cli import _algorithm_execution_inputs
+
+    case = Case(descriptor.name, "max_iter", (1, default + 1))
+    config = configuration(case, tmp_path, tmp_path / "input")
+    request, inputs, resolution = _algorithm_execution_inputs(config)
+    dispatcher = build_algorithm_dispatcher()
+    for limit in case.candidates:
+        trial = _trial_request(
+            request, {"max_iter": limit}, checkpoint_dir=str(tmp_path / "checkpoint")
+        )
+        plan = dispatcher.plan(trial, resolution, fit_only=True)
+        plan.validate_integrity()
+        assert plan.distribution_spec.policy.max_rounds == limit
+        assert plan.distribution_spec.result_policy is ResultPolicy.FIT_ONLY
+    assert (
+        dispatcher.plan(request, resolution).distribution_spec.policy.max_rounds
+        == default
+    )
+    with pytest.raises(JobConfigurationError, match="fixed max_iter"):
+        PortableTuneRunner(
+            descriptor,
+            request,
+            tune.TuneConfig(scheduler=ASHAScheduler()),
+            {"max_iter": tune.grid_search(list(case.candidates))},
+            inputs,
+            resolution,
+        )
+
+
+def test_asha_requires_a_fixed_multi_round_budget(tmp_path: Path) -> None:
+    from tests.training.jobs.tune_objectives_gate_job import Case, configuration
+    from tributo.cli import _algorithm_execution_inputs
+
+    config = TuneSearchConfig(metric="loss", scheduler="asha", progress_attr="round")
+    with pytest.raises(JobConfigurationError, match="before training completes"):
+        build_portable_scheduler(
+            config, LINEAR_REGRESSION_DESCRIPTOR, {"max_iter": 1}, frozenset()
+        )
+    with pytest.raises(JobConfigurationError, match="cannot vary"):
+        build_portable_scheduler(
+            config, LINEAR_REGRESSION_DESCRIPTOR, {}, frozenset({"max_iter"})
+        )
+    case = Case("linear_regression", "learning_rate", (0.01, 0.1))
+    execution = configuration(case, tmp_path, tmp_path / "input")
+    execution.algorithm_config["max_iter"] = 1
+    request, inputs, resolution = _algorithm_execution_inputs(execution)
+    with pytest.raises(JobConfigurationError, match="at least two rounds"):
+        PortableTuneRunner(
+            LINEAR_REGRESSION_DESCRIPTOR,
+            request,
+            tune.TuneConfig(scheduler=ASHAScheduler(time_attr="round")),
+            {"learning_rate": tune.grid_search(list(case.candidates))},
+            inputs,
+            resolution,
+            progress_attr="round",
+        )
 
 
 def test_portable_asha_requires_a_reporting_declaration() -> None:

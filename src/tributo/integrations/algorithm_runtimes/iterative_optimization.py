@@ -72,6 +72,13 @@ class _UpdateResult:
     observed_rows: int
     tree_depth: int = 0
 
+    def check_coverage(self) -> None:
+        if self.observed_rows != self.expected_total_rows:
+            raise AlgorithmExecutionError(
+                "iterative round input coverage is incomplete: "
+                f"expected={self.expected_total_rows}, observed={self.observed_rows}"
+            )
+
 
 @dataclass(frozen=True)
 class _RoundSummary:
@@ -81,6 +88,7 @@ class _RoundSummary:
     metrics: Mapping[str, int | float]
     stop: bool
     checkpoint_path: str | None
+    rescore: bool
 
 
 @dataclass(frozen=True)
@@ -362,27 +370,11 @@ class _StateCoordinator:
             raise AlgorithmConfigurationError("iterative retry_safe must be a boolean")
         return value
 
-    def apply(self, update: _UpdateResult, round_index: int) -> _RoundSummary:
-        if self._state is None:
-            raise AlgorithmExecutionError("iterative state is not initialized")
-        if update.observed_rows != update.expected_total_rows:
-            raise AlgorithmExecutionError(
-                "iterative round input coverage is incomplete: "
-                f"expected={update.expected_total_rows}, "
-                f"observed={update.observed_rows}"
-            )
-        self._state = self._algorithm.apply_update(
-            self._state,
-            update.update,
-            round_index,
-        )
-        payload, digest = serialized(
-            self._state,
-            max_bytes=self._policy.max_state_bytes,
-            label="iterative global state",
-        )
+    def _evaluate(
+        self, update: _UpdateResult, round_index: int
+    ) -> Mapping[str, int | float]:
         metrics = self._algorithm.evaluate_round(
-            self._state,
+            self.state(),
             update.update,
             round_index,
         )
@@ -395,6 +387,19 @@ class _StateCoordinator:
             raise AlgorithmExecutionError(
                 "evaluate_round must return bounded numeric metrics"
             )
+        return metrics
+
+    def apply(self, update: _UpdateResult, round_index: int) -> _RoundSummary:
+        update.check_coverage()
+        self._state = self._algorithm.apply_update(
+            self.state(), update.update, round_index
+        )
+        payload, digest = serialized(
+            self._state,
+            max_bytes=self._policy.max_state_bytes,
+            label="iterative global state",
+        )
+        metrics = self._evaluate(update, round_index)
         stop = self._algorithm.should_stop(
             self._state,
             metrics,
@@ -416,7 +421,21 @@ class _StateCoordinator:
             metrics=dict(metrics),
             stop=stop,
             checkpoint_path=checkpoint_path,
+            rescore=self._algorithm.final_state_objective is not None
+            and (stop or self._rounds_completed == self._policy.max_rounds),
         )
+
+    def score_final(
+        self, update: _UpdateResult, summary: _RoundSummary
+    ) -> _RoundSummary:
+        """Score the fitted state without changing convergence or checkpoint state."""
+        update.check_coverage()
+        objective = self._algorithm.final_state_objective
+        metrics = self._evaluate(update, summary.round_index)
+        if objective not in metrics:
+            raise AlgorithmExecutionError("missing final state objective")
+        self._metrics = {**self._metrics, objective: metrics[objective]}
+        return replace(summary, metrics=self._metrics, rescore=False)
 
     def finalize(self, run_id: str) -> _FinalResult:
         if self._state is None:
@@ -583,13 +602,17 @@ class RayIterativeOptimizationRuntime:
             state_digest, _, resumed, start_round = ray.get(
                 coordinator.initialize.remote()
             )
+            if start_round >= policy.max_rounds:
+                raise AlgorithmConfigurationError(
+                    f"checkpoint already completed {start_round} rounds; "
+                    f"the iteration limit must be greater than {start_round}"
+                )
             if policy.max_retries > 0 and not ray.get(coordinator.retry_safe.remote()):
                 raise AlgorithmConfigurationError(
                     "iterative policy requests retries for an unsafe algorithm"
                 )
-            last_update: _UpdateResult | None = None
-            last_summary: _RoundSummary | None = None
-            for round_index in range(start_round, policy.max_rounds):
+
+            def compute_update(round_index: int, digest: str) -> ray.ObjectRef:
                 state_ref = coordinator.state.remote()
                 references = [
                     _compute_update.options(
@@ -604,24 +627,34 @@ class RayIterativeOptimizationRuntime:
                         envelope.plan,
                         payload,
                         state_ref,
-                        state_digest,
+                        digest,
                         round_index,
                         rank,
                         envelope.artifacts,
                     )
                     for rank, payload in enumerate(payloads)
                 ]
-                merged_ref = _tree_reduce(
+                return _tree_reduce(
                     envelope.plan,
                     references,
                     policy,
                     envelope.artifacts,
                 )
+
+            last_update: _UpdateResult | None = None
+            last_summary: _RoundSummary | None = None
+            for round_index in range(start_round, policy.max_rounds):
+                merged_ref = compute_update(round_index, state_digest)
                 last_update = ray.get(merged_ref)
                 last_summary = ray.get(
                     coordinator.apply.remote(merged_ref, round_index)
                 )
                 state_digest = last_summary.state_digest
+                if last_summary.rescore:
+                    final_update = compute_update(round_index, state_digest)
+                    last_summary = ray.get(
+                        coordinator.score_final.remote(final_update, last_summary)
+                    )
                 for metric in ("loss", "inertia", "gradient_norm"):
                     if metric in last_summary.metrics:
                         logging.getLogger(__name__).info(

@@ -341,6 +341,151 @@ def test_parallel_ensemble_checkpoint_resumes_and_rejects_corruption(
 
 
 @pytest.mark.slow
+@pytest.mark.timeout(120)
+def test_iteration_limit_in_sdk_cli_and_resume(tmp_path: Path) -> None:
+    import numpy as np
+
+    from tests.training.jobs.tune_objectives_gate_job import (
+        Case,
+        configuration,
+        write_input,
+    )
+    from tributo.algorithms import build_algorithm_dispatcher
+    from tributo.algorithms.api import AlgorithmConfigurationError
+    from tributo.cli import _algorithm_execution_inputs, main
+    from tributo.exporting.runtime import BundleModelLoader
+
+    case = Case("linear_regression", "max_iter", (1, 2))
+    source = write_input(tmp_path)
+    config = configuration(case, tmp_path, source)
+    checkpoint = tmp_path / "checkpoint"
+    options = {
+        "max_iter": 2,
+        "runtime": {"checkpoint_dir": str(checkpoint)},
+        "output": {"bundle_uri": str(tmp_path / "sdk")},
+    }
+    config = config.model_copy(update={"algorithm_config": options})
+    request, inputs, resolution = _algorithm_execution_inputs(config)
+    dispatcher = build_algorithm_dispatcher()
+    result = dispatcher.execute(request, inputs, resolution_context=resolution)
+    assert result.execution_receipt is not None
+    assert result.execution_receipt.state.details["rounds_completed"] == 2
+    bundles = {"sdk": result.execution.outputs["bundle_uri"]}
+    losses = {"sdk": result.execution.metrics["loss"]}
+    with pytest.raises(AlgorithmConfigurationError, match="already completed 2 rounds"):
+        dispatcher.execute(
+            replace(request, resume_from=str(checkpoint)),
+            inputs,
+            resolution_context=resolution,
+        )
+    path = tmp_path / "execution.json"
+    for name, limit in (("cli", 2), ("resumed", 201)):
+        payload = config.model_dump(mode="json", exclude_none=True)
+        payload["algorithm_config"] = {
+            "max_iter": limit,
+            "output": {"bundle_uri": str(tmp_path / name)},
+        }
+        if name == "resumed":
+            payload["resume_from"] = str(checkpoint)
+        path.write_text(json.dumps(payload))
+        run = CliRunner().invoke(main, ["algo", "run", "--config", str(path)])
+        assert run.exit_code == 0, run.output
+        response = json.loads(run.stdout)
+        bundles[name] = response["outputs"]["bundle_uri"]
+        losses[name] = response["metrics"]["loss"]
+        details = response["execution_receipt"]["state"]["details"]
+        assert details["rounds_completed"] == limit
+        assert details["resumed"] is (name == "resumed")
+    data = pq.read_table(source)
+    features = np.column_stack([data["x"], data["z"]]).astype(np.float32)
+    predictions = {}
+    for name, uri in bundles.items():
+        with BundleModelLoader().open(str(uri), use_case="batch") as model:
+            predictions[name] = model.predict({"float_input": features})[
+                "variable"
+            ].ravel()
+        mse = np.mean((predictions[name] - data["target"].to_numpy()) ** 2)
+        assert losses[name] == pytest.approx(mse, rel=1e-5)
+    np.testing.assert_allclose(predictions["sdk"], predictions["cli"])
+    assert losses["resumed"] < losses["sdk"]
+
+
+@pytest.mark.slow
+@pytest.mark.timeout(150)
+@pytest.mark.parametrize(
+    ("name", "limit"),
+    [("linear_regression", 2), ("kmeans", 101), ("logistic_regression", 2)],
+)
+def test_iteration_limit_controls_tune_trial_progress(
+    tmp_path: Path, name: str, limit: int
+) -> None:
+    import numpy as np
+    from ray import tune
+
+    from tests.training.jobs.tune_objectives_gate_job import Case, configuration
+    from tributo.cli import _algorithm_execution_inputs
+    from tributo.training.portable_tune import (
+        PortableTuneRunner,
+        select_completed_trial,
+    )
+    from tributo.training.registry import _registry
+
+    # Spread the data beyond the initial centers so K-Means needs over 100 rounds.
+    x = np.linspace(-12, 12, 2048) if name == "kmeans" else np.array([-1.0, 1.0])
+    path = tmp_path / "data.parquet"
+    pq.write_table(pa.table({"x": x, "target": x, "label": (x > 0).astype(int)}), path)
+    case = Case(name, "max_iter", (1, limit))
+    config = configuration(case, tmp_path, path)
+    assert config.input is not None
+    config.input.features = ["x"]
+    if name == "kmeans":
+        config.algorithm_config.update(n_clusters=20, seed=0)
+    else:
+        config.algorithm_config.update(feature_count=1, learning_rate=1.0)
+    request, inputs, resolution = _algorithm_execution_inputs(config)
+    runner = PortableTuneRunner(
+        _registry.distributed_descriptor(name, AlgorithmOperation.FIT, None),
+        request,
+        tune.TuneConfig(max_concurrent_trials=1),
+        {"max_iter": tune.grid_search(list(case.candidates))},
+        inputs,
+        resolution,
+        progress_attr="round",
+        report_completion=True,
+    )
+    trials = runner.run(
+        run_config=tune.RunConfig(
+            name="limits",
+            storage_path=str(tmp_path),
+            verbose=0,
+            failure_config=tune.FailureConfig(fail_fast=True),
+        )
+    )
+    assert {r.config["max_iter"]: r.metrics["round"] for r in trials} == {
+        1: 1,
+        limit: limit,
+    }
+    metric = "inertia" if name == "kmeans" else "loss"
+    scores = {r.config["max_iter"]: r.metrics[metric] for r in trials}
+    if name == "linear_regression":
+        # On y = x the two updates give slopes 1 and 0.5, respectively.
+        assert scores == pytest.approx({1: 0.0, 2: 0.25})
+    elif name == "logistic_regression":
+        # Symmetric samples give a zero intercept and a first Newton step of 2/3.
+        assert scores[1] == pytest.approx(np.logaddexp(0, -2 / 3))
+    else:
+        initial = np.random.default_rng(0).normal(size=20)
+        labels = np.abs(x[:, None] - initial).argmin(axis=1)
+        centers = np.bincount(labels, weights=x) / np.bincount(labels)
+        distances = np.min((x[:, None] - centers) ** 2, axis=1)
+        assert scores[1] == pytest.approx(distances.mean())
+    best = select_completed_trial(trials, metric, "min", frozenset({"max_iter"}))
+    assert best["parameters"] == {
+        "max_iter": 1 if name == "linear_regression" else limit
+    }
+
+
+@pytest.mark.slow
 def test_iterative_runtime_proves_round_coverage_and_checkpoint(tmp_path) -> None:
     checkpoint = tmp_path / "logistic-checkpoint"
     reports = []

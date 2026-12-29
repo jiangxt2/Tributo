@@ -14,6 +14,7 @@ from tributo.algorithms.api import (
     AlgorithmInputError,
     ResolvedAlgorithmPlan,
 )
+from tributo.algorithms.builtin.classical.contracts import validate_max_iter
 from tributo.algorithms.builtin.classical.unsupervised_models import KMeansModel
 from tributo.algorithms.spi import (
     AlgorithmExecutionContext,
@@ -53,10 +54,13 @@ class DistributedKMeans(
 ):
     """Fit centroids through synchronous full-data rounds."""
 
+    final_state_objective = "inertia"
+
     def __init__(self, plan: ResolvedAlgorithmPlan, *, variant: str) -> None:
         if variant != "kmeans":
             raise AlgorithmConfigurationError("unsupported KMeans variant")
         self._plan = plan
+        self._max_iter = validate_max_iter(plan.algorithm_config.get("max_iter", 100))
         self._feature_names = plan.primary_input_binding.feature_names
         self._variant = variant
 
@@ -75,9 +79,6 @@ class DistributedKMeans(
             )
         if n_clusters < 1:
             raise AlgorithmConfigurationError("n_clusters must be positive")
-        max_iter = int(config.get("max_iter", 100))
-        if max_iter < 1:
-            raise AlgorithmConfigurationError("KMeans max_iter must be positive")
         seed = int(config.get("seed", 0))
         centers = np.random.default_rng(seed).normal(
             loc=0.0,
@@ -87,7 +88,7 @@ class DistributedKMeans(
         return {
             "centers": centers,
             "round": np.asarray(0, dtype=np.int64),
-            "max_iter": np.asarray(max_iter, dtype=np.int64),
+            "max_iter": np.asarray(self._max_iter, dtype=np.int64),
             "last_shift": np.asarray(np.inf, dtype=np.float64),
             "rows_seen": np.asarray(0, dtype=np.int64),
         }
@@ -181,7 +182,8 @@ class DistributedKMeans(
         return {
             "centers": new_centers,
             "round": np.asarray(round_index + 1, dtype=np.int64),
-            "max_iter": state["max_iter"],
+            # A resumed checkpoint can carry the previous request's limit.
+            "max_iter": np.asarray(self._max_iter, dtype=np.int64),
             "last_shift": np.asarray(
                 np.linalg.norm(new_centers - old), dtype=np.float64
             ),

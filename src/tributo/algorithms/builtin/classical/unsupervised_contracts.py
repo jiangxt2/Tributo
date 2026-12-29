@@ -7,6 +7,7 @@ from typing import Any
 
 from tributo.algorithms.api.errors import AlgorithmConfigurationError
 from tributo.algorithms.builtin._worker_coverage import validate_fit_coverage
+from tributo.algorithms.builtin.classical.contracts import validate_max_iter
 
 
 class UnsupervisedConfigValidator:
@@ -42,10 +43,12 @@ class UnsupervisedConfigValidator:
                 f"unknown unsupervised config keys: {unknown}"
             )
         normalized = dict(value)
+        if "max_iter" in normalized:
+            if validate_max_iter(normalized["max_iter"]) >= 2**63:
+                raise AlgorithmConfigurationError("KMeans max_iter must fit in int64")
         for name in (
             "batch_size",
             "feature_count",
-            "max_iter",
             "n_clusters",
             "n_components",
             "n_estimators",

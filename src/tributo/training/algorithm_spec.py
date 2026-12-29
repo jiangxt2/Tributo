@@ -308,6 +308,8 @@ class AlgorithmSpec:
             config, objective, progress attribute, and distribution declaration.
             Return a reporting schedule or None when the objective cannot be
             reported at the requested cadence.
+        iteration_limit_config_key: Optional top-level configuration key that
+            overrides the registered maximum rounds for iterative optimization.
     """
 
     # -- required fields -------------------------------------------------------
@@ -375,6 +377,7 @@ class AlgorithmSpec:
         | None
     ) = None
     automatic_tuning: Literal["tune", "trainer", "unsupported"] = "tune"
+    iteration_limit_config_key: str | None = None
 
     def __post_init__(self) -> None:
         # Runtime plugin entry points are not type-checked. Normalize valid
@@ -469,6 +472,7 @@ class AlgorithmSpec:
             "config_contract_ref",
             "input_contract_ref",
             "output_contract_ref",
+            "iteration_limit_config_key",
         ):
             value = getattr(self, field_name)
             if value is not None and (not isinstance(value, str) or not value):

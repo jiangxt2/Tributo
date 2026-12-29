@@ -15,6 +15,7 @@ interface Guide {
 // These describe the built-in SDK recipes. They never populate the user's draft.
 const rounds: Guide["parameters"][number] = ["training.num_rounds", ["Boosting rounds", "提升轮数"], "10"];
 const tolerance: Guide["parameters"][number] = ["tolerance", ["Convergence tolerance", "收敛容差"], "1e-6"];
+const regressionIterations: Guide["parameters"][number] = ["max_iter", ["Maximum iterations", "最大迭代次数"], "200"];
 const hidden: Guide["parameters"][number] = ["model.hidden_units", ["Units per hidden layer", "各隐藏层的神经元数"], "[16, 8]"];
 const supervised: Copy = ["Feature columns and a target column for the selected task.", "提供特征列和与任务匹配的目标列。"];
 const trees: Guide["stages"] = [["Tree 1", "树 1"], ["Tree 2", "树 2"], ["Tree 3", "树 3"]];
@@ -51,7 +52,7 @@ const guides = new Map<string, Guide>([
     stages: [["Observations", "观测值"], ["Adjust slope", "调整斜率"], ["Fitted line", "拟合直线"]],
     uses: [["Revenue forecasting", "营收预测"], ["Cost estimation", "成本估计"], ["Energy demand", "能耗预测"]],
     inputs: ["Feature columns and a numeric target.", "提供特征列和连续数值目标列。"],
-    parameters: [["learning_rate", ["Step size for coefficient updates", "系数更新步长"], "0.05"], tolerance],
+    parameters: [["learning_rate", ["Step size for coefficient updates", "系数更新步长"], "0.05"], regressionIterations, tolerance],
   }],
   ["logistic_regression", {
     summary: ["Estimate the probability of a binary outcome.", "估计二分类任务中正例的概率。"],
@@ -60,7 +61,7 @@ const guides = new Map<string, Guide>([
     uses: [["Churn prediction", "流失预测"], ["Default risk", "违约风险"], ["Response prediction", "响应预测"]],
     inputs: ["Feature columns and a binary target.", "提供特征列和二分类目标列。"],
     parameters: [["C", ["Inverse regularization strength", "正则化强度的倒数"], "1.0"],
-      ["learning_rate", ["Step size for coefficient updates", "系数更新步长"], "0.25"], tolerance],
+      ["learning_rate", ["Step size for coefficient updates", "系数更新步长"], "0.25"], regressionIterations, tolerance],
   }],
   ["kmeans", {
     summary: ["Group similar observations by distance to cluster centers.", "依据样本与聚类中心的距离，将相似样本分组。"],

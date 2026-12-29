@@ -35,6 +35,8 @@ class DistributedLinearRegression(
 ):
     """Synchronous squared-error linear regression with L2 stabilization."""
 
+    final_state_objective = "loss"
+
     def initialize_state(
         self,
         config: Mapping[str, Any],

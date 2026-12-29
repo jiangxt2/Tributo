@@ -14,6 +14,7 @@ from tributo.algorithms.api import (
     InputBinding,
     InputBindingSet,
     InputDistribution,
+    IterativeOptimizationPolicy,
     ResolvedAlgorithmPlan,
     ResolvedInputDescriptor,
     ResolvedInputDescriptorSet,
@@ -139,12 +140,27 @@ class AlgorithmPlanner:
             requested_algorithm=algorithm_request.algorithm,
         )
         distribution = registration.distribution_spec
+        limit_key = registration.spec.iteration_limit_config_key
+        if (
+            distribution is not None
+            and isinstance(distribution.policy, IterativeOptimizationPolicy)
+            and limit_key is not None
+            and limit_key in config
+        ):
+            distribution = replace(
+                distribution,
+                policy=replace(distribution.policy, max_rounds=config[limit_key]),
+            )
         if fit_only and distribution is not None:
             distribution = replace(distribution, result_policy=ResultPolicy.FIT_ONLY)
+        if (
+            distribution is not None
+            and distribution is not registration.distribution_spec
+        ):
             runtime = replace(
                 runtime,
                 distribution_digest=distribution.digest,
-                resume_from=None,
+                resume_from=None if fit_only else runtime.resume_from,
             )
         provisional = ResolvedAlgorithmPlan(
             format_version=3

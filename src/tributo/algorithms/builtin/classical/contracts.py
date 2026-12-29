@@ -10,6 +10,13 @@ from tributo.algorithms.api.errors import AlgorithmConfigurationError
 from tributo.algorithms.builtin._worker_coverage import validate_fit_coverage
 
 
+def validate_max_iter(value: object) -> int:
+    """Validate the round limit shared by the iterative classical algorithms."""
+    if type(value) is not int or value < 1:
+        raise AlgorithmConfigurationError("max_iter must be a positive integer")
+    return value
+
+
 class ClassicalConfigValidator:
     """Validate the shared strict classical-algorithm configuration."""
 
@@ -47,6 +54,8 @@ class ClassicalConfigValidator:
 
     def _normalize(self, value: Mapping[str, Any]) -> Mapping[str, Any]:
         normalized = dict(value)
+        if "max_iter" in normalized:
+            validate_max_iter(normalized["max_iter"])
         task = normalized.get("task")
         if task is not None and task not in {"classification", "regression"}:
             raise ValueError("task must be classification or regression")
@@ -155,6 +164,7 @@ class LinearRegressionConfigValidator(ClassicalConfigValidator):
     _ALLOWED = {
         "feature_count",
         "learning_rate",
+        "max_iter",
         "output",
         "runtime",
         "seed",

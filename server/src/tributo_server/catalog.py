@@ -16,6 +16,7 @@ from tributo.algorithms.api import (
     ExecutionProfile,
     FrameworkNativeInputRoute,
     FrameworkNativePolicy,
+    IterativeOptimizationPolicy,
     ResultPolicy,
     TorchDatasetRoute,
     TorchPolicy,
@@ -203,6 +204,14 @@ def training_example(registration: AlgorithmRegistration) -> dict[str, Any]:
     base = f"/tmp/tributo-studio-example/{name}"
     config = dict(deep_thaw(registration.spec.default_config))
     config["output"] = {"bundle_uri": f"{base}/bundle"}
+    distribution = registration.distribution_spec
+    limit_key = registration.spec.iteration_limit_config_key
+    if (
+        limit_key is not None
+        and distribution is not None
+        and isinstance(distribution.policy, IterativeOptimizationPolicy)
+    ):
+        config[limit_key] = distribution.policy.max_rounds
     if name in ("lightgbm", "x_learner"):
         config.update(ray={"storage_path": f"{base}/ray"}, training={"num_rounds": 10})
     if name == "lightgbm":
@@ -240,7 +249,7 @@ def training_example(registration: AlgorithmRegistration) -> dict[str, Any]:
         if name == "logistic_regression":
             config["C"] = 1.0
     elif name == "kmeans":
-        config.update(max_iter=100, tolerance=1e-4, seed=0)
+        config.update(tolerance=1e-4, seed=0)
     elif name == "random_forest":
         config.update(
             n_estimators=32, task="classification", max_features="sqrt", seed=42

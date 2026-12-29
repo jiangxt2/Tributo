@@ -358,7 +358,14 @@ class IterativeOptimizationAlgorithm(
     ABC,
     Generic[BatchT, GlobalStateT, LocalUpdateT, ModelT],
 ):
-    """Synchronous shard updates coordinated by Tributo Core."""
+    """Synchronous shard updates coordinated by Tributo Core.
+
+    Set final_state_objective when the partition update scores the incoming
+    state. The runtime then scores the final state once, without applying
+    another update, and replaces only the named objective.
+    """
+
+    final_state_objective: str | None = None
 
     @abstractmethod
     def initialize_state(

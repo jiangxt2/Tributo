@@ -70,6 +70,11 @@ def test_kmeans_config_rejects_unused_options(key: str, value: float) -> None:
         resolve_algorithm_config(KMEANS_DESCRIPTOR.registration, {key: value})
 
 
+def test_kmeans_round_limit_must_fit_the_checkpoint_state() -> None:
+    with pytest.raises(AlgorithmConfigurationError, match="max_iter must fit"):
+        resolve_algorithm_config(KMEANS_DESCRIPTOR.registration, {"max_iter": 2**63})
+
+
 def test_kmeans_converges_with_feature_only_input() -> None:
     values = _batch()
     view = InMemoryTabularInputView(
@@ -107,6 +112,22 @@ def test_kmeans_honors_max_iter_round_limit() -> None:
     )
     state = algorithm.apply_update(state, update, 0)
     assert algorithm.should_stop(state, algorithm.evaluate_round(state, update, 0), 0)
+
+
+def test_kmeans_resumes_with_the_current_round_limit() -> None:
+    plan = _plan(("x0", "x1"), {"n_clusters": 2, "max_iter": 101})
+    algorithm = DistributedKMeans(plan, variant="kmeans")
+    state = algorithm.initialize_state({"n_clusters": 2}, object())
+    # Restore the previous budget immediately before the old last round.
+    state = {**state, "round": np.asarray(99), "max_iter": np.asarray(100)}
+    for index in (99, 100):
+        update = algorithm.compute_partition_update(
+            (_batch(),), state, index, AlgorithmExecutionContext(inputs={})
+        )
+        state = algorithm.apply_update(state, update, index)
+        assert algorithm.should_stop(state, {"center_shift": 1.0}, index) == (
+            index == 100
+        )
 
 
 def test_kmeans_rejects_sample_weights_during_planning() -> None:

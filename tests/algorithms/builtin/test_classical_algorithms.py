@@ -14,6 +14,7 @@ from sklearn.ensemble import RandomForestClassifier
 
 from tributo.algorithms.api import AlgorithmConfigurationError
 from tributo.algorithms.builtin.classical import (
+    KMEANS_DESCRIPTOR,
     LINEAR_REGRESSION_DESCRIPTOR,
     LOGISTIC_REGRESSION_DESCRIPTOR,
     RANDOM_FOREST_JOBLIB_DESCRIPTOR,
@@ -84,6 +85,17 @@ def test_classical_config_rejects_non_finite_optimizer_values(
 ) -> None:
     with pytest.raises(ValueError, match=f"{config_key} must be finite"):
         ClassicalConfigValidator().validate({config_key: value})
+
+
+@pytest.mark.parametrize(
+    "descriptor",
+    [LINEAR_REGRESSION_DESCRIPTOR, LOGISTIC_REGRESSION_DESCRIPTOR, KMEANS_DESCRIPTOR],
+    ids=lambda descriptor: descriptor.name,
+)
+@pytest.mark.parametrize("value", [None, True, 0, -1, 1.5, "100"])
+def test_iteration_limit_requires_a_positive_integer(descriptor, value) -> None:
+    with pytest.raises(AlgorithmConfigurationError, match="max_iter must be"):
+        resolve_algorithm_config(descriptor.registration, {"max_iter": value})
 
 
 def test_classical_config_accepts_finite_logistic_optimizer_values() -> None:
