@@ -96,14 +96,16 @@ The DNN validation profile covers the default binary classifier only.
 The [single-target regression implementation](../how-to/training.md#predict-a-continuous-target-with-dnn)
 is available for explicit selection and has separate validation status.
 
-Built-in DNN and PU have a verified `algo run` fit workflow on the
-[documented Linux arm64 CPU cluster profile](../how-to/training.md#validated-dnn-and-pu-cpu-training).
-The owned two-node Ray Jobs Gate verifies exact candidate and Tributo 2.0.0
-Wheel installations, two training workers on distinct nodes, complete input and
-PU group coverage, synchronized model digests, both retry settings, and standard
-ONNX Bundle batch inference. On fixed inputs, the candidate runtime reproduces
-the 2.0.0 runtime's predictions for the same Bundles produced by Tributo 2.0.0
-within `1e-6` absolute and relative tolerance. Validation is specific to this workflow and configuration.
+The two-node Ray Jobs run verified `tributo algo run` for DNN and PU on
+Linux arm64 with Python 3.12.15 and PyArrow 19.0.1. The
+[current test profile](../how-to/training.md#validated-dnn-and-pu-cpu-training)
+uses Python 3.13 and PyArrow 23.0.1 and still needs two-node validation.
+
+The run verified the candidate and Tributo 2.0.0 wheel installations, two
+workers on distinct nodes, complete input and PU group coverage, synchronized
+model digests, both retry settings, and ONNX Bundle batch inference. For the
+same Tributo 2.0.0 Bundles and fixed inputs, predictions from both runtimes
+agreed within absolute and relative tolerances of `1e-6`.
 
 ### Training infrastructure and planned capabilities
 

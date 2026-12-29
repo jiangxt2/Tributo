@@ -241,12 +241,17 @@ The validated profile covers `tributo algo run` with binary `dnn` and `pu`, oper
 single worker during planning because distributed result validation requires
 two workers. Existing single-worker `fit_only` Tune trials remain supported.
 
-The validated environment is Linux arm64 with Python 3.12, Ray 2.59.0,
-PyTorch `2.13.0+cpu`, and PyArrow 19.0.1. Use the exact release Wheel and the
-locked dependency set selected for that release. Mount one shared filesystem
-at the same path on the driver and both training nodes. All nodes need read
-access to the Parquet input and write access to `ray.storage_path` and the
-Bundle output.
+The [two-node validation in PR #285](https://github.com/jiangxt2/Tributo/pull/285)
+used Linux arm64, Python 3.12.15, Ray 2.59.0, PyTorch `2.13.0+cpu`, and
+PyArrow 19.0.1. For a released SDK, use the wheel and locked dependencies
+from the same release.
+
+The `stable-torch` suite now uses the `data-ingestion` profile with Python 3.13
+and PyArrow 23.0.1. This combination still needs two-node validation.
+
+Mount one shared filesystem at the same path on the driver and both training
+nodes. All nodes need read access to the Parquet input and write access to
+`ray.storage_path` and the Bundle output.
 
 ```json
 {
@@ -288,10 +293,9 @@ Bundle.
 
 Use standard batch inference with numeric feature columns for the published
 ONNX Bundles. Omit `preprocessing` when the Bundle has no fitted preprocessing
-state. The candidate runtime loads compatible DNN and PU Bundles produced by
-the Tributo 2.0.0 Wheel under the existing manifest policy. The compatibility
-Gate compares fixed-input predictions with an absolute and relative tolerance
-of `1e-6`.
+state. The suite loads the same DNN and PU Bundles from Tributo 2.0.0 in the
+2.0.0 and candidate runtimes. It compares predictions on fixed inputs with
+absolute and relative tolerances of `1e-6`.
 
 When changing this workflow, use a Docker host with native Linux arm64
 container support to run the two-node CPU compatibility suite.
