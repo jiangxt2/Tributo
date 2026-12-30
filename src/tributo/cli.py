@@ -1107,9 +1107,9 @@ def serve():
 )
 @click.option(
     "--num-replicas",
-    default=1,
+    default=None,
     type=int,
-    help="Number of serve replicas",
+    help="Number of serve replicas (default 1)",
 )
 @click.option(
     "--ray-address",
@@ -1120,6 +1120,11 @@ def serve():
     "--expected-manifest-sha256",
     help="Require this Bundle manifest SHA-256 on every Serve replica.",
 )
+@click.option(
+    "--ray-options",
+    "ray_options_json",
+    help="JSON object with init, start, deployment and run options.",
+)
 def serve_start(
     expected_manifest_sha256: str | None,
     model_path: str | None,
@@ -1129,7 +1134,8 @@ def serve_start(
     storage_profile: str | None,
     app_name: str,
     route_prefix: str,
-    num_replicas: int,
+    num_replicas: int | None,
+    ray_options_json: str | None,
     ray_address: str | None,
 ):
     """Start ONNX inference service.
@@ -1154,6 +1160,11 @@ def serve_start(
             app_name=app_name,
             route_prefix=route_prefix,
             num_replicas=num_replicas,
+            **(
+                {"ray_options": json.loads(ray_options_json)}
+                if ray_options_json
+                else {}
+            ),
             ray_address=ray_address,
         )
         click.echo(f"Serve app '{app_name}' started at {route_prefix}")
@@ -1262,9 +1273,9 @@ def grpc():
 )
 @click.option(
     "--num-replicas",
-    default=1,
+    default=None,
     type=int,
-    help="Number of serve replicas",
+    help="Number of serve replicas (default 1)",
 )
 @click.option(
     "--ray-address",
@@ -1276,6 +1287,11 @@ def grpc():
     default=True,
     help="Whether to also start the HTTP proxy (default: enabled)",
 )
+@click.option(
+    "--ray-options",
+    "ray_options_json",
+    help="JSON object with init, start, deployment and run options.",
+)
 def grpc_start(
     model_path: str | None,
     bundle_uri: str | None,
@@ -1284,7 +1300,8 @@ def grpc_start(
     storage_profile: str | None,
     app_name: str,
     grpc_port: int,
-    num_replicas: int,
+    num_replicas: int | None,
+    ray_options_json: str | None,
     ray_address: Optional[str],
     enable_http: bool,
 ):
@@ -1309,6 +1326,11 @@ def grpc_start(
             app_name=app_name,
             grpc_port=grpc_port,
             num_replicas=num_replicas,
+            **(
+                {"ray_options": json.loads(ray_options_json)}
+                if ray_options_json
+                else {}
+            ),
             ray_address=ray_address,
             enable_http=enable_http,
         )
@@ -1666,7 +1688,7 @@ def _load_training_overrides(
     "config_path",
     type=click.Path(exists=True, dir_okay=False),
     required=True,
-    help="Path to the distributed algorithm execution JSON file",
+    help="Execution JSON with optional ray_options for the selected Ray runtime.",
 )
 @click.option(
     "--master",
@@ -1683,8 +1705,13 @@ def _load_training_overrides(
     type=click.Path(exists=True, dir_okay=False, path_type=Path),
     help="Apply a JSON object of winning Tune parameters before training",
 )
+@click.option("--submitted-job", is_flag=True, hidden=True)
 def algo_run(
-    config_path: str, master: str | None, wait: bool, best_params: Path | None
+    config_path: str,
+    master: str | None,
+    wait: bool,
+    best_params: Path | None,
+    submitted_job: bool = False,
 ) -> None:
     """Run one formal algorithm through a local or attached Ray runtime.
 
@@ -1718,6 +1745,14 @@ def algo_run(
             )
         original_profile = raw_config.get("profile")
         target = RuntimeTarget.from_master(master) if master else None
+        if submitted_job:
+            # The Jobs client already consumed these settings. Keep the original
+            # working directory and remove the submission scope only in memory.
+            if target is not None or original_profile != "cluster":
+                raise click.ClickException("Expected a submitted cluster workload")
+        native = raw_config.get("ray_options")
+        if isinstance(native, dict) and (submitted_job or native.get("jobs") == {}):
+            native.pop("jobs", None)
         if target is not None:
             expected_profile = (
                 "local"
@@ -1868,6 +1903,27 @@ def algo_run(
             )
         )
 
+    # The submission options belong to this client, not the remote driver.
+    from tributo._common.ray_options import scopes
+
+    jobs = execution_config.ray_options.get("jobs", {})
+    if jobs and (
+        target is None or target.submission_mode is not RuntimeSubmissionMode.JOBS
+    ):
+        raise click.ClickException("ray_options.jobs requires a Ray Jobs target")
+    try:
+        job_sections = scopes(jobs, "client", "submit_job")
+    except (ValueError, AttributeError) as exc:
+        raise click.ClickException("Invalid ray_options.jobs configuration") from exc
+    client_args: dict[str, Any] = {}
+    submit_args: dict[str, Any] = {}
+    if job_sections["client"]:
+        client_args["ray_options"] = job_sections["client"]
+    if job_sections["submit_job"]:
+        submit_args["ray_options"] = job_sections["submit_job"]
+    if jobs:
+        raw_config["ray_options"].pop("jobs")
+
     if target is None or target.execution_mode is RuntimeExecutionMode.LOCAL:
         execute_workload()
         return
@@ -1901,27 +1957,31 @@ def algo_run(
         entrypoint = (
             f"python -m tributo.cli algo run --config {shlex.quote(remote_config_name)}"
         )
+        if jobs and config_directory is None:
+            entrypoint += " --submitted-job"
         diagnostic_id = uuid.uuid4().hex
         runtime_env: dict[str, Any] = {"working_dir": str(working_directory)}
         if wait:
             runtime_env["env_vars"] = {_ALGORITHM_DIAGNOSTIC_ENV: diagnostic_id}
         if target.is_managed:
-            with open_job_submission_client(target) as submission_client:
+            with open_job_submission_client(target, **client_args) as submission_client:
                 client = TributoClient._from_submission_client(
                     submission_client,
                     address=submission_client.get_address(),
                 )
                 job_id = client.submit(
                     entrypoint=entrypoint,
+                    **submit_args,
                     runtime_env=runtime_env,
                 )
                 click.echo(f"Algorithm Job submitted: {job_id}")
                 if wait:
                     _echo_algorithm_job_result(client, job_id, diagnostic_id)
         else:
-            client = TributoClient(target.require_jobs_address())
+            client = TributoClient(target.require_jobs_address(), **client_args)
             job_id = client.submit(
                 entrypoint=entrypoint,
+                **submit_args,
                 runtime_env=runtime_env,
             )
             click.echo(f"Algorithm Job submitted: {job_id}")
@@ -2143,6 +2203,19 @@ def tune_run(
             mode,
             search_paths=ray_param_space,
         )
+        from tributo._common.ray_options import check_tune_budget
+
+        ctx = click.get_current_context()
+        declared = {
+            name: value
+            for name, flag, value in (
+                ("num_samples", "num_samples", num_samples),
+                ("max_concurrent_trials", "max_concurrent", max_concurrent),
+                ("time_budget_s", "time_budget", time_budget),
+            )
+            if ctx.get_parameter_source(flag) is not click.core.ParameterSource.DEFAULT
+        }
+        check_tune_budget(request.ray_options, declared)
         search_config = TuneSearchConfig(
             metric=metric,
             mode=mode,
@@ -2190,7 +2263,17 @@ def tune_run(
             else None
         )
         output_context = redirect_stdout(sys.stderr) if json_output else nullcontext()
-        with output_context, manager.open(execution_config.profile) as session:
+        with (
+            output_context,
+            manager.open(
+                execution_config.profile,
+                **(
+                    {"init_options": request.ray_options["init"]}
+                    if request.ray_options.get("init")
+                    else {}
+                ),
+            ) as session,
+        ):
             if execution_config.profile is ExecutionProfile.LOCAL:
                 distribution = descriptor.registration.distribution_spec
                 assert distribution is not None

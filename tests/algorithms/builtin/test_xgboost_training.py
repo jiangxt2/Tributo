@@ -90,7 +90,7 @@ def _worker(
         lambda: SimpleNamespace(
             get_worker_id=lambda: f"worker-{rank}",
             get_node_id=lambda: f"node-{rank}",
-            get_assigned_resources=lambda: {"CPU": 1.0},
+            get_assigned_resources=lambda: {"CPU": 1.0, "memory": 67108864.0},
         ),
     )
     monkeypatch.setattr(ray, "get", lambda value: value)
@@ -166,6 +166,7 @@ def test_worker_batches_preserve_rows_order_checkpoint_and_evidence(
     assert 1 in shard.batch_sizes
     assert len(evidence) == len(reports) == 1
     worker = evidence[0]
+    assert worker["resources"]["memory_bytes"] == 67108864
     assert worker["input_rows"] == {"train": 7}
     assert worker["rows_processed"] == 7
     assert worker["batch_count"] == worker["collective_steps"] == 3

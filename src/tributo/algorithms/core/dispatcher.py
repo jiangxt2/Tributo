@@ -653,7 +653,13 @@ class AlgorithmDispatcher:
 
             if cancelled:
                 raise AlgorithmExecutionError("training was cancelled before tuning")
-            base = replace(request, tuning=None)
+            base = replace(
+                request,
+                tuning=None,
+                ray_options={
+                    k: v for k, v in request.ray_options.items() if k != "tune"
+                },
+            )
             base_plan = self.plan(base, resolution_context)
             with tune_training_request(
                 request, base_plan, context, resolution_context, self._runtime_manager
@@ -664,6 +670,8 @@ class AlgorithmDispatcher:
                     artifacts=artifacts,
                 )
                 return replace(result, tuning=summary)
+        if request.ray_options.get("tune"):
+            raise AlgorithmConfigurationError("ray_options.tune requires tuning")
         plan = self.plan(request, resolution_context)
         return self.execute_plan(
             plan,
@@ -716,6 +724,11 @@ class AlgorithmDispatcher:
                 plan.runtime.execution_profile,
                 resources_per_worker=resources,
                 worker_count=plan.runtime.worker_count,
+                **(
+                    {"init_options": plan.ray_options["init"]}
+                    if plan.ray_options.get("init")
+                    else {}
+                ),
             ) as runtime_session,
             cpu_io_scope(plan.runtime.cpu_io),
         ):

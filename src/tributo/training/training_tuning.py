@@ -12,6 +12,7 @@ import ray
 from ray.tune import RunConfig, TuneConfig
 
 from tributo._common.immutable import deep_thaw
+from tributo._common.ray_options import check_tune_budget
 from tributo.algorithms.api import (
     AlgorithmOperation,
     ExecutionProfile,
@@ -49,6 +50,7 @@ def tune_training_request(
     """Run fit-only trials and retain the original runtime for formal training."""
     tuning = request.tuning
     assert tuning is not None and tuning.enabled
+    check_tune_budget(request.ray_options, tuning.model_dump(exclude_unset=True))
     algorithm = request.algorithm_request
     if (
         algorithm.operation is not AlgorithmOperation.FIT
@@ -148,7 +150,14 @@ def tune_training_request(
         if isinstance(storage, str) and storage
         else None,
     )
-    with runtime_manager.open(request.profile) as session:
+    with runtime_manager.open(
+        request.profile,
+        **(
+            {"init_options": request.ray_options["init"]}
+            if request.ray_options.get("init")
+            else {}
+        ),
+    ) as session:
         if request.profile is ExecutionProfile.LOCAL:
             required_cpus = 1 + base_plan.runtime.num_cpus * request.worker_count
             if required_cpus > session.cluster_resources.get("CPU", 0):
@@ -190,6 +199,11 @@ def tune_training_request(
             ) from exc
         selected = replace(
             request,
+            ray_options={
+                k: v
+                for k, v in request.ray_options.items()
+                if k not in {"tune", "init"}
+            },
             tuning=None,
             algorithm_request=replace(
                 algorithm,

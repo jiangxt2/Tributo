@@ -7,13 +7,14 @@ import math
 import re
 import sys
 import threading
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import Enum
 from inspect import getattr_static
 from pathlib import Path
 from types import MappingProxyType
 from typing import (
     TYPE_CHECKING,
+    Any,
     Callable,
     Iterator,
     Literal,
@@ -35,6 +36,7 @@ from pydantic import (
 )
 
 from tributo._common.logging import emit_event
+from tributo._common.ray_options import RayOptions, freeze_options
 from tributo._common.storage_profiles import StorageProfileResolver
 from tributo.data._source_paths import resolve_file_source_path
 from tributo.data.contracts.handles import (
@@ -249,6 +251,12 @@ class IngestionRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     source: CanonicalSourceInput = Field(repr=False)
+    data_context: RayOptions = Field(
+        default_factory=dict,
+        repr=False,
+        exclude_if=lambda v: not v,
+        validate_default=True,
+    )
     engine: str
     binding_id: str | None = None
     storage_profile: str | None = None
@@ -256,6 +264,48 @@ class IngestionRequest(BaseModel):
     schema_contract: SchemaContract | None = None
     read_options: ReadOptions = Field(default_factory=ReadOptions)
     trace_context: Mapping[str, str] = Field(default_factory=dict, repr=False)
+
+    @model_validator(mode="after")
+    def _normalize_native_hints(self) -> "IngestionRequest":
+        source = self.source
+        options = dict(source.ray_options)
+        if not options:
+            return self
+        kind = (
+            getattr(source, "dialect", None)
+            or getattr(source, "type", None)
+            or getattr(source, "provider", "").split(".")[-1]
+        )
+        # Only translate hints which the selected built-in actually implements.
+        aliases = {}
+        if kind in {"parquet", "csv", "doris", "clickhouse", "postgresql"}:
+            aliases["concurrency"] = "concurrency"
+        if kind in {"parquet", "csv", "iceberg", "doris"}:
+            aliases["override_num_blocks"] = "target_parallelism"
+        if kind in {"parquet", "doris"}:
+            aliases["batch_size"] = "batch_size"
+        if kind == "clickhouse":
+            aliases.update(
+                batch_rows="batch_size", batch_bytes="target_split_size_bytes"
+            )
+        hints = self.read_options.model_dump()
+        for key, field_name in aliases.items():
+            if key not in options or options[key] is None:
+                continue
+            if type(options[key]) is not int or options[key] < 1:
+                raise ValueError(f"ray_options.{key} must be a positive integer")
+            if hints[field_name] is not None and hints[field_name] != options[key]:
+                raise ValueError(
+                    f"ray_options.{key} conflicts with read_options.{field_name}"
+                )
+            hints[field_name] = options.pop(key)
+        object.__setattr__(self, "read_options", ReadOptions.model_validate(hints))
+        object.__setattr__(
+            self,
+            "source",
+            source.model_copy(update={"ray_options": freeze_options(options)}),
+        )
+        return self
 
     @field_validator("source")
     @classmethod
@@ -369,8 +419,22 @@ class IngestionRuntimeContext:
         default=None, repr=False, compare=False
     )
     require_worker_validation: bool = False
+    ray_objects: Mapping[str, Any] = field(
+        default_factory=dict, repr=False, compare=False
+    )
+    ray_objects_digest: str | None = None
 
     def __post_init__(self) -> None:
+        if self.ray_objects:
+            if not re.fullmatch(r"[0-9a-f]{64}", self.ray_objects_digest or ""):
+                raise ValueError("ray_objects requires a stable ray_objects_digest")
+            if _credential_paths(self.ray_objects):
+                raise ValueError("ray_objects must not contain credentials")
+            object.__setattr__(
+                self, "ray_objects", MappingProxyType(dict(self.ray_objects))
+            )
+        elif self.ray_objects_digest is not None:
+            raise ValueError("ray_objects_digest requires object bindings")
         if self.distribution_probe is not None and not callable(
             self.distribution_probe
         ):
@@ -586,13 +650,29 @@ class IngestionGateway:
         self._bindings = bindings
         self._project_root_path = project_root_path
 
-    def _prepare(self, request: IngestionRequest) -> _PreparedIngestion:
+    def _prepare(
+        self, request: IngestionRequest, objects_digest: str | None = None
+    ) -> _PreparedIngestion:
         from tributo.data.provider_registry import resolve_provider
 
         source = resolve_file_source_path(request.source, self._project_root_path)
         provider = resolve_provider(source)
         resolved = provider.normalize(source)
         resolved = self._attach_storage_profile(request, resolved)
+        if source.ray_options or request.data_context or objects_digest:
+            resolved = replace(
+                resolved,
+                identity_options={
+                    **resolved.identity_options,
+                    "ray_options_digest": digest(
+                        {
+                            "read": source.ray_options,
+                            "context": request.data_context,
+                            "objects": objects_digest,
+                        }
+                    ),
+                },
+            )
         plan = provider.plan(resolved)
         if plan.provider_id != resolved.provider_id:
             raise DataSourceError(
@@ -710,12 +790,14 @@ class IngestionGateway:
     ) -> IngestionOpenResult:
         """Compile a lazy native handle without implementing a data Reader."""
         context = runtime_context or IngestionRuntimeContext()
-        prepared = self._prepare(request)
+        prepared = self._prepare(request, context.ray_objects_digest)
         compilation, descriptor, versions = self._bindings.compile(
             engine_id=request.engine,
             plan=prepared.plan,
             binding_id=request.binding_id,
             runtime_options=prepared.resolved.runtime_options,
+            ray_options=request.source.ray_options,
+            data_context=request.data_context,
             transforms=request.transforms,
             read_options=request.read_options,
             source_ref=prepared.source_ref,

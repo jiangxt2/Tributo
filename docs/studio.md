@@ -3,6 +3,15 @@
 Studio runs on your machine and uses SQLite for metadata. The local launcher
 starts Ray on demand. The built-in Covertype example needs no external services.
 
+## Native Ray options
+
+Open **Ray options** in training resources, prediction settings or the
+deployment form. Enter a JSON object scoped to the operation. For example,
+use `{"train":{"scaling_config":{"placement_strategy":"PACK"}}}` for a
+Ray Train algorithm or `{"deployment":{"max_ongoing_requests":8}}` for
+serving. Leave the field empty for the existing defaults. Keep resource
+limits and connection settings in their dedicated controls.
+
 ## Run with Docker
 
 The CPU image includes Studio, Server and the default four algorithms.

@@ -76,6 +76,7 @@ class WriteGateway:
         context = WriteExecutionContext(
             request_digest=request.request_digest,
             runtime_options=request.runtime_options,
+            ray_options=request.ray_options,
         )
         try:
             receipt = cpu_io_call(cpu_io, binding.execute, plan, input_handle, context)
@@ -164,5 +165,9 @@ class WriteGateway:
             raise WriteCapabilityError(
                 f"Write binding factory returned {type(binding).__name__}, "
                 "expected WriteBinding"
+            )
+        if request.ray_options and not getattr(binding, "supports_ray_options", False):
+            raise WriteCapabilityError(
+                "Selected write binding does not support ray_options"
             )
         return registered, binding

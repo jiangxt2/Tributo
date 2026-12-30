@@ -3,6 +3,15 @@
 For a first local run, follow the [Studio guide](../docs/studio.md).
 The instructions below cover packaging and separate Server deployments.
 
+## Native options in managed requests
+
+Training accepts `ray_options` for the selected training runtime. Prediction
+uses `resources.ray_options`. Service changes accept `ray_options.deployment`
+on new deployments and restore the saved options on rollback. The server
+retains control of the deployment target, replica topology and runtime
+environment. These settings are for trusted job authors. Do not place
+credentials in the options.
+
 ## Studio CPU image
 
 Follow [Run with Docker](../docs/studio.md#run-with-docker) to build and run

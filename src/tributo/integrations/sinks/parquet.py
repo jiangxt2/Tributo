@@ -116,7 +116,12 @@ class ParquetResultSink:
             output_path = unquote(parsed.path)
 
         try:
-            options: dict[str, Any] = {"compression": request.compression}
+            options: dict[str, Any] = {}
+            if (
+                "compression" in request.model_fields_set
+                or "compression" not in request.ray_options
+            ):
+                options["compression"] = request.compression
             if request.min_rows_per_file is not None:
                 options["min_rows_per_file"] = request.min_rows_per_file
             default_write_gateway().execute(
@@ -126,6 +131,7 @@ class ParquetResultSink:
                     target=request.uri,
                     mode=WriteMode.APPEND,
                     options=options,
+                    ray_options=request.ray_options,
                     runtime_options=runtime_options,
                 ),
                 RayDataHandle(dataset),

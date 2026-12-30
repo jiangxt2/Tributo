@@ -29,6 +29,31 @@ selected sink. For Ray Jobs and KubeRay, use the
 [cluster steps](../examples/end-to-end.md#submit-the-case-to-a-ray-cluster)
 with worker-visible storage for data, models, and results.
 
+## Configure Ray execution
+
+Set `execution.ray_options.map_batches` for native batch options and
+`execution.ray_options.actor_pool` for the ActorPoolStrategy. An elastic
+pool with `min_size` or `max_size` cannot specify a fixed `concurrency`.
+The Parquet writer reads `result_sink.ray_options`. For example, this
+fragment sets batch size and limits concurrent writes.
+
+```json
+{
+  "execution": {"ray_options": {"map_batches": {"batch_size": 256}}},
+  "result_sink": {
+    "uri": "/data/predictions",
+    "ray_options": {"concurrency": 2}
+  }
+}
+```
+
+For online serving, use the SDK's `ray_options` argument or the HTTP and
+gRPC start commands' `--ray-options` JSON option. The scopes are `init`,
+`start`, `deployment` and `run`. For example,
+`--ray-options '{"deployment":{"max_ongoing_requests":8}}'` applies to
+the deployment. Tributo owns the application name, routes and runtime
+environment.
+
 ## Catch errors from trusted local components
 
 The in-process Python API normally returns a failed `InferenceResult` with a

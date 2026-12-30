@@ -12,6 +12,7 @@ from pathlib import Path
 from ray.job_submission import JobSubmissionClient
 
 from tributo._common import DEFAULT_DASHBOARD_URL, build_runtime_env
+from tributo._common.ray_options import submission_options
 from tributo._common.submission_id import generate_submission_id
 from tributo.exceptions import JobConfigurationError
 from tributo.runtime import RuntimeExecutionMode, RuntimeTarget
@@ -34,6 +35,7 @@ def submit_explainability_job(
     runtime_target: RuntimeTarget | None = None,
     env_vars: dict[str, str] | None = None,
     project_root: Path | None = None,
+    ray_options: dict[str, object] | None = None,
 ) -> str:
     """Submit a JSON request, uploading a local file when using installed Tributo."""
     if runtime_target is not None:
@@ -63,12 +65,15 @@ def submit_explainability_job(
             runtime_env["working_dir"] = str(staging_dir)
             config_path = "request.json"
         job_id = client.submit_job(
-            entrypoint=(
-                "python -m tributo.explainability.batch_job --config "
-                + shlex.quote(config_path)
-            ),
-            runtime_env=runtime_env,
-            submission_id=submission_id,
+            **submission_options(
+                ray_options,
+                entrypoint=(
+                    "python -m tributo.explainability.batch_job --config "
+                    + shlex.quote(config_path)
+                ),
+                runtime_env=runtime_env,
+                submission_id=submission_id,
+            )
         )
     logger.info("Submitted explainability job %s", job_id)
     return job_id

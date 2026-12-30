@@ -12,9 +12,17 @@ import warnings
 from typing import Annotated, Any, ClassVar, Literal, Protocol, Union, runtime_checkable
 from urllib.parse import urlsplit
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    field_validator,
+    model_serializer,
+    model_validator,
+)
 
 from tributo._common.cpu_io import CpuIOConfig
+from tributo._common.ray_options import RayOptions, normalize_batch, serialize_batch
 from tributo.data import (
     DataWriteTargetRequest,
     IngestionDescriptor,
@@ -280,6 +288,11 @@ class OutputBindingSpec(_FrozenContract):
 class RayExecutionPolicy(_FrozenContract):
     """Ray Data map-batches execution policy."""
 
+    _normalize_batch = model_validator(mode="before")(normalize_batch)
+
+    _serialize_batch = model_serializer(mode="wrap")(serialize_batch)
+
+    ray_options: RayOptions = Field(default_factory=dict, validate_default=True)
     executor_id: Literal["ray-map-batches-v1"] = "ray-map-batches-v1"
     batch_size: int = Field(default=4096, ge=1)
     concurrency: int = Field(default=4, ge=1)
@@ -292,12 +305,27 @@ class RayExecutionPolicy(_FrozenContract):
 class ParquetResultSinkRequest(_FrozenContract):
     """Configuration for the first ResultSink implementation."""
 
+    ray_options: RayOptions = Field(default_factory=dict, validate_default=True)
     sink_id: Literal["parquet-v1"] = "parquet-v1"
     uri: str = Field(min_length=1)
     storage_profile: str | None = None
     compression: str = Field(default="zstd", min_length=1)
     min_rows_per_file: int | None = Field(default=None, ge=1)
     max_bytes: int | None = Field(default=None, ge=1)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _normalize_writer(cls, data: Any) -> Any:
+        if not isinstance(data, dict) or not isinstance(data.get("ray_options"), dict):
+            return data
+        options = dict(data["ray_options"])
+        result = dict(data)
+        for key in ("compression", "min_rows_per_file"):
+            if key in options:
+                if key in data and data[key] != options[key]:
+                    raise ValueError(f"ray_options.{key} conflicts with {key}")
+                result[key] = options.pop(key)
+        return {**result, "ray_options": options}
 
     @field_validator("uri")
     @classmethod

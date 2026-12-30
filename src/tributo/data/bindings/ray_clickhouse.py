@@ -9,7 +9,7 @@ from typing import Any
 
 import pyarrow as pa
 
-from tributo._common.cpu_io import io_connector_options
+from tributo._common.ray_options import native_options
 from tributo.data._clickhouse_query import query_params_digest
 from tributo.data.bindings._shared import canonical_engine_schema, wrap_ray_handle
 from tributo.data.bindings._sql_filters import (
@@ -18,6 +18,7 @@ from tributo.data.bindings._sql_filters import (
     require_transform_filters,
 )
 from tributo.data.bindings._sql_shared import (
+    SQL_READER_OWNED_OPTIONS,
     SqlBindingConnection,
     SqlBindingTarget,
     require_sql_table,
@@ -128,6 +129,7 @@ class RayClickHouseBinding:
     """Compile ClickHouse table and query reads into native Datasets."""
 
     supports_cpu_io = True
+    supports_ray_options = True
 
     def compile(self, request: BindingCompileRequest) -> BindingCompilation:
         with binding_stage("validate_capabilities"):
@@ -220,7 +222,14 @@ class RayClickHouseBinding:
 
         from ray_clickhouse import read_clickhouse
 
-        options.update(io_connector_options(options.get("ray_remote_args")))
+        options = native_options(
+            "ray_clickhouse",
+            request.ray_options,
+            options,
+            objects=request.runtime_context.ray_objects,
+            owned=SQL_READER_OWNED_OPTIONS,
+            io="connector",
+        )
         dataset = read_clickhouse(**options)
         schema = canonical_engine_schema(dataset.schema(fetch_if_missing=False))
         transforms = ConcreteTransformCompiler().compile(

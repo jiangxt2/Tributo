@@ -92,6 +92,8 @@ def test_prediction_actor_resources():
     for invalid in (
         {"concurrency": 0},
         {"num_gpus_per_actor": -1},
+        {"ray_options": {"map_batches": None}},
+        {"ray_options": {"map_batches": 1}},
         {"executor_id": "x"},
     ):
         with pytest.raises(ValueError):
@@ -231,6 +233,9 @@ async def test_training_api_passes_sdk_paths_without_rewriting(
             json={
                 "request_key": "demo",
                 "algorithm": "xgboost",
+                "ray_options": {
+                    "train": {"scaling_config": {"placement_strategy": "PACK"}}
+                },
                 "profile_revision": str(profile.revision),
                 "sdk_inputs": {
                     "train": {
@@ -255,6 +260,7 @@ async def test_training_api_passes_sdk_paths_without_rewriting(
     assert response.status_code == 202, response.text
     (execution,) = persisted
     config = execution.sdk_config()
+    assert config.ray_options["train"]["scaling_config"]["placement_strategy"] == "PACK"
     assert config.algorithm_config["output"]["bundle_uri"] == bundle_path
     assert config.algorithm_config["ray"]["storage_path"] == storage_path
     assert config.inputs["train"].ingestion.source.path == source_path
@@ -764,6 +770,47 @@ def test_invalid_search_grids_fail_early(grid):
 
     with pytest.raises(ValueError):
         Search(action="search", grid=grid)
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("num_samples", 2),
+        ("num_samples", -1),
+        ("num_samples", True),
+        ("max_concurrent_trials", 0),
+        ("time_budget_s", None),
+    ],
+)
+def test_studio_rejects_native_trial_budget_overrides(key, value):
+    search = training.Search(
+        action="search", grid={"x": list(range(128))}, time_budget_s=30
+    )
+    with pytest.raises(ValueError, match=key):
+        training.check_studio_budget({"tune": {"tune_config": {key: value}}}, search)
+
+
+def test_studio_accepts_identical_budget_and_other_native_fields():
+    search = training.Search(
+        action="fit", grid={"x": [1, 2]}, concurrency=2, time_budget_s=30
+    )
+    training.check_studio_budget(
+        {
+            "tune": {
+                "tune_config": {
+                    "num_samples": 1,
+                    "max_concurrent_trials": 2,
+                    "time_budget_s": 30.0,
+                    "reuse_actors": False,
+                }
+            }
+        },
+        search,
+    )
+    with pytest.raises(ValueError, match="num_samples"):
+        training.check_studio_budget(
+            {"tune": {"tune_config": {"num_samples": 2}}}, None
+        )
 
 
 def test_unfinished_search_draft_preserves_large_integer_grid():

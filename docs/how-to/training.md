@@ -15,6 +15,37 @@ for the training dataset. To consume the winning parameters of an independent
 search, pass `--best-params` to `tributo algo run`.
 See [Tune hyperparameters](tuning.md#run-and-export-a-search-from-the-cli).
 
+## Configure native Ray calls
+
+Put `ray_options` beside `worker_count` in the algorithm execution JSON.
+The SDK and `tributo algo run --config` use the same scopes. For an XGBoost
+training job with tuning enabled, the following fragment selects a worker
+placement strategy and sets the batch prefetch depth.
+
+```json
+{
+  "ray_options": {
+    "train": {
+      "scaling_config": {"placement_strategy": "PACK"},
+      "iter_batches": {"prefetch_batches": 2}
+    },
+    "tune": {"tune_config": {"reuse_actors": false}}
+  }
+}
+```
+
+Use `train.run_config` for Train settings and `tune.run_config` for the
+search controller. The controller options are removed before trial and
+final training. Configure only the scopes used by the selected runtime.
+Worker count and resources must agree with the execution request.
+For task-based algorithms, address a role such as `tasks.compute` or
+`tasks.merge` for iterative optimization. Use `init` only when Tributo
+initializes Ray. For a Ray Jobs target, `jobs.client` and `jobs.submit_job`
+are consumed by the submitting CLI. They do not become model parameters.
+
+See [native data options](../data/index.md#pass-native-ray-data-options)
+for the options on each input source.
+
 ## Limit iterative training rounds
 
 Set `algorithm_config.max_iter` to a positive integer in the execution JSON

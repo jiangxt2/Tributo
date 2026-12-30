@@ -7,7 +7,8 @@ from typing import Any, ClassVar, cast
 
 import pyarrow.fs as pafs
 
-from tributo._common.cpu_io import current_cpu_io, io_read_options, io_remote_args
+from tributo._common.cpu_io import current_cpu_io, io_remote_args
+from tributo._common.ray_options import native_options
 from tributo.data._s3 import to_pyarrow_s3_kwargs
 from tributo.data.bindings._shared import (
     _RayReadPlan,
@@ -21,15 +22,18 @@ from tributo.data.bindings._shared import (
 from tributo.data.engine_binding import (
     BindingCompilation,
     BindingCompileRequest,
+    BindingStageError,
     binding_stage,
 )
 from tributo.data.ingestion import TransformDecision
 from tributo.data.scan_plan import FileScan
+from tributo.exceptions import JobConfigurationError
 
 
 class RayFileBinding:
     """Keep common file orchestration while Ray owns the native reader."""
 
+    supports_ray_options = True
     connector_id: ClassVar[str]
     reader_api: ClassVar[str]
     native_plan_type: ClassVar[type[Any]]
@@ -86,6 +90,42 @@ class RayFileBinding:
             else ray.data.read_csv
         )
         policy = current_cpu_io()
+        options = native_options(
+            self.reader_api,
+            request.ray_options,
+            options,
+            objects=request.runtime_context.ray_objects,
+            owned=("paths", "filesystem", "catalog", "columns"),
+            io="reader",
+        )
+        if self.connector_id == "parquet" and "merge_schema" in options:
+            import inspect
+
+            if type(options["merge_schema"]) is not bool:
+                raise BindingStageError.framework_diagnostic(
+                    "build_native_plan",
+                    error_type=JobConfigurationError,
+                    diagnostic_code="invalid_merge_schema",
+                    diagnostic="ray_options.merge_schema requires a boolean",
+                )
+            if "merge_schema" not in inspect.signature(reader).parameters:
+                raise BindingStageError.framework_diagnostic(
+                    "build_native_plan",
+                    error_type=JobConfigurationError,
+                    diagnostic_code="invalid_merge_schema",
+                    diagnostic="ray_options.merge_schema requires Ray 2.61.0 or later",
+                )
+            if options["merge_schema"] and (
+                policy is not None
+                or not ray.data.DataContext.get_current().use_datasource_v2
+                or options.get("schema") is not None
+            ):
+                raise BindingStageError.framework_diagnostic(
+                    "build_native_plan",
+                    error_type=JobConfigurationError,
+                    diagnostic_code="invalid_merge_schema",
+                    diagnostic="merge_schema requires V2 without CPU I/O or an explicit schema",
+                )
         if policy is None:
             dataset = reader(path, **options)
             schema, transforms = prepare_ray_transforms(dataset, request.transforms)
@@ -102,7 +142,7 @@ class RayFileBinding:
                 context.execution_options.label_selector = io_remote_args(
                     policy, {"label_selector": previous_labels}
                 )["label_selector"]
-                dataset = reader(path, **options, **io_read_options())
+                dataset = reader(path, **options)
                 schema, transforms = prepare_ray_transforms(dataset, request.transforms)
             finally:
                 context.use_datasource_v2 = previous_v2

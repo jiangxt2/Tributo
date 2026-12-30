@@ -13,7 +13,7 @@ from collections.abc import Mapping
 from typing import Any, Literal
 from urllib.parse import unquote, urlsplit
 
-from tributo._common.cpu_io import io_connector_options
+from tributo._common.ray_options import native_options
 from tributo._common.runtime_versions import RAY_VERSION_SPEC
 from tributo.data.contracts.handles import RayDataHandle
 from tributo.data.contracts.modes import WriteMode
@@ -116,6 +116,7 @@ class _RayFileWriteBinding:
     """Shared file write preparation; Ray owns the actual writer."""
 
     supports_cpu_io = True
+    supports_ray_options = True
     target_kind: Literal["parquet", "csv"]
     binding_id: str
     _descriptor: WriteDescriptor
@@ -134,10 +135,9 @@ class _RayFileWriteBinding:
     ) -> WriteReceipt:
         input_handle = _require_ray(plan, input_handle, self.target_kind)
         if self.target_kind == "parquet":
-            kwargs: dict[str, Any] = {
-                "compression": str(plan.options.get("compression", "zstd")),
-                "mode": ray_mode(plan.mode),
-            }
+            kwargs: dict[str, Any] = {"mode": ray_mode(plan.mode)}
+            if "compression" in plan.options:
+                kwargs["compression"] = str(plan.options["compression"])
             min_rows = plan.options.get("min_rows_per_file")
             if min_rows is not None:
                 kwargs["min_rows_per_file"] = int(min_rows)
@@ -154,7 +154,19 @@ class _RayFileWriteBinding:
             if self.target_kind == "parquet"
             else input_handle.dataset.write_csv
         )
-        writer(native_path(plan.target), **kwargs, **io_connector_options())
+        writer(
+            native_path(plan.target),
+            **native_options(
+                f"write_{self.target_kind}",
+                context.ray_options,
+                kwargs,
+                defaults={"compression": "zstd"}
+                if self.target_kind == "parquet"
+                else {},
+                owned=("path", "mode", "filesystem", "catalog"),
+                io="connector",
+            ),
+        )
         return write_receipt(
             plan=plan,
             binding_id=self.binding_id,
@@ -201,6 +213,7 @@ class RayIcebergWriteBinding:
     """Use Ray Data for file writes and PyIceberg for atomic table creation."""
 
     supports_cpu_io = True
+    supports_ray_options = True
     binding_id = "tributo.ray.iceberg"
     _descriptor = _ray_descriptor(
         "iceberg",
@@ -240,6 +253,15 @@ class RayIcebergWriteBinding:
         location, table_properties = iceberg_create_options(
             plan.options, context.runtime_options
         )
+        native = native_options(
+            "write_iceberg",
+            context.ray_options,
+            {"snapshot_properties": dict(plan.options["snapshot_properties"])}
+            if "snapshot_properties" in plan.options
+            else {},
+            owned=("table_identifier", "catalog_kwargs", "catalog", "mode"),
+            io="connector",
+        )
         catalog = load_catalog(catalog_name, **properties)
         snapshot_properties = dict(plan.options.get("snapshot_properties", {}))
         mode = plan.mode
@@ -247,6 +269,10 @@ class RayIcebergWriteBinding:
             catalog.load_table(table_identifier)
         except NoSuchTableError:
             if not isinstance(catalog, RestCatalog):
+                if context.ray_options:
+                    raise WriteCapabilityError(
+                        "Iceberg creation does not call write_iceberg"
+                    ) from None
                 create_iceberg_table(
                     input_handle.dataset,
                     catalog,
@@ -254,7 +280,6 @@ class RayIcebergWriteBinding:
                     location=location,
                     table_properties=table_properties,
                     snapshot_properties=snapshot_properties,
-                    **io_connector_options(),
                 )
                 return write_receipt(
                     plan=plan,
@@ -278,14 +303,12 @@ class RayIcebergWriteBinding:
         else:
             if mode is WriteMode.CREATE:
                 raise TableAlreadyExistsError("Iceberg target table already exists")
-        kwargs: dict[str, Any] = {
-            "table_identifier": table_identifier,
-            "catalog_kwargs": {"name": catalog_name, **properties},
-            "mode": ray_mode(mode),
-        }
-        if "snapshot_properties" in plan.options:
-            kwargs["snapshot_properties"] = snapshot_properties
-        input_handle.dataset.write_iceberg(**kwargs, **io_connector_options())
+        input_handle.dataset.write_iceberg(
+            table_identifier=table_identifier,
+            catalog_kwargs={"name": catalog_name, **properties},
+            mode=ray_mode(mode),
+            **native,
+        )
         return write_receipt(
             plan=plan,
             binding_id=self.binding_id,
@@ -329,6 +352,7 @@ class RayClickHouseWriteBinding:
         return self._descriptor.model_copy(deep=True)
 
     supports_cpu_io = True
+    supports_ray_options = True
 
     def execute(
         self,
@@ -356,7 +380,23 @@ class RayClickHouseWriteBinding:
             if name in plan.options:
                 kwargs[name] = plan.options[name]
         native = write_clickhouse(
-            input_handle.dataset, **kwargs, **io_connector_options()
+            input_handle.dataset,
+            **native_options(
+                "write_clickhouse",
+                context.ray_options,
+                kwargs,
+                owned=(
+                    "dataset",
+                    "host",
+                    "database",
+                    "table",
+                    "port",
+                    "username",
+                    "password_env",
+                    "write_mode",
+                ),
+                io="connector",
+            ),
         )
         if str(native.status) != "confirmed" or int(native.ambiguous_batches) != 0:
             raise WriteCapabilityError(
@@ -409,6 +449,7 @@ class RayDorisWriteBinding:
         return self._descriptor.model_copy(deep=True)
 
     supports_cpu_io = True
+    supports_ray_options = True
 
     def execute(
         self,
@@ -442,12 +483,17 @@ class RayDorisWriteBinding:
                 handle.dataset,
                 connection=connection,
                 table=DorisTable(database, table),
-                **io_connector_options(),
-                **{
-                    name: plan.options[name]
-                    for name in _DORIS_WRITE_OPTIONS
-                    if name in plan.options
-                },
+                **native_options(
+                    "write_doris",
+                    context.ray_options,
+                    {
+                        name: plan.options[name]
+                        for name in _DORIS_WRITE_OPTIONS
+                        if name in plan.options
+                    },
+                    owned=("dataset", "connection", "table"),
+                    io="connector",
+                ),
             )
         except Exception as exc:
             cause = exc.cause if isinstance(exc, RayTaskError) else exc

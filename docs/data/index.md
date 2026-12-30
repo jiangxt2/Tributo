@@ -59,6 +59,46 @@ Binding constraints cover catalog tables whose storage resolves to Parquet,
 ORC, or Iceberg. Multiple matching Bindings are an error unless the request
 selects `binding_id` explicitly.
 
+## Pass native Ray Data options
+
+Set `ray_options` on the individual source. For example, the following
+ingestion request asks the Parquet reader to infer a schema across all
+eligible files.
+
+```json
+{
+  "engine": "ray",
+  "source": {
+    "type": "parquet",
+    "path": "/data/train",
+    "ray_options": {"merge_schema": true, "override_num_blocks": 8}
+  },
+  "data_context": {"use_datasource_v2": true}
+}
+```
+
+`merge_schema` requires Ray 2.61.0 or later and the V2 reader. It reads
+all eligible file footers before returning the dataset, which can increase
+planning cost. Omit the key on the locked 2.59.0 runtime. An explicit
+schema or the CPU I/O isolation policy precludes enabling it.
+A nonempty `data_context` builds the dataset in a one-use Ray task so
+the driver's context is preserved. The worker must have access to the
+source. Do not combine that task with CPU I/O placement.
+
+Use `ray_options` on a transform step for that operator, or on a
+`WriteRequest` for its writer. A binding must support native options.
+The installed Ray or connector version validates new keywords, sometimes
+only when the dataset executes. Paths, filesystems, credentials and write
+modes remain managed by the existing contracts. Keep credentials in a
+storage profile. A conflicting alias such as `read_options.target_parallelism`
+and `source.ray_options.override_num_blocks` fails before the read.
+
+Python callers may supply reader objects such as a PyArrow schema in
+`IngestionRuntimeContext.ray_objects`. Supply a stable 64-character lowercase
+hexadecimal `ray_objects_digest` for the binding and change it whenever
+its semantics change. These objects are outside the JSON request. They
+must be serializable when the read runs in another process.
+
 ## Input status
 
 | Input | Ray Data | Status |

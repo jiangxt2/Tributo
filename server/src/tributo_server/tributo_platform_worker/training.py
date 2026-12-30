@@ -8,6 +8,7 @@ from uuid import UUID
 
 from pydantic import Field, StrictFloat, StrictInt, StringConstraints, model_validator
 
+from tributo._common.ray_options import RayOptions, check_tune_budget
 from tributo.config import AlgorithmExecutionConfig, AlgorithmInputConfig
 from tributo.data.ingestion import (
     _diagnose_failure,
@@ -85,7 +86,22 @@ class Search(PlatformModel):
         return self
 
 
+def check_studio_budget(options: RayOptions, search: Search | None) -> None:
+    # The receipt verifier accepts at most one trial per grid combination.
+    # Ray repeats the entire grid for each sample, including for example runs.
+    budget = {
+        "num_samples": 1,
+        "max_concurrent_trials": search.concurrency if search else 1,
+    }
+    if search and search.time_budget_s is not None:
+        budget["time_budget_s"] = search.time_budget_s
+    check_tune_budget(options, budget)
+
+
 class TrainingExecution(PlatformModel):
+    ray_options: RayOptions = Field(
+        default_factory=dict, exclude_if=lambda v: not v, repr=False
+    )
     search: Search | None = None
     example: bool = False
     example_dataset: Literal["Covertype", "Criteo Uplift"] | None = None
@@ -119,6 +135,7 @@ class TrainingExecution(PlatformModel):
             resources_per_worker={"num_cpus": self.cpus_per_worker},
             inputs=self.sdk_inputs if inputs is None else inputs,
             algorithm_config=self.config,
+            ray_options=self.ray_options,
             preprocessing=self.preprocessing,
         )
 
@@ -175,6 +192,7 @@ def tuning_plan(config: AlgorithmExecutionConfig, search: Search | None = None):
         to_ray_param_space,
     )
 
+    check_studio_budget(config.ray_options, search)
     default, values = GRIDS[config.algorithm]
     grid = search.grid if search else {default: values}
     if (
@@ -278,7 +296,12 @@ def _tune(execution: TrainingExecution, config: AlgorithmExecutionConfig, root: 
             }
         )
     updated = apply_dot_overrides(config.algorithm_config, best["parameters"])
-    return config.model_copy(update={"algorithm_config": updated}), best
+    return config.model_copy(
+        update={
+            "algorithm_config": updated,
+            "ray_options": {k: v for k, v in config.ray_options.items() if k != "tune"},
+        }
+    ), best
 
 
 def _train(

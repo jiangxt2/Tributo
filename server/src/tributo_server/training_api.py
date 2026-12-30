@@ -12,6 +12,7 @@ from fastapi import APIRouter, Query
 from pydantic import Field
 from ray.dashboard.modules.job.pydantic_models import JobDetails
 
+from tributo._common.ray_options import RayOptions
 from tributo._common.submission_id import generate_submission_id
 from tributo.algorithms import validate_worker_environment
 from tributo.algorithms.api.models import (
@@ -63,6 +64,7 @@ from .tributo_platform_worker.training import (
     Search,
     TrainingExecution,
     TrainingInput,
+    check_studio_budget,
     tuning_plan,
 )
 
@@ -82,6 +84,9 @@ class ConnectedInput(PlatformModel):
 
 
 class TrainingRequest(PlatformModel):
+    ray_options: RayOptions = Field(
+        default_factory=dict, exclude_if=lambda v: not v, repr=False
+    )
     search: Search | None = None
     version: Literal[1] = 1
     request_key: Name
@@ -221,6 +226,15 @@ def _run_draft(row: Mapping[str, Any], request: Mapping[str, Any]) -> dict[str, 
         else None,
         "grid": GRIDS.get(execution.algorithm) if execution.example else None,
         "configuration_json": json.dumps(configuration, ensure_ascii=False, indent=2),
+        **(
+            {
+                "ray_options_json": json.dumps(
+                    execution.ray_options, ensure_ascii=False, indent=2
+                )
+            }
+            if execution.ray_options
+            else {}
+        ),
         "binding_revision": request.get("binding_revision"),
         "profile_revision": execution.profile.revision,
         "workers": execution.workers,
@@ -466,6 +480,7 @@ def training_routes(
                     resources_per_worker={"num_cpus": body.cpus_per_worker},
                     inputs=sdk_inputs,
                     algorithm_config=body.config,
+                    ray_options=body.ray_options,
                     preprocessing=preprocessing,
                 )
                 _, _, metric, mode = tuning_plan(config, body.search)
@@ -558,6 +573,7 @@ def training_routes(
             profile=profile,
             algorithm=algorithm,
             config=body.config,
+            ray_options=body.ray_options,
             inputs=inputs,
             sdk_inputs=sdk_inputs or None,
             credential_refs=credential_refs,
@@ -574,6 +590,18 @@ def training_routes(
 
     def check_transport(body: TrainingRequest) -> None:
         _check_client_config(body.config)
+        if body.ray_options:
+            _check_client_config(dict(body.ray_options))
+            if set(body.ray_options) - {"train", "tune", "tasks", "actors"}:
+                raise PlatformError(
+                    "Choose options for a managed training operation.", 422
+                )
+            if body.ray_options.get("tune") and not (body.tune or body.search):
+                raise PlatformError("Tune options require a search.", 422)
+            try:
+                check_studio_budget(body.ray_options, body.search)
+            except ValueError as exc:
+                raise PlatformError(str(exc), 422) from None
         try:
             for item in (body.sdk_inputs or {}).values():
                 if isinstance(item, AlgorithmInputConfig):

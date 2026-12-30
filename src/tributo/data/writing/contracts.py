@@ -9,6 +9,7 @@ from typing import Any, Literal, Mapping, TypeAlias, cast
 
 from pydantic import BaseModel, ConfigDict, Field, field_serializer, field_validator
 
+from tributo._common.ray_options import RayOptions
 from tributo.data.contracts.handles import RayDataHandle
 from tributo.data.contracts.modes import WriteMode
 from tributo.data.engine_ids import normalize_engine_id
@@ -92,6 +93,12 @@ class WriteRequest(BaseModel):
     target: str = Field(min_length=1, repr=False)
     binding_id: str | None = None
     mode: WriteMode
+    ray_options: RayOptions = Field(
+        default_factory=dict,
+        repr=False,
+        exclude_if=lambda value: not value,
+        validate_default=True,
+    )
     options: Mapping[str, Any] = Field(default_factory=dict, repr=False)
     runtime_options: Mapping[str, Any] = Field(default_factory=dict, repr=False)
 
@@ -158,6 +165,7 @@ class WriteRequest(BaseModel):
                 "binding_id": self.binding_id,
                 "mode": self.mode.value,
                 "options": dict(self.options),
+                **({"ray_options": dict(self.ray_options)} if self.ray_options else {}),
                 "runtime_options": dict(self.credential_free_runtime_options),
             }
         )
@@ -179,6 +187,12 @@ class DataWriteTargetRequest(BaseModel):
     target: str = Field(min_length=1, repr=False)
     binding_id: str | None = Field(default=None, pattern=r"^[a-z][a-z0-9_.-]+$")
     mode: WriteMode = WriteMode.APPEND
+    ray_options: RayOptions = Field(
+        default_factory=dict,
+        repr=False,
+        exclude_if=lambda value: not value,
+        validate_default=True,
+    )
     options: Mapping[str, Any] = Field(default_factory=dict, repr=False)
     runtime_options: Mapping[str, Any] = Field(default_factory=dict, repr=False)
 
@@ -221,6 +235,7 @@ class DataWriteTargetRequest(BaseModel):
             binding_id=self.binding_id,
             mode=self.mode,
             options=self.options,
+            ray_options=self.ray_options,
             runtime_options=self.runtime_options,
         )
 
@@ -354,6 +369,7 @@ class WriteExecutionContext:
 
     request_digest: str
     runtime_options: Mapping[str, Any] = field(default_factory=dict, repr=False)
+    ray_options: Mapping[str, Any] = field(default_factory=dict, repr=False)
 
     def __post_init__(self) -> None:
         if not re.fullmatch(r"[0-9a-f]{64}", self.request_digest):

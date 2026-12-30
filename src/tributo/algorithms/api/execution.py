@@ -7,12 +7,13 @@ import json
 import math
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from types import MappingProxyType
 from typing import Any, cast
 
 from tributo._common.cpu_io import CpuIOConfig
-from tributo._common.immutable import FrozenDict
+from tributo._common.immutable import FrozenDict, deep_thaw
+from tributo._common.ray_options import freeze_options, scopes
 from tributo.algorithms.api.distribution import (
     DistributionStrategy,
     ExecutionProfile,
@@ -89,12 +90,29 @@ class ExecutionRequest:
     resume_from: str | None = None
     cpu_io: CpuIOConfig | None = None
     tuning: TrainingTuningConfig | None = None
+    ray_options: Mapping[str, Any] = field(default_factory=FrozenDict, repr=False)
 
     def __post_init__(self) -> None:
+        frozen = freeze_options(self.ray_options)
+        scoped = scopes(frozen, "train", "tune", "tasks", "actors", "init")
+        scopes(
+            scoped["train"],
+            "scaling_config",
+            "run_config",
+            "trainer",
+            "backend_config",
+            "iter_batches",
+            "iter_torch_batches",
+            "prepare_model",
+        )
+        scopes(scoped["tune"], "tune_config", "run_config", "tuner", "placement_group")
         if not isinstance(self.algorithm_request, AlgorithmRequest):
             raise AlgorithmConfigurationError(
                 "algorithm_request must be an AlgorithmRequest"
             )
+        object.__setattr__(self, "ray_options", frozen)
+        if scoped["train"]:
+            self._normalize_train_aliases()
         try:
             profile = ExecutionProfile(self.profile)
         except (TypeError, ValueError) as exc:
@@ -122,6 +140,64 @@ class ExecutionRequest:
             self.tuning, TrainingTuningConfig
         ):
             raise AlgorithmConfigurationError("tuning must be a TrainingTuningConfig")
+
+    def _normalize_train_aliases(self) -> None:
+        # Resolve aliases before the planner checks worker resources and recovery.
+        native = deep_thaw(self.ray_options)
+        train = native.get("train", {})
+        scaling = train.get("scaling_config", {})
+        if "num_workers" in scaling:
+            count = scaling.pop("num_workers")
+            if type(count) is not int or count != self.worker_count:
+                raise AlgorithmConfigurationError(
+                    "scaling_config.num_workers conflicts with worker_count"
+                )
+        if "resources_per_worker" in scaling:
+            resources = scaling.pop("resources_per_worker")
+            if not isinstance(resources, dict):
+                raise AlgorithmConfigurationError(
+                    "resources_per_worker must be a mapping"
+                )
+            previous = self.resources_per_worker or WorkerResources()
+            resolved = WorkerResources(
+                num_cpus=resources.pop("CPU", previous.num_cpus),
+                num_gpus=resources.pop("GPU", previous.num_gpus),
+                memory_bytes=resources.pop("memory", previous.memory_bytes),
+                custom=resources or previous.custom,
+            )
+            if self.resources_per_worker is not None and previous != resolved:
+                raise AlgorithmConfigurationError(
+                    "Conflicting resources_per_worker settings"
+                )
+            object.__setattr__(self, "resources_per_worker", resolved)
+        run = train.get("run_config", {})
+        failure = run.get("failure_config", {})
+        if not isinstance(failure, dict):
+            raise AlgorithmConfigurationError("failure_config must be a mapping")
+        config = deep_thaw(self.algorithm_request.algorithm_config)
+        for name, scope in (("storage_path", run), ("max_failures", failure)):
+            if name not in scope or (
+                name == "max_failures"
+                and self.algorithm_request.algorithm in {"lightgbm", "x_learner"}
+            ):
+                continue
+            ray_config = config.setdefault("ray", {})
+            if not isinstance(ray_config, dict) or (
+                name in ray_config and ray_config[name] != scope[name]
+            ):
+                raise AlgorithmConfigurationError(f"Conflicting ray.{name} settings")
+            ray_config[name] = scope.pop(name)
+        if config != deep_thaw(self.algorithm_request.algorithm_config):
+            object.__setattr__(
+                self,
+                "algorithm_request",
+                replace(self.algorithm_request, algorithm_config=config),
+            )
+        if not failure:
+            run.pop("failure_config", None)
+        # Preserve the original scopes until the planner knows the strategy.
+        # A scaling_config containing only resource aliases is still Train-only.
+        object.__setattr__(self, "ray_options", freeze_options(native))
 
 
 @PublicAPI(stability="alpha")

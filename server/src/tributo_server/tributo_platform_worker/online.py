@@ -3,8 +3,9 @@
 import json
 import os
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
+from tributo._common.ray_options import RayOptions, scopes
 from tributo.exporting.bundle_reader import BundleReader
 from tributo.exporting.models import BundleRef
 
@@ -12,6 +13,26 @@ from .contracts import Identifier, PlatformModel, read_deployment
 
 
 class Command(PlatformModel):
+    ray_options: RayOptions = Field(
+        default_factory=dict, repr=False, exclude_if=lambda v: not v
+    )
+
+    @model_validator(mode="after")
+    def _check_deployment(self) -> "Command":
+        options = scopes(self.ray_options, "deployment")["deployment"]
+        if set(options) & {
+            "name",
+            "num_replicas",
+            "autoscaling_config",
+            "user_config",
+            "ray_actor_options",
+            "deployment_actors",
+            "placement_group_bundles",
+            "request_router_config",
+        }:
+            raise ValueError("Managed service topology cannot be overridden")
+        return self
+
     project: Identifier
     target: Identifier
     instance: str
@@ -114,6 +135,7 @@ def main():
             app_name=cmd.app,
             route_prefix=cmd.route,
             num_replicas=cmd.replicas,
+            ray_options=dict(cmd.ray_options),
         )
     app = observe()
     if not cmd.stop and (not app or not app.get("last_deployed_time_s")):

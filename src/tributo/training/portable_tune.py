@@ -25,6 +25,7 @@ from ray.tune.schedulers import (
 from ray.tune.search import ConcurrencyLimiter, Searcher
 
 from tributo._common.immutable import deep_thaw
+from tributo._common.ray_options import check_tune_budget, native_options, tune_options
 from tributo._common.reporting.session import (
     current_policy,
     producer_scope,
@@ -233,6 +234,9 @@ def _trial_request(
             algorithm_config=config,
         ),
         resume_from=None,
+        ray_options={
+            k: v for k, v in base.ray_options.items() if k not in {"tune", "init"}
+        },
         tuning=None,
     )
 
@@ -374,6 +378,38 @@ def _validate_tune_config(tune_config: TuneConfig, progress_attr: str | None) ->
     return metric
 
 
+def _merge_run_config(run_config: RunConfig, options: Mapping[str, Any]) -> RunConfig:
+    """Apply JSON overrides to the Tune objects initialized by RunConfig."""
+    changes = tune_options(options, "run_config")
+    if not changes:
+        return run_config
+    if "callbacks" in changes:
+        raise JobConfigurationError(
+            "ray_options.tune.run_config.callbacks cannot replace SDK callbacks"
+        )
+    for name in ("failure_config", "checkpoint_config"):
+        if name not in changes:
+            continue
+        fields = changes[name]
+        if not isinstance(fields, Mapping):
+            raise JobConfigurationError(
+                f"ray_options.tune.run_config.{name} must be an object"
+            )
+        current = getattr(run_config, name)
+        if (
+            name == "failure_config"
+            and current.fail_fast
+            and "fail_fast" in fields
+            and fields["fail_fast"] != current.fail_fast
+        ):
+            raise JobConfigurationError(
+                "ray_options.tune.run_config.failure_config.fail_fast conflicts "
+                "with the configured fail_fast setting"
+            )
+        changes[name] = replace(current, **fields)
+    return replace(run_config, **changes)
+
+
 @PublicAPI(stability="alpha")
 class PortableTuneRunner:
     """Tune one Wheel algorithm through its normal distributed Core Runtime.
@@ -431,6 +467,27 @@ class PortableTuneRunner:
         ):
             raise JobConfigurationError(
                 "portable Tune requires Ray TuneConfig and a dict param_space"
+            )
+        native_config = request.ray_options.get("tune", {}).get("tune_config", {})
+        if native_config:
+            # Direct callers can also provide an existing Ray TuneConfig.
+            declared = {
+                key: value
+                for key, value in (
+                    (
+                        "num_samples",
+                        tune_config.num_samples
+                        if tune_config.num_samples != 1
+                        else None,
+                    ),
+                    ("max_concurrent_trials", tune_config.max_concurrent_trials),
+                    ("time_budget_s", tune_config.time_budget_s),
+                )
+                if value is not None
+            }
+            check_tune_budget(request.ray_options, declared)
+            tune_config = replace(
+                tune_config, **tune_options(request.ray_options, "tune_config")
             )
         effective_config = deep_thaw(descriptor.registration.spec.default_config)
         effective_config.update(deep_thaw(request.algorithm_request.algorithm_config))
@@ -671,15 +728,29 @@ class PortableTuneRunner:
             if resources.memory_bytes is not None:
                 worker_bundle["memory"] = resources.memory_bytes
             bundles.extend(worker_bundle for _ in range(self._request.worker_count))
-        placement = PlacementGroupFactory(bundles, strategy="SPREAD")
+        options = self._request.ray_options
+        placement = PlacementGroupFactory(
+            bundles,
+            **native_options(
+                "placement_group",
+                options.get("tune", {}).get("placement_group", {}),
+                defaults={"strategy": "SPREAD"},
+                owned=("bundles",),
+            ),
+        )
+        run_config = _merge_run_config(run_config, options)
         from ray import tune as ray_tune
 
         trainable = ray_tune.with_resources(self._trainable(), placement)
         tuner = Tuner(
-            trainable=trainable,
-            param_space=self._ray_param_space,
-            tune_config=tune_config,
-            run_config=run_config,
+            **tune_options(
+                options,
+                "tuner",
+                trainable=trainable,
+                param_space=self._ray_param_space,
+                tune_config=tune_config,
+                run_config=run_config,
+            )
         )
         if self._report_completion:
             with _reject_partial_search_on_interrupt():

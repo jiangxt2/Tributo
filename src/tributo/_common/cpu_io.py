@@ -114,18 +114,6 @@ def cpu_io_task(
     return cast(_T, ray.get(next(results)))
 
 
-def io_read_options() -> dict[str, Any]:
-    """Return named Ray Data options for one read operator."""
-    policy = current_cpu_io()
-    return {"label_selector": dict(policy.label_selector)} if policy else {}
-
-
-def io_connector_options(existing: Mapping[str, Any] | None = None) -> dict[str, Any]:
-    """Return connector options for one operation accepting ray_remote_args."""
-    policy = current_cpu_io()
-    return {"ray_remote_args": io_remote_args(policy, existing)} if policy else {}
-
-
 def io_remote_args(
     policy: CpuIOConfig, existing: Mapping[str, Any] | None = None
 ) -> dict[str, Any]:

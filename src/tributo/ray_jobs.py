@@ -12,6 +12,7 @@ from ray.job_submission import JobSubmissionClient
 from tributo._common import DEFAULT_DASHBOARD_URL, build_runtime_env
 from tributo._common.logging import emit_event
 from tributo._common.logging_policy import submission_logging_env
+from tributo._common.ray_options import submission_options
 from tributo._common.reporting.session import (
     reporting_operation,
     submission_runtime_env,
@@ -108,6 +109,7 @@ def _submit_ray_job_with_client(
     runtime_env: dict[str, Any] | None,
     metadata: dict[str, str] | None = None,
     request_digest: str | None = None,
+    ray_options: dict[str, Any] | None = None,
     entrypoint_num_cpus: float | None = None,
     entrypoint_num_gpus: float | None = None,
     entrypoint_memory: int | None = None,
@@ -127,17 +129,19 @@ def _submit_ray_job_with_client(
     resolved_runtime_env = submission_runtime_env(
         submission_logging_env(entrypoint, runtime_env)
     )
+    submit_args = submission_options(
+        ray_options,
+        entrypoint=entrypoint,
+        runtime_env=resolved_runtime_env,
+        metadata=job_metadata or None,
+        submission_id=submission_id,
+        entrypoint_num_cpus=entrypoint_num_cpus,
+        entrypoint_num_gpus=entrypoint_num_gpus,
+        entrypoint_memory=entrypoint_memory,
+        entrypoint_label_selector=entrypoint_label_selector,
+    )
     try:
-        client.submit_job(
-            entrypoint=entrypoint,
-            runtime_env=resolved_runtime_env,
-            metadata=job_metadata or None,
-            submission_id=submission_id,
-            entrypoint_num_cpus=entrypoint_num_cpus,
-            entrypoint_num_gpus=entrypoint_num_gpus,
-            entrypoint_memory=entrypoint_memory,
-            entrypoint_label_selector=entrypoint_label_selector,
-        )
+        client.submit_job(**submit_args)
     except Exception as submit_error:
         try:
             status = client.get_job_status(submission_id)
@@ -187,6 +191,7 @@ def submit_ray_job(
     runtime_pip_packages: list[str] | None = None,
     metadata: dict[str, str] | None = None,
     request_digest: str | None = None,
+    ray_options: dict[str, Any] | None = None,
     entrypoint_num_cpus: float | None = None,
     entrypoint_num_gpus: float | None = None,
     entrypoint_memory: int | None = None,
@@ -250,6 +255,7 @@ def submit_ray_job(
         runtime_env=runtime_env,
         metadata=metadata,
         request_digest=request_digest,
+        ray_options=ray_options,
         entrypoint_num_cpus=entrypoint_num_cpus,
         entrypoint_num_gpus=entrypoint_num_gpus,
         entrypoint_memory=entrypoint_memory,

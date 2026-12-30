@@ -10,6 +10,7 @@ from typing import Any, cast
 
 import ray
 
+from tributo._common.ray_options import task_options
 from tributo.algorithms.api import (
     AlgorithmConfigurationError,
     AlgorithmExecutionError,
@@ -530,12 +531,16 @@ def _tree_reduce(
             merge_pair = cast(Any, _merge_pair)
             next_level.append(
                 merge_pair.options(
-                    num_cpus=num_cpus,
-                    num_gpus=num_gpus,
-                    memory=memory_bytes,
-                    resources=dict(custom_resources),
-                    max_retries=max_retries,
-                    retry_exceptions=False,
+                    **task_options(
+                        plan,
+                        "merge",
+                        num_cpus=num_cpus,
+                        num_gpus=num_gpus,
+                        memory=memory_bytes,
+                        resources=dict(custom_resources),
+                        max_retries=max_retries,
+                        retry_exceptions=False,
+                    )
                 ).remote(plan, current[index], current[index + 1], artifacts)
             )
         current = next_level
@@ -573,13 +578,17 @@ class RayMapReduceRuntime:
             map_partition = cast(Any, _map_partition)
             references = [
                 map_partition.options(
-                    num_cpus=envelope.plan.runtime.num_cpus,
-                    num_gpus=envelope.plan.runtime.num_gpus,
-                    memory=envelope.plan.runtime.memory_bytes,
-                    resources=dict(envelope.plan.runtime.custom_resources),
-                    scheduling_strategy="SPREAD",
-                    max_retries=policy.max_retries,
-                    retry_exceptions=False,
+                    **task_options(
+                        envelope.plan,
+                        "map",
+                        num_cpus=envelope.plan.runtime.num_cpus,
+                        num_gpus=envelope.plan.runtime.num_gpus,
+                        memory=envelope.plan.runtime.memory_bytes,
+                        resources=dict(envelope.plan.runtime.custom_resources),
+                        scheduling_strategy="SPREAD",
+                        max_retries=policy.max_retries,
+                        retry_exceptions=False,
+                    )
                 ).remote(envelope.plan, payload, rank, envelope.artifacts)
                 for rank, payload in enumerate(payloads)
             ]
@@ -596,10 +605,14 @@ class RayMapReduceRuntime:
             finalize_model = cast(Any, _finalize_model)
             result = ray.get(
                 finalize_model.options(
-                    num_cpus=envelope.plan.runtime.num_cpus,
-                    num_gpus=envelope.plan.runtime.num_gpus,
-                    memory=envelope.plan.runtime.memory_bytes,
-                    resources=dict(envelope.plan.runtime.custom_resources),
+                    **task_options(
+                        envelope.plan,
+                        "finalize",
+                        num_cpus=envelope.plan.runtime.num_cpus,
+                        num_gpus=envelope.plan.runtime.num_gpus,
+                        memory=envelope.plan.runtime.memory_bytes,
+                        resources=dict(envelope.plan.runtime.custom_resources),
+                    )
                 ).remote(
                     envelope.plan,
                     final_state,

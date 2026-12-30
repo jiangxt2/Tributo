@@ -14,6 +14,11 @@ from ray.job_submission import JobSubmissionClient
 
 from tributo._common.logging import emit_event
 from tributo._common.logging_policy import submission_logging_env
+from tributo._common.ray_options import (
+    freeze_options,
+    native_options,
+    submission_options,
+)
 from tributo._common.reporting.session import (
     reporting_operation,
     submission_runtime_env,
@@ -46,7 +51,12 @@ class TributoClient:
         >>> status = client.get_status(submission_id)
     """
 
-    def __init__(self, address: str):
+    def __init__(self, address: str, *, ray_options: dict[str, object] | None = None):
+        self._client_options = native_options(
+            "jobs.client",
+            freeze_options(ray_options or {}),
+            owned=("address", "headers", "cookies", "metadata"),
+        )
         self.address = address
         self._client: JobSubmissionClient | None = None
 
@@ -70,7 +80,7 @@ class TributoClient:
     def _get_client(self) -> JobSubmissionClient:
         """Get or create the underlying Ray ``JobSubmissionClient``."""
         if self._client is None:
-            self._client = JobSubmissionClient(self.address)
+            self._client = JobSubmissionClient(self.address, **self._client_options)
         return self._client
 
     # ── submit ──
@@ -85,6 +95,7 @@ class TributoClient:
         entrypoint_num_cpus: float | None = None,
         entrypoint_num_gpus: float | None = None,
         entrypoint_memory: int | None = None,
+        ray_options: dict[str, object] | None = None,
         algorithm_artifact: AlgorithmArtifact | None = None,
         image_profile: ImageProfile | None = None,
         declared_dependencies: tuple[str, ...] = (),
@@ -153,13 +164,16 @@ class TributoClient:
             logger.debug("Submitting Ray Job")
             resolved_runtime_env = submission_runtime_env(resolved_runtime_env)
             job_id = self._get_client().submit_job(
-                entrypoint=entrypoint,
-                runtime_env=resolved_runtime_env,
-                metadata=metadata,
-                submission_id=submission_id,
-                entrypoint_num_cpus=entrypoint_num_cpus,
-                entrypoint_num_gpus=entrypoint_num_gpus,
-                entrypoint_memory=entrypoint_memory,
+                **submission_options(
+                    ray_options,
+                    entrypoint=entrypoint,
+                    runtime_env=resolved_runtime_env,
+                    metadata=metadata,
+                    submission_id=submission_id,
+                    entrypoint_num_cpus=entrypoint_num_cpus,
+                    entrypoint_num_gpus=entrypoint_num_gpus,
+                    entrypoint_memory=entrypoint_memory,
+                )
             )
             emit_event(
                 logger,

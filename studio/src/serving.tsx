@@ -1,5 +1,5 @@
 import {useEffect, useState} from "react";
-import {api} from "./api";
+import {api,isConfigObject,jsonWithObjects} from "./api";
 import {useStudioText} from "./preferences";
 
 interface Service {
@@ -19,6 +19,7 @@ export function ServingPanel({token,version,width}:{token:string;version:string;
   const [name,setName]=useState("");
   const [target,setTarget]=useState("");
   const [replicas,scale]=useState("1");
+  const [native,setNative]=useState("");
   const [busy,pending]=useState(false);
   const [error,fail]=useState("");
   const [generation,reload]=useState(0);
@@ -68,7 +69,10 @@ export function ServingPanel({token,version,width}:{token:string;version:string;
       }else{
         const body={target:currentTarget,name:active?.name||name,base:active?.revision,request_key:crypto.randomUUID(),
           ...(kind==="stop"?{stop:true}:kind==="restore"?{restore:revision}:{model_version:version,replicas:Number(replicas)})};
-        const response=await api<Service>(token,path,{method:"POST",body:JSON.stringify(body)});
+        const raw=kind==="deploy"?native.trim():"";
+        if(raw&&!isConfigObject(raw))throw new Error("Enter Ray options as a JSON object.");
+        const payload=raw?jsonWithObjects(JSON.parse(JSON.stringify(body)),{ray_options:raw}):JSON.stringify(body);
+        const response=await api<Service>(token,path,{method:"POST",body:payload});
         select(response.id);
         if(response.notice)fail(response.notice);
       }
@@ -84,6 +88,7 @@ export function ServingPanel({token,version,width}:{token:string;version:string;
     <div className="field-grid">
       <label>{t("Service")}<select value={selected} disabled={busy} onChange={e=>{
         select(e.target.value);show(undefined);fail("");
+        setNative("");
         scale(String(list.services.find(s=>s.id===e.target.value)?.replicas??1));
       }}>
         <option value="">{t("New service")}</option>
@@ -95,6 +100,9 @@ export function ServingPanel({token,version,width}:{token:string;version:string;
         </select></label>
         <label>{t("Service name")}<input value={name} maxLength={128} placeholder="churn" onChange={e=>setName(e.target.value)}/></label>
       </>}
+      <details><summary>Ray options</summary><label>Deployment options (JSON)
+        <textarea rows={4} value={native} spellCheck={false} placeholder='{"deployment":{}}' onChange={e=>setNative(e.target.value)}/>
+      </label></details>
       <label>{t("Replicas")}<input type="number" min="1" max="32" value={replicas} onChange={e=>scale(e.target.value)}/></label>
     </div>
     {active&&<div>

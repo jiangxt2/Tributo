@@ -297,9 +297,11 @@ class _XLearnerDriver:
                 num_cpus=self.plan.runtime.num_cpus,
                 num_gpus=self.plan.runtime.num_gpus,
                 custom=self.plan.runtime.custom_resources,
+                memory_bytes=self.plan.runtime.memory_bytes,
             ),
             storage_path=str(ray_config["storage_path"]),
             input_binding_digest=self.plan.primary_input_descriptor.binding_digest,
+            ray_options=self.plan.ray_options,
             environment=self.plan.environment,
         )
 

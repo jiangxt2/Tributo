@@ -20,6 +20,7 @@ from packaging.utils import canonicalize_name
 
 from tributo._common.cpu_io import CpuIOConfig
 from tributo._common.immutable import FrozenDict, deep_freeze, deep_thaw
+from tributo._common.ray_options import freeze_options
 from tributo.algorithms.api.distribution import (
     DistributionSpec,
     DistributionStrategy,
@@ -1562,7 +1563,10 @@ class ResolvedAlgorithmPlan:
     contract_bindings: ContractBindingSet | None = None
     preprocessing: Mapping[str, Any] | None = None
 
+    ray_options: Mapping[str, Any] = field(default_factory=FrozenDict, repr=False)
+
     def __post_init__(self) -> None:
+        object.__setattr__(self, "ray_options", freeze_options(self.ray_options))
         if self.format_version < 1:
             raise AlgorithmConfigurationError("plan format_version must be positive")
         if not isinstance(self.plan_id, str) or _DIGEST.fullmatch(self.plan_id) is None:
@@ -1727,6 +1731,9 @@ class ResolvedAlgorithmPlan:
         if self.runtime.cpu_io is not None:
             runtime_payload["cpu_io"] = self.runtime.cpu_io.model_dump(mode="json")
         payload: dict[str, Any] = {
+            **(
+                {"ray_options": deep_thaw(self.ray_options)} if self.ray_options else {}
+            ),
             "format_version": self.format_version,
             "operation": self.operation.value,
             "resolution": {

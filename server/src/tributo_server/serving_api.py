@@ -11,6 +11,7 @@ import sqlalchemy as sa
 from fastapi import APIRouter
 from pydantic import Field
 
+from tributo._common.ray_options import RayOptions
 from tributo.exporting.models import BundleRef
 from tributo.serving.schema import PredictRequest, PredictResponse, request_to_inputs
 
@@ -24,6 +25,10 @@ KIND = "studio_service"
 
 
 class Change(PlatformModel):
+    ray_options: RayOptions = Field(
+        default_factory=dict, repr=False, exclude_if=lambda v: not v
+    )
+
     target: Identifier
     name: Identifier
     request_key: UUID
@@ -309,6 +314,9 @@ def serving_routes(store: PlatformStore, deployment):
             policy = target.serving
             version = body.model_version
             replicas = body.replicas
+            native = body.ray_options
+            if native and (body.restore or body.stop):
+                raise PlatformError("Ray options apply only to a new deployment.", 422)
             if body.restore:
                 restored = store.read(KIND, body.restore)
                 if restored["id"] != key or restored["state"] != "verified":
@@ -317,6 +325,7 @@ def serving_routes(store: PlatformStore, deployment):
                     )
                 version = UUID(restored["model_version"])
                 replicas = restored["replicas"]
+                native = Command.model_validate(restored["command"]).ray_options
             if body.stop:
                 version = UUID(old["model_version"])
                 pinned = Command.model_validate(old["command"])
@@ -335,6 +344,7 @@ def serving_routes(store: PlatformStore, deployment):
                 route=route,
                 stop=body.stop,
                 replicas=replicas,
+                ray_options=native,
                 bundle=ref,
                 storage_profile=profile,
                 previous=old["generation"] if old else None,

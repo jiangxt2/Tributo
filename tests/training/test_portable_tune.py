@@ -1099,6 +1099,83 @@ def _descriptor_and_request():
     return distributed, request
 
 
+def test_native_tune_rejects_conflicting_sample_count() -> None:
+    descriptor, request = _descriptor_and_request()
+    request = replace(
+        request, ray_options={"tune": {"tune_config": {"num_samples": 3}}}
+    )
+    with pytest.raises(ValueError, match="num_samples"):
+        PortableTuneRunner(
+            descriptor,
+            request,
+            tune.TuneConfig(metric="loss", mode="min", num_samples=2),
+            {"learning_rate": tune.grid_search([0.1, 0.2])},
+            InputExecutionContext({}),
+            InputResolutionContext({}),
+        )
+
+
+def test_native_failure_config_respects_fail_fast() -> None:
+    from tributo.training.portable_tune import _merge_run_config
+
+    options = {"tune": {"run_config": {"failure_config": {"fail_fast": False}}}}
+    original = tune.RunConfig(failure_config=tune.FailureConfig(fail_fast=True))
+    with pytest.raises(JobConfigurationError, match="fail_fast"):
+        _merge_run_config(original, options)
+    options["tune"]["run_config"]["failure_config"]["fail_fast"] = True
+    assert _merge_run_config(original, options).failure_config.fail_fast is True
+    assert _merge_run_config(tune.RunConfig(), options).failure_config.fail_fast is True
+
+
+def test_native_run_config_preserves_tune_types_and_callbacks(tmp_path: Path) -> None:
+    descriptor, request = _descriptor_and_request()
+    options = {
+        "failure_config": {"max_failures": 2},
+        "checkpoint_config": {"num_to_keep": 3},
+    }
+    runner = PortableTuneRunner(
+        descriptor,
+        replace(request, ray_options={"tune": {"run_config": options}}),
+        tune.TuneConfig(metric="loss", mode="min"),
+        {"learning_rate": tune.grid_search([0.1])},
+        InputExecutionContext({}),
+        InputResolutionContext({}),
+    )
+    progress = tune.Callback()
+    original = tune.RunConfig(
+        storage_path=str(tmp_path),
+        checkpoint_config=tune.CheckpointConfig(checkpoint_score_attribute="loss"),
+        callbacks=[progress],
+    )
+    with (
+        patch("ray.is_initialized", return_value=True),
+        patch("ray.tune.with_resources"),
+        patch("tributo.training.portable_tune.Tuner") as tuner,
+    ):
+        runner.run(run_config=original)
+    actual = tuner.call_args.kwargs["run_config"]
+    assert isinstance(actual.failure_config, tune.FailureConfig)
+    assert actual.failure_config.max_failures == 2
+    assert isinstance(actual.checkpoint_config, tune.CheckpointConfig)
+    assert actual.checkpoint_config.num_to_keep == 3
+    assert actual.checkpoint_config.checkpoint_score_attribute == "loss"
+    assert actual.callbacks == [progress]
+    assert original.failure_config.max_failures == 0
+    assert original.checkpoint_config.num_to_keep is None
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [("callbacks", []), ("failure_config", None), ("checkpoint_config", 1)],
+)
+def test_native_run_config_rejects_invalid_overrides(key: str, value: object) -> None:
+    from tributo.training.portable_tune import _merge_run_config
+
+    original = tune.RunConfig(callbacks=[tune.Callback()])
+    with pytest.raises(JobConfigurationError, match=key):
+        _merge_run_config(original, {"tune": {"run_config": {key: value}}})
+
+
 def test_native_tune_passes_ray_configuration_through(
     monkeypatch: pytest.MonkeyPatch, tmp_path
 ) -> None:

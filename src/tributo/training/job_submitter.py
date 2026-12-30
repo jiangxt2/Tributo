@@ -118,6 +118,7 @@ def _submit_training_job_attempt(
     submission_id: str,
     metadata: dict[str, str] | None = None,
     request_digest: str | None = None,
+    ray_options: dict[str, Any] | None = None,
 ) -> RayJobSubmission:
     """Submit one stable attempt through the workload-neutral Core helper."""
     return _submit_ray_job_with_client(
@@ -129,6 +130,7 @@ def _submit_training_job_attempt(
         submission_id=submission_id,
         metadata=metadata,
         request_digest=request_digest,
+        ray_options=ray_options,
     )
 
 
@@ -150,6 +152,7 @@ def submit_training_job(
     declared_dependencies: tuple[str, ...] = (),
     environment: EnvironmentSpec | None = None,
     request_digest: str | None = None,
+    ray_options: dict[str, Any] | None = None,
 ) -> str:
     """Submit a training job via the Ray Jobs API.
 
@@ -214,6 +217,7 @@ def submit_training_job(
         declared_dependencies=declared_dependencies,
         environment=environment,
         request_digest=request_digest,
+        ray_options=ray_options,
     ).submission_id
 
 
@@ -235,6 +239,7 @@ def submit_training_job_with_identity(
     declared_dependencies: tuple[str, ...] = (),
     environment: EnvironmentSpec | None = None,
     request_digest: str | None = None,
+    ray_options: dict[str, Any] | None = None,
 ) -> RayJobSubmission:
     """Submit one attempt and return workload-neutral Ray Jobs identity.
 
@@ -290,6 +295,7 @@ def submit_training_job_with_identity(
         submission_id=submission_id,
         metadata=metadata,
         request_digest=request_digest,
+        ray_options=ray_options,
     )
 
 
@@ -314,6 +320,7 @@ def submit_training_job_with_retry(
     declared_dependencies: tuple[str, ...] = (),
     environment: EnvironmentSpec | None = None,
     request_digest: str | None = None,
+    ray_options: dict[str, Any] | None = None,
 ) -> TrainingJobResult:
     """Submit, reconcile and optionally retry a training run.
 
@@ -361,6 +368,7 @@ def submit_training_job_with_retry(
                     declared_dependencies=declared_dependencies,
                     environment=environment,
                     request_digest=request_digest,
+                    ray_options=ray_options,
                 )
         dashboard_url = runtime_target.require_jobs_address()
 
@@ -402,6 +410,7 @@ def submit_training_job_with_retry(
             submission_id=submission_id,
             metadata=metadata,
             request_digest=request_digest,
+            ray_options=ray_options,
         )
         last_result = wait_for_job(
             client,
