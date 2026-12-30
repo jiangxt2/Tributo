@@ -98,6 +98,11 @@ def check_studio_budget(options: RayOptions, search: Search | None) -> None:
     check_tune_budget(options, budget)
 
 
+def formal_ray_options(options: RayOptions) -> dict[str, Any]:
+    """Keep only the options consumed after parameter selection."""
+    return {key: value for key, value in options.items() if key != "tune"}
+
+
 class TrainingExecution(PlatformModel):
     ray_options: RayOptions = Field(
         default_factory=dict, exclude_if=lambda v: not v, repr=False
@@ -299,7 +304,7 @@ def _tune(execution: TrainingExecution, config: AlgorithmExecutionConfig, root: 
     return config.model_copy(
         update={
             "algorithm_config": updated,
-            "ray_options": {k: v for k, v in config.ray_options.items() if k != "tune"},
+            "ray_options": formal_ray_options(config.ray_options),
         }
     ), best
 

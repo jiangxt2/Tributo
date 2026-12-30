@@ -294,7 +294,7 @@ def task_options(plan: Any, role: str, **configured: Any) -> dict[str, Any]:
 
 
 def check_tune_budget(options: Mapping[str, Any], explicit: Mapping[str, Any]) -> None:
-    """Reject native overrides of a declared sampling or scheduling budget."""
+    """Apply the same bounds to native budgets and reject conflicting aliases."""
     tune = options.get("tune", {})
     if not isinstance(tune, Mapping):
         raise ValueError("ray_options.tune must be an object")
@@ -302,9 +302,21 @@ def check_tune_budget(options: Mapping[str, Any], explicit: Mapping[str, Any]) -
     if not isinstance(native, Mapping):
         raise ValueError("ray_options.tune.tune_config must be an object")
     for key in ("num_samples", "max_concurrent_trials", "time_budget_s"):
-        if key not in explicit or key not in native:
+        if key not in native:
             continue
         value = native[key]
+        if key == "num_samples" or value is not None:
+            if key == "time_budget_s":
+                if type(value) not in (int, float) or value <= 0:
+                    raise ValueError(
+                        "ray_options.tune.tune_config.time_budget_s must be positive"
+                    )
+            elif type(value) is not int or value < 1:
+                raise ValueError(
+                    f"ray_options.tune.tune_config.{key} must be a positive integer"
+                )
+        if key not in explicit:
+            continue
         if (
             key == "time_budget_s"
             and type(value) in (int, float)

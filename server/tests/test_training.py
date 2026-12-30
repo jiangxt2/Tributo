@@ -1,5 +1,6 @@
 """Check path passthrough and job result ownership without external services."""
 
+import json
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -7,7 +8,12 @@ from uuid import uuid4
 
 import httpx
 import pytest
-from tributo_server import prediction_api, training_api, training_controller
+from tributo_server import (
+    data_export,
+    prediction_api,
+    training_api,
+    training_controller,
+)
 from tributo_server.app import create_app
 from tributo_server.platform_probe import ProbeClient, RayJobNotFound
 from tributo_server.prediction_api import PredictionResources
@@ -813,8 +819,71 @@ def test_studio_accepts_identical_budget_and_other_native_fields():
         )
 
 
+@pytest.mark.asyncio
+async def test_studio_rejects_coordinator_resources_before_store_access():
+    platform = SimpleNamespace(engine=None, project="ml")
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(
+            app=create_app("test-token", store=platform, deployment=_deployment())
+        ),
+        base_url="http://localhost",
+        headers={"Authorization": "Bearer test-token"},
+    ) as client:
+        for key, value in (
+            ("num_gpus", 1),
+            ("memory", 1024),
+            ("resources", {"custom": 1}),
+        ):
+            response = await client.post(
+                "/api/platform/runs/validate",
+                json={
+                    "request_key": "coordinator",
+                    "algorithm": "kmeans",
+                    "profile_revision": str(uuid4()),
+                    "workers": 1,
+                    "cpus_per_worker": 1,
+                    "config": {},
+                    "ray_options": {"actors": {"coordinator": {key: value}}},
+                },
+            )
+            assert response.status_code == 422
+            assert "Coordinator resources" in response.text
+
+
+def test_selection_removes_tune_only_from_final_draft_and_export():
+    train_options = {"train": {"scaling_config": {"placement_strategy": "PACK"}}}
+    native = {**train_options, "tune": {"tune_config": {"reuse_actors": False}}}
+    execution = _execution().model_dump(mode="json")
+    execution.update(
+        config={"model": {"max_depth": 2}},
+        search={"action": "search", "grid": {"model.max_depth": [2, 3]}},
+        ray_options=native,
+        sdk_inputs={
+            "train": {
+                "ingestion": {
+                    "engine": "ray",
+                    "source": {"type": "parquet", "path": "/data/train"},
+                },
+                "features": ["x"],
+                "label": "target",
+            }
+        },
+    )
+    row = {"execution": execution}
+    pending = training_api._run_draft(row, {})
+    assert json.loads(pending["ray_options_json"]) == native
+    row["receipt"] = {"tuning": {"parameters": {"model.max_depth": 3}}}
+    draft = training_api._run_draft(row, {})
+    assert draft["search"] is None
+    assert json.loads(draft["configuration_json"])["model"]["max_depth"] == 3
+    assert json.loads(draft["ray_options_json"]) == train_options
+    exported = data_export._config(row, "runs")
+    assert exported["ray_options"] == train_options
+    assert exported["algorithm_config"]["model"]["max_depth"] == 3
+    assert "tune" in execution["ray_options"]
+
+
 def test_unfinished_search_draft_preserves_large_integer_grid():
-    import json
 
     grid = {"seed": [9007199254740992, 9007199254740993]}
     job = _execution().model_copy(

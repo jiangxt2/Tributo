@@ -110,6 +110,29 @@ class AlgorithmPlanner:
             if train:
                 common = ("trainer", "run_config", "scaling_config")
                 if strategy == DistributionStrategy.RAY_TRAIN_TORCH:
+                    assert registration.distribution_spec is not None
+                    policy = registration.distribution_spec.policy
+                    if not isinstance(policy, TorchPolicy):
+                        raise AlgorithmConfigurationError(
+                            "Ray Train Torch requires a TorchPolicy"
+                        )
+                    if policy.loop_owner == "adapter" and (
+                        "prepare_model" in train or "iter_torch_batches" in train
+                    ):
+                        raise AlgorithmConfigurationError(
+                            "RayTorchAdapter owns its training loop; prepare_model and "
+                            "iter_torch_batches require a Core TorchRecipe"
+                        )
+                    if (
+                        request.worker_count > 1
+                        and train.get("prepare_model", {}).get(
+                            "parallel_strategy", "ddp"
+                        )
+                        != "ddp"
+                    ):
+                        raise AlgorithmConfigurationError(
+                            "Multi-worker TorchRecipe requires prepare_model.parallel_strategy='ddp'"
+                        )
                     scopes(
                         train,
                         *common,

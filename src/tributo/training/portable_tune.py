@@ -344,6 +344,10 @@ def resolve_tune_objective(
 
 
 def _validate_tune_config(tune_config: TuneConfig, progress_attr: str | None) -> str:
+    # Ray treats -1 as an effectively unbounded search. Check the final
+    # configuration even when the caller supplied a TuneConfig directly.
+    if type(tune_config.num_samples) is not int or tune_config.num_samples < 1:
+        raise JobConfigurationError("num_samples must be a positive integer")
     metric = tune_config.metric
     if not isinstance(metric, str) or not metric:
         raise JobConfigurationError("portable Tune requires a target metric")
@@ -470,6 +474,11 @@ class PortableTuneRunner:
             )
         native_config = request.ray_options.get("tune", {}).get("tune_config", {})
         if native_config:
+            for key in ("scheduler", "search_alg"):
+                if key in native_config and getattr(tune_config, key) is not None:
+                    raise JobConfigurationError(
+                        f"ray_options.tune.tune_config.{key} conflicts with the configured {key}"
+                    )
             # Direct callers can also provide an existing Ray TuneConfig.
             declared = {
                 key: value

@@ -1099,17 +1099,56 @@ def _descriptor_and_request():
     return distributed, request
 
 
-def test_native_tune_rejects_conflicting_sample_count() -> None:
+@pytest.mark.parametrize(
+    ("key", "value", "configured", "error"),
+    [
+        pytest.param(
+            "num_samples", 3, {"num_samples": 2}, ValueError, id="conflicting-count"
+        ),
+        pytest.param("num_samples", -1, {}, ValueError, id="unbounded"),
+        pytest.param("num_samples", True, {}, ValueError, id="boolean"),
+        pytest.param(
+            "max_concurrent_trials", 0, {}, ValueError, id="unlimited-concurrency"
+        ),
+        pytest.param("time_budget_s", -1, {}, ValueError, id="negative-time"),
+        pytest.param(
+            "scheduler",
+            None,
+            {"scheduler": ASHAScheduler()},
+            JobConfigurationError,
+            id="preserve-asha",
+        ),
+        pytest.param(
+            "search_alg",
+            None,
+            {"search_alg": Searcher()},
+            JobConfigurationError,
+            id="preserve-searcher",
+        ),
+    ],
+)
+def test_native_tune_rejects_invalid_overrides(key, value, configured, error) -> None:
     descriptor, request = _descriptor_and_request()
-    request = replace(
-        request, ray_options={"tune": {"tune_config": {"num_samples": 3}}}
-    )
-    with pytest.raises(ValueError, match="num_samples"):
+    request = replace(request, ray_options={"tune": {"tune_config": {key: value}}})
+    with pytest.raises(error, match=key):
         PortableTuneRunner(
             descriptor,
             request,
-            tune.TuneConfig(metric="loss", mode="min", num_samples=2),
+            tune.TuneConfig(metric="loss", mode="min", **configured),
             {"learning_rate": tune.grid_search([0.1, 0.2])},
+            InputExecutionContext({}),
+            InputResolutionContext({}),
+        )
+
+
+def test_direct_tune_config_rejects_unbounded_sampling() -> None:
+    descriptor, request = _descriptor_and_request()
+    with pytest.raises(JobConfigurationError, match="num_samples"):
+        PortableTuneRunner(
+            descriptor,
+            request,
+            tune.TuneConfig(metric="loss", mode="min", num_samples=-1),
+            {"learning_rate": tune.grid_search([0.1])},
             InputExecutionContext({}),
             InputResolutionContext({}),
         )

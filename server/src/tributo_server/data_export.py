@@ -24,7 +24,7 @@ from .tributo_platform_worker.prediction import (
     PredictionReceipt,
     read_fragments,
 )
-from .tributo_platform_worker.training import TrainingExecution
+from .tributo_platform_worker.training import TrainingExecution, formal_ray_options
 
 
 def _config(row, kind: str) -> dict:
@@ -39,7 +39,12 @@ def _config(row, kind: str) -> dict:
         tuning = (row.get("receipt") or {}).get("tuning")
         if (train.tune or getattr(train, "search", None)) and not tuning:
             raise PlatformError("Wait for parameter selection before exporting.", 409)
-        config = train.sdk_config().model_dump(mode="json", exclude_none=True)
+        sdk_config = train.sdk_config()
+        if tuning:
+            sdk_config = sdk_config.model_copy(
+                update={"ray_options": formal_ray_options(sdk_config.ray_options)}
+            )
+        config = sdk_config.model_dump(mode="json", exclude_none=True)
         config["profile"] = "local"
         params = effective_parameters(config["algorithm_config"], tuning)
         for group, field in (

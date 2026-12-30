@@ -32,7 +32,7 @@ def test_server_owns_studio_dependencies():
     runtime = next(dep for dep in dependencies if dep.name == "tributo")
     assert "linear-regression" in runtime.extras
     assert sdk["project"]["version"] in runtime.specifier
-    assert "2.4.0" in runtime.specifier and "2.4.1" in runtime.specifier
+    assert "2.4.0" not in runtime.specifier and "2.4.1" not in runtime.specifier
     assert "2.3.0" not in runtime.specifier
     full = server["project"]["optional-dependencies"]["full"]
     assert any(
