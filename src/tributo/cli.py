@@ -507,14 +507,34 @@ def _batch_result_uri(uri: str) -> str | None:
     help="Polling timeout in seconds for a remote job. The job keeps running on timeout.",
 )
 @click.option("--json", "as_json", is_flag=True, help="Print a JSON result.")
+@click.option(
+    "--ray-options",
+    "ray_options_json",
+    help="JSON with jobs.client and jobs.submit_job options.",
+)
 def infer(
-    config: Path, master: str, wait: bool | None, timeout: int | None, as_json: bool
+    config: Path,
+    master: str,
+    wait: bool | None,
+    timeout: int | None,
+    as_json: bool,
+    ray_options_json: str | None,
 ) -> None:
     """Run local batch inference or submit to an existing Ray Jobs cluster."""
     from tributo.inference import InferenceRequest
 
     target = _batch_target(master, option="--master")
     local = target.execution_mode == RuntimeExecutionMode.LOCAL
+    options = {}
+    if ray_options_json is not None:
+        if local:
+            raise click.UsageError("--ray-options requires a Ray Jobs endpoint.")
+        try:
+            options = json.loads(ray_options_json)
+        except ValueError:
+            raise click.UsageError("Invalid --ray-options JSON.") from None
+        if not isinstance(options, dict):
+            raise click.UsageError("--ray-options requires a JSON object.")
     if local and wait is False:
         raise click.UsageError("Local inference requires synchronous execution.")
     if timeout is not None and (local or not wait):
@@ -524,7 +544,12 @@ def infer(
         _infer_locally(request, as_json=as_json)
     else:
         _infer_on_jobs(
-            target, request, wait=bool(wait), timeout=timeout, as_json=as_json
+            target,
+            request,
+            ray_options=options,
+            wait=bool(wait),
+            timeout=timeout,
+            as_json=as_json,
         )
 
 
@@ -571,6 +596,7 @@ def _infer_on_jobs(
     target: RuntimeTarget,
     request: InferenceRequest,
     *,
+    ray_options: dict[str, Any],
     wait: bool,
     timeout: int | None,
     as_json: bool,
@@ -587,7 +613,9 @@ def _infer_on_jobs(
     try:
         with redirect_stdout(sys.stderr):
             submission_id = submit_inference_request(
-                request, dashboard_url=target.require_jobs_address()
+                request,
+                dashboard_url=target.require_jobs_address(),
+                ray_options=ray_options,
             )
     except Exception as exc:
         _batch_result(
@@ -603,7 +631,13 @@ def _infer_on_jobs(
         return
 
     try:
-        with redirect_stdout(sys.stderr), open_job_submission_client(target) as client:
+        client_options = ray_options.get("jobs", {}).get("client", {})
+        with (
+            redirect_stdout(sys.stderr),
+            open_job_submission_client(
+                target, **({"ray_options": client_options} if client_options else {})
+            ) as client,
+        ):
             terminal = wait_for_job(
                 client, submission_id, timeout=timeout or DEFAULT_TIMEOUT
             )

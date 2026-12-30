@@ -47,6 +47,13 @@ fragment sets batch size and limits concurrent writes.
 }
 ```
 
+For standalone inference on Ray Jobs, pass
+`ray_options={"jobs": {"submit_job": {"entrypoint_num_cpus": 1}}}` to
+`submit_inference_request` or its retry variant. The CLI equivalent is
+`tributo infer --config request.json --master http://localhost:8265 --ray-options '{"jobs":{"submit_job":{"entrypoint_num_cpus":1}}}'`.
+Use `jobs.client` for client settings. These options stay with the
+submitter across attempts and do not change the inference plan.
+
 For online serving, use the SDK's `ray_options` argument or the HTTP and
 gRPC start commands' `--ray-options` JSON option. The scopes are `init`,
 `start`, `deployment` and `run`. For example,

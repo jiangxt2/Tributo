@@ -300,6 +300,31 @@ class TestInferCommand:
         )
         return path
 
+    def test_infer_job_options(self, runner, config_file):
+        options = {
+            "jobs": {
+                "client": {"verify": True},
+                "submit_job": {"entrypoint_num_cpus": 2},
+            }
+        }
+        with patch(
+            "tributo.inference.submit_inference_request", return_value="job"
+        ) as submit:
+            result = runner.invoke(
+                main,
+                [
+                    "infer",
+                    "--config",
+                    str(config_file),
+                    "--master",
+                    "https://ray-head:8265",
+                    "--ray-options",
+                    json.dumps(options),
+                ],
+            )
+        assert result.exit_code == 0, result.output
+        assert submit.call_args.kwargs["ray_options"] == options
+
     def test_submits_typed_request_and_prints_id(self, runner, config_file):
         from tributo.inference import InferenceRequest
 
@@ -330,7 +355,10 @@ class TestInferCommand:
             "tenure",
         )
         assert inference_request.result_sink.uri == "s3://results/predictions"
-        assert submit.call_args.kwargs == {"dashboard_url": "https://ray-head:8265"}
+        assert submit.call_args.kwargs == {
+            "dashboard_url": "https://ray-head:8265",
+            "ray_options": {},
+        }
 
     @pytest.mark.parametrize(
         ("module_dir", "has_project", "ships_source"),

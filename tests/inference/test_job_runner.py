@@ -183,6 +183,7 @@ class TestResolvedRequestSubmission:
         ):
             result = submit_inference_request_with_retry(
                 request,
+                ray_options={"jobs": {"submit_job": {"entrypoint_num_cpus": 0.5}}},
                 max_attempts=2,
                 retry_classifier=lambda _, logs: logs == "transient",
             )
@@ -191,6 +192,9 @@ class TestResolvedRequestSubmission:
             for call in client.submit_job.call_args_list
         ]
         assert result.status == "succeeded"
+        assert [
+            c.kwargs["entrypoint_num_cpus"] for c in client.submit_job.call_args_list
+        ] == [0.5, 0.5]
         assert envs[0]["TRIBUTO_RUN_ID"] == envs[1]["TRIBUTO_RUN_ID"] == result.run_id
         assert (
             envs[0]["TRIBUTO_INFERENCE_REQUEST_B64"]
@@ -213,7 +217,10 @@ class TestResolvedRequestSubmission:
                 side_effect=_runtime_env,
             ),
         ):
-            job_id = submit_resolved_inference(plan)
+            job_id = submit_resolved_inference(
+                plan, ray_options={"jobs": {"submit_job": {"entrypoint_num_cpus": 2}}}
+            )
+        assert client.submit_job.call_args.kwargs["entrypoint_num_cpus"] == 2
 
         assert job_id == plan.submission_id
         assert client.submit_job.call_args.kwargs["submission_id"] == plan.submission_id
@@ -238,19 +245,28 @@ class TestResolvedRequestSubmission:
 
         with (
             patch(
-                "tributo.inference.job_runner._get_submission_client",
+                "tributo.inference.job_runner.JobSubmissionClient",
                 return_value=client,
-            ),
+            ) as constructor,
             patch(
                 "tributo.inference.job_runner.build_runtime_env",
                 side_effect=_runtime_env,
             ),
         ):
             job_id = submit_inference_request(
-                _request(Path("/bundle")), resolver=resolver
+                _request(Path("/bundle")),
+                resolver=resolver,
+                ray_options={
+                    "jobs": {
+                        "client": {"verify": True},
+                        "submit_job": {"entrypoint_num_cpus": 1},
+                    }
+                },
             )
 
         assert job_id == plan.submission_id
+        assert constructor.call_args.kwargs == {"verify": True}
+        assert client.submit_job.call_args.kwargs["entrypoint_num_cpus"] == 1
         resolver.resolve.assert_called_once()
         call = client.submit_job.call_args.kwargs
         assert call["submission_id"] == plan.submission_id

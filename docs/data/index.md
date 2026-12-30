@@ -106,6 +106,9 @@ with a Ray Data filename provider. Pass the configured sink to
 `run_inference(..., sink=sink)`. A stable digest identifies the bindings in
 receipts. Only trusted Python callers can supply these objects. The writer
 rejects conflicts with JSON options or managed fields before writing.
+If `arrow_parquet_args_fn` supplies a compression codec, it must agree
+with the configured codec. Tributo checks this when Ray invokes the
+callback, so a conflict fails the write without issuing a success receipt.
 
 ## Input status
 

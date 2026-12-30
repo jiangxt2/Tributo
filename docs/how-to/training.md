@@ -43,6 +43,15 @@ For task-based algorithms, address a role such as `tasks.compute` or
 initializes Ray. For a Ray Jobs target, `jobs.client` and `jobs.submit_job`
 are consumed by the submitting CLI. They do not become model parameters.
 
+Set `ray_options` on the preprocessing specification to configure the
+surrounding Ray Data operations. For example,
+`{"map_batches": {"batch_size": 256}}` controls the transformation batch
+size. Ray preprocessing steps keep their constructor `args` and `kwargs`.
+Use `layout` for the output width check and `bind` for vector expansion.
+For fitted tabular features, use `fit_map_batches`, `groupby` and `aggregate`
+during fitting. Only `map_batches` options follow the fitted state into
+replay. Tributo controls the functions, batch format and grouping keys.
+
 See [native data options](../data/index.md#pass-native-ray-data-options)
 for the options on each input source.
 

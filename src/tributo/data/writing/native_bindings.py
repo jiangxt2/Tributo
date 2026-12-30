@@ -155,6 +155,26 @@ class _RayFileWriteBinding:
             if self.target_kind == "parquet"
             else input_handle.dataset.write_csv
         )
+        objects = context.ray_objects
+        if self.target_kind == "parquet" and "arrow_parquet_args_fn" in objects:
+            callback = objects["arrow_parquet_args_fn"]
+            compression = kwargs.get(
+                "compression", context.ray_options.get("compression")
+            )
+            if compression is not None:
+                # Ray invokes this on workers and merges the result last.
+                def checked_args() -> dict[str, Any]:
+                    overrides: dict[str, Any] = callback()
+                    if (
+                        "compression" in overrides
+                        and overrides["compression"] != compression
+                    ):
+                        raise ValueError(
+                            "arrow_parquet_args_fn conflicts with compression"
+                        )
+                    return overrides
+
+                objects = {**objects, "arrow_parquet_args_fn": checked_args}
         writer(
             native_path(plan.target),
             **native_options(
@@ -165,7 +185,7 @@ class _RayFileWriteBinding:
                 if self.target_kind == "parquet"
                 else {},
                 owned=("path", "mode", "filesystem", "catalog"),
-                objects=context.ray_objects,
+                objects=objects,
                 io="connector",
             ),
         )

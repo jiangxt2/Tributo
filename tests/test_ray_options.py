@@ -359,6 +359,38 @@ def test_writer_preserves_unknown_keys_and_rejects_conflicts_before_io(
     ds.write_parquet.assert_called_once()
 
 
+@pytest.mark.ci_safe
+@pytest.mark.parametrize("ray_local_runtime", [2], indirect=True)
+def test_parquet_callback_matches_receipt(
+    tmp_path: Path, ray_local_runtime: None
+) -> None:
+    import ray.data
+
+    target = tmp_path / "results"
+    sink = ParquetResultSink(
+        ray_objects={
+            "arrow_parquet_args_fn": lambda: {
+                "compression": "zstd",
+                "use_dictionary": False,
+            }
+        },
+        ray_objects_digest="c" * 64,
+    )
+    receipt = sink.write(
+        ray.data.from_items([{"x": 1}]),
+        ParquetResultSinkRequest(uri=str(target), compression="zstd"),
+        run_id="run",
+        plan_digest="a" * 64,
+    )
+    codec = (
+        pq.read_metadata(next(target.rglob("*.parquet")))
+        .row_group(0)
+        .column(0)
+        .compression
+    )
+    assert codec.lower() == receipt.metadata["compression"] == "zstd"
+
+
 def test_native_write_objects_are_runtime_only(tmp_path: Path) -> None:
     from unittest.mock import MagicMock
 
@@ -400,6 +432,18 @@ def test_native_write_objects_are_runtime_only(tmp_path: Path) -> None:
         "arrow_parquet_args_fn"
         not in request.model_dump_json() + receipt.model_dump_json()
     )
+
+    callback = MagicMock(return_value={"compression": "snappy"})
+    gateway.execute(
+        request.model_copy(update={"options": {"compression": "zstd"}}),
+        handle,
+        ray_objects={"arrow_parquet_args_fn": callback},
+        ray_objects_digest="b" * 64,
+    )
+    callback.assert_not_called()
+    with pytest.raises(ValueError, match="compression"):
+        writer.write_parquet.call_args.kwargs["arrow_parquet_args_fn"]()
+    callback.assert_called_once_with()
 
 
 @pytest.mark.parametrize("generic", [False, True], ids=["parquet", "data-write"])

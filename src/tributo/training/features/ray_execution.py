@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any, TypeVar, cast
 
 from tributo._common.cpu_io import cpu_io_call
 from tributo._common.immutable import deep_thaw
+from tributo._common.ray_options import native_options
 from tributo.algorithms.api.errors import AlgorithmConfigurationError
 from tributo.algorithms.api.models import (
     InputBinding,
@@ -297,9 +298,17 @@ def prepare_ray_roles(
             label_output=spec.label_output_column,
         )
 
+    def transform_options(scope: str) -> dict[str, Any]:
+        return native_options(
+            "preprocessing." + scope,
+            spec.ray_options.get(scope, {}),
+            {"batch_format": "pandas", "udf_modifying_row_count": False},
+            owned=("fn", "fn_args", "fn_kwargs"),
+        )
+
     transformed = {
         role: dataset.map_batches(
-            transform_fitted_batch, batch_format="pandas", udf_modifying_row_count=False
+            transform_fitted_batch, **transform_options("map_batches")
         )
         for role, dataset in datasets.items()
     }
@@ -315,7 +324,12 @@ def prepare_ray_roles(
             .limit(1)
             .map_batches(
                 model_column_widths,
-                batch_format="pandas",
+                **native_options(
+                    "preprocessing.layout",
+                    spec.ray_options.get("layout", {}),
+                    {"batch_format": "pandas"},
+                    owned=("fn", "fn_args", "fn_kwargs", "udf_modifying_row_count"),
+                ),
             )
             .take(len(output_columns))
         )
@@ -341,9 +355,7 @@ def prepare_ray_roles(
     if any(column.width is not None for column in fitted.columns):
         bind_batch = partial(_bind_model_batch, columns=fitted.columns)
         transformed = {
-            role: dataset.map_batches(
-                bind_batch, batch_format="pandas", udf_modifying_row_count=False
-            )
+            role: dataset.map_batches(bind_batch, **transform_options("bind"))
             for role, dataset in transformed.items()
         }
     return transformed, fitted

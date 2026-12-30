@@ -11,6 +11,8 @@ ROOT = Path(__file__).resolve().parents[1]
 # Only names of call boundaries belong here. Never enumerate Ray parameter names.
 _BUILDERS = {
     "native_options",
+    "fit_batch_options",
+    "transform_options",
     "submission_options",
     "train_options",
     "task_options",
@@ -84,7 +86,6 @@ _FIXED = {
     "explainability/batch_job.main": ["ray.init"],
     "explainability/job_runner.submit_explainability_job": ["JobSubmissionClient"],
     "inference/batch_job.main": ["ray.init"],
-    "inference/job_runner._get_submission_client": ["JobSubmissionClient"],
     "integrations/algorithm_runtimes/collective.execute": ["FailureConfig"],
     "integrations/algorithm_runtimes/ray_train_torch.execute": ["FailureConfig"],
     "local.start": ["ray.init"],
@@ -94,9 +95,6 @@ _FIXED = {
     "runtime_providers.provision": ["ray.init"],
     "serving_api.dispatch": ["submit_job"],
     "training/checkpoint.checkpoint_config": ["CheckpointConfig"],
-    "training/features/fitted.apply_preprocessing": ["map_batches"],
-    "training/features/fitted.fit_preprocessing": ["map_batches"],
-    "training/features/ray_execution.prepare_ray_roles": ["map_batches"],
     "training/job_submitter._get_submission_client": ["JobSubmissionClient"],
     "training/training_tuning.tune_training_request": ["RunConfig", "TuneConfig"],
     "tributo_platform_worker/__main__._worker_algorithm_dependency": ["options"],
@@ -194,7 +192,12 @@ def _bypasses(path: str, source: str) -> list[str]:
             leaf = target.split(".")[-1]
             if target == "pyarrow.csv.read_csv":
                 continue
-            if module == "training/tune_config" and leaf == "constructor":
+            if module == "training/features/fitted" and leaf in {
+                "aggregate",
+                "groupby",
+            }:
+                target = leaf
+            elif module == "training/tune_config" and leaf == "constructor":
                 target = "ASHAScheduler"
             elif module == "data/bindings/_file" and leaf == "reader":
                 target = "read_parquet"
