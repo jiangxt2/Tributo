@@ -377,6 +377,9 @@ class WriteExecutionContext:
     request_digest: str
     runtime_options: Mapping[str, Any] = field(default_factory=dict, repr=False)
     ray_options: Mapping[str, Any] = field(default_factory=dict, repr=False)
+    ray_objects: Mapping[str, Any] = field(
+        default_factory=dict, repr=False, compare=False
+    )
 
     def __post_init__(self) -> None:
         if not re.fullmatch(r"[0-9a-f]{64}", self.request_digest):

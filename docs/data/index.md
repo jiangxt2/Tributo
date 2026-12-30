@@ -99,6 +99,14 @@ hexadecimal `ray_objects_digest` for the binding and change it whenever
 its semantics change. These objects are outside the JSON request. They
 must be serializable when the read runs in another process.
 
+For writes, pass `ray_objects` and `ray_objects_digest` to
+`WriteGateway.execute` or the `ParquetResultSink` or `DataWriteResultSink`
+constructor. For example, use `ray_objects={"filename_provider": provider}`
+with a Ray Data filename provider. Pass the configured sink to
+`run_inference(..., sink=sink)`. A stable digest identifies the bindings in
+receipts. Only trusted Python callers can supply these objects. The writer
+rejects conflicts with JSON options or managed fields before writing.
+
 ## Input status
 
 | Input | Ray Data | Status |

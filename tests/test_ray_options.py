@@ -359,6 +359,76 @@ def test_writer_preserves_unknown_keys_and_rejects_conflicts_before_io(
     ds.write_parquet.assert_called_once()
 
 
+def test_native_write_objects_are_runtime_only(tmp_path: Path) -> None:
+    from unittest.mock import MagicMock
+
+    from tributo.data.base import WriteMode
+    from tributo.data.ingestion import RayDataHandle
+    from tributo.data.writing.builtins import default_write_gateway
+    from tributo.data.writing.contracts import WriteBindingError, WriteRequest
+
+    writer = MagicMock()
+    handle = RayDataHandle(writer)
+    gateway = default_write_gateway()
+    request = WriteRequest(
+        engine="ray",
+        target_kind="parquet",
+        target=str(tmp_path / "out"),
+        mode=WriteMode.APPEND,
+    )
+
+    def compression() -> dict[str, str]:
+        return {"compression": "snappy"}
+
+    objects = {"arrow_parquet_args_fn": compression}
+    with pytest.raises(ValueError, match="ray_objects_digest"):
+        gateway.execute(request, handle, ray_objects=objects)
+    with pytest.raises(WriteBindingError):
+        gateway.execute(
+            request,
+            handle,
+            ray_objects={"filesystem": object()},
+            ray_objects_digest="a" * 64,
+        )
+    writer.write_parquet.assert_not_called()
+    receipt = gateway.execute(
+        request, handle, ray_objects=objects, ray_objects_digest="a" * 64
+    )
+    assert writer.write_parquet.call_args.kwargs["arrow_parquet_args_fn"] is compression
+    assert receipt.request_digest != request.request_digest
+    assert (
+        "arrow_parquet_args_fn"
+        not in request.model_dump_json() + receipt.model_dump_json()
+    )
+
+
+@pytest.mark.parametrize("generic", [False, True], ids=["parquet", "data-write"])
+def test_sink_delivers_python_filename_provider(tmp_path: Path, generic: bool) -> None:
+    from unittest.mock import MagicMock
+
+    from tributo.data import DataWriteTargetRequest
+    from tributo.integrations.sinks.data_write import DataWriteResultSink
+
+    writer = MagicMock()
+    provider = object()
+    target = str(tmp_path / "result")
+    sink_type = DataWriteResultSink if generic else ParquetResultSink
+    request = (
+        DataWriteTargetRequest(target=target, target_kind="parquet")
+        if generic
+        else ParquetResultSinkRequest(uri=target)
+    )
+
+    def deliver(identity: str) -> str:
+        sink = sink_type(
+            ray_objects={"filename_provider": provider}, ray_objects_digest=identity
+        )
+        return sink.write(writer, request, run_id="run", plan_digest="a" * 64).result_id
+
+    assert deliver("b" * 64) != deliver("c" * 64)
+    assert writer.write_parquet.call_args.kwargs["filename_provider"] is provider
+
+
 @pytest.mark.ci_safe
 @pytest.mark.parametrize("ray_local_runtime", [2], indirect=True)
 def test_local_actor_and_serve_options(ray_local_runtime: None) -> None:

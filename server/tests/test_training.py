@@ -802,6 +802,14 @@ def test_studio_rejects_native_trial_budget_overrides(key, value):
         training.check_studio_budget({"tune": {"tune_config": {key: value}}}, search)
 
 
+def test_studio_rejects_preset_points_outside_trial_budget():
+    search = training.Search(action="search", grid={"x": [1, 2]})
+    with pytest.raises(ValueError, match="points_to_evaluate"):
+        training.check_studio_budget(
+            {"tune": {"search_alg": {"points_to_evaluate": [{}, {}]}}}, search
+        )
+
+
 def test_studio_accepts_identical_budget_and_other_native_fields():
     search = training.Search(
         action="fit", grid={"x": [1, 2]}, concurrency=2, time_budget_s=30
@@ -809,12 +817,13 @@ def test_studio_accepts_identical_budget_and_other_native_fields():
     training.check_studio_budget(
         {
             "tune": {
+                "search_alg": {"random_state": 7},
                 "tune_config": {
                     "num_samples": 1,
                     "max_concurrent_trials": 2,
                     "time_budget_s": 30.0,
                     "reuse_actors": False,
-                }
+                },
             }
         },
         search,

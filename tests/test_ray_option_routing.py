@@ -20,6 +20,9 @@ _BUILDERS = {
 }
 _SINGLE_SOURCE = {
     "RunConfig",
+    "ASHAScheduler",
+    "BayesOptSearch",
+    "BasicVariantGenerator",
     "ScalingConfig",
     "TorchConfig",
     "Tuner",
@@ -49,6 +52,7 @@ _TARGETS = (_SINGLE_SOURCE - {"iter_batches"}) | {
     "read_sql",
     "serve.deployment",
     "serve.run",
+    "ray.tune.report",
     "serve.start",
     "write_clickhouse",
     "write_csv",
@@ -190,7 +194,9 @@ def _bypasses(path: str, source: str) -> list[str]:
             leaf = target.split(".")[-1]
             if target == "pyarrow.csv.read_csv":
                 continue
-            if module == "data/bindings/_file" and leaf == "reader":
+            if module == "training/tune_config" and leaf == "constructor":
+                target = "ASHAScheduler"
+            elif module == "data/bindings/_file" and leaf == "reader":
                 target = "read_parquet"
             elif module == "data/writing/native_bindings" and leaf == "writer":
                 target = "write_parquet"
@@ -255,6 +261,9 @@ def test_ray_option_routing() -> None:
         "ds.map_batches(fn, concurrency=4)",
         "TorchConfig(backend='gloo')",
         "TuneConfig(num_samples=1)",
+        "ASHAScheduler(grace_period=1)",
+        "BayesOptSearch(random_state=7)",
+        "r.tune.report(metrics, **raw)",
         "shard.iter_torch_batches(batch_size=8)",
     ],
 )

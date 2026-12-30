@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import math
+import re
 from collections.abc import Mapping
+from types import MappingProxyType
 from typing import Annotated, Any, Literal
 
 from pydantic import (
@@ -51,6 +53,23 @@ def freeze_options(value: Mapping[str, Any]) -> FrozenDict:
     if _credential_paths(value):
         raise ValueError("ray_options must not contain credentials")
     return FrozenDict(value)
+
+
+def bind_ray_objects(
+    objects: Mapping[str, Any] | None, identity: str | None
+) -> Mapping[str, Any]:
+    """Keep Python bindings out of portable options and require a stable identity."""
+    from tributo.data.refs import _credential_paths
+
+    if not objects:
+        if identity is not None:
+            raise ValueError("ray_objects_digest requires object bindings")
+        return {}
+    if not re.fullmatch(r"[0-9a-f]{64}", identity or ""):
+        raise ValueError("ray_objects requires a stable ray_objects_digest")
+    if _credential_paths(objects):
+        raise ValueError("ray_objects must not contain credentials")
+    return MappingProxyType(dict(objects))
 
 
 RayOptions = Annotated[

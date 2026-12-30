@@ -2,8 +2,14 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from dataclasses import replace
+from typing import Any
+
 from tributo._common.cpu_io import cpu_io_call, current_cpu_io
+from tributo._common.ray_options import bind_ray_objects
 from tributo.data.contracts.handles import RayDataHandle
+from tributo.data.refs import digest
 from tributo.data.writing.bindings import WriteBinding
 from tributo.data.writing.contracts import (
     WriteAmbiguousError,
@@ -64,17 +70,41 @@ class WriteGateway:
             )
         return descriptor
 
-    def execute(self, request: WriteRequest, input_handle: WriteHandle) -> WriteReceipt:
-        """Run one terminal native write; the caller retains handle ownership."""
+    def execute(
+        self,
+        request: WriteRequest,
+        input_handle: WriteHandle,
+        *,
+        ray_objects: Mapping[str, Any] | None = None,
+        ray_objects_digest: str | None = None,
+    ) -> WriteReceipt:
+        """Run a terminal write with optional trusted, SDK-only writer objects.
+
+        Supply a stable SHA-256 hex digest whenever objects affect the write.
+        Only this digest participates in the plan and receipt identity.
+        """
+        objects = bind_ray_objects(ray_objects, ray_objects_digest)
         plan = self._target_plan(request)
         registered, binding = self._binding(request, input_handle)
+        if objects:
+            if not getattr(binding, "supports_ray_objects", False):
+                raise WriteCapabilityError(
+                    "Selected write binding does not support ray_objects"
+                )
+            plan = replace(
+                plan,
+                request_digest=digest(
+                    {"request": plan.request_digest, "objects": ray_objects_digest}
+                ),
+            )
         cpu_io = current_cpu_io()
         if cpu_io is not None and not getattr(binding, "supports_cpu_io", False):
             raise WriteCapabilityError(
                 f"Write binding {registered.descriptor.binding_id!r} does not support CPU I/O"
             )
         context = WriteExecutionContext(
-            request_digest=request.request_digest,
+            request_digest=plan.request_digest,
+            ray_objects=objects,
             runtime_options=request.runtime_options,
             ray_options=request.ray_options,
         )
@@ -96,7 +126,7 @@ class WriteGateway:
                 "Write binding returned an invalid write receipt"
             )
         if (
-            receipt.request_digest != request.request_digest
+            receipt.request_digest != plan.request_digest
             or receipt.engine_id != request.engine
             or receipt.binding_id != registered.descriptor.binding_id
             or receipt.target_kind != request.target_kind

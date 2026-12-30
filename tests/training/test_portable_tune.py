@@ -1172,6 +1172,101 @@ def test_direct_tune_config_preserves_ray_sampling_with_stop_condition(
     assert args["run_config"].stop == stop
 
 
+def test_native_scheduler_and_search_constructor_options() -> None:
+    from tributo.training.tune_config import build_tune_components
+
+    _, request = _descriptor_and_request()
+    config = TuneSearchConfig(
+        metric="loss", scheduler="asha", progress_attr="round", search_alg="bayesopt"
+    )
+    request = replace(
+        request,
+        ray_options={
+            "tune": {
+                "scheduler": {"reduction_factor": 3, "brackets": 2},
+                "search_alg": {
+                    "random_state": 7,
+                    "skip_duplicate": False,
+                    "future_option": {"key": [1]},
+                },
+                "run_config": {"verbose": 0},
+            }
+        },
+    )
+    with (
+        patch("ray.tune.schedulers.ASHAScheduler") as scheduler,
+        patch("ray.tune.search.bayesopt.BayesOptSearch") as searcher,
+    ):
+        prepared, selected, search = build_tune_components(
+            request, config, LINEAR_REGRESSION_DESCRIPTOR, {}, frozenset()
+        )
+    assert selected is scheduler.return_value and search is searcher.return_value
+    scheduler.assert_called_once_with(
+        time_attr="round",
+        max_t=200,
+        stop_last_trials=False,
+        reduction_factor=3,
+        brackets=2,
+    )
+    searcher.assert_called_once_with(
+        metric="loss",
+        mode="min",
+        random_state=7,
+        skip_duplicate=False,
+        future_option={"key": [1]},
+    )
+    assert prepared.ray_options == {"tune": {"run_config": {"verbose": 0}}}
+    assert "scheduler" in request.ray_options["tune"]
+    with pytest.raises(ValueError, match="time_attr"):
+        build_portable_scheduler(
+            config,
+            LINEAR_REGRESSION_DESCRIPTOR,
+            {},
+            frozenset(),
+            options={"time_attr": "other"},
+        )
+
+
+@pytest.mark.parametrize("key", ["metrics", "checkpoint"])
+def test_native_report_preserves_framework_arguments(key: str) -> None:
+    descriptor, request = _descriptor_and_request()
+    with pytest.raises(ValueError, match=key):
+        PortableTuneRunner(
+            descriptor,
+            replace(request, ray_options={"tune": {"report": {key: None}}}),
+            tune.TuneConfig(metric="loss", mode="min"),
+            {"learning_rate": tune.grid_search([0.1])},
+            InputExecutionContext({}),
+            InputResolutionContext({}),
+        )
+
+
+def test_native_random_search_retains_trial_concurrency(tmp_path: Path) -> None:
+    descriptor, request = _descriptor_and_request()
+    request = replace(
+        request, ray_options={"tune": {"search_alg": {"random_state": 7}}}
+    )
+    runner = PortableTuneRunner(
+        descriptor,
+        request,
+        tune.TuneConfig(metric="loss", mode="min", max_concurrent_trials=2),
+        {"learning_rate": tune.grid_search([0.1, 0.2])},
+        InputExecutionContext({}),
+        InputResolutionContext({}),
+    )
+    with (
+        patch("ray.is_initialized", return_value=True),
+        patch("ray.tune.search.BasicVariantGenerator") as generator,
+        patch("ray.tune.with_resources"),
+        patch("tributo.training.portable_tune.Tuner") as tuner,
+    ):
+        runner.run(run_config=tune.RunConfig(storage_path=str(tmp_path)))
+    generator.assert_called_once_with(max_concurrent=2, random_state=7)
+    selected = tuner.call_args.kwargs["tune_config"]
+    assert selected.search_alg is generator.return_value
+    assert selected.max_concurrent_trials is None
+
+
 def test_native_failure_config_respects_fail_fast() -> None:
     from tributo.training.portable_tune import _merge_run_config
 

@@ -2065,13 +2065,13 @@ def _write_best_parameters(path: Path, parameters: dict[str, Any]) -> None:
     "--search-alg",
     default="random",
     type=click.Choice(["random", "bayesopt"]),
-    help="Search algorithm",
+    help="Search algorithm. Set constructor arguments in ray_options.tune.search_alg.",
 )
 @click.option(
     "--scheduler",
     default="fifo",
     type=click.Choice(["fifo", "asha", "hyperband"]),
-    help="Trial scheduler",
+    help="Trial scheduler. Set constructor arguments in ray_options.tune.scheduler.",
 )
 @click.option(
     "--max-concurrent",
@@ -2125,7 +2125,6 @@ def tune_run(
     from tributo.algorithms.core import LocalRuntimeOptions, RayRuntimeManager
     from tributo.config import AlgorithmExecutionConfig
     from tributo.training._tune_common import (
-        _SEARCH_ALG_MAP,
         _join_storage_path,
     )
     from tributo.training.portable_tune import (
@@ -2134,7 +2133,7 @@ def tune_run(
         select_completed_trial,
     )
     from tributo.training.registry import _registry
-    from tributo.training.tune_config import TuneSearchConfig, build_portable_scheduler
+    from tributo.training.tune_config import TuneSearchConfig, build_tune_components
     from tributo.training.tune_space import (
         parse_search_space,
         to_ray_param_space,
@@ -2228,21 +2227,21 @@ def tune_run(
             progress_attr=progress_attr,
             scheduler_max_t=scheduler_max_t,
         )
-        search_factory = _SEARCH_ALG_MAP[search_config.search_alg]
+        request, selected_scheduler, searcher = build_tune_components(
+            request,
+            search_config,
+            descriptor,
+            effective_config,
+            frozenset(ray_param_space),
+        )
         tune_config = TuneConfig(
             metric=search_config.metric,
             mode=search_config.mode,
             num_samples=search_config.num_samples,
             max_concurrent_trials=search_config.max_concurrent_trials,
             time_budget_s=search_config.time_budget_s,
-            search_alg=(
-                search_factory(search_config.metric, search_config.mode)
-                if search_factory is not None
-                else None
-            ),
-            scheduler=build_portable_scheduler(
-                search_config, descriptor, effective_config, frozenset(ray_param_space)
-            ),
+            search_alg=searcher,
+            scheduler=selected_scheduler,
         )
         runner = PortableTuneRunner(
             descriptor,

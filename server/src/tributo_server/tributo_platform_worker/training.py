@@ -1,6 +1,7 @@
 """Execute a platform attempt through the shared SDK and publish its receipt."""
 
 import os
+from collections.abc import Mapping
 from importlib.metadata import version
 from pathlib import Path
 from typing import Annotated, Any, Literal
@@ -107,6 +108,14 @@ def check_studio_budget(options: RayOptions, search: Search | None) -> None:
     if search and search.time_budget_s is not None:
         budget["time_budget_s"] = search.time_budget_s
     check_tune_budget(options, budget)
+    # Ray consumes all preset points even when they exceed num_samples.
+    search_alg = options.get("tune", {}).get("search_alg", {})
+    if not isinstance(search_alg, Mapping):
+        raise ValueError("ray_options.tune.search_alg must be an object")
+    if "points_to_evaluate" in search_alg:
+        raise ValueError(
+            "Studio controls the search grid and disallows points_to_evaluate."
+        )
 
 
 def formal_ray_options(options: RayOptions) -> dict[str, Any]:

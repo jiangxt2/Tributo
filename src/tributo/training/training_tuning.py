@@ -36,6 +36,7 @@ from tributo.training.portable_tune import (
     select_completed_trial,
 )
 from tributo.training.registry import _registry
+from tributo.training.tune_config import TuneSearchConfig, build_tune_components
 from tributo.training.tune_space import parse_search_space_mapping, to_ray_param_space
 
 
@@ -108,6 +109,19 @@ def tune_training_request(
         tuning.mode,
         search_paths=space,
     )
+    config = deep_thaw(descriptor.registration.spec.default_config)
+    config.update(deep_thaw(algorithm.algorithm_config))
+    component_config = TuneSearchConfig(
+        metric=metric,
+        mode=mode,
+        scheduler=tuning.scheduler,
+        search_alg=tuning.search_alg,
+        progress_attr=tuning.progress_attr,
+        scheduler_max_t=tuning.scheduler_max_t,
+    )
+    trial_request, scheduler, searcher = build_tune_components(
+        trial_request, component_config, descriptor, config, frozenset(space)
+    )
     resolution = resolution_context or InputResolutionContext()
     runner = PortableTuneRunner(
         descriptor,
@@ -115,6 +129,8 @@ def tune_training_request(
         TuneConfig(
             metric=metric,
             mode=mode,
+            scheduler=scheduler,
+            search_alg=searcher,
             num_samples=tuning.num_samples,
             max_concurrent_trials=tuning.max_concurrent_trials,
             time_budget_s=tuning.time_budget_s,
@@ -135,10 +151,9 @@ def tune_training_request(
                 if key in references
             },
         ),
+        progress_attr=tuning.progress_attr,
         report_completion=True,
     )
-    config = deep_thaw(descriptor.registration.spec.default_config)
-    config.update(deep_thaw(algorithm.algorithm_config))
     ray_config = config.get("ray")
     storage = (
         ray_config.get("storage_path") if isinstance(ray_config, Mapping) else None

@@ -117,6 +117,7 @@ class _RayFileWriteBinding:
 
     supports_cpu_io = True
     supports_ray_options = True
+    supports_ray_objects = True
     target_kind: Literal["parquet", "csv"]
     binding_id: str
     _descriptor: WriteDescriptor
@@ -164,6 +165,7 @@ class _RayFileWriteBinding:
                 if self.target_kind == "parquet"
                 else {},
                 owned=("path", "mode", "filesystem", "catalog"),
+                objects=context.ray_objects,
                 io="connector",
             ),
         )
@@ -214,6 +216,7 @@ class RayIcebergWriteBinding:
 
     supports_cpu_io = True
     supports_ray_options = True
+    supports_ray_objects = True
     binding_id = "tributo.ray.iceberg"
     _descriptor = _ray_descriptor(
         "iceberg",
@@ -260,6 +263,7 @@ class RayIcebergWriteBinding:
             if "snapshot_properties" in plan.options
             else {},
             owned=("table_identifier", "catalog_kwargs", "catalog", "mode"),
+            objects=context.ray_objects,
             io="connector",
         )
         catalog = load_catalog(catalog_name, **properties)
@@ -269,7 +273,7 @@ class RayIcebergWriteBinding:
             catalog.load_table(table_identifier)
         except NoSuchTableError:
             if not isinstance(catalog, RestCatalog):
-                if context.ray_options:
+                if context.ray_options or context.ray_objects:
                     raise WriteCapabilityError(
                         "Iceberg creation does not call write_iceberg"
                     ) from None
@@ -353,6 +357,7 @@ class RayClickHouseWriteBinding:
 
     supports_cpu_io = True
     supports_ray_options = True
+    supports_ray_objects = True
 
     def execute(
         self,
@@ -395,6 +400,7 @@ class RayClickHouseWriteBinding:
                     "password_env",
                     "write_mode",
                 ),
+                objects=context.ray_objects,
                 io="connector",
             ),
         )
@@ -450,6 +456,7 @@ class RayDorisWriteBinding:
 
     supports_cpu_io = True
     supports_ray_options = True
+    supports_ray_objects = True
 
     def execute(
         self,
@@ -492,6 +499,7 @@ class RayDorisWriteBinding:
                         if name in plan.options
                     },
                     owned=("dataset", "connection", "table"),
+                    objects=context.ray_objects,
                     io="connector",
                 ),
             )

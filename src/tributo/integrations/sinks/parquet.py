@@ -5,10 +5,12 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+from collections.abc import Mapping
 from typing import Any, ClassVar, Protocol
 from urllib.parse import unquote, urlsplit
 
 from tributo._common.cpu_io import cpu_io_call, current_cpu_io
+from tributo._common.ray_options import bind_ray_objects
 from tributo._common.storage_profiles import StorageProfile, StorageProfileResolver
 from tributo.data.base import S3Config, WriteMode
 from tributo.data.contracts.handles import RayDataHandle
@@ -44,9 +46,19 @@ class ParquetResultSink:
     supports_cpu_io: ClassVar[bool] = True
 
     def __init__(
-        self, storage_resolver: _StorageProfileResolverLike | None = None
+        self,
+        storage_resolver: _StorageProfileResolverLike | None = None,
+        *,
+        ray_objects: Mapping[str, Any] | None = None,
+        ray_objects_digest: str | None = None,
     ) -> None:
         self._storage_resolver = storage_resolver or StorageProfileResolver()
+        self._writer_args: dict[str, Any] = {}
+        if ray_objects or ray_objects_digest is not None:
+            self._writer_args = {
+                "ray_objects": bind_ray_objects(ray_objects, ray_objects_digest),
+                "ray_objects_digest": ray_objects_digest,
+            }
 
     def write(
         self,
@@ -135,6 +147,7 @@ class ParquetResultSink:
                     runtime_options=runtime_options,
                 ),
                 RayDataHandle(dataset),
+                **self._writer_args,
             )
         except Exception as exc:
             source_error_type = getattr(exc, "source_error_type", None)
@@ -155,6 +168,7 @@ class ParquetResultSink:
                 )
 
         result_id = _result_id(
+            ray_objects_digest=self._writer_args.get("ray_objects_digest"),
             run_id=run_id,
             plan_digest=plan_digest,
             uri=request.uri,
@@ -172,10 +186,20 @@ class ParquetResultSink:
         )
 
 
-def _result_id(*, run_id: str, plan_digest: str, uri: str, compression: str) -> str:
+def _result_id(
+    *,
+    ray_objects_digest: str | None = None,
+    run_id: str,
+    plan_digest: str,
+    uri: str,
+    compression: str,
+) -> str:
     payload = json.dumps(
         {
             "run_id": run_id,
+            **(
+                {"ray_objects_digest": ray_objects_digest} if ray_objects_digest else {}
+            ),
             "plan_digest": plan_digest,
             "sink_id": ParquetResultSink.sink_id,
             "uri": uri,

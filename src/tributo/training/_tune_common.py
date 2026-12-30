@@ -9,6 +9,7 @@ from typing import Any
 
 from ray.tune.schedulers import FIFOScheduler, HyperBandScheduler, TrialScheduler
 
+from tributo._common.ray_options import native_options
 from tributo.exceptions import JobExecutionError
 
 _MISSING_METRIC = object()
@@ -25,7 +26,7 @@ _DISTRIBUTION_SEARCH_PATHS = frozenset(
 )
 
 # Scheduler mapping (lazy instantiation to avoid unnecessary imports)
-_SCHEDULER_MAP: dict[str, Callable[[], TrialScheduler]] = {
+_SCHEDULER_MAP: dict[str, Callable[..., TrialScheduler]] = {
     "fifo": FIFOScheduler,
     "hyperband": HyperBandScheduler,
 }
@@ -38,12 +39,19 @@ _SEARCH_ALG_MAP: dict[str, Any] = {
 }
 
 
-def _get_bayesopt_search(metric: str, mode: str) -> Any:
+def _get_bayesopt_search(metric: str, mode: str, options: Mapping[str, Any]) -> Any:
     """Get a BayesOpt search algorithm instance (optional dependency)."""
     try:
         from ray.tune.search.bayesopt import BayesOptSearch
 
-        return BayesOptSearch(metric=metric, mode=mode)
+        return BayesOptSearch(
+            **native_options(
+                "tune.search_alg",
+                options,
+                {"metric": metric, "mode": mode},
+                owned=("space", "metric", "mode"),
+            )
+        )
     except ImportError as err:
         raise ImportError(
             "bayesian-optimization is required for BayesOpt search algorithm. "

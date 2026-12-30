@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import os
 import signal
 import threading
@@ -9,6 +10,7 @@ from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -470,7 +472,26 @@ class PortableTuneRunner:
             raise JobConfigurationError(
                 "portable Tune requires Ray TuneConfig and a dict param_space"
             )
-        native_config = request.ray_options.get("tune", {}).get("tune_config", {})
+        tune_sections = request.ray_options.get("tune", {})
+        if tune_sections.get("scheduler"):
+            raise JobConfigurationError(
+                "Configure scheduler options when constructing the selected scheduler"
+            )
+        report_options = native_options(
+            "tune.report",
+            tune_sections.get("report", {}),
+            owned=("metrics", "checkpoint"),
+        )
+        if report_options:
+            from ray import tune as ray_tune
+
+            try:
+                inspect.signature(ray_tune.report).bind({}, **report_options)
+            except TypeError as exc:
+                raise JobConfigurationError(
+                    "Unsupported tune.report options for this Ray version"
+                ) from exc
+        native_config = tune_sections.get("tune_config", {})
         if native_config:
             for key in ("scheduler", "search_alg"):
                 if key in native_config and getattr(tune_config, key) is not None:
@@ -495,6 +516,10 @@ class PortableTuneRunner:
             check_tune_budget(request.ray_options, declared)
             tune_config = replace(
                 tune_config, **tune_options(request.ray_options, "tune_config")
+            )
+        if tune_sections.get("search_alg") and tune_config.search_alg is not None:
+            raise JobConfigurationError(
+                "Configure search options when constructing the selected search algorithm"
             )
         effective_config = deep_thaw(descriptor.registration.spec.default_config)
         effective_config.update(deep_thaw(request.algorithm_request.algorithm_config))
@@ -595,6 +620,11 @@ class PortableTuneRunner:
                 _trial_round_reporter,
             )
 
+            report_options = native_options(
+                "tune.report",
+                request.ray_options.get("tune", {}).get("report", {}),
+                owned=("metrics", "checkpoint"),
+            )
             context = ray_tune.get_context()
             trial_dir = Path(context.get_trial_dir())
             checkpoint_dir = trial_dir / "algorithm-checkpoint"
@@ -622,7 +652,11 @@ class PortableTuneRunner:
                 else None
             )
             round_reporter = (
-                _RoundReportCallback(metric_name, progress_attr, ray_tune.report)
+                _RoundReportCallback(
+                    metric_name,
+                    progress_attr,
+                    partial(ray_tune.report, **report_options),
+                )
                 if progress_attr
                 and distribution is not None
                 and distribution.strategy
@@ -652,18 +686,17 @@ class PortableTuneRunner:
                 metrics[progress_attr] = _extract_target_metric(
                     result.execution.metrics, progress_attr
                 )
-            if not _trial_checkpoint_enabled(plan):
-                ray_tune.report(metrics)
-                return
-            manifest = checkpoint_dir / "manifest.json"
-            state = checkpoint_dir / "state.bin"
-            if manifest.is_file() and state.is_file():
-                ray_tune.report(
-                    metrics,
-                    checkpoint=Checkpoint.from_directory(checkpoint_dir),
-                )
-            else:
-                ray_tune.report(metrics)
+            if _trial_checkpoint_enabled(plan):
+                manifest = checkpoint_dir / "manifest.json"
+                state = checkpoint_dir / "state.bin"
+                if manifest.is_file() and state.is_file():
+                    ray_tune.report(
+                        metrics,
+                        checkpoint=Checkpoint.from_directory(checkpoint_dir),
+                        **report_options,
+                    )
+                    return
+            ray_tune.report(metrics, **report_options)
 
         return trainable
 
@@ -736,6 +769,20 @@ class PortableTuneRunner:
                 worker_bundle["memory"] = resources.memory_bytes
             bundles.extend(worker_bundle for _ in range(self._request.worker_count))
         options = self._request.ray_options
+        random_options = options.get("tune", {}).get("search_alg", {})
+        if random_options:
+            from ray.tune.search import BasicVariantGenerator
+
+            # Ray ignores max_concurrent_trials for a pre-built SearchAlgorithm.
+            tune_config.search_alg = BasicVariantGenerator(
+                **native_options(
+                    "tune.search_alg",
+                    random_options,
+                    {"max_concurrent": tune_config.max_concurrent_trials or 0},
+                    owned=("max_concurrent",),
+                )
+            )
+            tune_config.max_concurrent_trials = None
         placement = PlacementGroupFactory(
             bundles,
             **native_options(

@@ -39,6 +39,7 @@ from pydantic import (
 from tributo._common.logging import emit_event
 from tributo._common.ray_options import (
     RayOptions,
+    bind_ray_objects,
     freeze_options,
     serialize_ray_options,
 )
@@ -430,16 +431,11 @@ class IngestionRuntimeContext:
     ray_objects_digest: str | None = None
 
     def __post_init__(self) -> None:
-        if self.ray_objects:
-            if not re.fullmatch(r"[0-9a-f]{64}", self.ray_objects_digest or ""):
-                raise ValueError("ray_objects requires a stable ray_objects_digest")
-            if _credential_paths(self.ray_objects):
-                raise ValueError("ray_objects must not contain credentials")
-            object.__setattr__(
-                self, "ray_objects", MappingProxyType(dict(self.ray_objects))
-            )
-        elif self.ray_objects_digest is not None:
-            raise ValueError("ray_objects_digest requires object bindings")
+        object.__setattr__(
+            self,
+            "ray_objects",
+            bind_ray_objects(self.ray_objects, self.ray_objects_digest),
+        )
         if self.distribution_probe is not None and not callable(
             self.distribution_probe
         ):

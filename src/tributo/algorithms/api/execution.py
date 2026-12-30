@@ -105,7 +105,16 @@ class ExecutionRequest:
             "iter_torch_batches",
             "prepare_model",
         )
-        scopes(scoped["tune"], "tune_config", "run_config", "tuner", "placement_group")
+        scopes(
+            scoped["tune"],
+            "tune_config",
+            "run_config",
+            "tuner",
+            "placement_group",
+            "scheduler",
+            "search_alg",
+            "report",
+        )
         if not isinstance(self.algorithm_request, AlgorithmRequest):
             raise AlgorithmConfigurationError(
                 "algorithm_request must be an AlgorithmRequest"
