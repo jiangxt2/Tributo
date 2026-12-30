@@ -1141,17 +1141,35 @@ def test_native_tune_rejects_invalid_overrides(key, value, configured, error) ->
         )
 
 
-def test_direct_tune_config_rejects_unbounded_sampling() -> None:
+@pytest.mark.parametrize("use_timeout", [True, False], ids=["time-budget", "stopper"])
+def test_direct_tune_config_preserves_ray_sampling_with_stop_condition(
+    use_timeout: bool, tmp_path: Path
+) -> None:
+    from ray.tune.stopper import TimeoutStopper
+
     descriptor, request = _descriptor_and_request()
-    with pytest.raises(JobConfigurationError, match="num_samples"):
-        PortableTuneRunner(
-            descriptor,
-            request,
-            tune.TuneConfig(metric="loss", mode="min", num_samples=-1),
-            {"learning_rate": tune.grid_search([0.1])},
-            InputExecutionContext({}),
-            InputResolutionContext({}),
-        )
+    budget = 3600 if use_timeout else None
+    stop = None if use_timeout else TimeoutStopper(3600)
+    runner = PortableTuneRunner(
+        descriptor,
+        request,
+        tune.TuneConfig(
+            metric="loss", mode="min", num_samples=-1, time_budget_s=budget
+        ),
+        {"learning_rate": tune.grid_search([0.1])},
+        InputExecutionContext({}),
+        InputResolutionContext({}),
+    )
+    with (
+        patch("ray.is_initialized", return_value=True),
+        patch("ray.tune.with_resources"),
+        patch("tributo.training.portable_tune.Tuner") as tuner,
+    ):
+        runner.run(run_config=tune.RunConfig(storage_path=str(tmp_path), stop=stop))
+    args = tuner.call_args.kwargs
+    assert args["tune_config"].num_samples == -1
+    assert args["tune_config"].time_budget_s == budget
+    assert args["run_config"].stop == stop
 
 
 def test_native_failure_config_respects_fail_fast() -> None:

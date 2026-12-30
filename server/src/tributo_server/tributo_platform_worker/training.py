@@ -6,9 +6,20 @@ from pathlib import Path
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
-from pydantic import Field, StrictFloat, StrictInt, StringConstraints, model_validator
+from pydantic import (
+    Field,
+    StrictFloat,
+    StrictInt,
+    StringConstraints,
+    model_serializer,
+    model_validator,
+)
 
-from tributo._common.ray_options import RayOptions, check_tune_budget
+from tributo._common.ray_options import (
+    RayOptions,
+    check_tune_budget,
+    serialize_ray_options,
+)
 from tributo.config import AlgorithmExecutionConfig, AlgorithmInputConfig
 from tributo.data.ingestion import (
     _diagnose_failure,
@@ -104,9 +115,8 @@ def formal_ray_options(options: RayOptions) -> dict[str, Any]:
 
 
 class TrainingExecution(PlatformModel):
-    ray_options: RayOptions = Field(
-        default_factory=dict, exclude_if=lambda v: not v, repr=False
-    )
+    _serialize_ray_options = model_serializer(mode="wrap")(serialize_ray_options)
+    ray_options: RayOptions = Field(default_factory=dict, repr=False)
     search: Search | None = None
     example: bool = False
     example_dataset: Literal["Covertype", "Criteo Uplift"] | None = None

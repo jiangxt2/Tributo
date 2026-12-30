@@ -7,9 +7,16 @@ from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Any, Literal, Mapping, TypeAlias, cast
 
-from pydantic import BaseModel, ConfigDict, Field, field_serializer, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    field_serializer,
+    field_validator,
+    model_serializer,
+)
 
-from tributo._common.ray_options import RayOptions
+from tributo._common.ray_options import RayOptions, serialize_ray_options
 from tributo.data.contracts.handles import RayDataHandle
 from tributo.data.contracts.modes import WriteMode
 from tributo.data.engine_ids import normalize_engine_id
@@ -93,10 +100,10 @@ class WriteRequest(BaseModel):
     target: str = Field(min_length=1, repr=False)
     binding_id: str | None = None
     mode: WriteMode
+    _serialize_ray_options = model_serializer(mode="wrap")(serialize_ray_options)
     ray_options: RayOptions = Field(
         default_factory=dict,
         repr=False,
-        exclude_if=lambda value: not value,
         validate_default=True,
     )
     options: Mapping[str, Any] = Field(default_factory=dict, repr=False)
@@ -187,10 +194,10 @@ class DataWriteTargetRequest(BaseModel):
     target: str = Field(min_length=1, repr=False)
     binding_id: str | None = Field(default=None, pattern=r"^[a-z][a-z0-9_.-]+$")
     mode: WriteMode = WriteMode.APPEND
+    _serialize_ray_options = model_serializer(mode="wrap")(serialize_ray_options)
     ray_options: RayOptions = Field(
         default_factory=dict,
         repr=False,
-        exclude_if=lambda value: not value,
         validate_default=True,
     )
     options: Mapping[str, Any] = Field(default_factory=dict, repr=False)

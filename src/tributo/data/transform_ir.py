@@ -14,10 +14,11 @@ from pydantic import (
     Field,
     PlainSerializer,
     field_validator,
+    model_serializer,
     model_validator,
 )
 
-from tributo._common.ray_options import RayOptions
+from tributo._common.ray_options import RayOptions, serialize_ray_options
 from tributo.data.refs import digest
 from tributo.util.annotations import PublicAPI
 
@@ -96,10 +97,10 @@ class _TransformModel(BaseModel):
 
 
 class _RayTransform(_TransformModel):
+    _serialize_ray_options = model_serializer(mode="wrap")(serialize_ray_options)
     ray_options: RayOptions = Field(
         default_factory=dict,
         repr=False,
-        exclude_if=lambda value: not value,
         validate_default=True,
     )
 

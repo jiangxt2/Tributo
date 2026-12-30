@@ -22,7 +22,11 @@ from pydantic import (
 )
 
 from tributo._common.cpu_io import CpuIOConfig
-from tributo._common.ray_options import RayOptions, normalize_batch, serialize_batch
+from tributo._common.ray_options import (
+    RayOptions,
+    normalize_batch,
+    serialize_ray_options,
+)
 from tributo.data import (
     DataWriteTargetRequest,
     IngestionDescriptor,
@@ -290,8 +294,7 @@ class RayExecutionPolicy(_FrozenContract):
 
     _normalize_batch = model_validator(mode="before")(normalize_batch)
 
-    _serialize_batch = model_serializer(mode="wrap")(serialize_batch)
-
+    _serialize_ray_options = model_serializer(mode="wrap")(serialize_ray_options)
     ray_options: RayOptions = Field(default_factory=dict, validate_default=True)
     executor_id: Literal["ray-map-batches-v1"] = "ray-map-batches-v1"
     batch_size: int = Field(default=4096, ge=1)
@@ -305,6 +308,7 @@ class RayExecutionPolicy(_FrozenContract):
 class ParquetResultSinkRequest(_FrozenContract):
     """Configuration for the first ResultSink implementation."""
 
+    _serialize_ray_options = model_serializer(mode="wrap")(serialize_ray_options)
     ray_options: RayOptions = Field(default_factory=dict, validate_default=True)
     sink_id: Literal["parquet-v1"] = "parquet-v1"
     uri: str = Field(min_length=1)

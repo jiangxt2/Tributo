@@ -32,11 +32,16 @@ from pydantic import (
     PrivateAttr,
     field_serializer,
     field_validator,
+    model_serializer,
     model_validator,
 )
 
 from tributo._common.logging import emit_event
-from tributo._common.ray_options import RayOptions, freeze_options
+from tributo._common.ray_options import (
+    RayOptions,
+    freeze_options,
+    serialize_ray_options,
+)
 from tributo._common.storage_profiles import StorageProfileResolver
 from tributo.data._source_paths import resolve_file_source_path
 from tributo.data.contracts.handles import (
@@ -251,10 +256,10 @@ class IngestionRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     source: CanonicalSourceInput = Field(repr=False)
+    _serialize_ray_options = model_serializer(mode="wrap")(serialize_ray_options)
     data_context: RayOptions = Field(
         default_factory=dict,
         repr=False,
-        exclude_if=lambda v: not v,
         validate_default=True,
     )
     engine: str

@@ -55,7 +55,7 @@ def freeze_options(value: Mapping[str, Any]) -> FrozenDict:
 
 RayOptions = Annotated[
     Mapping[str, Any],
-    Field(repr=False, exclude_if=lambda value: not value),
+    Field(repr=False),
     AfterValidator(freeze_options),
     PlainSerializer(deep_thaw, return_type=dict[str, Any]),
 ]
@@ -139,12 +139,18 @@ _BATCH_ALIASES = {
 _ELASTIC_SIZE_KEYS = {"min_size", "max_size"}
 
 
-def serialize_batch(
+def serialize_ray_options(
     self: Any, handler: SerializerFunctionWrapHandler
 ) -> dict[str, Any]:
-    """Keep an implicit fixed concurrency out of elastic pool requests."""
+    """Omit new empty fields from legacy payloads on every supported Pydantic 2."""
     payload: dict[str, Any] = handler(self)
-    if not _ELASTIC_SIZE_KEYS.isdisjoint(self.ray_options.get("actor_pool", {})):
+    for name in ("ray_options", "data_context"):
+        if not getattr(self, name, None):
+            payload.pop(name, None)
+    # A serialized fixed size would conflict with an elastic pool on reload.
+    if "concurrency" in payload and not _ELASTIC_SIZE_KEYS.isdisjoint(
+        self.ray_options.get("actor_pool", {})
+    ):
         payload.pop("concurrency", None)
     return payload
 

@@ -3,9 +3,9 @@
 import json
 import os
 
-from pydantic import Field, model_validator
+from pydantic import Field, model_serializer, model_validator
 
-from tributo._common.ray_options import RayOptions, scopes
+from tributo._common.ray_options import RayOptions, scopes, serialize_ray_options
 from tributo.exporting.bundle_reader import BundleReader
 from tributo.exporting.models import BundleRef
 
@@ -13,9 +13,8 @@ from .contracts import Identifier, PlatformModel, read_deployment
 
 
 class Command(PlatformModel):
-    ray_options: RayOptions = Field(
-        default_factory=dict, repr=False, exclude_if=lambda v: not v
-    )
+    _serialize_ray_options = model_serializer(mode="wrap")(serialize_ray_options)
+    ray_options: RayOptions = Field(default_factory=dict, repr=False)
 
     @model_validator(mode="after")
     def _check_deployment(self) -> "Command":

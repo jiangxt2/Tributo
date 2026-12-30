@@ -22,7 +22,11 @@ from pydantic import (
     model_validator,
 )
 
-from tributo._common.ray_options import RayOptions, normalize_batch, serialize_batch
+from tributo._common.ray_options import (
+    RayOptions,
+    normalize_batch,
+    serialize_ray_options,
+)
 from tributo.util.annotations import PublicAPI
 
 Exactness = Literal["exact", "approximate", "conditional"]
@@ -78,8 +82,7 @@ class ResourcePolicy(_FrozenContract):
 
     _normalize_batch = model_validator(mode="before")(normalize_batch)
 
-    _serialize_batch = model_serializer(mode="wrap")(serialize_batch)
-
+    _serialize_ray_options = model_serializer(mode="wrap")(serialize_ray_options)
     ray_options: RayOptions = Field(default_factory=dict, validate_default=True)
     batch_size: int = Field(default=1024, ge=1)
     concurrency: int = Field(default=1, ge=1)

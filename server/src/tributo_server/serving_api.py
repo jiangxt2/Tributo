@@ -9,9 +9,9 @@ import numpy as np
 import requests
 import sqlalchemy as sa
 from fastapi import APIRouter
-from pydantic import Field
+from pydantic import Field, model_serializer
 
-from tributo._common.ray_options import RayOptions
+from tributo._common.ray_options import RayOptions, serialize_ray_options
 from tributo.exporting.models import BundleRef
 from tributo.serving.schema import PredictRequest, PredictResponse, request_to_inputs
 
@@ -25,9 +25,8 @@ KIND = "studio_service"
 
 
 class Change(PlatformModel):
-    ray_options: RayOptions = Field(
-        default_factory=dict, repr=False, exclude_if=lambda v: not v
-    )
+    _serialize_ray_options = model_serializer(mode="wrap")(serialize_ray_options)
+    ray_options: RayOptions = Field(default_factory=dict, repr=False)
 
     target: Identifier
     name: Identifier

@@ -9,10 +9,10 @@ from typing import Any, Literal
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Query
-from pydantic import Field
+from pydantic import Field, model_serializer
 from ray.dashboard.modules.job.pydantic_models import JobDetails
 
-from tributo._common.ray_options import RayOptions, scopes
+from tributo._common.ray_options import RayOptions, scopes, serialize_ray_options
 from tributo._common.submission_id import generate_submission_id
 from tributo.algorithms import validate_worker_environment
 from tributo.algorithms.api.models import (
@@ -96,9 +96,8 @@ class ConnectedInput(PlatformModel):
 
 
 class TrainingRequest(PlatformModel):
-    ray_options: RayOptions = Field(
-        default_factory=dict, exclude_if=lambda v: not v, repr=False
-    )
+    _serialize_ray_options = model_serializer(mode="wrap")(serialize_ray_options)
+    ray_options: RayOptions = Field(default_factory=dict, repr=False)
     search: Search | None = None
     version: Literal[1] = 1
     request_key: Name

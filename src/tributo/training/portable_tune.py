@@ -344,10 +344,8 @@ def resolve_tune_objective(
 
 
 def _validate_tune_config(tune_config: TuneConfig, progress_attr: str | None) -> str:
-    # Ray treats -1 as an effectively unbounded search. Check the final
-    # configuration even when the caller supplied a TuneConfig directly.
-    if type(tune_config.num_samples) is not int or tune_config.num_samples < 1:
-        raise JobConfigurationError("num_samples must be a positive integer")
+    # JSON budgets are validated on input. Direct TuneConfig callers can
+    # use Ray's num_samples=-1 with a time budget or a RunConfig stopper.
     metric = tune_config.metric
     if not isinstance(metric, str) or not metric:
         raise JobConfigurationError("portable Tune requires a target metric")
