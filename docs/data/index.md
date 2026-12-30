@@ -88,7 +88,7 @@ source. Do not combine that task with CPU I/O placement.
 Use `ray_options` on a transform step for that operator, or on a
 `WriteRequest` for its writer. A binding must support native options.
 The installed Ray or connector version validates new keywords, sometimes
-only when the dataset executes. Paths, filesystems, credentials and write
+only when the dataset executes. Paths, file systems, credentials and write
 modes remain managed by the existing contracts. Keep credentials in a
 storage profile. A conflicting alias such as `read_options.target_parallelism`
 and `source.ray_options.override_num_blocks` fails before the read.

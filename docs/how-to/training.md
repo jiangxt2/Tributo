@@ -20,7 +20,7 @@ See [Tune hyperparameters](tuning.md#run-and-export-a-search-from-the-cli).
 Put `ray_options` beside `worker_count` in the algorithm execution JSON.
 The SDK and `tributo algo run --config` use the same scopes. For an XGBoost
 training job with tuning enabled, the following fragment selects a worker
-placement strategy and sets the batch prefetch depth.
+placement strategy and sets the number of batches to load in advance.
 
 ```json
 {
