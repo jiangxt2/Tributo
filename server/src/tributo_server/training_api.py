@@ -69,6 +69,17 @@ from .tributo_platform_worker.training import (
     tuning_plan,
 )
 
+_MANAGED_RESOURCES = frozenset(
+    {
+        "num_cpus",
+        "num_gpus",
+        "resources",
+        "memory",
+        "object_store_memory",
+        "accelerator_type",
+    }
+)
+
 
 class Experiment(PlatformModel):
     name: Name
@@ -603,15 +614,13 @@ def training_routes(
             try:
                 sections = scopes(body.ray_options, "train", "tune", "tasks", "actors")
                 coordinator = scopes(sections["actors"], "coordinator")["coordinator"]
-                if {
-                    "num_cpus",
-                    "num_gpus",
-                    "resources",
-                    "memory",
-                    "object_store_memory",
-                    "accelerator_type",
-                } & coordinator.keys():
+                if not _MANAGED_RESOURCES.isdisjoint(coordinator):
                     raise ValueError("Coordinator resources are managed by Studio.")
+                for task in sections["tasks"].values():
+                    if not isinstance(task, Mapping):
+                        raise ValueError("Ray task options must be objects.")
+                    if not _MANAGED_RESOURCES.isdisjoint(task):
+                        raise ValueError("Task resources are managed by Studio.")
                 check_studio_budget(body.ray_options, body.search)
             except ValueError as exc:
                 raise PlatformError(str(exc), 422) from None

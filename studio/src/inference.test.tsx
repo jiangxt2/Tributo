@@ -59,8 +59,10 @@ const log = (id: number, message: string, phase: string) => ({
   level: "INFO",
   at: timestamp,
 });
-function backend() {
+function backend(rayOptions?: object) {
   const fetch = vi.fn(async (path: string, options: RequestInit = {}) => {
+    if (options.method === "POST" && path.endsWith("/predictions/validate")) return Response.json({ valid: true });
+    if (options.method === "POST" && path.endsWith("/predictions")) return Response.json({ id: summary.id });
     if (options.method) throw new Error("Unexpected write");
     if (path.endsWith("/session")) return Response.json({ local_preview: true });
     if (path.endsWith("/capabilities"))
@@ -84,7 +86,7 @@ function backend() {
       return Response.json({
         created_at: timestamp,
         model_version: version,
-        configuration: config,
+        configuration: { ...config, resources: { ...config.resources, ray_options: rayOptions } },
         attempts: [attempt],
       });
     if (path.endsWith("/preview")) return Response.json({ columns: ["result"], rows: [[0.825]] });
@@ -150,17 +152,28 @@ test("separates inference history, evaluation and verified output preview", asyn
   expect(fetch.mock.calls.every(([, o]) => !o?.method)).toBe(true);
 });
 
-test("duplicates a pinned inference into a separate editable draft without submitting", async () => {
-  const fetch = backend();
-  open("inference");
-  fireEvent.click(await screen.findByRole("button", { name: "Duplicate run" }));
-  await screen.findByRole("option", { name: /dnn/ });
-  expect(location.pathname + location.search).toContain("/inference/new?model=model-01");
-  expect((screen.getByLabelText("Local test Parquet path") as HTMLInputElement).value).toBe(config.input_path);
-  expect((screen.getByLabelText("Concurrency") as HTMLInputElement).value).toBe("2");
-  expect((screen.getByLabelText("Log level") as HTMLSelectElement).value).toBe("WARNING");
-  expect(fetch.mock.calls.every(([, o]) => !o?.method)).toBe(true);
-});
+test.each([undefined, { map_batches: { batch_size: 128, zero_copy_batch: false } }])(
+  "preserves Ray options when duplicating and resubmitting a pinned inference (%j)", async (rayOptions) => {
+    const fetch = backend(rayOptions);
+    open("inference");
+    fireEvent.click(await screen.findByRole("button", { name: "Duplicate run" }));
+    await screen.findByRole("option", { name: /dnn/ });
+    expect(location.pathname + location.search).toContain("/inference/new?model=model-01");
+    expect((screen.getByLabelText("Local test Parquet path") as HTMLInputElement).value).toBe(config.input_path);
+    expect((screen.getByLabelText("Concurrency") as HTMLInputElement).value).toBe("2");
+    expect((screen.getByLabelText("Log level") as HTMLSelectElement).value).toBe("WARNING");
+    expect(fetch.mock.calls.every(([, o]) => !o?.method)).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Submit prediction" }));
+    const posts = () => fetch.mock.calls.filter(([, options]) => options?.method === "POST");
+    await waitFor(() => expect(posts()).toHaveLength(2));
+    expect(posts().map(([url]) => url.split("/").at(-1))).toEqual(["validate", "predictions"]);
+    for (const [, options] of posts()) {
+      const resources = JSON.parse(String(options?.body)).resources;
+      expect(resources.ray_options).toEqual(rayOptions);
+      expect(resources.concurrency).toBe(2);
+    }
+  },
+);
 
 test("training overview streams all pages, omits missing facts and shows tiny metrics legibly", async () => {
   backend();

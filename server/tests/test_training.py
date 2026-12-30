@@ -335,6 +335,10 @@ async def test_studio_submits_catalog_fit_to_worker(monkeypatch, algorithm):
             "workers": spec["min_workers"],
             "cpus_per_worker": spec["min_cpus"],
         }
+        if algorithm == "random_forest":
+            request["ray_options"] = {
+                "tasks": {"finalize": {"scheduling_strategy": "SPREAD"}}
+            }
         preflight = await api.post("/api/platform/runs/validate", json=request)
         assert preflight.json() == {"valid": True}
         assert not persisted
@@ -344,6 +348,8 @@ async def test_studio_submits_catalog_fit_to_worker(monkeypatch, algorithm):
         config = execution.sdk_config()
         assert config.algorithm == algorithm
         assert set(config.inputs) == set(inputs)
+        if algorithm == "random_forest":
+            assert config.ray_options == request["ray_options"]
         assert config.worker_count == (2 if algorithm in ("dnn", "pu") else 1)
         request["sdk_inputs"] = {"train": entry, "unknown": entry}
         assert (await api.post("/api/platform/runs", json=request)).status_code == 422
@@ -820,7 +826,16 @@ def test_studio_accepts_identical_budget_and_other_native_fields():
 
 
 @pytest.mark.asyncio
-async def test_studio_rejects_coordinator_resources_before_store_access():
+@pytest.mark.parametrize(
+    ("algorithm", "scope", "role", "message"),
+    [
+        ("kmeans", "actors", "coordinator", "Coordinator resources"),
+        ("random_forest", "tasks", "finalize", "Task resources"),
+    ],
+)
+async def test_studio_rejects_managed_resources_before_store_access(
+    algorithm, scope, role, message
+):
     platform = SimpleNamespace(engine=None, project="ml")
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(
@@ -830,6 +845,7 @@ async def test_studio_rejects_coordinator_resources_before_store_access():
         headers={"Authorization": "Bearer test-token"},
     ) as client:
         for key, value in (
+            ("num_cpus", 2),
             ("num_gpus", 1),
             ("memory", 1024),
             ("resources", {"custom": 1}),
@@ -837,17 +853,17 @@ async def test_studio_rejects_coordinator_resources_before_store_access():
             response = await client.post(
                 "/api/platform/runs/validate",
                 json={
-                    "request_key": "coordinator",
-                    "algorithm": "kmeans",
+                    "request_key": role,
+                    "algorithm": algorithm,
                     "profile_revision": str(uuid4()),
                     "workers": 1,
                     "cpus_per_worker": 1,
                     "config": {},
-                    "ray_options": {"actors": {"coordinator": {key: value}}},
+                    "ray_options": {scope: {role: {key: value}}},
                 },
             )
             assert response.status_code == 422
-            assert "Coordinator resources" in response.text
+            assert message in response.text
 
 
 def test_selection_removes_tune_only_from_final_draft_and_export():
