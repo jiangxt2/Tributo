@@ -291,9 +291,19 @@ def submission_options(
     options: Mapping[str, Any] | None, **configured: Any
 ) -> dict[str, Any]:
     """Validate before submission, outside the ambiguous-response retry path."""
+    native = dict(freeze_options(options or {}))
+    # Click parses CPU and GPU counts as floats, while JSON also accepts integers.
+    for key in ("entrypoint_num_cpus", "entrypoint_num_gpus"):
+        value, explicit = native.get(key), configured.get(key)
+        if (
+            type(value) in (int, float)
+            and type(explicit) in (int, float)
+            and value == explicit
+        ):
+            native[key] = explicit
     return native_options(
         "jobs.submit_job",
-        freeze_options(options or {}),
+        native,
         {k: v for k, v in configured.items() if v is not None},
         defaults=configured,
         owned=("entrypoint", "runtime_env", "submission_id", "job_id", "metadata"),

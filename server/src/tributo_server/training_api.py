@@ -427,6 +427,8 @@ def training_routes(
                     "Use the same ordered features for every role.", 422
                 )
             validate_sdk_inputs(algorithm, sdk_inputs, body.config)
+        if "x_learner" in body.ray_options and algorithm != "x_learner":
+            raise PlatformError("x_learner options require X-Learner.", 422)
         registration = catalog.default_fit(algorithm)
         spec = catalog.training_spec(registration) if registration else None
         if registration is None or spec is None:
@@ -611,15 +613,20 @@ def training_routes(
             if body.ray_options.get("tune") and not (body.tune or body.search):
                 raise PlatformError("Tune options require a search.", 422)
             try:
-                sections = scopes(body.ray_options, "train", "tune", "tasks", "actors")
+                sections = scopes(
+                    body.ray_options, "train", "tune", "tasks", "actors", "x_learner"
+                )
                 coordinator = scopes(sections["actors"], "coordinator")["coordinator"]
                 if not _MANAGED_RESOURCES.isdisjoint(coordinator):
                     raise ValueError("Coordinator resources are managed by Studio.")
-                for task in sections["tasks"].values():
-                    if not isinstance(task, Mapping):
-                        raise ValueError("Ray task options must be objects.")
-                    if not _MANAGED_RESOURCES.isdisjoint(task):
-                        raise ValueError("Task resources are managed by Studio.")
+                for scope, label in (("tasks", "Task"), ("x_learner", "X-Learner")):
+                    for options in sections[scope].values():
+                        if not isinstance(options, Mapping):
+                            raise ValueError(f"{label} options must be objects.")
+                        if not _MANAGED_RESOURCES.isdisjoint(options):
+                            raise ValueError(
+                                f"{label} resources are managed by Studio."
+                            )
                 check_studio_budget(body.ray_options, body.search)
             except ValueError as exc:
                 raise PlatformError(str(exc), 422) from None

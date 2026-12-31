@@ -249,6 +249,25 @@ def test_per_read_objects_are_not_serialized(
         opened.close()
 
 
+def test_job_resource_aliases_accept_equivalent_cpu_and_gpu_counts() -> None:
+    from tributo._common.ray_options import submission_options
+
+    configured = {"entrypoint_num_cpus": 1.0, "entrypoint_num_gpus": 0.0}
+    native = {"entrypoint_num_cpus": 1, "entrypoint_num_gpus": 0}
+    merged = submission_options(native, **configured)
+    assert merged == configured
+    assert all(type(value) is float for value in merged.values())
+    for key, value in (
+        ("entrypoint_num_cpus", True),
+        ("entrypoint_num_gpus", False),
+        ("entrypoint_num_cpus", 2),
+    ):
+        with pytest.raises(ValueError, match=key):
+            submission_options({key: value}, **configured)
+    with pytest.raises(ValueError, match="entrypoint_memory"):
+        submission_options({"entrypoint_memory": 1024.0}, entrypoint_memory=1024)
+
+
 def test_job_options_reach_submit_once_without_reconciliation_on_conflict() -> None:
     from unittest.mock import MagicMock
 

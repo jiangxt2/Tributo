@@ -339,6 +339,8 @@ async def test_studio_submits_catalog_fit_to_worker(monkeypatch, algorithm):
             request["ray_options"] = {
                 "tasks": {"finalize": {"scheduling_strategy": "SPREAD"}}
             }
+        if algorithm == "x_learner":
+            request["ray_options"] = {"x_learner": {"pseudo": {"batch_size": 256}}}
         preflight = await api.post("/api/platform/runs/validate", json=request)
         assert preflight.json() == {"valid": True}
         assert not persisted
@@ -348,8 +350,16 @@ async def test_studio_submits_catalog_fit_to_worker(monkeypatch, algorithm):
         config = execution.sdk_config()
         assert config.algorithm == algorithm
         assert set(config.inputs) == set(inputs)
-        if algorithm == "random_forest":
+        if "ray_options" in request:
             assert config.ray_options == request["ray_options"]
+        if algorithm == "random_forest":
+            invalid = {
+                **request,
+                "ray_options": {"x_learner": {"pseudo": {"batch_size": 256}}},
+            }
+            response = await api.post("/api/platform/runs/validate", json=invalid)
+            assert response.status_code == 422
+            assert "require X-Learner" in response.text
         assert config.worker_count == (2 if algorithm in ("dnn", "pu") else 1)
         request["sdk_inputs"] = {"train": entry, "unknown": entry}
         assert (await api.post("/api/platform/runs", json=request)).status_code == 422
@@ -840,6 +850,7 @@ def test_studio_accepts_identical_budget_and_other_native_fields():
     [
         ("kmeans", "actors", "coordinator", "Coordinator resources"),
         ("random_forest", "tasks", "finalize", "Task resources"),
+        ("x_learner", "x_learner", "pseudo", "X-Learner resources"),
     ],
 )
 async def test_studio_rejects_managed_resources_before_store_access(

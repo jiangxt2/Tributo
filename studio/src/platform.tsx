@@ -1000,7 +1000,9 @@ function RuntimeCheckPanel({ token, profile, datasets, initialDatasetRevision = 
               onChange={(event) => guided ? guided.update({ rayOptions: event.target.value })
                 : setDefaults({ ...defaults, rayOptions: event.target.value })} />
           </label>
-          <p className="muted">Use train, tune, tasks or actors for the selected runtime. Keep credentials in connection settings.</p>
+          <p className="muted">Use train, tune, tasks or actors for the selected runtime.
+            {algorithm === "x_learner" && " For X-Learner, use x_learner for data operations such as pseudo.batch_size."}
+            {" "}Keep credentials in connection settings.</p>
         </details>}
         <button className="primary" disabled={!hasSelectedDataset} value="probe">{checking.pending ? t("Working…") : t("Check Worker read")}</button>
         {training && !guided && <>
