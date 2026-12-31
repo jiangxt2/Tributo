@@ -9,9 +9,10 @@ from typing import Any, Literal
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Query
-from pydantic import Field
+from pydantic import Field, model_serializer
 from ray.dashboard.modules.job.pydantic_models import JobDetails
 
+from tributo._common.ray_options import RayOptions, scopes, serialize_ray_options
 from tributo._common.submission_id import generate_submission_id
 from tributo.algorithms import validate_worker_environment
 from tributo.algorithms.api.models import (
@@ -63,7 +64,20 @@ from .tributo_platform_worker.training import (
     Search,
     TrainingExecution,
     TrainingInput,
+    check_studio_budget,
+    formal_ray_options,
     tuning_plan,
+)
+
+_MANAGED_RESOURCES = frozenset(
+    {
+        "num_cpus",
+        "num_gpus",
+        "resources",
+        "memory",
+        "object_store_memory",
+        "accelerator_type",
+    }
 )
 
 
@@ -82,6 +96,8 @@ class ConnectedInput(PlatformModel):
 
 
 class TrainingRequest(PlatformModel):
+    _serialize_ray_options = model_serializer(mode="wrap")(serialize_ray_options)
+    ray_options: RayOptions = Field(default_factory=dict, repr=False)
     search: Search | None = None
     version: Literal[1] = 1
     request_key: Name
@@ -208,19 +224,33 @@ def _run_draft(row: Mapping[str, Any], request: Mapping[str, Any]) -> dict[str, 
         occurrence = configuration.get(section)
         if isinstance(occurrence, dict):
             occurrence.pop(field, None)
+    search = execution.search
+    options = execution.ray_options
+    tuning = (row.get("receipt") or {}).get("tuning")
+    if search and tuning:
+        configuration = effective_parameters(configuration, tuning)
+        options = formal_ray_options(options)
+        search = None
     return {
         "algorithm": execution.algorithm,
         "example": execution.example,
         "log_level": execution.log_level,
         "tune": execution.tune,
         "search": {
-            **execution.search.model_dump(mode="json"),
-            "grid_json": json.dumps(execution.search.grid, allow_nan=False),
+            **search.model_dump(mode="json"),
+            "grid_json": json.dumps(search.grid, allow_nan=False),
         }
-        if execution.search
+        if search
         else None,
         "grid": GRIDS.get(execution.algorithm) if execution.example else None,
-        "configuration_json": json.dumps(configuration, ensure_ascii=False, indent=2),
+        "configuration_json": json.dumps(
+            configuration, ensure_ascii=False, indent=2, allow_nan=False
+        ),
+        **(
+            {"ray_options_json": json.dumps(options, ensure_ascii=False, indent=2)}
+            if options
+            else {}
+        ),
         "binding_revision": request.get("binding_revision"),
         "profile_revision": execution.profile.revision,
         "workers": execution.workers,
@@ -397,6 +427,8 @@ def training_routes(
                     "Use the same ordered features for every role.", 422
                 )
             validate_sdk_inputs(algorithm, sdk_inputs, body.config)
+        if "x_learner" in body.ray_options and algorithm != "x_learner":
+            raise PlatformError("x_learner options require X-Learner.", 422)
         registration = catalog.default_fit(algorithm)
         spec = catalog.training_spec(registration) if registration else None
         if registration is None or spec is None:
@@ -466,6 +498,7 @@ def training_routes(
                     resources_per_worker={"num_cpus": body.cpus_per_worker},
                     inputs=sdk_inputs,
                     algorithm_config=body.config,
+                    ray_options=body.ray_options,
                     preprocessing=preprocessing,
                 )
                 _, _, metric, mode = tuning_plan(config, body.search)
@@ -558,6 +591,7 @@ def training_routes(
             profile=profile,
             algorithm=algorithm,
             config=body.config,
+            ray_options=body.ray_options,
             inputs=inputs,
             sdk_inputs=sdk_inputs or None,
             credential_refs=credential_refs,
@@ -574,6 +608,28 @@ def training_routes(
 
     def check_transport(body: TrainingRequest) -> None:
         _check_client_config(body.config)
+        if body.ray_options:
+            _check_client_config(dict(body.ray_options))
+            if body.ray_options.get("tune") and not (body.tune or body.search):
+                raise PlatformError("Tune options require a search.", 422)
+            try:
+                sections = scopes(
+                    body.ray_options, "train", "tune", "tasks", "actors", "x_learner"
+                )
+                coordinator = scopes(sections["actors"], "coordinator")["coordinator"]
+                if not _MANAGED_RESOURCES.isdisjoint(coordinator):
+                    raise ValueError("Coordinator resources are managed by Studio.")
+                for scope, label in (("tasks", "Task"), ("x_learner", "X-Learner")):
+                    for options in sections[scope].values():
+                        if not isinstance(options, Mapping):
+                            raise ValueError(f"{label} options must be objects.")
+                        if not _MANAGED_RESOURCES.isdisjoint(options):
+                            raise ValueError(
+                                f"{label} resources are managed by Studio."
+                            )
+                check_studio_budget(body.ray_options, body.search)
+            except ValueError as exc:
+                raise PlatformError(str(exc), 422) from None
         try:
             for item in (body.sdk_inputs or {}).values():
                 if isinstance(item, AlgorithmInputConfig):
@@ -657,19 +713,7 @@ def training_routes(
         )
         if attempt is None:
             raise PlatformError("The selected Attempt was not found.", 404)
-        draft = _run_draft(attempt, run["request"])
-        if attempt["execution"].get("search") and (attempt.get("receipt") or {}).get(
-            "tuning"
-        ):
-            draft["configuration_json"] = json.dumps(
-                effective_parameters(
-                    json.loads(draft["configuration_json"]),
-                    attempt["receipt"]["tuning"],
-                ),
-                allow_nan=False,
-            )
-            draft["search"] = None
-        return draft
+        return _run_draft(attempt, run["request"])
 
     def attempt_record(run_id: UUID, attempt_id: UUID) -> Mapping[str, Any]:
         _, attempts = store.read(run_id)

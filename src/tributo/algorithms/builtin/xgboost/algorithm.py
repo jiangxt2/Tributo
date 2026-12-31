@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any, cast
 from uuid import uuid4
 
 from tributo._common.cpu_io import cpu_io_scope
+from tributo._common.ray_options import native_options, train_options, worker_resources
 from tributo.algorithms.api import (
     AlgorithmConfigurationError,
     AlgorithmExecutionError,
@@ -84,6 +85,7 @@ def _fit_worker(config: dict[str, Any]) -> EmptyWorkerShards | None:
 
     validate_xgboost(config["expected_environment"])
     from tributo.algorithms import validate_worker_environment
+    from tributo.integrations.algorithm_runtimes.decomposition import assigned_resources
 
     actual = validate_worker_environment(config["expected_environment_spec"])
     if actual != config["expected_environment_versions"]:
@@ -147,9 +149,16 @@ def _fit_worker(config: dict[str, Any]) -> EmptyWorkerShards | None:
                 raise AlgorithmExecutionError(f"XGBoost {self.role} shard is missing")
             self.iterator = iter(
                 shard.iter_batches(
-                    batch_format="pandas",
-                    batch_size=_XGBOOST_BATCH_ROWS,
-                    prefetch_batches=1,
+                    **native_options(
+                        "iter_batches",
+                        config.get("_ray_iterator", {}),
+                        {"batch_format": "pandas"},
+                        defaults={
+                            "batch_size": _XGBOOST_BATCH_ROWS,
+                            "prefetch_batches": 1,
+                        },
+                        owned=("drop_last", "batch_format"),
+                    )
                 )
             )
 
@@ -349,7 +358,7 @@ def _fit_worker(config: dict[str, Any]) -> EmptyWorkerShards | None:
     raw = bytes(booster.save_raw(raw_format="ubj"))
     digest = hashlib.sha256(raw).hexdigest()
     runtime = ray.get_runtime_context()
-    assigned = runtime.get_assigned_resources()
+
     evidence = {
         "worker_id": str(runtime.get_worker_id()),
         "node_id": str(runtime.get_node_id()),
@@ -367,15 +376,7 @@ def _fit_worker(config: dict[str, Any]) -> EmptyWorkerShards | None:
         if state is not None
         else metadata["training_rounds"],
         "model_state_digest": digest,
-        "resources": {
-            "num_cpus": float(assigned.get("CPU", 0.0)),
-            "num_gpus": float(assigned.get("GPU", 0.0)),
-            "custom": {
-                str(name): float(value)
-                for name, value in assigned.items()
-                if name not in {"CPU", "GPU", "memory", "object_store_memory"}
-            },
-        },
+        "resources": assigned_resources().to_dict(),
     }
     metrics = {
         "model_state_digest": digest,
@@ -629,59 +630,77 @@ class DistributedXGBoost(FrameworkNativeAlgorithm):
         )
         self.collector = collector_type.remote()
         return XGBoostTrainer(
-            train_loop_per_worker=_train_loop,
-            xgboost_config=XGBoostConfig(),
-            train_loop_config={
-                "expected_environment": expected_environment,
-                "cpu_io": self.plan.runtime.cpu_io,
-                "expected_environment_spec": self.plan.environment,
-                "expected_environment_versions": expected_versions,
-                "feature_names": list(binding.feature_names),
-                "label_name": str(data["label_col"]),
-                "params": model,
-                "num_boost_round": rounds,
-                "input_roles": list(datasets),
-                "recover_empty_shards": True,
-                **(
-                    {
-                        "checkpoint_interval_rounds": interval,
-                        "invocation": self.invocation,
-                        "plan_id": self.plan.plan_id,
-                    }
-                    if interval
-                    else {}
+            **train_options(
+                self.plan.ray_options,
+                "trainer",
+                train_loop_per_worker=_train_loop,
+                xgboost_config=XGBoostConfig(
+                    **train_options(self.plan.ray_options, "backend_config")
                 ),
-                **(
-                    {
-                        "early_stopping_rounds": patience,
-                        "maximize": maximize,
-                        "selection_metric": selection_metric,
-                    }
-                    if patience is not None
-                    else {}
-                ),
-                "evidence_actor": self.collector,
-                "binding_digest": self.plan.primary_input_descriptor.binding_digest,
-            },
-            scaling_config=ScalingConfig(
-                num_workers=self.plan.runtime.worker_count,
-                use_gpu=self.plan.runtime.num_gpus > 0,
-                placement_strategy="SPREAD",
-                resources_per_worker={
-                    "CPU": self.plan.runtime.num_cpus,
-                    "GPU": self.plan.runtime.num_gpus,
-                    **dict(self.plan.runtime.custom_resources),
+                train_loop_config={
+                    "_ray_iterator": self.plan.ray_options.get("train", {}).get(
+                        "iter_batches", {}
+                    ),
+                    "expected_environment": expected_environment,
+                    "cpu_io": self.plan.runtime.cpu_io,
+                    "expected_environment_spec": self.plan.environment,
+                    "expected_environment_versions": expected_versions,
+                    "feature_names": list(binding.feature_names),
+                    "label_name": str(data["label_col"]),
+                    "params": model,
+                    "num_boost_round": rounds,
+                    "input_roles": list(datasets),
+                    "recover_empty_shards": True,
+                    **(
+                        {
+                            "checkpoint_interval_rounds": interval,
+                            "invocation": self.invocation,
+                            "plan_id": self.plan.plan_id,
+                        }
+                        if interval
+                        else {}
+                    ),
+                    **(
+                        {
+                            "early_stopping_rounds": patience,
+                            "maximize": maximize,
+                            "selection_metric": selection_metric,
+                        }
+                        if patience is not None
+                        else {}
+                    ),
+                    "evidence_actor": self.collector,
+                    "binding_digest": self.plan.primary_input_descriptor.binding_digest,
                 },
-            ),
-            datasets=cast(dict[str, Any], dict(datasets)),
-            dataset_config=CompleteCoverageDataConfig(
-                datasets_to_split=list(datasets), assigned_shards=assigned_shards
-            ),
-            run_config=RunConfig(
-                name=f"tributo-official-xgboost-{self.invocation}",
-                storage_path=str(ray_config["storage_path"]),
-                **self._recovery_run_options(interval, failures),
-            ),
+                scaling_config=ScalingConfig(
+                    **train_options(
+                        self.plan.ray_options,
+                        "scaling_config",
+                        num_workers=self.plan.runtime.worker_count,
+                        use_gpu=self.plan.runtime.num_gpus > 0,
+                        placement_strategy="SPREAD",
+                        resources_per_worker=worker_resources(
+                            self.plan.runtime.num_cpus,
+                            self.plan.runtime.num_gpus,
+                            self.plan.runtime.custom_resources,
+                            self.plan.runtime.memory_bytes,
+                        ),
+                    )
+                ),
+                datasets=cast(dict[str, Any], dict(datasets)),
+                dataset_config=CompleteCoverageDataConfig(
+                    datasets_to_split=list(datasets), assigned_shards=assigned_shards
+                ),
+                run_config=RunConfig(
+                    **train_options(
+                        self.plan.ray_options,
+                        "run_config",
+                        name=f"tributo-official-xgboost-{self.invocation}",
+                        storage_path=str(ray_config["storage_path"]),
+                        **self._recovery_run_options(interval, failures),
+                    )
+                ),
+            )
         )
 
     def _recovery_run_options(self, interval: int, failures: int) -> dict[str, Any]:

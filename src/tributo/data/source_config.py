@@ -19,10 +19,12 @@ from pydantic import (
     StrictFloat,
     StrictInt,
     field_validator,
+    model_serializer,
     model_validator,
 )
 
 from tributo._common.config import StrictConfigModel
+from tributo._common.ray_options import RayOptions, serialize_ray_options
 from tributo.data.base import S3Config
 from tributo.util.annotations import PublicAPI
 
@@ -73,6 +75,8 @@ class ParquetSourceConfig(StrictConfigModel):
         s3: S3 authentication (``None`` = no S3 / env fallback).
     """
 
+    _serialize_ray_options = model_serializer(mode="wrap")(serialize_ray_options)
+    ray_options: RayOptions = Field(default_factory=dict, validate_default=True)
     type: Literal["parquet"] = "parquet"  # noqa: A003
     path: str = Field(min_length=1)
     columns: list[str] | None = None
@@ -90,6 +94,8 @@ class CsvSourceConfig(StrictConfigModel):
         columns: Column names to read (``None`` = all columns).
     """
 
+    _serialize_ray_options = model_serializer(mode="wrap")(serialize_ray_options)
+    ray_options: RayOptions = Field(default_factory=dict, validate_default=True)
     type: Literal["csv"] = "csv"  # noqa: A003
     path: str = Field(min_length=1)
     s3: S3Config | None = Field(default=None, repr=False)
@@ -125,6 +131,8 @@ class SqlSourceConfig(StrictConfigModel):
         ray_remote_args: Typed Doris Ray task options (Doris only).
     """
 
+    _serialize_ray_options = model_serializer(mode="wrap")(serialize_ray_options)
+    ray_options: RayOptions = Field(default_factory=dict, validate_default=True)
     type: Literal["sql"] = "sql"  # noqa: A003
     dialect: _SqlDialect
     host: str | None = None
@@ -229,6 +237,8 @@ class IcebergSourceConfig(StrictConfigModel):
         selected_fields: Optional column projection.
     """
 
+    _serialize_ray_options = model_serializer(mode="wrap")(serialize_ray_options)
+    ray_options: RayOptions = Field(default_factory=dict, validate_default=True)
     type: Literal["iceberg"] = "iceberg"  # noqa: A003
     catalog: str = Field(min_length=1)
     table: str = Field(min_length=1)
@@ -270,6 +280,8 @@ class ProviderSourceConfig(StrictConfigModel):
             must remain inside the trusted configuration boundary.
     """
 
+    _serialize_ray_options = model_serializer(mode="wrap")(serialize_ray_options)
+    ray_options: RayOptions = Field(default_factory=dict, validate_default=True)
     provider: str = Field(min_length=1)
     uri: str = Field(min_length=1)
     options: dict[str, Any] = Field(default_factory=dict, repr=False)

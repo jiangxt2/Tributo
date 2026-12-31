@@ -10,8 +10,14 @@ from typing import Annotated, Any, Literal
 
 import numpy as np
 import pandas as pd
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_serializer, model_validator
 
+from tributo._common.ray_options import (
+    RayOptions,
+    native_options,
+    scopes,
+    serialize_ray_options,
+)
 from tributo.util.annotations import PublicAPI
 
 
@@ -63,6 +69,8 @@ Feature = Annotated[NumericFeature | CategoricalFeature, Field(discriminator="ki
 class PreprocessingSpec(_Contract):
     """Ordered operations and limits for one training dataset."""
 
+    _serialize_ray_options = model_serializer(mode="wrap")(serialize_ray_options)
+    ray_options: RayOptions = Field(default_factory=dict, validate_default=True)
     features: tuple[Feature, ...] = Field(min_length=1)
     model_input_order: Literal["fitted"] | None = None
     max_categories: int = Field(default=10000, ge=1)
@@ -70,6 +78,9 @@ class PreprocessingSpec(_Contract):
 
     @model_validator(mode="after")
     def _unique_features(self) -> PreprocessingSpec:
+        scopes(
+            self.ray_options, "fit_map_batches", "map_batches", "aggregate", "groupby"
+        )
         names = [feature.name for feature in self.features]
         if len(names) != len(set(names)):
             raise ValueError("feature names must be unique")
@@ -113,11 +124,14 @@ def _categorical_values(values: pd.Series) -> pd.Series:
 class FittedPreprocessing(_Contract):
     """Frozen operations and model-feature order, containing no executable code."""
 
+    _serialize_ray_options = model_serializer(mode="wrap")(serialize_ray_options)
+    ray_options: RayOptions = Field(default_factory=dict, validate_default=True)
     schema_version: Literal[1] = 1
     features: tuple[FeatureState, ...] = Field(min_length=1)
 
     @model_validator(mode="after")
     def _validate_names(self) -> FittedPreprocessing:
+        scopes(self.ray_options, "map_batches")
         raw = [feature.name for feature in self.features]
         output = self.output_columns
         if len(raw) != len(set(raw)) or len(output) != len(set(output)):
@@ -232,6 +246,17 @@ def fit_preprocessing(dataset: Any, spec: PreprocessingSpec) -> FittedPreprocess
     """
     from ray.data.aggregate import Mean, Std
 
+    def fit_batch_options(**args: Any) -> dict[str, Any]:
+        return native_options(
+            "preprocessing.fit_map_batches",
+            spec.ray_options.get("fit_map_batches", {}),
+            {"batch_format": "pandas", "fn_kwargs": args},
+            owned=("fn", "fn_args", "udf_modifying_row_count"),
+        )
+
+    group_options = native_options(
+        "preprocessing.groupby", spec.ray_options.get("groupby", {}), owned=("key",)
+    )
     if dataset.count() == 0:
         raise ValueError("training dataset is empty")
     states: list[NumericState | CategoricalState] = []
@@ -239,7 +264,7 @@ def fit_preprocessing(dataset: Any, spec: PreprocessingSpec) -> FittedPreprocess
         name = feature.name
         if isinstance(feature, NumericFeature):
             clean = dataset.select_columns([name]).map_batches(
-                _numeric_batch, batch_format="pandas", fn_kwargs={"name": name}
+                _numeric_batch, **fit_batch_options(name=name)
             )
             if feature.impute == "mean":
                 fill = clean.mean(name)
@@ -253,11 +278,16 @@ def fit_preprocessing(dataset: Any, spec: PreprocessingSpec) -> FittedPreprocess
             if feature.scale == "standard":
                 filled = clean.map_batches(
                     _fill_numeric,
-                    batch_format="pandas",
-                    fn_kwargs={"name": name, "fill": fill},
+                    **fit_batch_options(name=name, fill=fill),
                 )
                 stats = filled.aggregate(
-                    Mean(name, alias_name="mean"), Std(name, ddof=0, alias_name="std")
+                    Mean(name, alias_name="mean"),
+                    Std(name, ddof=0, alias_name="std"),
+                    **native_options(
+                        "preprocessing.aggregate",
+                        spec.ray_options.get("aggregate", {}),
+                        owned=("aggs",),
+                    ),
                 )
                 mean, scale = float(stats["mean"]), float(stats["std"])
                 if not np.isfinite(mean) or not np.isfinite(scale):
@@ -269,14 +299,12 @@ def fit_preprocessing(dataset: Any, spec: PreprocessingSpec) -> FittedPreprocess
             )
         else:
             clean = dataset.select_columns([name]).map_batches(
-                _categorical_batch, batch_format="pandas", fn_kwargs={"name": name}
+                _categorical_batch, **fit_batch_options(name=name)
             )
             if feature.impute == "mode":
                 counts = (
-                    clean.map_batches(
-                        _drop_missing, batch_format="pandas", fn_kwargs={"name": name}
-                    )
-                    .groupby(name)
+                    clean.map_batches(_drop_missing, **fit_batch_options(name=name))
+                    .groupby(name, **group_options)
                     .count()
                 )
                 rows = counts.take(spec.max_categories + 1)
@@ -290,10 +318,13 @@ def fit_preprocessing(dataset: Any, spec: PreprocessingSpec) -> FittedPreprocess
                 fill = feature.fill_value
             filled = clean.map_batches(
                 _fill_categorical,
-                batch_format="pandas",
-                fn_kwargs={"name": name, "fill": fill},
+                **fit_batch_options(name=name, fill=fill),
             )
-            rows = filled.groupby(name).count().take(spec.max_categories + 1)
+            rows = (
+                filled.groupby(name, **group_options)
+                .count()
+                .take(spec.max_categories + 1)
+            )
             categories = tuple(sorted({row[name] for row in rows} | {fill}))
             if len(categories) > spec.max_categories:
                 raise ValueError(f"feature {name!r} exceeds max_categories")
@@ -306,7 +337,12 @@ def fit_preprocessing(dataset: Any, spec: PreprocessingSpec) -> FittedPreprocess
                     unknown=feature.unknown,
                 )
             )
-    state = FittedPreprocessing(features=tuple(states))
+    state = FittedPreprocessing(
+        features=tuple(states),
+        ray_options={"map_batches": spec.ray_options["map_batches"]}
+        if spec.ray_options.get("map_batches")
+        else {},
+    )
     if len(state.canonical_bytes()) > spec.max_state_bytes:
         raise ValueError("fitted state exceeds max_state_bytes")
     return state
@@ -319,8 +355,12 @@ def apply_preprocessing(dataset: Any, state: FittedPreprocessing) -> Any:
         raise TypeError("state must be a FittedPreprocessing")
     return dataset.map_batches(
         state.transform_batch,
-        batch_format="pandas",
-        udf_modifying_row_count=False,
+        **native_options(
+            "preprocessing.map_batches",
+            state.ray_options.get("map_batches", {}),
+            {"batch_format": "pandas", "udf_modifying_row_count": False},
+            owned=("fn", "fn_args", "fn_kwargs"),
+        ),
     )
 
 

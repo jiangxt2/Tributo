@@ -29,6 +29,38 @@ selected sink. For Ray Jobs and KubeRay, use the
 [cluster steps](../examples/end-to-end.md#submit-the-case-to-a-ray-cluster)
 with worker-visible storage for data, models, and results.
 
+## Configure Ray execution
+
+Set `execution.ray_options.map_batches` for native batch options and
+`execution.ray_options.actor_pool` for the ActorPoolStrategy. An elastic
+pool with `min_size` or `max_size` cannot specify a fixed `concurrency`.
+The Parquet writer reads `result_sink.ray_options`. For example, this
+fragment sets batch size and limits concurrent writes.
+
+```json
+{
+  "execution": {"ray_options": {"map_batches": {"batch_size": 256}}},
+  "result_sink": {
+    "uri": "/data/predictions",
+    "ray_options": {"concurrency": 2}
+  }
+}
+```
+
+For standalone inference on Ray Jobs, pass
+`ray_options={"jobs": {"submit_job": {"entrypoint_num_cpus": 1}}}` to
+`submit_inference_request` or its retry variant. The CLI equivalent is
+`tributo infer --config request.json --master http://localhost:8265 --ray-options '{"jobs":{"submit_job":{"entrypoint_num_cpus":1}}}'`.
+Use `jobs.client` for client settings. These options stay with the
+submitter across attempts and do not change the inference plan.
+
+For online serving, use the SDK's `ray_options` argument or the HTTP and
+gRPC start commands' `--ray-options` JSON option. The scopes are `init`,
+`start`, `deployment` and `run`. For example,
+`--ray-options '{"deployment":{"max_ongoing_requests":8}}'` applies to
+the deployment. Tributo owns the application name, routes and runtime
+environment.
+
 ## RealMLP predictions
 
 After [training RealMLP](training.md#train-realmlp), use the returned

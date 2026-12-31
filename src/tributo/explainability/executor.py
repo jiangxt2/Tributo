@@ -20,6 +20,7 @@ from uuid import uuid4
 
 import numpy as np
 
+from tributo._common.ray_options import batch_options
 from tributo.exceptions import ResultMaterializationError
 from tributo.explainability.contracts import (
     Exactness,
@@ -245,20 +246,18 @@ def run_batch_explainability(
 
         explained = dataset.map_batches(
             worker,
-            fn_constructor_args=(
-                request,
-                model_binding.session_factory,
-                explainer_registry,
-                references,
-                (model_binding.backend, model_binding.exactness),
+            **batch_options(
+                request.resource_policy,
+                ray.data.ActorPoolStrategy,
+                fn_constructor_args=(
+                    request,
+                    model_binding.session_factory,
+                    explainer_registry,
+                    references,
+                    (model_binding.backend, model_binding.exactness),
+                ),
+                batch_format="pandas",
             ),
-            batch_format="pandas",
-            batch_size=request.resource_policy.batch_size,
-            compute=ray.data.ActorPoolStrategy(
-                size=request.resource_policy.concurrency
-            ),
-            num_cpus=request.resource_policy.num_cpus_per_actor,
-            num_gpus=request.resource_policy.num_gpus_per_actor,
         )
         materialization = results.materialize(
             explained,

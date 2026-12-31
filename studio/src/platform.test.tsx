@@ -1161,6 +1161,7 @@ test("only associates the last connection check with the saved, unchanged revisi
 
 test("preflight and submission keep the exact search grid numbers", async () => {
   const grid = '{"model.seed":[9007199254740992,9007199254740993]}';
+  const rayOptions = '{"train":{"trainer":{"future":9007199254740993}}}';
   const requests: string[] = [];
   vi.stubGlobal("fetch", vi.fn(async (path: string, init?: RequestInit) => {
     if (path.endsWith("/profiles")) return Response.json([{ revision: "cpu", kind: "local", name: "CPU" }]);
@@ -1175,12 +1176,15 @@ test("preflight and submission keep the exact search grid numbers", async () => 
     sdkDraft='{"train":{"ingestion":{"source":{"type":"parquet","path":"/train.parquet"}},"features":["x"],"label":"target"}}'
     configuration='{"output":{"bundle_uri":"/model"},"ray":{"storage_path":"/checkpoints"}}'
     guided={{ setup: { step: "Review", inputMode: "sdk", workers: "1", cpus: "1", profile: "cpu", binding: "",
-      search: {action:"fit", grid, metric:"", mode:"", concurrency:1, seconds:""} },
+      rayOptions, search: {action:"fit", grid, metric:"", mode:"", concurrency:1, seconds:""} },
       configurationValidated: true, updateSetup: vi.fn(), saveDraft: vi.fn(), parameters: null, chooseAlgorithm: null }} />);
   fireEvent.click(await screen.findByRole("button", { name: "Submit training" }));
   await waitFor(() => expect(openRun).toHaveBeenCalledWith("run-1"));
   expect(requests).toHaveLength(2);
-  for (const body of requests) expect(body).toContain(`"grid":${grid}`);
+  for (const body of requests) {
+    expect(body).toContain(`"grid":${grid}`);
+    expect(body).toContain(`"ray_options":${rayOptions}`);
+  }
 });
 
 test("blocks submission after a failed preflight until a fresh check passes", async () => {

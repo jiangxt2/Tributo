@@ -6,12 +6,12 @@
   "torch_url": "https://download-r2.pytorch.org/whl/cpu/torch-2.13.0%2Bcpu-cp312-cp312-manylinux_2_28_aarch64.whl",
   "torch_sha256": "6f307c2c32d764ffc6ff6893b801fad6d4752f3e67966cb8abf1843427c02604",
   "inputs": {
-    "pyproject.toml": "81eed1aac6c00e57c07531212173bc83b8af4f3a49f9607fa58724cd445ca2a0",
-    "uv.lock": "3f306169380536f9f92a896f79214c1a5bebd9b747bae4034184e7a8fcbbc37e"
+    "pyproject.toml": "4405e621c8ebd5e21e538e0a17d7d18feea3933c9fa5a32dd6d39c00f74110c5",
+    "uv.lock": "5ade6cb30f7d95dd3af7080c17dceff06f6d41e63d0ac8f34b7ff60364515554"
   },
   "files": {
-    "pyproject.toml": "54e91cb96217abe36c2db4802648b6a9d565a358de44ca932325bd0b999bb799",
-    "uv.lock": "4188e265e835e6ca3d9d5991f4e05c448dd1c87dca34fc6a87e65fe834bd52a9",
+    "pyproject.toml": "a759ccd90f8b44de8da25650dce295ddb892e660504ee3f8e4eecb32fca8371e",
+    "uv.lock": "2bbedfe1e7eb7060c9612048e10b4068cf57e02111d5bc058abb8fe9a009ee28",
     "README.md": "a4db7f16c81e6ee91676e10d069d56d29643bdcc256b3026684d3d896cc145f5"
   }
 }

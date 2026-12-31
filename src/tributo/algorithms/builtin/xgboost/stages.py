@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import Any, Mapping, cast
 
 from tributo._common.cpu_io import current_cpu_io
+from tributo._common.ray_options import train_options, worker_resources
 from tributo.algorithms.api import (
     AlgorithmExecutionError,
     EnvironmentSpec,
@@ -40,7 +41,9 @@ class XGBoostStageRunner:
         storage_path: str,
         input_binding_digest: str,
         environment: EnvironmentSpec | None = None,
+        ray_options: Mapping[str, Any] | None = None,
     ) -> None:
+        self.ray_options = ray_options or {}
         self.worker_count = worker_count
         self.resources = resources_per_worker
         self.storage_path = storage_path
@@ -90,36 +93,54 @@ class XGBoostStageRunner:
         ).hexdigest()
         try:
             trainer = XGBoostTrainer(
-                train_loop_per_worker=_train_loop,
-                xgboost_config=XGBoostConfig(),
-                train_loop_config={
-                    "expected_environment": expected_environment,
-                    "cpu_io": current_cpu_io(),
-                    "expected_environment_spec": self.environment,
-                    "expected_environment_versions": expected_versions,
-                    "feature_names": list(feature_names),
-                    "label_name": label_name,
-                    "params": dict(params),
-                    "num_boost_round": num_boost_round,
-                    "evidence_actor": collector,
-                    "binding_digest": stage_digest,
-                },
-                scaling_config=ScalingConfig(
-                    num_workers=self.worker_count,
-                    use_gpu=self.resources.num_gpus > 0,
-                    placement_strategy="SPREAD",
-                    resources_per_worker={
-                        "CPU": self.resources.num_cpus,
-                        "GPU": self.resources.num_gpus,
-                        **dict(self.resources.custom),
+                **train_options(
+                    self.ray_options,
+                    "trainer",
+                    train_loop_per_worker=_train_loop,
+                    xgboost_config=XGBoostConfig(
+                        **train_options(self.ray_options, "backend_config")
+                    ),
+                    train_loop_config={
+                        "_ray_iterator": self.ray_options.get("train", {}).get(
+                            "iter_batches", {}
+                        ),
+                        "expected_environment": expected_environment,
+                        "cpu_io": current_cpu_io(),
+                        "expected_environment_spec": self.environment,
+                        "expected_environment_versions": expected_versions,
+                        "feature_names": list(feature_names),
+                        "label_name": label_name,
+                        "params": dict(params),
+                        "num_boost_round": num_boost_round,
+                        "evidence_actor": collector,
+                        "binding_digest": stage_digest,
                     },
-                ),
-                datasets={"train": dataset_value},
-                dataset_config=dataset_config,
-                run_config=RunConfig(
-                    name=f"tributo-xgboost-stage-{name}",
-                    storage_path=self.storage_path,
-                ),
+                    scaling_config=ScalingConfig(
+                        **train_options(
+                            self.ray_options,
+                            "scaling_config",
+                            num_workers=self.worker_count,
+                            use_gpu=self.resources.num_gpus > 0,
+                            placement_strategy="SPREAD",
+                            resources_per_worker=worker_resources(
+                                self.resources.num_cpus,
+                                self.resources.num_gpus,
+                                self.resources.custom,
+                                self.resources.memory_bytes,
+                            ),
+                        )
+                    ),
+                    datasets={"train": dataset_value},
+                    dataset_config=dataset_config,
+                    run_config=RunConfig(
+                        **train_options(
+                            self.ray_options,
+                            "run_config",
+                            name=f"tributo-xgboost-stage-{name}",
+                            storage_path=self.storage_path,
+                        )
+                    ),
+                )
             )
             result = fit_on_cpu(trainer.fit, current_cpu_io())
             checkpoint = result.checkpoint

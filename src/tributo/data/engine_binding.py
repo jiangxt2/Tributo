@@ -392,6 +392,7 @@ class BindingCompileRequest:
     read_options: ReadOptions
     source_ref: str
     runtime_context: IngestionRuntimeContext = field(repr=False, compare=False)
+    ray_options: Mapping[str, Any] = field(default_factory=dict, repr=False)
 
     def __post_init__(self) -> None:
         if not isinstance(self.runtime_options, Mapping):
@@ -738,6 +739,8 @@ class EngineBindings:
         read_options: ReadOptions,
         source_ref: str,
         runtime_context: IngestionRuntimeContext,
+        ray_options: Mapping[str, Any] | None = None,
+        data_context: Mapping[str, Any] | None = None,
     ) -> tuple[
         BindingCompilation,
         BindingDescriptor,
@@ -762,6 +765,10 @@ class EngineBindings:
             raise JobConfigurationError(
                 f"Binding factory for {key!r} did not return an EngineBinding"
             )
+        if (ray_options or runtime_context.ray_objects or data_context) and not getattr(
+            binding, "supports_ray_options", False
+        ):
+            raise JobConfigurationError(f"Binding {key!r} does not support ray_options")
         cpu_io = current_cpu_io()
         if cpu_io is not None and not getattr(binding, "supports_cpu_io", False):
             raise JobConfigurationError(f"Binding {key!r} does not support CPU I/O")
@@ -773,13 +780,24 @@ class EngineBindings:
             read_options=read_options,
             source_ref=source_ref,
             runtime_context=runtime_context,
+            ray_options=ray_options or {},
         )
         try:
-            compilation = (
-                binding.compile(request)
-                if cpu_io is None
-                else cpu_io_task(cpu_io, binding.compile, request)
-            )
+            if data_context:
+                if cpu_io is not None:
+                    raise JobConfigurationError(
+                        "Custom data_context cannot override CPU I/O placement"
+                    )
+                import ray
+
+                task = ray.remote(num_cpus=0, max_calls=1, max_retries=0)(
+                    _compile_isolated
+                )
+                compilation = ray.get(task.remote(binding, request, data_context))
+            elif cpu_io is None:
+                compilation = binding.compile(request)
+            else:
+                compilation = cpu_io_task(cpu_io, binding.compile, request)
         except BindingStageError as exc:
             failure = (
                 exc
@@ -1127,3 +1145,29 @@ __all__ = [
     "binding_stage",
     "classify_transform_decisions",
 ]
+
+
+def _compile_isolated(
+    binding: EngineBinding, request: BindingCompileRequest, options: Mapping[str, Any]
+) -> BindingCompilation:
+    """Seal a Dataset in a one-use worker. Ray's current context is process-global."""
+    from ray.data import DataContext
+
+    from tributo._common.ray_options import native_options
+
+    context = DataContext.get_current().copy()
+    settings = native_options("data_context", options)
+    execution = settings.pop("execution_options", {})
+    if not isinstance(execution, Mapping):
+        raise ValueError("execution_options must be an object")
+    for target, values in ((context, settings), (context.execution_options, execution)):
+        for key, value in values.items():
+            if (
+                key.startswith("_")
+                or not hasattr(target, key)
+                or callable(getattr(target, key))
+            ):
+                raise ValueError(f"Unknown data_context option: {key}")
+            setattr(target, key, value)
+    with DataContext.current(context):
+        return binding.compile(request)

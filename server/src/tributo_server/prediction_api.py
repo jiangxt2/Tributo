@@ -9,8 +9,9 @@ from uuid import UUID, uuid4
 
 import sqlalchemy as sa
 from fastapi import APIRouter, Query
-from pydantic import Field, model_validator
+from pydantic import Field, model_serializer, model_validator
 
+from tributo._common.ray_options import RayOptions, scopes, serialize_ray_options
 from tributo._common.submission_id import generate_submission_id
 from tributo.data import IngestionRequest, ParquetSourceConfig
 from tributo.exceptions import TributoError
@@ -62,6 +63,26 @@ from .tributo_platform_worker.result_storage import check_content
 
 
 class PredictionResources(PlatformModel):
+    _serialize_ray_options = model_serializer(mode="wrap")(serialize_ray_options)
+    ray_options: RayOptions = Field(default_factory=dict, repr=False)
+
+    @model_validator(mode="after")
+    def _validate_native(self) -> "PredictionResources":
+        if self.ray_options:
+            # Keep Studio's resource limits at the existing entry point.
+            sections = scopes(self.ray_options, "actor_pool", "map_batches")
+            if sections["actor_pool"] or set(sections["map_batches"]) & {
+                "num_cpus",
+                "num_gpus",
+                "resources",
+                "concurrency",
+                "compute",
+                "ray_remote_args_fn",
+            }:
+                raise ValueError("Use the managed prediction resources")
+            self.policy()
+        return self
+
     concurrency: int = Field(default=1, ge=1, le=1024)
     num_cpus_per_actor: float = Field(default=1, ge=0, le=1024)
     num_gpus_per_actor: float = Field(default=0, ge=0, le=1024)

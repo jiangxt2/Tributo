@@ -237,6 +237,7 @@ def test_cli_jobs_runs_with_selected_params_and_separates_timeout_from_stop(
     config = _write_training_config(tmp_path, "cluster")
     raw = json.loads(config.read_text())
     raw["algorithm_config"]["model"]["max_depth"] = -1
+    raw["ray_options"] = {"jobs": {"submit_job": {"entrypoint_num_cpus": 0.5}}}
     config.write_text(json.dumps(raw))
     selected = tmp_path / "selected.json"
     selected.write_text('{"model.max_depth": 2}')

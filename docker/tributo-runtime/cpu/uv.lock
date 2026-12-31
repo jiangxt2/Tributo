@@ -305,7 +305,7 @@ name = "cffi"
 version = "2.1.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "pycparser", marker = "implementation_name != 'PyPy' or (extra == 'extra-7-tributo-xgboost' and extra == 'extra-7-tributo-xgboost-cpu') or (extra == 'extra-7-tributo-xgboost' and extra == 'extra-7-tributo-xlearner-cpu') or (extra == 'extra-7-tributo-xgboost-cpu' and extra == 'extra-7-tributo-xlearner') or (extra == 'extra-7-tributo-xlearner' and extra == 'extra-7-tributo-xlearner-cpu')" },
+    { name = "pycparser", marker = "implementation_name != 'PyPy'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/57/5f/ff100cae70ebe9d8df1c01a00e510e45d9adb5c1fdda84791b199141de97/cffi-2.1.0.tar.gz", hash = "sha256:efc1cdd798b1aaf39b4610bba7aad28c9bea9b910f25c784ccf9ec1fa719d1f9", size = 531036, upload-time = "2026-07-06T21:34:30.382Z" }
 wheels = [
@@ -443,7 +443,7 @@ name = "cryptography"
 version = "50.0.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "cffi", marker = "platform_python_implementation != 'PyPy' or (extra == 'extra-7-tributo-xgboost' and extra == 'extra-7-tributo-xgboost-cpu') or (extra == 'extra-7-tributo-xgboost' and extra == 'extra-7-tributo-xlearner-cpu') or (extra == 'extra-7-tributo-xgboost-cpu' and extra == 'extra-7-tributo-xlearner') or (extra == 'extra-7-tributo-xlearner' and extra == 'extra-7-tributo-xlearner-cpu')" },
+    { name = "cffi", marker = "platform_python_implementation != 'PyPy'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/de/41/6cbdcf9142d00fe82836fbb51e503e58088575cf7a0fe1dbff6695bf0840/cryptography-50.0.0.tar.gz", hash = "sha256:eeac2acb5a20ed25e0ad6d1df9891a520b78b404266b6d11778f25d5d691a6c9", size = 880201, upload-time = "2026-07-31T14:25:10.11Z" }
 wheels = [
@@ -659,6 +659,11 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/10/a1/ae4e3e5003468d6391d2c77b6fa1cd73bd5d13511d81c642d7b28ac90ed4/fsspec-2026.6.0.tar.gz", hash = "sha256:f5bac145310fe30e16e1471bd6840b2d990d609e872251d7e674241822abf01a", size = 313646, upload-time = "2026-06-16T01:57:28.105Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/e5/22/4222d7ddf3da30f363edaa98e329c2bce6c65497c9cb2810931c8b2c0fbc/fsspec-2026.6.0-py3-none-any.whl", hash = "sha256:02e0b71817df9b2169dc30a16832045764def1191b43dcff5bb85bdee212d2a1", size = 203949, upload-time = "2026-06-16T01:57:26.358Z" },
+]
+
+[package.optional-dependencies]
+http = [
+    { name = "aiohttp" },
 ]
 
 [[package]]
@@ -1060,6 +1065,19 @@ wheels = [
 ]
 
 [[package]]
+name = "lightning-utilities"
+version = "0.15.3"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "packaging" },
+    { name = "typing-extensions" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/f1/45/7fa8f56b17dc0f0a41ec70dd307ecd6787254483549843bef4c30ab5adce/lightning_utilities-0.15.3.tar.gz", hash = "sha256:792ae0204c79f6859721ac7f386c237a33b0ed06ba775009cb894e010a842033", size = 33553, upload-time = "2026-02-22T14:48:53.348Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/25/f4/ead6e0e37209b07c9baa3e984ccdb0348ca370b77cea3aaea8ddbb097e00/lightning_utilities-0.15.3-py3-none-any.whl", hash = "sha256:6c55f1bee70084a1cbeaa41ada96e4b3a0fea5909e844dd335bd80f5a73c5f91", size = 31906, upload-time = "2026-02-22T14:48:52.488Z" },
+]
+
+[[package]]
 name = "llvmlite"
 version = "0.49.0"
 source = { registry = "https://pypi.org/simple" }
@@ -1235,7 +1253,7 @@ version = "2.3.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "ast-serialize" },
-    { name = "librt", marker = "platform_python_implementation != 'PyPy' or (extra == 'extra-7-tributo-xgboost' and extra == 'extra-7-tributo-xgboost-cpu') or (extra == 'extra-7-tributo-xgboost' and extra == 'extra-7-tributo-xlearner-cpu') or (extra == 'extra-7-tributo-xgboost-cpu' and extra == 'extra-7-tributo-xlearner') or (extra == 'extra-7-tributo-xlearner' and extra == 'extra-7-tributo-xlearner-cpu')" },
+    { name = "librt", marker = "platform_python_implementation != 'PyPy'" },
     { name = "mypy-extensions" },
     { name = "pathspec" },
     { name = "typing-extensions" },
@@ -1783,7 +1801,7 @@ wheels = [
 
 [package.optional-dependencies]
 binary = [
-    { name = "psycopg-binary", marker = "implementation_name != 'pypy' or (extra == 'extra-7-tributo-xgboost' and extra == 'extra-7-tributo-xgboost-cpu') or (extra == 'extra-7-tributo-xgboost' and extra == 'extra-7-tributo-xlearner-cpu') or (extra == 'extra-7-tributo-xgboost-cpu' and extra == 'extra-7-tributo-xlearner') or (extra == 'extra-7-tributo-xlearner' and extra == 'extra-7-tributo-xlearner-cpu')" },
+    { name = "psycopg-binary", marker = "implementation_name != 'pypy'" },
 ]
 
 [[package]]
@@ -1975,6 +1993,24 @@ wheels = [
 ]
 
 [[package]]
+name = "pytabkit"
+version = "1.8.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "numpy" },
+    { name = "pandas" },
+    { name = "psutil" },
+    { name = "pytorch-lightning" },
+    { name = "scikit-learn" },
+    { name = "torch" },
+    { name = "torchmetrics" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/27/f9/0f604847b27c241747ed4589bdd62def6b9c62bbe65efa59076f8947fb52/pytabkit-1.8.0.tar.gz", hash = "sha256:fb5d36bc7fe058774d68c151832329d21a4687f727ba9bbbc1155b926ad17e02", size = 341739, upload-time = "2026-11-01T22:28:52.353Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/1a/48/54cc7825bfdee238ff0a9a76ca1315e4c29eb6705dbfb8c51d67ad3b7b58/pytabkit-1.8.0-py3-none-any.whl", hash = "sha256:11637959137946de1447e18192c81aae903262b25c3ed49524eaf61d1ef98e9e", size = 388246, upload-time = "2026-11-01T22:28:50.062Z" },
+]
+
+[[package]]
 name = "pytest"
 version = "9.1.1"
 source = { registry = "https://pypi.org/simple" }
@@ -2045,6 +2081,25 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/82/ed/0301aeeac3e5353ef3d94b6ec08bbcabd04a72018415dcb29e588514bba8/python_dotenv-1.2.2.tar.gz", hash = "sha256:2c371a91fbd7ba082c2c1dc1f8bf89ca22564a087c2c287cd9b662adde799cf3", size = 50135, upload-time = "2026-03-01T16:00:26.196Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/0b/d7/1959b9648791274998a9c3526f6d0ec8fd2233e4d4acce81bbae76b44b2a/python_dotenv-1.2.2-py3-none-any.whl", hash = "sha256:1d8214789a24de455a8b8bd8ae6fe3c6b69a5e3d64aa8a8e5d68e694bbcb285a", size = 22101, upload-time = "2026-03-01T16:00:25.09Z" },
+]
+
+[[package]]
+name = "pytorch-lightning"
+version = "2.6.6"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "fsspec", extra = ["http"] },
+    { name = "lightning-utilities" },
+    { name = "packaging" },
+    { name = "pyyaml" },
+    { name = "torch" },
+    { name = "torchmetrics" },
+    { name = "tqdm" },
+    { name = "typing-extensions" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/97/e4/5025cb42311b4f8cc6d1b12cd81399ca433159f8e3831ab229c5a6c5177e/pytorch_lightning-2.6.6.tar.gz", hash = "sha256:52c52b20522dd3d3feb3bb3aae2dbe3f291e8e836d4111a74cfd72e9df018834", size = 662507, upload-time = "2026-09-10T09:41:16.684Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/4f/cf/ba8e4cc1b982ff6dc6f9fdef0e4074605438b82640f6270888a10e7e42c3/pytorch_lightning-2.6.6-py3-none-any.whl", hash = "sha256:71f95c7b22f25c4f91cc659e1734bcdc6c69c8b66543f2ed2d78dbe29ce2f167", size = 853045, upload-time = "2026-09-10T09:41:14.923Z" },
 ]
 
 [[package]]
@@ -2618,6 +2673,21 @@ wheels = [
 ]
 
 [[package]]
+name = "torchmetrics"
+version = "1.9.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "lightning-utilities" },
+    { name = "numpy" },
+    { name = "packaging" },
+    { name = "torch" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/81/34/39b8b749333db56c0585d7a11fa62a283c087bb1dfc897d69fb8cedbefb1/torchmetrics-1.9.0.tar.gz", hash = "sha256:a488609948600df52d3db4fcdab02e62aab2a85ef34da67037dc3e65b8512faa", size = 581765, upload-time = "2026-03-09T17:41:22.443Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/c3/a2/c7f6ebf546f8f644edf0f999aa98ece106986a77a7b922316bf6414ff825/torchmetrics-1.9.0-py3-none-any.whl", hash = "sha256:bfdcbff3dd1d96b3374bb2496eb39f23c4b28b8a845b6a18c313688e0d2d9ca1", size = 983384, upload-time = "2026-03-09T17:41:19.756Z" },
+]
+
+[[package]]
 name = "tqdm"
 version = "4.67.3"
 source = { registry = "https://pypi.org/simple" }
@@ -2824,6 +2894,18 @@ random-forest = [
     { name = "scipy" },
     { name = "skl2onnx" },
 ]
+realmlp = [
+    { name = "boto3" },
+    { name = "ml-dtypes" },
+    { name = "numpy" },
+    { name = "onnx" },
+    { name = "onnxruntime" },
+    { name = "onnxscript" },
+    { name = "pytabkit" },
+    { name = "safetensors" },
+    { name = "scikit-learn" },
+    { name = "torch" },
+]
 s3 = [
     { name = "boto3" },
 ]
@@ -2937,6 +3019,7 @@ requires-dist = [
     { name = "mypy", marker = "extra == 'dev'", specifier = ">=1.0.0" },
     { name = "numpy", marker = "extra == 'explainability'", specifier = ">=2.0.0,<3.0.0" },
     { name = "numpy", marker = "extra == 'linear-regression'", specifier = ">=2,<3" },
+    { name = "numpy", marker = "extra == 'realmlp'", specifier = ">=2,<3" },
     { name = "numpy", marker = "extra == 'xlearner'", specifier = ">=2,<3" },
     { name = "numpy", marker = "extra == 'xlearner-cpu'", specifier = ">=2,<3" },
     { name = "onnx", marker = "extra == 'linear-regression'", specifier = ">=1.16" },
@@ -2963,6 +3046,7 @@ requires-dist = [
     { name = "pymysql", marker = "extra == 'doris-flight'", specifier = ">=1.2,<1.3" },
     { name = "pymysql", marker = "extra == 'log-reporting'", specifier = ">=1.2,<1.3" },
     { name = "pymysql", marker = "extra == 'mysql'", specifier = ">=1.2,<1.3" },
+    { name = "pytabkit", marker = "extra == 'realmlp'", specifier = "==1.8.0" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=7.0.0" },
     { name = "pytest", marker = "extra == 'test-integration'", specifier = ">=7.0.0" },
     { name = "pytest-asyncio", marker = "extra == 'dev'", specifier = ">=0.21.0" },
@@ -2977,11 +3061,12 @@ requires-dist = [
     { name = "safetensors", marker = "extra == 'model-export-torch'", specifier = ">=0.4.3" },
     { name = "scikit-learn", marker = "extra == 'lightgbm'", specifier = ">=1.4,<2" },
     { name = "scikit-learn", marker = "extra == 'linear-regression'", specifier = ">=1.4,<2" },
+    { name = "scikit-learn", marker = "extra == 'realmlp'", specifier = ">=1.4,<2" },
     { name = "scikit-learn", marker = "extra == 'test-integration'", specifier = ">=1.4,<2" },
     { name = "scikit-learn", marker = "extra == 'xgboost'", specifier = ">=1.4,<2" },
     { name = "scikit-learn", marker = "extra == 'xgboost-cpu'", specifier = ">=1.4,<2" },
     { name = "scipy", marker = "python_full_version == '3.12.*' and platform_machine == 'arm64' and sys_platform == 'darwin' and extra == 'linear-regression'", url = "https://files.pythonhosted.org/packages/7b/7e/f30be3d03de07f25dc0ec926d1681fed5c732d759ac8f51079708c79e680/scipy-1.15.3-cp312-cp312-macosx_12_0_arm64.whl" },
-    { name = "scipy", marker = "(python_full_version != '3.12.*' and extra == 'linear-regression') or (platform_machine != 'arm64' and extra == 'linear-regression') or (sys_platform != 'darwin' and extra == 'linear-regression')", specifier = ">=1.12,<2" },
+    { name = "scipy", marker = "(python_full_version != '3.12.*' or platform_machine != 'arm64' or sys_platform != 'darwin') and extra == 'linear-regression'", specifier = ">=1.12,<2" },
     { name = "shap", marker = "extra == 'explainability'", specifier = ">=0.52.0,<0.53.0" },
     { name = "skl2onnx", marker = "extra == 'linear-regression'", specifier = ">=1.17" },
     { name = "skl2onnx", marker = "extra == 'test-integration'", specifier = ">=1.17.0" },
@@ -3004,6 +3089,7 @@ requires-dist = [
     { name = "tributo", extras = ["model-export-torch"], marker = "extra == 'dnn'" },
     { name = "tributo", extras = ["model-export-torch"], marker = "extra == 'graph'" },
     { name = "tributo", extras = ["model-export-torch"], marker = "extra == 'pu'" },
+    { name = "tributo", extras = ["model-export-torch"], marker = "extra == 'realmlp'" },
     { name = "tributo", extras = ["model-export-torch", "hf"], marker = "extra == 'model-export-hf'" },
     { name = "tributo", extras = ["s3"], marker = "extra == 'model-export'" },
     { name = "tributo", extras = ["training"], marker = "extra == 'test-integration'" },
@@ -3014,7 +3100,7 @@ requires-dist = [
     { name = "xgboost-cpu", marker = "extra == 'xgboost'", specifier = "==3.3.0" },
     { name = "xgboost-cpu", marker = "extra == 'xgboost-cpu'", specifier = ">=2.1,<4" },
 ]
-provides-extras = ["catboost-legacy", "xgboost", "xgboost-cpu", "lightgbm", "xlearner", "xlearner-cpu", "dnn", "pu", "linear-regression", "logistic-regression", "random-forest", "kmeans", "log-reporting", "dev", "data", "kuberay", "postgresql", "clickhouse", "mysql", "doris-flight", "s3", "model-export", "model-export-torch", "hf", "model-export-hf", "training", "tune", "explainability", "identity", "grpc", "graph", "causal", "test-integration"]
+provides-extras = ["catboost-legacy", "xgboost", "xgboost-cpu", "lightgbm", "xlearner", "xlearner-cpu", "dnn", "pu", "linear-regression", "logistic-regression", "random-forest", "realmlp", "kmeans", "log-reporting", "dev", "data", "kuberay", "postgresql", "clickhouse", "mysql", "doris-flight", "s3", "model-export", "model-export-torch", "hf", "model-export-hf", "training", "tune", "explainability", "identity", "grpc", "graph", "causal", "test-integration"]
 
 [package.metadata.requires-dev]
 dev = [
@@ -3121,7 +3207,7 @@ standard = [
     { name = "httptools" },
     { name = "python-dotenv" },
     { name = "pyyaml" },
-    { name = "uvloop", marker = "platform_python_implementation != 'PyPy' or (extra == 'extra-7-tributo-xgboost' and extra == 'extra-7-tributo-xgboost-cpu') or (extra == 'extra-7-tributo-xgboost' and extra == 'extra-7-tributo-xlearner-cpu') or (extra == 'extra-7-tributo-xgboost-cpu' and extra == 'extra-7-tributo-xlearner') or (extra == 'extra-7-tributo-xlearner' and extra == 'extra-7-tributo-xlearner-cpu')" },
+    { name = "uvloop", marker = "platform_python_implementation != 'PyPy'" },
     { name = "watchfiles" },
     { name = "websockets" },
 ]

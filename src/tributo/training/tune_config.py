@@ -10,16 +10,26 @@ naming conflicts with Ray's ray.tune.TuneConfig.
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SerializerFunctionWrapHandler,
+    field_validator,
+    model_serializer,
+    model_validator,
+)
 
+from tributo._common.ray_options import native_options
 from tributo.util.annotations import PublicAPI
 
 if TYPE_CHECKING:
     from ray.tune.schedulers import TrialScheduler
 
-    from tributo.algorithms.api import DistributedAlgorithmDescriptor
+    from tributo.algorithms.api import DistributedAlgorithmDescriptor, ExecutionRequest
 
 
 @PublicAPI(stability="alpha")
@@ -29,12 +39,25 @@ class TrainingTuningConfig(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
 
     enabled: bool = False
+    scheduler: Literal["fifo", "asha", "hyperband"] = "fifo"
+    search_alg: Literal["random", "bayesopt"] = "random"
+    progress_attr: str | None = None
+    scheduler_max_t: int | None = Field(default=None, ge=1)
     search_space: dict[str, Any] = Field(default_factory=dict)
     metric: str | None = Field(default=None, min_length=1)
     mode: Literal["min", "max"] | None = None
     num_samples: int = Field(default=1, ge=1)
     max_concurrent_trials: int | None = Field(default=None, ge=1)
     time_budget_s: float | None = Field(default=None, gt=0)
+
+    @model_serializer(mode="wrap")
+    def _serialize(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        """Preserve existing execution JSON when constructor settings are omitted."""
+        payload: dict[str, Any] = handler(self)
+        for name in ("scheduler", "search_alg", "progress_attr", "scheduler_max_t"):
+            if name not in self.model_fields_set:
+                payload.pop(name, None)
+        return payload
 
     @model_validator(mode="after")
     def validate_search_space(self) -> TrainingTuningConfig:
@@ -136,6 +159,8 @@ def build_portable_scheduler(
     descriptor: DistributedAlgorithmDescriptor,
     effective_config: Mapping[str, Any],
     search_paths: frozenset[str],
+    *,
+    options: Mapping[str, Any] | None = None,
 ) -> TrialScheduler:
     """Build a scheduler only when the objective is available at its required cadence."""
     from ray.tune.schedulers import ASHAScheduler
@@ -146,7 +171,10 @@ def build_portable_scheduler(
     if config.scheduler != "asha":
         if config.scheduler_max_t is not None:
             raise JobConfigurationError("scheduler_max_t requires ASHA")
-        return _SCHEDULER_MAP[config.scheduler]()
+        constructor = _SCHEDULER_MAP[config.scheduler]
+        return constructor(
+            **native_options("tune.scheduler", options or {}, owned=("metric", "mode"))
+        )
     progress_attr = config.progress_attr
     if progress_attr is None:
         raise JobConfigurationError("ASHA requires a progress attribute")
@@ -177,7 +205,46 @@ def build_portable_scheduler(
             "ASHA search cannot vary settings that control reporting"
         )
     return ASHAScheduler(
-        time_attr=progress_attr,
-        max_t=config.scheduler_max_t or reporting.max_steps,
-        stop_last_trials=False,
+        **native_options(
+            "tune.scheduler",
+            options or {},
+            {
+                "time_attr": progress_attr,
+                **(
+                    {"max_t": config.scheduler_max_t}
+                    if config.scheduler_max_t is not None
+                    else {}
+                ),
+                "stop_last_trials": False,
+            },
+            defaults={"max_t": reporting.max_steps},
+            owned=("metric", "mode"),
+        )
     )
+
+
+def build_tune_components(
+    request: ExecutionRequest,
+    config: TuneSearchConfig,
+    descriptor: DistributedAlgorithmDescriptor,
+    effective_config: Mapping[str, Any],
+    search_paths: frozenset[str],
+) -> tuple[ExecutionRequest, TrialScheduler, Any]:
+    """Bind selected constructors once. Leave default random search to the runner."""
+    from tributo.training._tune_common import _SEARCH_ALG_MAP
+
+    options = dict(request.ray_options.get("tune", {}))
+    scheduler = build_portable_scheduler(
+        config,
+        descriptor,
+        effective_config,
+        search_paths,
+        options=options.pop("scheduler", {}),
+    )
+    factory = _SEARCH_ALG_MAP[config.search_alg]
+    searcher = None
+    if factory is not None:
+        searcher = factory(config.metric, config.mode, options.pop("search_alg", {}))
+    if options != request.ray_options.get("tune", {}):
+        request = replace(request, ray_options={**request.ray_options, "tune": options})
+    return request, scheduler, searcher

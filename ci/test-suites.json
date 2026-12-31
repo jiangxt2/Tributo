@@ -141,6 +141,7 @@
       "entrypoint": ["python", "-m", "pytest"],
       "args": [
         "tests/test_ci_test_plan.py",
+        "tests/test_ray_option_routing.py",
         "-o",
         "addopts=",
         "--strict-markers",
@@ -148,7 +149,7 @@
         "--tb=short"
       ],
       "extras": ["dev"],
-      "test_paths": ["tests/test_ci_test_plan.py"],
+      "test_paths": ["tests/test_ci_test_plan.py", "tests/test_ray_option_routing.py"],
       "trigger_domains": [],
       "trigger_paths": [],
       "requires": [],
@@ -166,9 +167,9 @@
       "workflow": "unit",
       "owns_tests": true,
       "entrypoint": ["python", "-m", "pytest"],
-      "args": ["tests/test_ray_compatibility.py", "tests/algorithms/test_ray_data_config.py", "tests/algorithms/test_ray_train_v2_baseline.py", "-o", "addopts=", "-m", "not manual_it and not quarantine", "-q", "--tb=short"],
+      "args": ["tests/test_ray_options.py", "tests/test_ray_compatibility.py", "tests/algorithms/test_ray_data_config.py", "tests/algorithms/test_ray_train_v2_baseline.py", "-o", "addopts=", "-m", "not manual_it and not quarantine", "-q", "--tb=short"],
       "extras": ["dev"],
-      "test_paths": ["tests/test_ray_compatibility.py"],
+      "test_paths": ["tests/test_ray_compatibility.py", "tests/test_ray_options.py"],
       "trigger_domains": [],
       "trigger_paths": [],
       "requires": [],
@@ -176,7 +177,7 @@
       "ci_allowed": true,
       "forbid_skips": true,
       "log_contract": "pytest terminal output",
-      "rationale": "Checks Ray APIs, bindings, Train dataset assignment, and Train V2 contracts without starting a Ray runtime."
+      "rationale": "Checks Ray APIs, binding and Train contracts, and bounded local Data and Serve option delivery."
     },
     {
       "id": "unit",

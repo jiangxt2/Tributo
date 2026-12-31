@@ -12,6 +12,7 @@ import ray
 from ray.tune import RunConfig, TuneConfig
 
 from tributo._common.immutable import deep_thaw
+from tributo._common.ray_options import check_tune_budget
 from tributo.algorithms.api import (
     AlgorithmOperation,
     ExecutionProfile,
@@ -35,6 +36,7 @@ from tributo.training.portable_tune import (
     select_completed_trial,
 )
 from tributo.training.registry import _registry
+from tributo.training.tune_config import TuneSearchConfig, build_tune_components
 from tributo.training.tune_space import parse_search_space_mapping, to_ray_param_space
 
 
@@ -49,6 +51,7 @@ def tune_training_request(
     """Run fit-only trials and retain the original runtime for formal training."""
     tuning = request.tuning
     assert tuning is not None and tuning.enabled
+    check_tune_budget(request.ray_options, tuning.model_dump(exclude_unset=True))
     algorithm = request.algorithm_request
     if (
         algorithm.operation is not AlgorithmOperation.FIT
@@ -106,6 +109,19 @@ def tune_training_request(
         tuning.mode,
         search_paths=space,
     )
+    config = deep_thaw(descriptor.registration.spec.default_config)
+    config.update(deep_thaw(algorithm.algorithm_config))
+    component_config = TuneSearchConfig(
+        metric=metric,
+        mode=mode,
+        scheduler=tuning.scheduler,
+        search_alg=tuning.search_alg,
+        progress_attr=tuning.progress_attr,
+        scheduler_max_t=tuning.scheduler_max_t,
+    )
+    trial_request, scheduler, searcher = build_tune_components(
+        trial_request, component_config, descriptor, config, frozenset(space)
+    )
     resolution = resolution_context or InputResolutionContext()
     runner = PortableTuneRunner(
         descriptor,
@@ -113,6 +129,8 @@ def tune_training_request(
         TuneConfig(
             metric=metric,
             mode=mode,
+            scheduler=scheduler,
+            search_alg=searcher,
             num_samples=tuning.num_samples,
             max_concurrent_trials=tuning.max_concurrent_trials,
             time_budget_s=tuning.time_budget_s,
@@ -133,10 +151,9 @@ def tune_training_request(
                 if key in references
             },
         ),
+        progress_attr=tuning.progress_attr,
         report_completion=True,
     )
-    config = deep_thaw(descriptor.registration.spec.default_config)
-    config.update(deep_thaw(algorithm.algorithm_config))
     ray_config = config.get("ray")
     storage = (
         ray_config.get("storage_path") if isinstance(ray_config, Mapping) else None
@@ -148,7 +165,14 @@ def tune_training_request(
         if isinstance(storage, str) and storage
         else None,
     )
-    with runtime_manager.open(request.profile) as session:
+    with runtime_manager.open(
+        request.profile,
+        **(
+            {"init_options": request.ray_options["init"]}
+            if request.ray_options.get("init")
+            else {}
+        ),
+    ) as session:
         if request.profile is ExecutionProfile.LOCAL:
             required_cpus = 1 + base_plan.runtime.num_cpus * request.worker_count
             if required_cpus > session.cluster_resources.get("CPU", 0):
@@ -190,6 +214,11 @@ def tune_training_request(
             ) from exc
         selected = replace(
             request,
+            ray_options={
+                k: v
+                for k, v in request.ray_options.items()
+                if k not in {"tune", "init"}
+            },
             tuning=None,
             algorithm_request=replace(
                 algorithm,

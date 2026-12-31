@@ -15,6 +15,62 @@ for the training dataset. To consume the winning parameters of an independent
 search, pass `--best-params` to `tributo algo run`.
 See [Tune hyperparameters](tuning.md#run-and-export-a-search-from-the-cli).
 
+## Configure native Ray calls
+
+Put `ray_options` beside `worker_count` in the algorithm execution JSON.
+The SDK and `tributo algo run --config` use the same scopes. For an XGBoost
+training job with tuning enabled, the following fragment selects a worker
+placement strategy and sets the number of batches to load in advance.
+
+```json
+{
+  "ray_options": {
+    "train": {
+      "scaling_config": {"placement_strategy": "PACK"},
+      "iter_batches": {"prefetch_batches": 2}
+    },
+    "tune": {"tune_config": {"reuse_actors": false}}
+  }
+}
+```
+
+Use `train.run_config` for Train settings and `tune.run_config` for the
+search controller. The controller options are removed before trial and
+final training. Configure only the scopes used by the selected runtime.
+Worker count and resources must agree with the execution request.
+For task-based algorithms, address a role such as `tasks.compute` or
+`tasks.merge` for iterative optimization. Use `init` only when Tributo
+initializes Ray. For a Ray Jobs target, `jobs.client` and `jobs.submit_job`
+are consumed by the submitting CLI. They do not become model parameters.
+
+For example, pass
+`--ray-options '{"jobs":{"client":{"verify":true},"submit_job":{"entrypoint_num_cpus":1}}}'`
+to `tributo submit`, `infer` or `explain` with a Ray Jobs endpoint.
+The SDK accepts the same object as `ray_options` on `submit_ray_job`,
+`submit_training_job` and `submit_explainability_job`. Existing flat
+submission settings still work on these three functions. Status, logs
+and stop commands accept only `jobs.client`.
+
+For `x_learner`, set `ray_options.x_learner.pseudo.batch_size` to control
+batch size for pseudo labels in each fold and in final training. The
+other batch roles are `validate`, `label`, `score`, `tie_breaker` and
+`scan`. Use `filter`, `fold_filter`, `random_shuffle`, `sort` and
+`actor_pool` for the corresponding Ray Data calls. Tributo controls the
+group conditions, shuffle seeds and sort order. The final scan uses one
+actor in order with retries disabled.
+
+Set `ray_options` on the preprocessing specification to configure the
+surrounding Ray Data operations. For example,
+`{"map_batches": {"batch_size": 256}}` controls the transformation batch
+size. Ray preprocessing steps keep their constructor `args` and `kwargs`.
+Use `layout` for the output width check and `bind` for vector expansion.
+For fitted tabular features, use `fit_map_batches`, `groupby` and `aggregate`
+during fitting. Only `map_batches` options follow the fitted state into
+replay. Tributo controls the functions, batch format and grouping keys.
+
+See [native data options](../data/index.md#pass-native-ray-data-options)
+for the options on each input source.
+
 ## Train RealMLP
 
 Install the `realmlp` extra on the driver and workers. This CPU baseline
