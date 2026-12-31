@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from math import isfinite
-from typing import Any
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from tributo.algorithms.api.errors import AlgorithmConfigurationError
 from tributo.algorithms.builtin._worker_coverage import validate_fit_coverage
@@ -200,6 +202,61 @@ class TabularInputValidator:
         label = train.get("label_name")
         if not isinstance(label, str) or not label:
             raise ValueError("classical training requires a label")
+        return value
+
+
+REALMLP_MAX_ROWS = 10_000
+REALMLP_MAX_FEATURES = 64
+REALMLP_MAX_CLASSES = 64
+
+
+class _RealMLPOutput(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    bundle_uri: str = Field(min_length=1)
+    storage_profile: str | None = None
+
+
+class RealMLPConfig(BaseModel):
+    """Options for one bounded CPU fit with PyTabKit's internal validation split."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    task: Literal["classification", "regression"] = "classification"
+    seed: int = Field(default=42, ge=0, le=2**31 - 1)
+    n_epochs: int = Field(default=256, ge=1, le=256)
+    output: _RealMLPOutput
+
+
+class RealMLPConfigValidator:
+    config_model = RealMLPConfig
+    api_version = 1
+    schema_digest = "6" * 64
+
+    def validate(self, value: Mapping[str, Any]) -> Mapping[str, Any]:
+        try:
+            return self.config_model.model_validate(value).model_dump(exclude_none=True)
+        except ValidationError as exc:
+            issue = exc.errors(include_input=False, include_url=False)[0]
+            path = ".".join(map(str, issue["loc"]))
+            raise AlgorithmConfigurationError(
+                f"Invalid RealMLP {path}: {issue['msg']}"
+            ) from None
+
+
+class RealMLPInputValidator(TabularInputValidator):
+    schema_digest = "7" * 64
+
+    def validate(self, value: Mapping[str, Any]) -> Mapping[str, Any]:
+        super().validate(value)
+        bindings = value["bindings"]
+        if len(bindings) != 1 or bindings[0].get("sample_weight_name"):
+            raise AlgorithmConfigurationError(
+                "RealMLP requires only an unweighted train input"
+            )
+        features = bindings[0]["feature_names"]
+        if not 1 <= len(features) <= REALMLP_MAX_FEATURES:
+            raise AlgorithmConfigurationError(
+                f"RealMLP requires 1 to {REALMLP_MAX_FEATURES} features, got {len(features)}"
+            )
         return value
 
 

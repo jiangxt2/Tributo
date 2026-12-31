@@ -22,10 +22,14 @@ from tributo.algorithms.api import (
     WorkerRange,
     WorkerResources,
 )
-from tributo.algorithms.builtin.classical.contracts import validate_max_iter
+from tributo.algorithms.builtin.classical.contracts import (
+    REALMLP_MAX_ROWS,
+    validate_max_iter,
+)
 from tributo.training.algorithm_spec import (
     AlgorithmSpec,
     Capability,
+    DataLoadingMode,
     ProblemType,
     TuneIntermediateReporting,
     TuneObjective,
@@ -151,6 +155,75 @@ _ENVIRONMENT = EnvironmentSpec(
 _PROFILES = (ExecutionProfile.LOCAL, ExecutionProfile.CLUSTER)
 _RESOURCES = WorkerResources(num_cpus=1)
 _EXPORTER = "tributo.algorithms.builtin.classical.exporter:export_sklearn_model"
+
+_REALMLP_CONFIG = "tributo.official.realmlp.config.v1"
+_REALMLP_INPUT = "tributo.official.realmlp.numeric.v1"
+_REALMLP_OUTPUT = "tributo.official.realmlp.onnx.v1"
+
+REALMLP_DESCRIPTOR = AlgorithmBuilder.from_joblib_estimator_recipe(
+    spec=AlgorithmSpec(
+        name="realmlp",
+        trainer_cls=None,
+        version="1.0.0",
+        supported_tasks=("fit",),
+        operations=("fit",),
+        extras_group="realmlp",
+        data_loading=DataLoadingMode.CANONICAL_TRAINER,
+        problem_types=(
+            ProblemType.BINARY_CLASSIFICATION,
+            ProblemType.MULTI_CLASS_CLASSIFICATION,
+            ProblemType.REGRESSION,
+        ),
+        capabilities=(Capability.EXPORTABLE,),
+        learning_paradigm="supervised",
+        model_family="neural_network",
+        data_modalities=("tabular",),
+        data_modality=("tabular",),
+        lifecycle_kind="batch_fit",
+        allowed_execution_modes=(ExecutionMode.JOBLIB_ESTIMATOR.value,),
+        config_contract_ref=_REALMLP_CONFIG,
+        input_contract_ref=_REALMLP_INPUT,
+        output_contract_ref=_REALMLP_OUTPUT,
+    ),
+    implementation_id="tributo.official.realmlp",
+    implementation_version="1.0.0",
+    recipe="tributo.algorithms.builtin.classical.realmlp:RealMLPRecipe",
+    environment=EnvironmentSpec(
+        environment_id="tributo.official.realmlp.v1",
+        dependencies=(
+            "pytabkit==1.8.0",
+            "torch>=2.5",
+            "onnx>=1.16",
+            "onnxscript>=0.1",
+            "onnxruntime>=1.20",
+            "scikit-learn>=1.4,<2",
+            f"tributo=={_VERSION}",
+        ),
+    ),
+    allowed_config_keys=None,
+    supported_worker_range=WorkerRange(1, 1),
+    supported_execution_profiles=_PROFILES,
+    resources_per_worker=_RESOURCES,
+    package_name=_PACKAGE,
+    package_version=_VERSION,
+    tributo_version_spec=_COMPATIBILITY,
+    policy=JoblibEstimatorPolicy(
+        n_jobs_parameter="n_threads", max_materialized_rows=REALMLP_MAX_ROWS
+    ),
+    exporter="tributo.algorithms.builtin.classical.realmlp:export_realmlp",
+    flavor_id="onnx-runtime-v1",
+    contract_bindings=ContractBindingSet(
+        config=_binding(_REALMLP_CONFIG, "6", "RealMLPConfigValidator"),
+        input=_binding(_REALMLP_INPUT, "7", "RealMLPInputValidator"),
+        output=_binding(_REALMLP_OUTPUT, "3", "SklearnOutputValidator"),
+        coverage=_binding(
+            "tributo.official.distributed.coverage.v1",
+            "4",
+            "DistributedCoverageValidator",
+        ),
+    ),
+    is_default=True,
+)
 
 RANDOM_FOREST_JOBLIB_DESCRIPTOR = AlgorithmBuilder.from_joblib_estimator_recipe(
     spec=_spec(
@@ -296,4 +369,5 @@ __all__ = [
     "LOGISTIC_REGRESSION_DESCRIPTOR",
     "RANDOM_FOREST_JOBLIB_DESCRIPTOR",
     "RANDOM_FOREST_NATIVE_DESCRIPTOR",
+    "REALMLP_DESCRIPTOR",
 ]

@@ -1060,6 +1060,26 @@
       "rationale": "Manual GitHub Actions dispatch for the native XGBoost Ray Jobs subset of the explainability cluster suite."
     },
     {
+      "id": "realmlp-local-ray",
+      "owner": "training",
+      "domain": "algorithms",
+      "tier": "manual_external",
+      "workflow": "external",
+      "owns_tests": true,
+      "entrypoint": ["python", "-m", "pytest"],
+      "args": ["tests/algorithms/builtin/test_realmlp.py", "tests/integration/test_realmlp_local.py", "-o", "addopts=", "-m", "manual_it", "-v"],
+      "extras": ["realmlp"],
+      "test_paths": ["tests/algorithms/builtin/test_realmlp.py", "tests/integration/test_realmlp_local.py"],
+      "trigger_domains": [],
+      "trigger_paths": ["src/tributo/algorithms/builtin/classical/realmlp.py", "scripts/probe_realmlp.py", "tests/algorithms/builtin/test_realmlp.py", "tests/integration/test_realmlp_local.py"],
+      "requires": ["isolated_ray_runtime"],
+      "budget_seconds": 1200,
+      "ci_allowed": false,
+      "forbid_skips": true,
+      "log_contract": "Record pytest output and the fitted-model numerical comparisons.",
+      "rationale": "Runs the optional PyTabKit CPU stack with local Ray and ONNX Runtime."
+    },
+    {
       "id": "algorithm-runtime-local-ray",
       "owner": "training",
       "domain": "algorithms",

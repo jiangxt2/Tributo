@@ -1224,7 +1224,17 @@ class DistributionSpec:
                 "allow_single_worker_fit_only must be a boolean"
             )
         maximum = self.supported_worker_range.maximum
-        if maximum is not None and self.distributed_min_workers > maximum:
+        # A single-worker estimator never crosses the distributed threshold.
+        single_estimator = (
+            strategy is DistributionStrategy.RAY_JOBLIB_ESTIMATOR
+            and maximum == 1
+            and self.distributed_min_workers == 2
+        )
+        if (
+            maximum is not None
+            and self.distributed_min_workers > maximum
+            and not single_estimator
+        ):
             raise AlgorithmConfigurationError(
                 "distributed_min_workers must be inside supported_worker_range"
             )

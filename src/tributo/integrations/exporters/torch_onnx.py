@@ -429,12 +429,15 @@ def _resolve_input_names(source: ExportSource) -> list[str]:
 
 
 def _resolve_output_names(source: ExportSource) -> list[str]:
-    """Use the declared tensor names for fitted-preprocessing Bundles."""
+    """Use explicitly requested tensor names while preserving legacy defaults."""
     if (
         source.fitted_preprocessing is not None
-        and source.checkpoint_contract is not None
-    ):
-        return [field.name for field in source.checkpoint_contract.output_schema]
+        or source.feature_schema.get("output_names")
+    ) and source.checkpoint_contract is not None:
+        names = [field.name for field in source.checkpoint_contract.output_schema]
+        if list(source.feature_schema.get("output_names", names)) != names:
+            raise ValueError("output_names must match the checkpoint output schema")
+        return names
     return ["output"]
 
 

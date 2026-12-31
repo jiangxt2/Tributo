@@ -7,6 +7,7 @@ to install the runtime dependencies for the algorithm you want to run.
 | --- | --- | --- |
 | XGBoost | `xgboost-cpu` on Linux or `xgboost` on macOS | [XGBoost training](../how-to/training.md#train-xgboost) |
 | DNN | `dnn` | [DNN training](../how-to/training.md#train-a-tabular-dnn) |
+| RealMLP | `realmlp` | [Single-worker CPU training](../how-to/training.md#train-realmlp) |
 | Positive-unlabeled learning | `pu` | [PU training](../how-to/pu-learning.md) |
 | X-Learner | `xlearner-cpu` on Linux or `xlearner` on macOS | [X-Learner training](../how-to/x-learner.md) |
 
@@ -26,7 +27,7 @@ validation evidence and support boundaries.
 an algorithm configuration against the executable contract of the default fit
 implementation. It accepts the `algorithm_config` object by itself.
 `tributo algo config-schema <name>` prints JSON Schema when the algorithm
-declares a `config_model`. Executable configuration validation can work
+or its default fit validator declares a `config_model`. Executable configuration validation can work
 without a JSON Schema.
 
 ## Upgrade an earlier algorithm deployment
