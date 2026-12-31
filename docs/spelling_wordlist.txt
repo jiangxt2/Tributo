@@ -357,6 +357,8 @@ gcm
 graphsage
 pc
 pretrain
+pretrained
+Pretrained
 pyg
 recommender
 recsys
@@ -381,6 +383,7 @@ installable
 serializable
 kmeans
 lightgbm
+tabicl
 Dockerfile
 hostname
 prerelease

@@ -482,7 +482,8 @@ class IngestionInputRuntimeAdapter:
         handle = lease.handle
         distribution = plan.distribution_spec
         if (
-            distribution is not None
+            plan.runtime.topology is RuntimeTopology.RAY_JOBLIB_ESTIMATOR
+            and distribution is not None
             and isinstance(distribution.policy, JoblibEstimatorPolicy)
             and distribution.supported_worker_range.maximum == 1
         ):

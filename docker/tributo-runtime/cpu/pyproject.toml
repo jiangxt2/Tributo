@@ -47,6 +47,7 @@ xgboost-cpu = ["tributo[model-export]", "onnxmltools>=1.13", "scikit-learn>=1.4,
 lightgbm = ["tributo[model-export]", "lightgbm>=4.5,<5", "onnxmltools>=1.13", "scikit-learn>=1.4,<2"]
 xlearner = ["tributo[xgboost]", "numpy>=2,<3"]
 xlearner-cpu = ["tributo[xgboost-cpu]", "numpy>=2,<3"]
+tabicl = ["tabicl==2.2.1", "numpy>=2,<3", "scikit-learn>=1.4,<2"]
 dnn = ["tributo[model-export-torch]"]
 pu = ["tributo[model-export-torch]"]
 linear-regression = ["numpy>=2,<3", "onnx>=1.16", "scikit-learn>=1.4,<2", "scipy>=1.12,<2", "skl2onnx>=1.17"]
@@ -162,6 +163,7 @@ tributo = "tributo.cli:main"
 [project.entry-points."tributo.write_bindings"]
 
 [project.entry-points."tributo.algorithms"]
+"tabicl.joblib" = "tributo.algorithms.builtin.tabicl.descriptor:TABICL_DESCRIPTOR"
 "dnn" = "tributo.algorithms.builtin.tabular_torch.descriptor:DNN_DESCRIPTOR"
 "dnn.regression" = "tributo.algorithms.builtin.tabular_torch.descriptor:DNN_REGRESSION_DESCRIPTOR"
 "kmeans.iterative" = "tributo.algorithms.builtin.classical.kmeans_descriptor:KMEANS_DESCRIPTOR"
@@ -175,6 +177,7 @@ tributo = "tributo.cli:main"
 "xgboost.framework_native" = "tributo.algorithms.builtin.xgboost.descriptor:XGBOOST_DESCRIPTOR"
 
 [project.entry-points."tributo.exporters"]
+"tabicl-native-v1" = "tributo.algorithms.builtin.tabicl.bundle:TabICLExporter"
 "official-x-learner-onnx-v1" = "tributo.algorithms.builtin.xlearner.exporter:XLearnerONNXExporter"
 "official-x-learner-report-v1" = "tributo.algorithms.builtin.xlearner.exporter:XLearnerReportExporter"
 "official-x-learner-v1" = "tributo.algorithms.builtin.xlearner.exporter:XLearnerExporter"
@@ -195,6 +198,7 @@ hf-v1 = "tributo.integrations.sources.huggingface:HuggingFaceSourceProvider"
 onnx-runtime-v1 = "tributo.integrations.validators.onnx_runtime:ONNXRuntimeValidator"
 
 [project.entry-points."tributo.model_flavors"]
+"tabicl-native-v1" = "tributo.algorithms.builtin.tabicl.bundle:TabICLFlavor"
 "catboost-native-v1" = "tributo.integrations.flavors.catboost_legacy:CatBoostNativeFlavor"
 "official-x-learner-v1" = "tributo.algorithms.builtin.xlearner.flavor:XLearnerFlavor"
 "official-xgboost-native-v1" = "tributo.algorithms.builtin.xgboost.native:OfficialXGBoostNativeFlavor"

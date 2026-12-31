@@ -20,7 +20,10 @@ def test_builtin_fit_worker_policy(entry: EntryPoint) -> None:
     requires_distributed_fit = registration.spec.name in {"dnn", "pu"}
     assert spec.supports(ExecutionProfile.LOCAL, 1) is not requires_distributed_fit
     assert spec.supports(ExecutionProfile.CLUSTER, 1) is not requires_distributed_fit
-    assert spec.supports(ExecutionProfile.CLUSTER, 2)
+    if entry.name == "tabicl.joblib":
+        assert not spec.supports(ExecutionProfile.CLUSTER, 2)
+    else:
+        assert spec.supports(ExecutionProfile.CLUSTER, 2)
     assert spec.distributed_min_workers == 2
 
     receipt: dict[str, object] = {
