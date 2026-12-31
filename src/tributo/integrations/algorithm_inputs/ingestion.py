@@ -11,12 +11,14 @@ from tributo.algorithms.api import (
     AlgorithmConfigurationError,
     AlgorithmInputError,
     InputBinding,
+    JoblibEstimatorPolicy,
     ResolvedAlgorithmPlan,
     ResolvedInputDescriptor,
     ResultPolicy,
     RuntimeTopology,
     canonical_digest,
 )
+from tributo.algorithms.api.errors import ContextLimitError
 from tributo.algorithms.input.tabular import InMemoryTabularInputView
 from tributo.algorithms.spi import (
     InputExecutionContext,
@@ -135,6 +137,12 @@ class _IngestionOpenResultDelegate:
 
     def cancel(self) -> None:
         self._result.cancel()
+
+
+@dataclass(frozen=True)
+class _BoundedContext:
+    handle: RayDataHandle
+    max_rows: int
 
 
 @dataclass(frozen=True)
@@ -474,6 +482,24 @@ class IngestionInputRuntimeAdapter:
         handle = lease.handle
         distribution = plan.distribution_spec
         if (
+            distribution is not None
+            and isinstance(distribution.policy, JoblibEstimatorPolicy)
+            and distribution.supported_worker_range.maximum == 1
+        ):
+            limit = distribution.policy.max_materialized_rows
+            return RuntimeInputBinding(
+                WorkerInputPayload(
+                    input_name=binding.name,
+                    binding=binding,
+                    value=_BoundedContext(
+                        handle,
+                        min(
+                            limit, plan.algorithm_config.get("max_context_rows", limit)
+                        ),
+                    ),
+                )
+            )
+        if (
             plan.runtime.topology is RuntimeTopology.RAY_PARALLEL_ENSEMBLE
             and distribution is not None
             and distribution.result_policy is ResultPolicy.FIT_ONLY
@@ -642,6 +668,46 @@ def _bounded_ray_dataset(handle: RayDataHandle, binding: InputBinding) -> Datase
     )
 
 
+def _prepare_context(
+    payload: WorkerInputPayload, context: _BoundedContext
+) -> PreparedInput:
+    import pyarrow as pa
+
+    from tributo.training.resource import BoundedCollector, ResourceBudget
+
+    names = _required_columns(payload.binding)
+    dataset = context.handle.dataset.select_columns(list(names)).limit(
+        context.max_rows + 1
+    )
+    collector = BoundedCollector(
+        ResourceBudget(
+            max_batch_bytes=1024**2, max_worker_materialization_bytes=16 * 1024**2
+        ),
+        algorithm="context",
+        split=payload.input_name,
+        max_rows=context.max_rows,
+    )
+    columns: dict[str, list[object]] = {name: [] for name in names}
+    for batch in dataset.iter_batches(
+        batch_format="pyarrow", batch_size=512, prefetch_batches=0
+    ):
+        if not isinstance(batch, pa.Table):
+            raise AlgorithmInputError("Expected an Arrow table for bounded context")
+        if collector.rows_seen + batch.num_rows > context.max_rows:
+            raise ContextLimitError("rows", context.max_rows)
+        collector.add(batch)
+        for name in names:
+            column = batch[name]
+            if column.null_count or not (
+                pa.types.is_integer(column.type) or pa.types.is_floating(column.type)
+            ):
+                raise AlgorithmInputError(
+                    "Context columns must be non-null numeric scalars"
+                )
+            columns[name].extend(column.to_pylist())
+    return _prepared_view(payload, columns)
+
+
 @DeveloperAPI
 def prepare_ray_data_input(
     payload: WorkerInputPayload | WorkerInputPayloadSet,
@@ -649,6 +715,8 @@ def prepare_ray_data_input(
     """Materialize required columns from a Ray Dataset inside the Worker."""
     if isinstance(payload, WorkerInputPayloadSet):
         return _prepare_role_payloads(payload, prepare_ray_data_input)
+    if isinstance(payload.value, _BoundedContext):
+        return _prepare_context(payload, payload.value)
     batches: Any
     if isinstance(payload.value, RayDataHandle):
         batches = _bounded_ray_dataset(payload.value, payload.binding)

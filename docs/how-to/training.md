@@ -317,3 +317,128 @@ does not start or require an S3 service.
 - [Train an uplift model with treatment and outcome columns](x-learner.md).
 - [Tune hyperparameters](tuning.md) for a compatible algorithm.
 - [Run the full case on Ray Jobs or KubeRay](../examples/end-to-end.md).
+
+## Prepare a TabICLv2 context
+
+Install `tributo[tabicl]` on the driver and workers. Use the same Python
+environment for preparation and scoring. The adapter uses TabICL 2.2.1 on CPU.
+Provision the required file from the
+[pinned checkpoint revision](https://huggingface.co/jingang/TabICL/tree/4dcd344ece2c00be9e831fdd35bed57b5ad83e19)
+in a read-only directory. Set `TRIBUTO_TABICL_DIR` to the same absolute
+directory on every worker before starting Ray. Tributo checks the file
+length and SHA-256 before loading. Missing files fail locally.
+
+| Task | File | SHA-256 |
+| --- | --- | --- |
+| Binary and multiclass | `tabicl-classifier-v2-20260212.ckpt` | `bdc7dbd5e4ff21f8f0456fcf90c6b7cdf72dbea960f2d05b19bec19f9b3d4ed0` |
+| Single-target regression | `tabicl-regressor-v2-20260212.ckpt` | `0db9cb538f114e79026bf08f45f41ad8dd7ad2de2aaca9a5ca8cd3bd9748ae7a` |
+
+Use one representative, labeled Parquet sample with finite numeric features
+and a separate target. Classification requires at least two integer classes.
+Choose `task` as `classification` (default) or `regression`. Use exactly one
+fit worker. The estimator prepares context without updating pretrained weights.
+
+| Setting | Maximum rows | Maximum features | Estimators |
+| --- | ---: | ---: | ---: |
+| Default, `kv_cache=false` | 1,024 | 16 | 1–2 |
+| `kv_cache=true` | 128 | 8 | 1–2 |
+
+The default is two estimators and `random_state=42`. Set `max_context_rows`
+to a smaller positive limit if needed. Excess rows fail without sampling.
+With more than ten classes, disable caching. Fitted state must fit in 64 MiB.
+Keep the Bundle and any temporary copies under the same access and retention
+controls as the training data. The Bundle includes a pickle with labeled
+context and optionally derived cache tensors. Pretrained weights stay external.
+
+Save the following as `fit.json`, replacing the paths with absolute paths.
+
+```json
+{
+  "algorithm": "tabicl",
+  "profile": "local",
+  "worker_count": 1,
+  "input": {
+    "ingestion": {"engine": "ray", "source": {"type": "parquet", "path": "/data/context.parquet"}},
+    "features": ["x0", "x1"],
+    "label": "target"
+  },
+  "algorithm_config": {
+    "task": "classification",
+    "output": {"bundle_uri": "/data/bundles"}
+  }
+}
+```
+
+Run `tributo algo run --config fit.json`. Obtain `outputs.bundle_uri` and
+`outputs.manifest_sha256` from the trusted job receipt. Use them in
+`infer.json` below. Loading pickle can execute arbitrary code. Only enable
+`unsafe` for a Bundle from a trusted producer. A digest supplied alongside
+an untrusted model cannot establish trust.
+
+```json
+{
+  "model": {
+    "kind": "bundle",
+    "uri": "<bundle_uri>",
+    "expected_manifest_sha256": "<manifest_sha256>",
+    "unsafe": true
+  },
+  "input": {"engine": "ray", "source": {"type": "parquet", "path": "/data/held-out.parquet"}},
+  "input_binding": {
+    "tensors": [{"tensor_name": "float_input", "columns": ["x0", "x1"], "dtype": "float32"}],
+    "passthrough_columns": ["id"]
+  },
+  "output_binding": {
+    "tensors": [
+      {"tensor_name": "label", "column": "label", "semantic": "label"},
+      {"tensor_name": "probabilities", "column": "probabilities", "semantic": "probability"}
+    ]
+  },
+  "execution": {"batch_size": 64, "concurrency": 1},
+  "result_sink": {"sink_id": "parquet-v1", "uri": "/data/predictions"}
+}
+```
+
+Run `tributo infer --master local --config infer.json --json` in a fresh
+process. Preserve feature order. Each actor restores the full context once
+and processes multiple batches. Use a unique ID to align output rows.
+Probabilities follow the estimator's `classes_` order in `context.json`;
+for binary data, the second column corresponds to the larger class label.
+For regression replace both output bindings with one binding using tensor
+`prediction`, column `score`, and semantic `score`.
+
+The SDK consumes the same files. Run each block in its own process.
+
+```python
+from pathlib import Path
+from tributo.algorithms.composition import build_algorithm_dispatcher
+from tributo.config import AlgorithmExecutionConfig
+from tributo.integrations.algorithm_inputs.execution_config import algorithm_execution_inputs
+
+config = AlgorithmExecutionConfig.model_validate_json(Path("fit.json").read_text())
+request, inputs, resolution = algorithm_execution_inputs(config)
+run = build_algorithm_dispatcher().execute(request, inputs, resolution_context=resolution)
+print(run.execution.outputs)
+```
+
+```python
+from pathlib import Path
+import ray
+from tributo.inference import InferenceRequest, run_inference
+
+request = InferenceRequest.model_validate_json(Path("infer.json").read_text())
+with ray.init(num_cpus=2):
+    print(run_inference(request))
+```
+
+Start with one actor and 64 query rows per batch. Account for each resident
+copy of the model, context, optional cache and inference workspace before
+raising concurrency. On a Linux CPU with two estimators and a 128 × 8
+classification context, caching increased serialized size from 21,305 to
+22,061,323 bytes. At 256 query rows per batch, the estimator processed
+about 112 rows/s without caching and 275 rows/s with caching across three
+warm calls. These measurements exclude Ray I/O. At 1,024 × 16, the cached
+state exceeded 64 MiB. Compare labels exactly and probabilities or scores
+with `rtol=1e-5` and `atol=1e-6` against the fitted estimator on the same CPU
+environment. The local integration test is
+`python -m pytest -o addopts= tests/integration/test_tabicl_local.py`.

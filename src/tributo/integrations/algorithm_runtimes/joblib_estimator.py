@@ -24,6 +24,7 @@ from tributo.algorithms.api import (
     WorkerExecutionResult,
     WorkerResources,
 )
+from tributo.algorithms.api.errors import ContextLimitError
 from tributo.algorithms.api.models import FORMAL_DISTRIBUTED_STRATEGY_CONTRACTS
 from tributo.algorithms.spi import (
     FittedModelEvaluator,
@@ -385,6 +386,12 @@ class RayJoblibEstimatorRuntime:
             result = ray.get(_fit_estimator.remote(envelope))
             workers, task_count = _joblib_workers(envelope.plan, result)
         except ray.exceptions.RayError as exc:
+            # Never render the worker traceback or arbitrary input errors in the CLI.
+            if (
+                isinstance(exc, ray.exceptions.RayTaskError)
+                and type(exc.cause) is ContextLimitError
+            ):
+                raise ContextLimitError(*exc.cause.args) from None
             raise AlgorithmExecutionError(
                 f"Ray Joblib estimator execution failed: {type(exc).__name__}"
             ) from exc

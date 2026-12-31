@@ -372,7 +372,8 @@ class BundleModelLoader:
                 (the only allowed implicit default).
             storage_profile: Storage profile name for S3 credentials.
             unsafe: Permit flavors whose security mode is not ``safe``
-                and manifests without a typed signature.
+                and legacy manifests without a typed signature. Strict flavors
+                still require a pinned digest and their declared signatures.
             expected_manifest_sha256: Optional immutable BundleRef digest.
                 Compared with the exact published manifest bytes before role,
                 flavor, dependency, or artifact loading.
@@ -473,6 +474,14 @@ class BundleModelLoader:
                 "code — refusing to load without unsafe=True"
             )
 
+        if capability_entry.strict_manifest and expected_manifest_sha256 is None:
+            raise UnsupportedArtifactFormat(
+                f"Flavor {artifact.flavor_id!r} requires a trusted manifest digest"
+            )
+
+        if capability_entry.strict_manifest:
+            _require_typed_signature(manifest, artifact, unsafe=False, strict=True)
+
         # Dependency pre-check with an install hint.
         dependencies = tuple(
             dict.fromkeys(
@@ -483,7 +492,7 @@ class BundleModelLoader:
         _check_dependencies(artifact.flavor_id, dependencies)
 
         # Signature gate: serveable roles need non-empty typed signatures.
-        if capability_entry.signature_required:
+        if capability_entry.signature_required and not capability_entry.strict_manifest:
             _require_typed_signature(manifest, artifact, unsafe)
 
         if artifact.format not in flavor_cls.supported_formats:
@@ -908,7 +917,11 @@ def _check_dependencies(flavor_id: str, dependencies: tuple[str, ...]) -> None:
 
 
 def _require_typed_signature(
-    manifest: ExportManifest, artifact: LogicalArtifact, unsafe: bool
+    manifest: ExportManifest,
+    artifact: LogicalArtifact,
+    unsafe: bool,
+    *,
+    strict: bool = False,
 ) -> None:
     """Serveable roles require non-empty typed input/output fields.
 
@@ -924,6 +937,10 @@ def _require_typed_signature(
         missing.append("input")
     if not outputs:
         missing.append("output")
+    if strict:
+        raise UnsupportedArtifactFormat(
+            f"Flavor {artifact.flavor_id!r} requires a typed {', '.join(missing)} signature even with unsafe=True"
+        )
     if unsafe:
         logger.warning(
             "Loading bundle without typed signature for artifact %r "

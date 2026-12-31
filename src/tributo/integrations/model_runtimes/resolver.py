@@ -69,6 +69,7 @@ class BundleModelReferenceResolver:
             role=model_reference.role,
             unsafe=model_reference.unsafe,
             capabilities=self._capabilities,
+            expected_manifest_sha256=model_reference.expected_manifest_sha256,
         )
         fitted_files = tuple(
             file
@@ -145,6 +146,7 @@ def _select_artifact(
     role: str,
     unsafe: bool,
     capabilities: CapabilityRegistry,
+    expected_manifest_sha256: str | None,
 ) -> LogicalArtifact:
     artifact_name = manifest.roles.get(role)
     if artifact_name is None:
@@ -181,7 +183,11 @@ def _select_artifact(
             f"Artifact {artifact.name!r} format {artifact.format!r} is not "
             f"declared by flavor {artifact.flavor_id!r}"
         )
-    if capability.signature_required and not unsafe:
+    if capability.strict_manifest and expected_manifest_sha256 is None:
+        raise JobConfigurationError(
+            f"Flavor {artifact.flavor_id!r} requires expected_manifest_sha256 from a trusted source"
+        )
+    if capability.signature_required and (not unsafe or capability.strict_manifest):
         if not manifest.input_signature.input_fields:
             raise UnsupportedArtifactFormat(
                 f"Artifact {artifact.name!r} requires a typed input signature"
