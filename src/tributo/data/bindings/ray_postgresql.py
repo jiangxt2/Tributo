@@ -8,7 +8,7 @@ from typing import Any
 
 import pyarrow as pa
 
-from tributo._common.cpu_io import io_read_options
+from tributo._common.ray_options import native_options
 from tributo.data.bindings._postgresql import (
     PsycopgConnectionFactory,
     compile_table_query,
@@ -42,6 +42,7 @@ class RayPostgreSqlBinding:
     """Compile structured PostgreSQL reads into native Ray Data plans."""
 
     supports_cpu_io = True
+    supports_ray_options = True
 
     def compile(self, request: BindingCompileRequest) -> BindingCompilation:
         with binding_stage("validate_capabilities"):
@@ -76,8 +77,14 @@ class RayPostgreSqlBinding:
         dataset = ray.data.read_sql(
             compile_table_query(plan),
             PsycopgConnectionFactory(target),
-            **options,
-            **io_read_options(),
+            **native_options(
+                "read_sql",
+                request.ray_options,
+                options,
+                objects=request.runtime_context.ray_objects,
+                owned=("sql", "connection_factory", "sql_params"),
+                io="reader",
+            ),
         )
         schema, transforms = prepare_ray_transforms(dataset, request.transforms)
         return _RayPostgreSqlNativePlan(dataset, schema, transforms)

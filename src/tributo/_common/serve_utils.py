@@ -14,6 +14,7 @@ from ray import serve
 
 from tributo._common.logging import active_logging_policy, apply_logging_policy
 from tributo._common.logging_policy import logging_runtime_env, override_logging_policy
+from tributo._common.ray_options import freeze_options, native_options, scopes
 from tributo._common.reporting.session import (
     reporting_operation,
     reserve_serve_app,
@@ -34,7 +35,8 @@ def deploy_serve_app(
     *,
     app_name: str,
     route_prefix: str | None,
-    num_replicas: int = 1,
+    num_replicas: int | None = None,
+    ray_options: dict[str, Any] | None = None,
     ray_address: str | None = None,
     grpc_port: int | None = None,
     enable_http: bool = True,
@@ -92,8 +94,45 @@ def deploy_serve_app(
     options["runtime_env"] = serve_runtime_env(
         logging_runtime_env(merged_runtime, policy=replica_policy), app_name
     )
+    sections = scopes(
+        freeze_options(ray_options or {}), "init", "start", "deployment", "run"
+    )
+    deployment_args = dict(sections["deployment"])
+    actor = native_options(
+        "ray_actor_options",
+        deployment_args.pop("ray_actor_options", {}),
+        options,
+        owned=("runtime_env",),
+    )
+    replica_args = {"num_replicas": num_replicas} if num_replicas is not None else {}
+    if not hasattr(deployment_cls, "bind"):
+        replica_args["user_config"] = user_config
+    deploy = native_options(
+        "deployment",
+        deployment_args,
+        {**replica_args, "ray_actor_options": actor},
+        owned=("name", "user_config"),
+        defaults={}
+        if hasattr(deployment_cls, "bind") or "autoscaling_config" in deployment_args
+        else {"num_replicas": 1},
+    )
+    run = native_options(
+        "run", sections["run"], owned=("name", "route_prefix", "target", "blocking")
+    )
+    start = native_options(
+        "start", sections["start"], owned=("grpc_options", "http_options")
+    )
     if not ray.is_initialized():
-        ray.init(address=ray_address, ignore_reinit_error=True)
+        ray.init(
+            **native_options(
+                "init",
+                sections["init"],
+                {"address": ray_address, "ignore_reinit_error": True},
+                owned=("address", "ignore_reinit_error"),
+            )
+        )
+    elif sections["init"]:
+        raise ValueError("Cannot apply init options to an initialized Ray runtime")
 
     # Start HTTP (optional) + gRPC (if specified)
     if enable_http:
@@ -110,20 +149,16 @@ def deploy_serve_app(
     else:
         grpc_options = None
 
-    serve.start(http_options=http_options, grpc_options=grpc_options)
+    serve.start(http_options=http_options, grpc_options=grpc_options, **start)
     reserve_serve_app(app_name)
 
     # Check if deployment_cls is already a Deployment object (decorated by @serve.deployment)
     if hasattr(deployment_cls, "bind"):
         # Already a Deployment object, use directly
-        deployment = deployment_cls.options(ray_actor_options=options)
+        deployment = deployment_cls.options(**deploy)
     else:
         # Regular class, needs decoration
-        deployment = serve.deployment(
-            num_replicas=num_replicas,
-            user_config=user_config,
-            ray_actor_options=options,
-        )(deployment_cls)
+        deployment = serve.deployment(**deploy)(deployment_cls)
 
     # gRPC proxy relies on ROUTE_TABLE to discover applications, but deployments
     # with route_prefix=None are not registered in ROUTE_TABLE (Ray Serve design
@@ -136,6 +171,7 @@ def deploy_serve_app(
         deployment.bind(**bind_kwargs),
         name=app_name,
         route_prefix=route_prefix,
+        **run,
     )
 
     if grpc_port and enable_http:

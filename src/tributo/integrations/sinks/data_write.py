@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Mapping
 from typing import Any, ClassVar
 
+from tributo._common.ray_options import bind_ray_objects
 from tributo.data import DataWriteTargetRequest
 from tributo.data.contracts.handles import RayDataHandle
 from tributo.data.writing.builtins import default_write_gateway
@@ -24,8 +26,20 @@ class DataWriteResultSink:
     sink_id: ClassVar[str] = "data-write-v1"
     supports_cpu_io: ClassVar[bool] = True
 
-    def __init__(self, gateway: WriteGateway | None = None) -> None:
+    def __init__(
+        self,
+        gateway: WriteGateway | None = None,
+        *,
+        ray_objects: Mapping[str, Any] | None = None,
+        ray_objects_digest: str | None = None,
+    ) -> None:
         self._gateway = gateway or default_write_gateway()
+        self._writer_args: dict[str, Any] = {}
+        if ray_objects or ray_objects_digest is not None:
+            self._writer_args = {
+                "ray_objects": bind_ray_objects(ray_objects, ray_objects_digest),
+                "ray_objects_digest": ray_objects_digest,
+            }
 
     def write(
         self,
@@ -41,6 +55,7 @@ class DataWriteResultSink:
                 f"Data write result sink cannot write {request.sink_id!r}"
             )
         result_id = _result_id(
+            ray_objects_digest=self._writer_args.get("ray_objects_digest"),
             run_id=run_id,
             plan_digest=plan_digest,
             request=request,
@@ -56,6 +71,7 @@ class DataWriteResultSink:
                         else None
                     ),
                 ),
+                **self._writer_args,
             )
         except ResultWriteError:
             raise
@@ -80,6 +96,7 @@ class DataWriteResultSink:
 
 def _result_id(
     *,
+    ray_objects_digest: str | None = None,
     run_id: str,
     plan_digest: str,
     request: DataWriteTargetRequest,
@@ -87,6 +104,9 @@ def _result_id(
     payload = json.dumps(
         {
             "run_id": run_id,
+            **(
+                {"ray_objects_digest": ray_objects_digest} if ray_objects_digest else {}
+            ),
             "plan_digest": plan_digest,
             "sink_id": DataWriteResultSink.sink_id,
             "target_kind": request.target_kind,

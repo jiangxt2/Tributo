@@ -9,6 +9,25 @@ from typing import Any, Mapping
 from tributo.data.scan_plan import LogicalScanPlan, SqlScan, SqlTableRead
 from tributo.exceptions import JobConfigurationError
 
+SQL_READER_OWNED_OPTIONS = (
+    "query",
+    "table",
+    "columns",
+    "filter",
+    "query_parameters",
+    "host",
+    "database",
+    "username",
+    "user",
+    "port",
+    "http_port",
+    "flight_port",
+    "transport",
+    "connection",
+    "sql",
+    "password_env",
+)
+
 _PORT_DEFAULTS = {"clickhouse": 8123, "doris": 9030, "postgresql": 5432}
 _USER_DEFAULTS = {
     "clickhouse": "default",

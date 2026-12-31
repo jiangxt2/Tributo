@@ -10,6 +10,7 @@ from types import TracebackType
 from typing import Any
 
 from tributo._common.immutable import FrozenDict
+from tributo._common.ray_options import freeze_options, native_options
 from tributo._common.reporting.session import ray_options
 from tributo.algorithms.api import (
     AlgorithmConfigurationError,
@@ -135,6 +136,7 @@ class RayRuntimeManager:
         self,
         profile: ExecutionProfile,
         *,
+        init_options: Mapping[str, Any] | None = None,
         local_options: LocalRuntimeOptions | None = None,
         resources_per_worker: WorkerResources | None = None,
         worker_count: int = 1,
@@ -162,6 +164,10 @@ class RayRuntimeManager:
         with self._lock:
             started_here = False
             if ray.is_initialized():
+                if init_options:
+                    raise AlgorithmConfigurationError(
+                        "Cannot apply init options to an initialized Ray runtime"
+                    )
                 self._validate_existing_connection(resolved_profile)
             else:
                 kwargs: dict[str, Any] = {
@@ -185,7 +191,14 @@ class RayRuntimeManager:
                     logging_policy = active_logging_policy()
                     apply_logging_policy(logging_policy)
                     kwargs.update(ray_options(driver=True))
-                    ray.init(**kwargs)
+                    ray.init(
+                        **native_options(
+                            "init",
+                            freeze_options(init_options or {}),
+                            kwargs,
+                            owned=("address", "ignore_reinit_error"),
+                        )
+                    )
                 except Exception as exc:
                     raise AlgorithmConfigurationError(
                         f"Ray {resolved_profile.value} initialization failed: "

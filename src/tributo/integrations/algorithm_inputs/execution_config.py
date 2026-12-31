@@ -75,6 +75,7 @@ def algorithm_execution_inputs(
         resume_from=execution_config.resume_from,
         cpu_io=execution_config.cpu_io,
         tuning=execution_config.tuning,
+        ray_options=execution_config.ray_options,
     )
     return (
         request,

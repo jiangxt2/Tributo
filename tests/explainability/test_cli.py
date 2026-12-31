@@ -149,7 +149,17 @@ def test_explain_with_installed_tributo_uploads_only_request(tmp_path: Path) -> 
         patch("tributo.explainability.job_runner.JobSubmissionClient") as client,
     ):
         client.return_value.submit_job.side_effect = submit_job
-        result = CliRunner().invoke(main, ["explain", "--config", str(config)])
+        result = CliRunner().invoke(
+            main,
+            [
+                "explain",
+                "--config",
+                str(config),
+                "--ray-options",
+                '{"jobs":{"client":{"verify":true}}}',
+            ],
+        )
+        assert client.call_args.kwargs == {"verify": True}
 
     assert result.exit_code == 0, result.output
     assert "job-explain-1" in result.output

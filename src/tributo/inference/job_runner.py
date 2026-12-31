@@ -17,6 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from ray.job_submission import JobStatus, JobSubmissionClient
 
 from tributo._common import DEFAULT_DASHBOARD_URL, build_runtime_env
+from tributo._common.ray_options import job_client_options, job_options
 from tributo._common.retry import retry_with_exponential_backoff
 from tributo._common.submission_id import generate_submission_id
 from tributo.exceptions import JobConfigurationError
@@ -113,6 +114,7 @@ def submit_inference_request(
     request: InferenceRequest,
     *,
     dashboard_url: str = DEFAULT_DASHBOARD_URL,
+    ray_options: dict[str, Any] | None = None,
     runtime_target: RuntimeTarget | None = None,
     env_vars: dict[str, str] | None = None,
     project_root: Path | None = None,
@@ -122,6 +124,7 @@ def submit_inference_request(
     return submit_inference_request_with_identity(
         request,
         dashboard_url=dashboard_url,
+        ray_options=ray_options,
         runtime_target=runtime_target,
         env_vars=env_vars,
         project_root=project_root,
@@ -134,6 +137,7 @@ def submit_inference_request_with_identity(
     request: InferenceRequest,
     *,
     dashboard_url: str = DEFAULT_DASHBOARD_URL,
+    ray_options: dict[str, Any] | None = None,
     runtime_target: RuntimeTarget | None = None,
     env_vars: dict[str, str] | None = None,
     project_root: Path | None = None,
@@ -151,20 +155,23 @@ def submit_inference_request_with_identity(
             )
         dashboard_url = runtime_target.require_jobs_address()
     _validate_env_vars(env_vars)
+    jobs = job_options(ray_options)
     deferred = _deferred_request(request, resolver)
     if deferred is not None:
         return _submit_deferred_request(
-            _get_submission_client(dashboard_url),
+            _get_submission_client(dashboard_url, jobs["client"]),
             deferred,
             attempt_id="attempt-1",
+            submit_options=jobs["submit_job"],
             env_vars=env_vars,
             project_root=project_root,
         )
     plan = (resolver or InferenceResolver()).resolve(request)
-    client = _get_submission_client(dashboard_url)
+    client = _get_submission_client(dashboard_url, jobs["client"])
     return _submit_resolved_plan(
         client,
         plan=plan,
+        submit_options=jobs["submit_job"],
         env_vars=env_vars,
         project_root=project_root,
     )
@@ -175,6 +182,7 @@ def submit_resolved_inference(
     plan: ResolvedInference,
     *,
     dashboard_url: str = DEFAULT_DASHBOARD_URL,
+    ray_options: dict[str, Any] | None = None,
     runtime_target: RuntimeTarget | None = None,
     env_vars: dict[str, str] | None = None,
     project_root: Path | None = None,
@@ -183,6 +191,7 @@ def submit_resolved_inference(
     return submit_resolved_inference_with_identity(
         plan,
         dashboard_url=dashboard_url,
+        ray_options=ray_options,
         runtime_target=runtime_target,
         env_vars=env_vars,
         project_root=project_root,
@@ -194,6 +203,7 @@ def submit_resolved_inference_with_identity(
     plan: ResolvedInference,
     *,
     dashboard_url: str = DEFAULT_DASHBOARD_URL,
+    ray_options: dict[str, Any] | None = None,
     runtime_target: RuntimeTarget | None = None,
     env_vars: dict[str, str] | None = None,
     project_root: Path | None = None,
@@ -210,10 +220,12 @@ def submit_resolved_inference_with_identity(
             )
         dashboard_url = runtime_target.require_jobs_address()
     _validate_env_vars(env_vars)
-    client = _get_submission_client(dashboard_url)
+    jobs = job_options(ray_options)
+    client = _get_submission_client(dashboard_url, jobs["client"])
     return _submit_resolved_plan(
         client,
         plan=plan,
+        submit_options=jobs["submit_job"],
         env_vars=env_vars,
         project_root=project_root,
     )
@@ -224,6 +236,7 @@ def submit_inference_request_with_retry(
     request: InferenceRequest,
     *,
     dashboard_url: str = DEFAULT_DASHBOARD_URL,
+    ray_options: dict[str, Any] | None = None,
     runtime_target: RuntimeTarget | None = None,
     env_vars: dict[str, str] | None = None,
     project_root: Path | None = None,
@@ -237,16 +250,21 @@ def submit_inference_request_with_retry(
     if max_attempts < 1:
         raise ValueError("max_attempts must be at least 1")
     _validate_env_vars(env_vars)
+    jobs = job_options(ray_options)
     deferred = _deferred_request(request, resolver)
     if runtime_target is not None:
         if (
             runtime_target.execution_mode is RuntimeExecutionMode.LOCAL
             or runtime_target.is_managed
         ):
-            with open_job_submission_client(runtime_target) as client:
+            with open_job_submission_client(
+                runtime_target,
+                **({"ray_options": jobs["client"]} if jobs["client"] else {}),
+            ) as client:
                 return submit_inference_request_with_retry(
                     request,
                     dashboard_url=client.get_address(),
+                    ray_options=ray_options,
                     runtime_target=None,
                     env_vars=env_vars,
                     project_root=project_root,
@@ -271,7 +289,7 @@ def submit_inference_request_with_retry(
     first_plan = (
         (resolver or InferenceResolver()).resolve(request) if deferred is None else None
     )
-    client = _get_submission_client(dashboard_url)
+    client = _get_submission_client(dashboard_url, jobs["client"])
     attempts: list[InferenceJobAttempt] = []
     last: dict[str, Any] | None = None
 
@@ -281,6 +299,7 @@ def submit_inference_request_with_retry(
                 client,
                 deferred,
                 attempt_id=f"attempt-{attempt_number}",
+                submit_options=jobs["submit_job"],
                 env_vars=env_vars,
                 project_root=project_root,
             )
@@ -289,6 +308,7 @@ def submit_inference_request_with_retry(
             submission = _submit_resolved_plan(
                 client,
                 plan=_plan_for_attempt(first_plan, attempt_number),
+                submit_options=jobs["submit_job"],
                 env_vars=env_vars,
                 project_root=project_root,
             )
@@ -353,6 +373,7 @@ def _submit_deferred_request(
     attempt_id: str,
     env_vars: dict[str, str] | None,
     project_root: Path | None,
+    submit_options: dict[str, Any],
 ) -> RayJobSubmission:
     cpu_io = request.execution.cpu_io
     assert cpu_io is not None
@@ -391,6 +412,7 @@ def _submit_deferred_request(
         job_env["TRIBUTO_PARENT_RUN_ID"] = request.parent_run_id
     return _submit_attempt(
         client,
+        ray_options=submit_options,
         entrypoint=f"python -m tributo.inference.batch_job --request-env {_REQUEST_ENV}",
         runtime_env=build_runtime_env(project_root=project_root, env_vars=job_env),
         run_id=run_id,
@@ -407,6 +429,7 @@ def _submit_resolved_plan(
     plan: ResolvedInference,
     env_vars: dict[str, str] | None,
     project_root: Path | None,
+    submit_options: dict[str, Any],
 ) -> RayJobSubmission:
     plan = ResolvedInference.model_validate(plan.model_dump(mode="python"))
     encoded_plan = base64.urlsafe_b64encode(
@@ -436,6 +459,7 @@ def _submit_resolved_plan(
     )
     submission = _submit_attempt(
         client,
+        ray_options=submit_options,
         entrypoint=(
             "python -m tributo.inference.batch_job "
             "--resolved-plan-env TRIBUTO_INFERENCE_PLAN_B64"
@@ -463,6 +487,7 @@ def _submit_resolved_plan(
 def _submit_attempt(
     client: JobSubmissionClient,
     *,
+    ray_options: dict[str, Any],
     entrypoint: str,
     runtime_env: dict[str, Any],
     run_id: str,
@@ -474,6 +499,7 @@ def _submit_attempt(
     return _submit_ray_job_with_client(
         client,
         entrypoint=entrypoint,
+        ray_options=ray_options,
         runtime_env=runtime_env,
         run_id=run_id,
         attempt_id=attempt_id,
@@ -549,9 +575,11 @@ def _get_job_logs(client: JobSubmissionClient, job_id: str) -> str:
     base_delay=1.0,
     exceptions=(ConnectionError, TimeoutError, OSError),
 )
-def _get_submission_client(dashboard_url: str) -> JobSubmissionClient:
+def _get_submission_client(
+    dashboard_url: str, options: dict[str, Any]
+) -> JobSubmissionClient:
     """Create the Ray client; retries stop before the submission boundary."""
-    return JobSubmissionClient(dashboard_url)
+    return JobSubmissionClient(dashboard_url, **job_client_options(options))
 
 
 __all__ = [

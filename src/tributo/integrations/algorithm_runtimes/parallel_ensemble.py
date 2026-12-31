@@ -12,6 +12,7 @@ from pathlib import Path
 
 import ray
 
+from tributo._common.ray_options import task_options
 from tributo.algorithms.api import (
     AlgorithmConfigurationError,
     AlgorithmExecutionError,
@@ -457,13 +458,17 @@ class RayParallelUnitRuntime:
             restored_unit_count = sum(len(result.units) for result in by_rank.values())
             pending = {
                 _fit_units.options(
-                    num_cpus=envelope.plan.runtime.num_cpus,
-                    num_gpus=envelope.plan.runtime.num_gpus,
-                    memory=envelope.plan.runtime.memory_bytes,
-                    resources=dict(envelope.plan.runtime.custom_resources),
-                    scheduling_strategy="SPREAD",
-                    max_retries=policy.max_retries,
-                    retry_exceptions=True,
+                    **task_options(
+                        envelope.plan,
+                        "fit",
+                        num_cpus=envelope.plan.runtime.num_cpus,
+                        num_gpus=envelope.plan.runtime.num_gpus,
+                        memory=envelope.plan.runtime.memory_bytes,
+                        resources=dict(envelope.plan.runtime.custom_resources),
+                        scheduling_strategy="SPREAD",
+                        max_retries=policy.max_retries,
+                        retry_exceptions=True,
+                    )
                 ).remote(
                     envelope.plan,
                     envelope.input_payloads[0],
@@ -506,11 +511,15 @@ class RayParallelUnitRuntime:
             ordered = tuple(by_id[unit_id] for unit_id in expected_ids)
             distribution = envelope.plan.distribution_spec
             finalizer = _finalize_ensemble
+            resources = {}
             if (
                 distribution is not None
                 and distribution.result_policy is ResultPolicy.FIT_ONLY
             ):
-                finalizer = finalizer.options(num_cpus=envelope.plan.runtime.num_cpus)
+                resources["num_cpus"] = envelope.plan.runtime.num_cpus
+            options = task_options(envelope.plan, "finalize", **resources)
+            if options:
+                finalizer = finalizer.options(**options)
             final = ray.get(finalizer.remote(envelope, ordered))
         except ray.exceptions.RayError as exc:
             raise AlgorithmExecutionError(

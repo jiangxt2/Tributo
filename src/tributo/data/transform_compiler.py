@@ -11,6 +11,7 @@ from typing import Any, Sequence
 import pyarrow as pa
 import pyarrow.compute as pc
 
+from tributo._common.ray_options import native_options
 from tributo.data.transform_ir import (
     CastColumn,
     DropColumns,
@@ -351,20 +352,35 @@ def apply_pipeline_to_ray_ds(
         if ordinals is not None and step.ordinal not in ordinals:
             continue
         spec = step.spec
+        options = native_options(
+            "transform",
+            spec.ray_options,
+            owned=(
+                "fn",
+                "expr",
+                "batch_format",
+                "fn_args",
+                "fn_kwargs",
+                "fn_constructor_args",
+                "fn_constructor_kwargs",
+            ),
+        )
         if isinstance(spec, SelectColumns):
-            result = result.select_columns(list(step.backend_op))
+            result = result.select_columns(list(step.backend_op), **options)
         elif isinstance(spec, DropColumns):
-            result = result.drop_columns(list(step.backend_op))
+            result = result.drop_columns(list(step.backend_op), **options)
         elif isinstance(spec, RenameColumns):
-            result = result.rename_columns(step.backend_op)
+            result = result.rename_columns(step.backend_op, **options)
         elif isinstance(spec, CastColumn):
-            result = result.with_column(spec.column, step.backend_op)
+            result = result.with_column(spec.column, step.backend_op, **options)
         elif isinstance(spec, FillNull):
-            result = result.map_batches(step.backend_op, batch_format="pyarrow")
+            result = result.map_batches(
+                step.backend_op, batch_format="pyarrow", **options
+            )
         elif isinstance(spec, Limit):
-            result = result.limit(step.backend_op)
+            result = result.limit(step.backend_op, **options)
         elif isinstance(step.backend_op, Expr):
-            result = result.filter(expr=step.backend_op)
+            result = result.filter(expr=step.backend_op, **options)
         else:
             raise ValueError(
                 f"Unknown backend operation for Ray: {type(step.backend_op).__name__}"

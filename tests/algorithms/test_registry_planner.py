@@ -98,6 +98,25 @@ def test_planner_is_deterministic_and_does_not_import_implementation() -> None:
     )
 
 
+@pytest.mark.parametrize(
+    "scaling", [{"num_workers": 1}, {"resources_per_worker": {"CPU": 2}}]
+)
+def test_non_train_runtime_rejects_alias_only_train_scope(
+    scaling: dict[str, Any],
+) -> None:
+    registry = AlgorithmRegistrationRegistry()
+    registry.register(_secondary_registration())
+    resolver = FakeInputResolver()
+    planner = AlgorithmPlanner(registry, {resolver.resolver_id: resolver})
+    request = request_for(
+        "secondary_algorithm", AlgorithmOperation.FIT, config={"alpha": 1.0}
+    )
+    with pytest.raises(AlgorithmConfigurationError, match="does not use Ray Train"):
+        planner.plan(
+            replace(request, ray_options={"train": {"scaling_config": scaling}})
+        )
+
+
 def test_plan_integrity_detects_tampering() -> None:
     registry = AlgorithmRegistrationRegistry()
     registry.register(_primary_registration())

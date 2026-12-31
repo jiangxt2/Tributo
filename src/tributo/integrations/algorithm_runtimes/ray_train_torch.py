@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
 from tributo._common.cpu_io import cpu_io_scope
+from tributo._common.ray_options import native_options, train_options
 from tributo._common.reporting.session import current_policy, reporting_worker
 
 if TYPE_CHECKING:
@@ -1255,7 +1256,13 @@ def _evaluate_recipe(
         if evaluation_data is None:
             continue
         iterator = iter(
-            evaluation_data.iter_torch_batches(batch_size=batch_size, drop_last=False)
+            evaluation_data.iter_torch_batches(
+                **native_options(
+                    "iter_torch_batches",
+                    config.get("_core_ray_iterator", {}),
+                    {"batch_size": batch_size, "drop_last": False},
+                )
+            )
         )
         raw = next(iterator, None)
         if _active_rank_count(raw is not None, device=device, dist=dist) == 0:
@@ -1412,7 +1419,15 @@ def _recipe_worker(config: Mapping[str, Any]) -> bool | None:
         raise AlgorithmConfigurationError(
             "TorchRecipe.configure_optimizers returned invalid plan"
         )
-    model = cast(Any, prepare_model(model))
+    model = cast(
+        Any,
+        prepare_model(
+            model,
+            **native_options(
+                "prepare_model", config.get("_core_ray_prepare", {}), owned=("model",)
+            ),
+        ),
+    )
     module_set = TorchModuleSet({**module_set.modules, "model": model})
     optimizer = cast(Any, optimization.optimizer)
     optimizer.zero_grad()
@@ -1583,7 +1598,11 @@ def _recipe_worker(config: Mapping[str, Any]) -> bool | None:
             role_iterators = {
                 role: iter(
                     cast(Any, shard).iter_torch_batches(
-                        batch_size=batch_size, drop_last=False
+                        **native_options(
+                            "iter_torch_batches",
+                            config.get("_core_ray_iterator", {}),
+                            {"batch_size": batch_size, "drop_last": False},
+                        )
                     )
                 )
                 for role, shard in role_shards.items()
@@ -1608,7 +1627,11 @@ def _recipe_worker(config: Mapping[str, Any]) -> bool | None:
         else:
             iterator = iter(
                 cast(Any, train).iter_torch_batches(
-                    batch_size=batch_size, drop_last=False
+                    **native_options(
+                        "iter_torch_batches",
+                        config.get("_core_ray_iterator", {}),
+                        {"batch_size": batch_size, "drop_last": False},
+                    )
                 )
             )
 
@@ -2361,6 +2384,12 @@ class RayTrainTorchRuntime:
                     "stage_dependency" if initial_checkpoint is not None else "none"
                 )
                 train_config = _torch_algorithm_context_config(base.plan)
+                train_config["_core_ray_iterator"] = base.plan.ray_options.get(
+                    "train", {}
+                ).get("iter_torch_batches", {})
+                train_config["_core_ray_prepare"] = base.plan.ray_options.get(
+                    "train", {}
+                ).get("prepare_model", {})
                 from tributo._common.logging import active_logging_policy
 
                 train_config["_core_logging_policy"] = (
@@ -2510,24 +2539,42 @@ class RayTrainTorchRuntime:
                 build_trainer = partial(
                     TorchTrainer,
                     loop,
-                    train_loop_config=train_config,
-                    scaling_config=ScalingConfig(
-                        num_workers=base.plan.runtime.worker_count,
-                        use_gpu=base.plan.runtime.num_gpus > 0,
-                        resources_per_worker=_resource_map(base.plan),
-                        placement_strategy="SPREAD",
-                    ),
-                    datasets=cast(Any, dict(stage_datasets)),
-                    run_config=RunConfig(
-                        name=identity.run_config_name,
-                        storage_path=str(storage_path)
-                        if storage_path is not None
-                        else None,
-                        failure_config=FailureConfig(max_failures=max_failures),
-                        callbacks=callbacks,
-                    ),
-                    torch_config=TorchConfig(
-                        backend=None if policy.backend == "auto" else policy.backend
+                    **train_options(
+                        base.plan.ray_options,
+                        "trainer",
+                        train_loop_config=train_config,
+                        scaling_config=ScalingConfig(
+                            **train_options(
+                                base.plan.ray_options,
+                                "scaling_config",
+                                num_workers=base.plan.runtime.worker_count,
+                                use_gpu=base.plan.runtime.num_gpus > 0,
+                                resources_per_worker=_resource_map(base.plan),
+                                placement_strategy="SPREAD",
+                            )
+                        ),
+                        datasets=cast(Any, dict(stage_datasets)),
+                        run_config=RunConfig(
+                            **train_options(
+                                base.plan.ray_options,
+                                "run_config",
+                                name=identity.run_config_name,
+                                storage_path=str(storage_path)
+                                if storage_path is not None
+                                else None,
+                                failure_config=FailureConfig(max_failures=max_failures),
+                                callbacks=callbacks,
+                            )
+                        ),
+                        torch_config=TorchConfig(
+                            **train_options(
+                                base.plan.ray_options,
+                                "backend_config",
+                                backend=None
+                                if policy.backend == "auto"
+                                else policy.backend,
+                            )
+                        ),
                     ),
                 )
                 last_result = fit_on_cpu(

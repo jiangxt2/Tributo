@@ -85,6 +85,8 @@ def _render_filter(
 ) -> tuple[str | None, dict[str, TransformScalar], str]:
     if not isinstance(spec, _FILTERS):
         return None, {}, "ordered_transform_barrier"
+    if spec.ray_options:
+        return None, {}, "ordered_transform_barrier"
     if _IDENTIFIER.fullmatch(spec.column) is None:
         return None, {}, "unsupported_sql_identifier"
     column = f"`{spec.column}`"

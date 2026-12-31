@@ -16,6 +16,7 @@ import numpy as np
 
 from tributo._common.cpu_io import cpu_io_scope
 from tributo._common.immutable import deep_thaw
+from tributo._common.ray_options import train_options, worker_resources
 from tributo.algorithms.api import (
     AlgorithmConfigurationError,
     AlgorithmDependencyError,
@@ -204,6 +205,7 @@ def _train_loop(config: dict[str, Any]) -> EmptyWorkerShards | None:
 
 def _fit_worker(config: dict[str, Any]) -> EmptyWorkerShards | None:
     from tributo.algorithms import validate_worker_environment
+    from tributo.integrations.algorithm_runtimes.decomposition import assigned_resources
 
     actual = validate_worker_environment(config["expected_environment_spec"])
     if actual != config["expected_environment_versions"]:
@@ -259,7 +261,7 @@ def _fit_worker(config: dict[str, Any]) -> EmptyWorkerShards | None:
         + str(booster.num_feature()).encode("ascii")
     ).hexdigest()
     runtime = ray.get_runtime_context()
-    assigned = runtime.get_assigned_resources()
+
     evidence = {
         "worker_id": str(runtime.get_worker_id()),
         "node_id": str(runtime.get_node_id()),
@@ -273,15 +275,7 @@ def _fit_worker(config: dict[str, Any]) -> EmptyWorkerShards | None:
         "batch_count": int(config["num_boost_round"]),
         "collective_steps": int(config["num_boost_round"]),
         "model_state_digest": digest,
-        "resources": {
-            "num_cpus": float(assigned.get("CPU", 0.0)),
-            "num_gpus": float(assigned.get("GPU", 0.0)),
-            "custom": {
-                str(name): float(value)
-                for name, value in assigned.items()
-                if name not in {"CPU", "GPU", "memory", "object_store_memory"}
-            },
-        },
+        "resources": assigned_resources().to_dict(),
     }
     loss = (
         _loss_contribution(booster, train_set, config["task"], config["class_count"])
@@ -396,41 +390,54 @@ class DistributedLightGBM(FrameworkNativeAlgorithm):
         )
         self.collector = collector_type.remote()
         return LightGBMTrainer(
-            train_loop_per_worker=_train_loop,
-            train_loop_config={
-                "cpu_io": self.plan.runtime.cpu_io,
-                "expected_environment_spec": self.plan.environment,
-                "expected_environment_versions": expected_versions,
-                "feature_names": list(binding.feature_names),
-                "label_name": str(data["label_col"]),
-                "params": params,
-                "task": task,
-                "class_count": class_count,
-                "evaluate_loss": (
-                    self.plan.distribution_spec is not None
-                    and self.plan.distribution_spec.result_policy
-                    is ResultPolicy.FIT_ONLY
-                ),
-                "num_boost_round": int(training.get("num_rounds", 10)),
-                "evidence_actor": self.collector,
-                "binding_digest": self.plan.primary_input_descriptor.binding_digest,
-            },
-            scaling_config=ScalingConfig(
-                num_workers=self.plan.runtime.worker_count,
-                use_gpu=self.plan.runtime.num_gpus > 0,
-                placement_strategy="SPREAD",
-                resources_per_worker={
-                    "CPU": self.plan.runtime.num_cpus,
-                    "GPU": self.plan.runtime.num_gpus,
-                    **dict(self.plan.runtime.custom_resources),
+            **train_options(
+                self.plan.ray_options,
+                "trainer",
+                train_loop_per_worker=_train_loop,
+                train_loop_config={
+                    "cpu_io": self.plan.runtime.cpu_io,
+                    "expected_environment_spec": self.plan.environment,
+                    "expected_environment_versions": expected_versions,
+                    "feature_names": list(binding.feature_names),
+                    "label_name": str(data["label_col"]),
+                    "params": params,
+                    "task": task,
+                    "class_count": class_count,
+                    "evaluate_loss": (
+                        self.plan.distribution_spec is not None
+                        and self.plan.distribution_spec.result_policy
+                        is ResultPolicy.FIT_ONLY
+                    ),
+                    "num_boost_round": int(training.get("num_rounds", 10)),
+                    "evidence_actor": self.collector,
+                    "binding_digest": self.plan.primary_input_descriptor.binding_digest,
                 },
-            ),
-            datasets=cast(dict[str, Any], dict(datasets)),
-            dataset_config=ExactCoverageDataConfig(assigned_shards=assigned_shards),
-            run_config=RunConfig(
-                name="tributo-official-lightgbm",
-                storage_path=str(ray_config["storage_path"]),
-            ),
+                scaling_config=ScalingConfig(
+                    **train_options(
+                        self.plan.ray_options,
+                        "scaling_config",
+                        num_workers=self.plan.runtime.worker_count,
+                        use_gpu=self.plan.runtime.num_gpus > 0,
+                        placement_strategy="SPREAD",
+                        resources_per_worker=worker_resources(
+                            self.plan.runtime.num_cpus,
+                            self.plan.runtime.num_gpus,
+                            self.plan.runtime.custom_resources,
+                            self.plan.runtime.memory_bytes,
+                        ),
+                    )
+                ),
+                datasets=cast(dict[str, Any], dict(datasets)),
+                dataset_config=ExactCoverageDataConfig(assigned_shards=assigned_shards),
+                run_config=RunConfig(
+                    **train_options(
+                        self.plan.ray_options,
+                        "run_config",
+                        name="tributo-official-lightgbm",
+                        storage_path=str(ray_config["storage_path"]),
+                    )
+                ),
+            )
         )
 
     def _fit(

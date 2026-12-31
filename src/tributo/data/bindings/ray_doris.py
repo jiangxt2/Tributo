@@ -10,7 +10,7 @@ from typing import Any
 import pyarrow as pa
 from pydantic import ValidationError
 
-from tributo._common.cpu_io import io_connector_options
+from tributo._common.ray_options import native_options
 from tributo.data.bindings._shared import canonical_engine_schema, wrap_ray_handle
 from tributo.data.bindings._sql_filters import (
     _SqlFilters,
@@ -18,6 +18,7 @@ from tributo.data.bindings._sql_filters import (
     require_transform_filters,
 )
 from tributo.data.bindings._sql_shared import (
+    SQL_READER_OWNED_OPTIONS,
     SqlBindingConnection,
     SqlBindingTarget,
     require_sql_table,
@@ -99,6 +100,7 @@ class RayDorisBinding:
     """Compile Doris table and query reads into ray-doris Dataset plans."""
 
     supports_cpu_io = True
+    supports_ray_options = True
 
     def compile(self, request: BindingCompileRequest) -> BindingCompilation:
         with binding_stage("validate_capabilities"):
@@ -127,6 +129,13 @@ class RayDorisBinding:
     def _build(request: BindingCompileRequest, plan: SqlScan) -> _RayDorisNativePlan:
         validated_read_options = _validated_doris_read_options(request.runtime_options)
         is_query = isinstance(plan.target, ParameterizedQuery)
+        if (
+            is_query
+            and {"tablet_size", "on_query_plan_error"} & request.ray_options.keys()
+        ):
+            raise JobConfigurationError(
+                "Doris query reads do not support table-specific options"
+            )
         protocol = str(request.runtime_options.get("protocol") or "mysql")
         connection: SqlBindingConnection | SqlBindingTarget
         if isinstance(plan.target, ParameterizedQuery):
@@ -172,7 +181,6 @@ class RayDorisBinding:
         if flight_port is not None:
             options["flight_port"] = int(flight_port)
         options.update(validated_read_options)
-        options.update(io_connector_options(options.get("ray_remote_args")))
         if request.read_options.batch_size is not None:
             options["batch_size"] = request.read_options.batch_size
         if request.read_options.concurrency is not None:
@@ -184,6 +192,14 @@ class RayDorisBinding:
             options["override_num_blocks"] = target_parallelism
         from ray_doris import read_doris
 
+        options = native_options(
+            "ray_doris",
+            request.ray_options,
+            options,
+            objects=request.runtime_context.ray_objects,
+            owned=SQL_READER_OWNED_OPTIONS + ("mysql_port",),
+            io="connector",
+        )
         with binding_stage("read_source", source_namespace="ray_doris"):
             dataset = read_doris(**options)
         with binding_stage("read_schema", source_namespace="ray_doris"):

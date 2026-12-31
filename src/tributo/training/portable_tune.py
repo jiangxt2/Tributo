@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import os
 import signal
 import threading
@@ -9,6 +10,7 @@ from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -25,6 +27,7 @@ from ray.tune.schedulers import (
 from ray.tune.search import ConcurrencyLimiter, Searcher
 
 from tributo._common.immutable import deep_thaw
+from tributo._common.ray_options import check_tune_budget, native_options, tune_options
 from tributo._common.reporting.session import (
     current_policy,
     producer_scope,
@@ -233,6 +236,9 @@ def _trial_request(
             algorithm_config=config,
         ),
         resume_from=None,
+        ray_options={
+            k: v for k, v in base.ray_options.items() if k not in {"tune", "init"}
+        },
         tuning=None,
     )
 
@@ -340,6 +346,8 @@ def resolve_tune_objective(
 
 
 def _validate_tune_config(tune_config: TuneConfig, progress_attr: str | None) -> str:
+    # JSON budgets are validated on input. Direct TuneConfig callers can
+    # use Ray's num_samples=-1 with a time budget or a RunConfig stopper.
     metric = tune_config.metric
     if not isinstance(metric, str) or not metric:
         raise JobConfigurationError("portable Tune requires a target metric")
@@ -372,6 +380,38 @@ def _validate_tune_config(tune_config: TuneConfig, progress_attr: str | None) ->
             "ASHA time_attr must match portable Tune progress_attr"
         )
     return metric
+
+
+def _merge_run_config(run_config: RunConfig, options: Mapping[str, Any]) -> RunConfig:
+    """Apply JSON overrides to the Tune objects initialized by RunConfig."""
+    changes = tune_options(options, "run_config")
+    if not changes:
+        return run_config
+    if "callbacks" in changes:
+        raise JobConfigurationError(
+            "ray_options.tune.run_config.callbacks cannot replace SDK callbacks"
+        )
+    for name in ("failure_config", "checkpoint_config"):
+        if name not in changes:
+            continue
+        fields = changes[name]
+        if not isinstance(fields, Mapping):
+            raise JobConfigurationError(
+                f"ray_options.tune.run_config.{name} must be an object"
+            )
+        current = getattr(run_config, name)
+        if (
+            name == "failure_config"
+            and current.fail_fast
+            and "fail_fast" in fields
+            and fields["fail_fast"] != current.fail_fast
+        ):
+            raise JobConfigurationError(
+                "ray_options.tune.run_config.failure_config.fail_fast conflicts "
+                "with the configured fail_fast setting"
+            )
+        changes[name] = replace(current, **fields)
+    return replace(run_config, **changes)
 
 
 @PublicAPI(stability="alpha")
@@ -431,6 +471,55 @@ class PortableTuneRunner:
         ):
             raise JobConfigurationError(
                 "portable Tune requires Ray TuneConfig and a dict param_space"
+            )
+        tune_sections = request.ray_options.get("tune", {})
+        if tune_sections.get("scheduler"):
+            raise JobConfigurationError(
+                "Configure scheduler options when constructing the selected scheduler"
+            )
+        report_options = native_options(
+            "tune.report",
+            tune_sections.get("report", {}),
+            owned=("metrics", "checkpoint"),
+        )
+        if report_options:
+            from ray import tune as ray_tune
+
+            try:
+                inspect.signature(ray_tune.report).bind({}, **report_options)
+            except TypeError as exc:
+                raise JobConfigurationError(
+                    "Unsupported tune.report options for this Ray version"
+                ) from exc
+        native_config = tune_sections.get("tune_config", {})
+        if native_config:
+            for key in ("scheduler", "search_alg"):
+                if key in native_config and getattr(tune_config, key) is not None:
+                    raise JobConfigurationError(
+                        f"ray_options.tune.tune_config.{key} conflicts with the configured {key}"
+                    )
+            # Direct callers can also provide an existing Ray TuneConfig.
+            declared = {
+                key: value
+                for key, value in (
+                    (
+                        "num_samples",
+                        tune_config.num_samples
+                        if tune_config.num_samples != 1
+                        else None,
+                    ),
+                    ("max_concurrent_trials", tune_config.max_concurrent_trials),
+                    ("time_budget_s", tune_config.time_budget_s),
+                )
+                if value is not None
+            }
+            check_tune_budget(request.ray_options, declared)
+            tune_config = replace(
+                tune_config, **tune_options(request.ray_options, "tune_config")
+            )
+        if tune_sections.get("search_alg") and tune_config.search_alg is not None:
+            raise JobConfigurationError(
+                "Configure search options when constructing the selected search algorithm"
             )
         effective_config = deep_thaw(descriptor.registration.spec.default_config)
         effective_config.update(deep_thaw(request.algorithm_request.algorithm_config))
@@ -531,6 +620,11 @@ class PortableTuneRunner:
                 _trial_round_reporter,
             )
 
+            report_options = native_options(
+                "tune.report",
+                request.ray_options.get("tune", {}).get("report", {}),
+                owned=("metrics", "checkpoint"),
+            )
             context = ray_tune.get_context()
             trial_dir = Path(context.get_trial_dir())
             checkpoint_dir = trial_dir / "algorithm-checkpoint"
@@ -558,7 +652,11 @@ class PortableTuneRunner:
                 else None
             )
             round_reporter = (
-                _RoundReportCallback(metric_name, progress_attr, ray_tune.report)
+                _RoundReportCallback(
+                    metric_name,
+                    progress_attr,
+                    partial(ray_tune.report, **report_options),
+                )
                 if progress_attr
                 and distribution is not None
                 and distribution.strategy
@@ -588,18 +686,17 @@ class PortableTuneRunner:
                 metrics[progress_attr] = _extract_target_metric(
                     result.execution.metrics, progress_attr
                 )
-            if not _trial_checkpoint_enabled(plan):
-                ray_tune.report(metrics)
-                return
-            manifest = checkpoint_dir / "manifest.json"
-            state = checkpoint_dir / "state.bin"
-            if manifest.is_file() and state.is_file():
-                ray_tune.report(
-                    metrics,
-                    checkpoint=Checkpoint.from_directory(checkpoint_dir),
-                )
-            else:
-                ray_tune.report(metrics)
+            if _trial_checkpoint_enabled(plan):
+                manifest = checkpoint_dir / "manifest.json"
+                state = checkpoint_dir / "state.bin"
+                if manifest.is_file() and state.is_file():
+                    ray_tune.report(
+                        metrics,
+                        checkpoint=Checkpoint.from_directory(checkpoint_dir),
+                        **report_options,
+                    )
+                    return
+            ray_tune.report(metrics, **report_options)
 
         return trainable
 
@@ -671,15 +768,43 @@ class PortableTuneRunner:
             if resources.memory_bytes is not None:
                 worker_bundle["memory"] = resources.memory_bytes
             bundles.extend(worker_bundle for _ in range(self._request.worker_count))
-        placement = PlacementGroupFactory(bundles, strategy="SPREAD")
+        options = self._request.ray_options
+        random_options = options.get("tune", {}).get("search_alg", {})
+        if random_options:
+            from ray.tune.search import BasicVariantGenerator
+
+            # Ray ignores max_concurrent_trials for a pre-built SearchAlgorithm.
+            tune_config.search_alg = BasicVariantGenerator(
+                **native_options(
+                    "tune.search_alg",
+                    random_options,
+                    {"max_concurrent": tune_config.max_concurrent_trials or 0},
+                    owned=("max_concurrent",),
+                )
+            )
+            tune_config.max_concurrent_trials = None
+        placement = PlacementGroupFactory(
+            bundles,
+            **native_options(
+                "placement_group",
+                options.get("tune", {}).get("placement_group", {}),
+                defaults={"strategy": "SPREAD"},
+                owned=("bundles",),
+            ),
+        )
+        run_config = _merge_run_config(run_config, options)
         from ray import tune as ray_tune
 
         trainable = ray_tune.with_resources(self._trainable(), placement)
         tuner = Tuner(
-            trainable=trainable,
-            param_space=self._ray_param_space,
-            tune_config=tune_config,
-            run_config=run_config,
+            **tune_options(
+                options,
+                "tuner",
+                trainable=trainable,
+                param_space=self._ray_param_space,
+                tune_config=tune_config,
+                run_config=run_config,
+            )
         )
         if self._report_completion:
             with _reject_partial_search_on_interrupt():

@@ -18,9 +18,15 @@ from pydantic import (
     Field,
     JsonValue,
     field_validator,
+    model_serializer,
     model_validator,
 )
 
+from tributo._common.ray_options import (
+    RayOptions,
+    normalize_batch,
+    serialize_ray_options,
+)
 from tributo.util.annotations import PublicAPI
 
 Exactness = Literal["exact", "approximate", "conditional"]
@@ -74,6 +80,10 @@ class ExplainabilityLimits(_FrozenContract):
 class ResourcePolicy(_FrozenContract):
     """Resource policy passed to the batch execution planner."""
 
+    _normalize_batch = model_validator(mode="before")(normalize_batch)
+
+    _serialize_ray_options = model_serializer(mode="wrap")(serialize_ray_options)
+    ray_options: RayOptions = Field(default_factory=dict, validate_default=True)
     batch_size: int = Field(default=1024, ge=1)
     concurrency: int = Field(default=1, ge=1)
     num_cpus_per_actor: float = Field(default=1.0, ge=0)

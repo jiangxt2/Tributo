@@ -1,5 +1,5 @@
 import { useContext, useEffect, useRef, useState } from "react";
-import { api } from "./api";
+import { api, type JsonObject } from "./api";
 import { ExportTools } from "./dataTools";
 import { Dashboard, EvaluationCharts } from "./analytics";
 import { DatasetLocation } from "./datasetLocation";
@@ -56,7 +56,7 @@ interface Configuration {
   label_column?: string;
   treatment_column?: string; truth_column?: string; evaluation_id?:string;
   log_level?: string;
-  resources?: { concurrency: number; num_cpus_per_actor: number; num_gpus_per_actor: number };
+  resources?: { concurrency: number; num_cpus_per_actor: number; num_gpus_per_actor: number; ray_options?: JsonObject };
 }
 interface Detail {
   model_version: string;
@@ -112,6 +112,7 @@ function useOperations({ token, session }: Props, refresh: () => void) {
           cpus: String(c.resources?.num_cpus_per_actor ?? 1),
           gpus: String(c.resources?.num_gpus_per_actor ?? 0),
           concurrency: String(c.resources?.concurrency ?? 1),
+          rayOptions: c.resources?.ray_options ? JSON.stringify(c.resources.ray_options, null, 2) : "",
         };
         if (signal.aborted || session.abort.signal.aborted) return;
         const key = "copy." + crypto.randomUUID();

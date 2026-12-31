@@ -8,10 +8,24 @@ import json
 from collections.abc import Callable, Mapping
 from importlib import import_module
 from inspect import isabstract
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    JsonValue,
+    model_serializer,
+    model_validator,
+)
 
+from tributo._common.ray_options import (
+    RayOptions,
+    freeze_options,
+    native_options,
+    scopes,
+    serialize_ray_options,
+)
 from tributo.util.annotations import PublicAPI
 
 if TYPE_CHECKING:
@@ -46,6 +60,8 @@ class RayPreprocessingSpec(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
+    _serialize_ray_options = model_serializer(mode="wrap")(serialize_ray_options)
+    ray_options: RayOptions = Field(default_factory=dict, validate_default=True)
     kind: Literal["ray_data"] = "ray_data"
     steps: tuple[RayPreprocessorStep, ...] = ()
     label_steps: tuple[RayPreprocessorStep, ...] = ()
@@ -57,6 +73,7 @@ class RayPreprocessingSpec(BaseModel):
 
     @model_validator(mode="after")
     def _validate_bindings(self) -> RayPreprocessingSpec:
+        scopes(self.ray_options, "map_batches", "layout", "bind")
         if not (self.steps or self.label_steps or self.reference):
             raise ValueError("Ray Data preprocessing requires feature or label steps")
         if self.reference is not None and self.steps:
@@ -97,7 +114,9 @@ def build_ray_preprocessor(
         constructor: Callable[..., Preprocessor] = resolve_ray_preprocessor(step.name)
         if step.steps:
             return constructor(*(build_step(child) for child in step.steps))
-        return constructor(*step.args, **step.kwargs)
+        return constructor(
+            *step.args, **native_options("preprocessor." + step.name, step.kwargs)
+        )
 
     if not steps:
         raise ValueError("cannot build an empty Ray Data preprocessing pipeline")
@@ -109,14 +128,30 @@ def build_ray_preprocessor(
 
 
 def fit_ray_preprocessing(
-    datasets: Mapping[str, Dataset], preprocessor: Preprocessor
+    datasets: Mapping[str, Dataset],
+    preprocessor: Preprocessor,
+    *,
+    ray_options: Mapping[str, Any] | None = None,
 ) -> dict[str, Dataset]:
     """Fit a run-owned native instance using train and reuse it for every role."""
     if "train" not in datasets:
         raise ValueError("Ray Data preprocessing requires a train role")
-    transformed_train = preprocessor.fit_transform(datasets["train"])
+    sections = scopes(freeze_options(ray_options or {}), "fit_transform", "transform")
+    transformed_train = preprocessor.fit_transform(
+        datasets["train"],
+        **native_options(
+            "preprocessing.fit_transform", sections["fit_transform"], owned=("ds",)
+        ),
+    )
     return {
-        role: transformed_train if role == "train" else preprocessor.transform(dataset)
+        role: transformed_train
+        if role == "train"
+        else preprocessor.transform(
+            dataset,
+            **native_options(
+                "preprocessing.transform", sections["transform"], owned=("ds",)
+            ),
+        )
         for role, dataset in datasets.items()
     }
 

@@ -14,9 +14,11 @@ from pydantic import (
     Field,
     PlainSerializer,
     field_validator,
+    model_serializer,
     model_validator,
 )
 
+from tributo._common.ray_options import RayOptions, serialize_ray_options
 from tributo.data.refs import digest
 from tributo.util.annotations import PublicAPI
 
@@ -94,8 +96,17 @@ class _TransformModel(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
 
+class _RayTransform(_TransformModel):
+    _serialize_ray_options = model_serializer(mode="wrap")(serialize_ray_options)
+    ray_options: RayOptions = Field(
+        default_factory=dict,
+        repr=False,
+        validate_default=True,
+    )
+
+
 @PublicAPI(stability="stable")
-class FilterEq(_TransformModel):
+class FilterEq(_RayTransform):
     """Arrow equality. ``value=None`` is illegal; use ``FilterNull``."""
 
     type: Literal["filter_eq"] = "filter_eq"
@@ -116,7 +127,7 @@ class FilterEq(_TransformModel):
 
 
 @PublicAPI(stability="stable")
-class FilterNotEq(_TransformModel):
+class FilterNotEq(_RayTransform):
     """Arrow inequality with NULL values excluded by three-valued logic."""
 
     type: Literal["filter_not_eq"] = "filter_not_eq"
@@ -130,7 +141,7 @@ class FilterNotEq(_TransformModel):
 
 
 @PublicAPI(stability="stable")
-class FilterComparison(_TransformModel):
+class FilterComparison(_RayTransform):
     """Ordered scalar comparison against a column."""
 
     type: Literal["filter_comparison"] = "filter_comparison"
@@ -145,7 +156,7 @@ class FilterComparison(_TransformModel):
 
 
 @PublicAPI(stability="stable")
-class FilterRange(_TransformModel):
+class FilterRange(_RayTransform):
     """Inclusive range ``low <= column <= high``."""
 
     type: Literal["filter_range"] = "filter_range"
@@ -173,7 +184,7 @@ class FilterRange(_TransformModel):
 
 
 @PublicAPI(stability="stable")
-class FilterIsIn(_TransformModel):
+class FilterIsIn(_RayTransform):
     """Set membership; an empty tuple is always false."""
 
     type: Literal["filter_isin"] = "filter_isin"
@@ -196,7 +207,7 @@ class FilterIsIn(_TransformModel):
 
 
 @PublicAPI(stability="stable")
-class FilterNull(_TransformModel):
+class FilterNull(_RayTransform):
     """Match Arrow null values, not IEEE NaN values."""
 
     type: Literal["filter_null"] = "filter_null"
@@ -204,7 +215,7 @@ class FilterNull(_TransformModel):
 
 
 @PublicAPI(stability="stable")
-class FilterNotNull(_TransformModel):
+class FilterNotNull(_RayTransform):
     """Match non-null Arrow values; NaN remains a non-null value."""
 
     type: Literal["filter_not_null"] = "filter_not_null"
@@ -220,7 +231,7 @@ def _validate_columns(columns: tuple[str, ...], transform_name: str) -> tuple[st
 
 
 @PublicAPI(stability="stable")
-class SelectColumns(_TransformModel):
+class SelectColumns(_RayTransform):
     """Select and reorder one or more columns."""
 
     type: Literal["select_columns"] = "select_columns"
@@ -233,7 +244,7 @@ class SelectColumns(_TransformModel):
 
 
 @PublicAPI(stability="stable")
-class DropColumns(_TransformModel):
+class DropColumns(_RayTransform):
     """Drop one or more existing columns."""
 
     type: Literal["drop_columns"] = "drop_columns"
@@ -260,7 +271,7 @@ class ColumnRename(_TransformModel):
 
 
 @PublicAPI(stability="stable")
-class RenameColumns(_TransformModel):
+class RenameColumns(_RayTransform):
     """Rename columns atomically while preserving declared order."""
 
     type: Literal["rename_columns"] = "rename_columns"
@@ -278,7 +289,7 @@ class RenameColumns(_TransformModel):
 
 
 @PublicAPI(stability="stable")
-class CastColumn(_TransformModel):
+class CastColumn(_RayTransform):
     """Cast one column to a canonical Arrow data type string."""
 
     type: Literal["cast_column"] = "cast_column"
@@ -288,7 +299,7 @@ class CastColumn(_TransformModel):
 
 
 @PublicAPI(stability="stable")
-class FillNull(_TransformModel):
+class FillNull(_RayTransform):
     """Replace Arrow null values in one column with a typed scalar."""
 
     type: Literal["fill_null"] = "fill_null"
@@ -302,7 +313,7 @@ class FillNull(_TransformModel):
 
 
 @PublicAPI(stability="stable")
-class Limit(_TransformModel):
+class Limit(_RayTransform):
     """Return at most ``count`` rows without promising row identity or order."""
 
     type: Literal["limit"] = "limit"

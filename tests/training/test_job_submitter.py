@@ -185,9 +185,9 @@ class TestRetryClassification:
 
         with (
             patch(
-                "tributo.training.job_submitter._get_submission_client",
+                "tributo.training.job_submitter.JobSubmissionClient",
                 return_value=client,
-            ),
+            ) as constructor,
             patch(
                 "tributo.training.job_submitter.build_runtime_env",
                 side_effect=_runtime_env,
@@ -197,11 +197,22 @@ class TestRetryClassification:
                 "python train.py",
                 run_id="run-1",
                 max_attempts=2,
+                ray_options={
+                    "jobs": {
+                        "client": {"verify": True},
+                        "submit_job": {"entrypoint_num_cpus": 1},
+                    }
+                },
                 timeout=1,
                 poll_interval=0,
                 retry_classifier=lambda status, logs: True,
             )
 
+        assert constructor.call_args.kwargs == {"verify": True}
+        assert [
+            call.kwargs["entrypoint_num_cpus"]
+            for call in client.submit_job.call_args_list
+        ] == [1, 1]
         assert result.status == "SUCCEEDED"
         assert result.attempts[0].status == "FAILED"
         assert result.attempts[0].attempt_id == "attempt-1"

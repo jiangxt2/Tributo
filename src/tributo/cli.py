@@ -115,6 +115,27 @@ def main():
     bootstrap_logging(default_format="text")
 
 
+def _jobs_json(value: str | None, *, client_only: bool = False) -> dict[str, Any]:
+    from tributo._common.ray_options import job_options
+
+    try:
+        return job_options(
+            json.loads(value) if value is not None else {}, client_only=client_only
+        )
+    except ValueError:
+        raise click.UsageError("Invalid --ray-options JSON or Jobs scope.") from None
+
+
+_jobs_option = click.option(
+    "--ray-options",
+    "ray_options_json",
+    help="JSON with jobs.client and jobs.submit_job options.",
+)
+_client_option = click.option(
+    "--ray-options", "ray_options_json", help="JSON with jobs.client options."
+)
+
+
 @main.command()
 @click.option(
     "--address",
@@ -143,7 +164,9 @@ def main():
     show_default=True,
     help="Maximum wait time in seconds when --wait is enabled",
 )
+@_jobs_option
 def submit(
+    ray_options_json: str | None,
     address: str | None,
     master: str | None,
     entrypoint: str,
@@ -155,6 +178,7 @@ def submit(
     timeout: float,
 ):
     """Submit a job through the selected deployment-neutral Ray target."""
+    jobs = _jobs_json(ray_options_json)
     try:
         if address is not None and master is not None:
             raise JobConfigurationError("use only one of --master and --address")
@@ -204,6 +228,7 @@ def submit(
         def submit_with_client(client: TributoClient) -> None:
             job_id = client.submit(
                 entrypoint=job_config.entrypoint,
+                ray_options=jobs["submit_job"],
                 runtime_env=job_config.runtime_env,
                 metadata=job_config.metadata,
                 submission_id=job_config.submission_id,
@@ -224,7 +249,9 @@ def submit(
                 _wait_for_job(client, job_id, timeout=timeout)
 
         if target.execution_mode is RuntimeExecutionMode.LOCAL or target.is_managed:
-            with open_job_submission_client(target) as submission_client:
+            with open_job_submission_client(
+                target, ray_options=jobs["client"]
+            ) as submission_client:
                 submit_with_client(
                     TributoClient._from_submission_client(
                         submission_client,
@@ -232,7 +259,9 @@ def submit(
                     )
                 )
         else:
-            submit_with_client(TributoClient(target.require_jobs_address()))
+            submit_with_client(
+                TributoClient(target.require_jobs_address(), ray_options=jobs["client"])
+            )
     except TributoError as e:
         click.echo(f"Error: {e}", err=True)
         sys.exit(1)
@@ -356,10 +385,14 @@ class _AlgorithmRunFailure(click.ClickException):
     help="Ray cluster address (e.g., http://127.0.0.1:8265)",
 )
 @click.argument("job_id")
-def status(address: str, job_id: str):
+@_client_option
+def status(address: str, job_id: str, ray_options_json: str | None):
     """Get the status of a submitted job."""
     try:
-        client = TributoClient(address)
+        client = TributoClient(
+            address,
+            ray_options=_jobs_json(ray_options_json, client_only=True)["client"],
+        )
         job_status = client.get_status(job_id)
 
         click.echo(f"Job {job_id} status: {job_status}")
@@ -378,10 +411,14 @@ def status(address: str, job_id: str):
     help="Ray cluster address (e.g., http://127.0.0.1:8265)",
 )
 @click.argument("job_id")
-def logs(address: str, job_id: str):
+@_client_option
+def logs(address: str, job_id: str, ray_options_json: str | None):
     """Get logs for a submitted job."""
     try:
-        client = TributoClient(address)
+        client = TributoClient(
+            address,
+            ray_options=_jobs_json(ray_options_json, client_only=True)["client"],
+        )
         job_logs = client.get_logs(job_id)
 
         click.echo(job_logs)
@@ -507,14 +544,25 @@ def _batch_result_uri(uri: str) -> str | None:
     help="Polling timeout in seconds for a remote job. The job keeps running on timeout.",
 )
 @click.option("--json", "as_json", is_flag=True, help="Print a JSON result.")
+@_jobs_option
 def infer(
-    config: Path, master: str, wait: bool | None, timeout: int | None, as_json: bool
+    config: Path,
+    master: str,
+    wait: bool | None,
+    timeout: int | None,
+    as_json: bool,
+    ray_options_json: str | None,
 ) -> None:
     """Run local batch inference or submit to an existing Ray Jobs cluster."""
     from tributo.inference import InferenceRequest
 
     target = _batch_target(master, option="--master")
     local = target.execution_mode == RuntimeExecutionMode.LOCAL
+    if local and ray_options_json is not None:
+        raise click.UsageError("--ray-options requires a Ray Jobs endpoint.")
+    options = (
+        {"jobs": _jobs_json(ray_options_json)} if ray_options_json is not None else {}
+    )
     if local and wait is False:
         raise click.UsageError("Local inference requires synchronous execution.")
     if timeout is not None and (local or not wait):
@@ -524,7 +572,12 @@ def infer(
         _infer_locally(request, as_json=as_json)
     else:
         _infer_on_jobs(
-            target, request, wait=bool(wait), timeout=timeout, as_json=as_json
+            target,
+            request,
+            ray_options=options,
+            wait=bool(wait),
+            timeout=timeout,
+            as_json=as_json,
         )
 
 
@@ -571,6 +624,7 @@ def _infer_on_jobs(
     target: RuntimeTarget,
     request: InferenceRequest,
     *,
+    ray_options: dict[str, Any],
     wait: bool,
     timeout: int | None,
     as_json: bool,
@@ -587,7 +641,9 @@ def _infer_on_jobs(
     try:
         with redirect_stdout(sys.stderr):
             submission_id = submit_inference_request(
-                request, dashboard_url=target.require_jobs_address()
+                request,
+                dashboard_url=target.require_jobs_address(),
+                ray_options=ray_options,
             )
     except Exception as exc:
         _batch_result(
@@ -603,7 +659,13 @@ def _infer_on_jobs(
         return
 
     try:
-        with redirect_stdout(sys.stderr), open_job_submission_client(target) as client:
+        client_options = ray_options.get("jobs", {}).get("client", {})
+        with (
+            redirect_stdout(sys.stderr),
+            open_job_submission_client(
+                target, **({"ray_options": client_options} if client_options else {})
+            ) as client,
+        ):
             terminal = wait_for_job(
                 client, submission_id, timeout=timeout or DEFAULT_TIMEOUT
             )
@@ -628,8 +690,13 @@ def _infer_on_jobs(
 )
 @click.option("--master", help="local or an existing HTTP(S) Ray Jobs endpoint")
 @click.option("--json", "as_json", is_flag=True, help="Print a JSON result.")
+@_jobs_option
 def explain(
-    config: Path, address: str | None, master: str | None, as_json: bool
+    ray_options_json: str | None,
+    config: Path,
+    address: str | None,
+    master: str | None,
+    as_json: bool,
 ) -> None:
     """Run local batch explainability or submit a Ray Job."""
     if address is not None and master is not None:
@@ -638,15 +705,23 @@ def explain(
     if master is not None:
         target = _batch_target(master, option="--master")
         if target.execution_mode == RuntimeExecutionMode.LOCAL:
+            if ray_options_json is not None:
+                raise click.UsageError("--ray-options requires a Ray Jobs endpoint.")
             _explain_locally(config, as_json=as_json)
             return
         dashboard_url = target.require_jobs_address()
 
     from tributo.explainability.job_runner import submit_explainability_job
 
+    extra: dict[str, Any] = {}
+    if ray_options_json is not None:
+        extra["ray_options"] = {"jobs": _jobs_json(ray_options_json)}
+
     try:
         with redirect_stdout(sys.stderr):
-            job_id = submit_explainability_job(str(config), dashboard_url=dashboard_url)
+            job_id = submit_explainability_job(
+                str(config), dashboard_url=dashboard_url, **extra
+            )
     except Exception as exc:
         _batch_result(
             "Explainability submission",
@@ -735,10 +810,14 @@ def _explain_locally(config: Path, *, as_json: bool) -> None:
     help="Ray cluster address (e.g., http://127.0.0.1:8265)",
 )
 @click.argument("job_id")
-def stop(address: str, job_id: str):
+@_client_option
+def stop(address: str, job_id: str, ray_options_json: str | None):
     """Stop a running job."""
     try:
-        client = TributoClient(address)
+        client = TributoClient(
+            address,
+            ray_options=_jobs_json(ray_options_json, client_only=True)["client"],
+        )
         result = client.stop_job(job_id)
 
         if result:
@@ -1107,9 +1186,9 @@ def serve():
 )
 @click.option(
     "--num-replicas",
-    default=1,
+    default=None,
     type=int,
-    help="Number of serve replicas",
+    help="Number of serve replicas (default 1)",
 )
 @click.option(
     "--ray-address",
@@ -1120,6 +1199,11 @@ def serve():
     "--expected-manifest-sha256",
     help="Require this Bundle manifest SHA-256 on every Serve replica.",
 )
+@click.option(
+    "--ray-options",
+    "ray_options_json",
+    help="JSON object with init, start, deployment and run options.",
+)
 def serve_start(
     expected_manifest_sha256: str | None,
     model_path: str | None,
@@ -1129,7 +1213,8 @@ def serve_start(
     storage_profile: str | None,
     app_name: str,
     route_prefix: str,
-    num_replicas: int,
+    num_replicas: int | None,
+    ray_options_json: str | None,
     ray_address: str | None,
 ):
     """Start ONNX inference service.
@@ -1154,6 +1239,11 @@ def serve_start(
             app_name=app_name,
             route_prefix=route_prefix,
             num_replicas=num_replicas,
+            **(
+                {"ray_options": json.loads(ray_options_json)}
+                if ray_options_json
+                else {}
+            ),
             ray_address=ray_address,
         )
         click.echo(f"Serve app '{app_name}' started at {route_prefix}")
@@ -1262,9 +1352,9 @@ def grpc():
 )
 @click.option(
     "--num-replicas",
-    default=1,
+    default=None,
     type=int,
-    help="Number of serve replicas",
+    help="Number of serve replicas (default 1)",
 )
 @click.option(
     "--ray-address",
@@ -1276,6 +1366,11 @@ def grpc():
     default=True,
     help="Whether to also start the HTTP proxy (default: enabled)",
 )
+@click.option(
+    "--ray-options",
+    "ray_options_json",
+    help="JSON object with init, start, deployment and run options.",
+)
 def grpc_start(
     model_path: str | None,
     bundle_uri: str | None,
@@ -1284,7 +1379,8 @@ def grpc_start(
     storage_profile: str | None,
     app_name: str,
     grpc_port: int,
-    num_replicas: int,
+    num_replicas: int | None,
+    ray_options_json: str | None,
     ray_address: Optional[str],
     enable_http: bool,
 ):
@@ -1309,6 +1405,11 @@ def grpc_start(
             app_name=app_name,
             grpc_port=grpc_port,
             num_replicas=num_replicas,
+            **(
+                {"ray_options": json.loads(ray_options_json)}
+                if ray_options_json
+                else {}
+            ),
             ray_address=ray_address,
             enable_http=enable_http,
         )
@@ -1666,7 +1767,7 @@ def _load_training_overrides(
     "config_path",
     type=click.Path(exists=True, dir_okay=False),
     required=True,
-    help="Path to the distributed algorithm execution JSON file",
+    help="Execution JSON with optional ray_options for the selected Ray runtime.",
 )
 @click.option(
     "--master",
@@ -1683,8 +1784,13 @@ def _load_training_overrides(
     type=click.Path(exists=True, dir_okay=False, path_type=Path),
     help="Apply a JSON object of winning Tune parameters before training",
 )
+@click.option("--submitted-job", is_flag=True, hidden=True)
 def algo_run(
-    config_path: str, master: str | None, wait: bool, best_params: Path | None
+    config_path: str,
+    master: str | None,
+    wait: bool,
+    best_params: Path | None,
+    submitted_job: bool = False,
 ) -> None:
     """Run one formal algorithm through a local or attached Ray runtime.
 
@@ -1718,6 +1824,14 @@ def algo_run(
             )
         original_profile = raw_config.get("profile")
         target = RuntimeTarget.from_master(master) if master else None
+        if submitted_job:
+            # The Jobs client already consumed these settings. Keep the original
+            # working directory and remove the submission scope only in memory.
+            if target is not None or original_profile != "cluster":
+                raise click.ClickException("Expected a submitted cluster workload")
+        native = raw_config.get("ray_options")
+        if isinstance(native, dict) and (submitted_job or native.get("jobs") == {}):
+            native.pop("jobs", None)
         if target is not None:
             expected_profile = (
                 "local"
@@ -1868,6 +1982,27 @@ def algo_run(
             )
         )
 
+    # The submission options belong to this client, not the remote driver.
+    from tributo._common.ray_options import job_options
+
+    jobs = execution_config.ray_options.get("jobs", {})
+    if jobs and (
+        target is None or target.submission_mode is not RuntimeSubmissionMode.JOBS
+    ):
+        raise click.ClickException("ray_options.jobs requires a Ray Jobs target")
+    try:
+        job_sections = job_options({"jobs": jobs})
+    except (ValueError, AttributeError) as exc:
+        raise click.ClickException("Invalid ray_options.jobs configuration") from exc
+    client_args: dict[str, Any] = {}
+    submit_args: dict[str, Any] = {}
+    if job_sections["client"]:
+        client_args["ray_options"] = job_sections["client"]
+    if job_sections["submit_job"]:
+        submit_args["ray_options"] = job_sections["submit_job"]
+    if jobs:
+        raw_config["ray_options"].pop("jobs")
+
     if target is None or target.execution_mode is RuntimeExecutionMode.LOCAL:
         execute_workload()
         return
@@ -1901,27 +2036,31 @@ def algo_run(
         entrypoint = (
             f"python -m tributo.cli algo run --config {shlex.quote(remote_config_name)}"
         )
+        if jobs and config_directory is None:
+            entrypoint += " --submitted-job"
         diagnostic_id = uuid.uuid4().hex
         runtime_env: dict[str, Any] = {"working_dir": str(working_directory)}
         if wait:
             runtime_env["env_vars"] = {_ALGORITHM_DIAGNOSTIC_ENV: diagnostic_id}
         if target.is_managed:
-            with open_job_submission_client(target) as submission_client:
+            with open_job_submission_client(target, **client_args) as submission_client:
                 client = TributoClient._from_submission_client(
                     submission_client,
                     address=submission_client.get_address(),
                 )
                 job_id = client.submit(
                     entrypoint=entrypoint,
+                    **submit_args,
                     runtime_env=runtime_env,
                 )
                 click.echo(f"Algorithm Job submitted: {job_id}")
                 if wait:
                     _echo_algorithm_job_result(client, job_id, diagnostic_id)
         else:
-            client = TributoClient(target.require_jobs_address())
+            client = TributoClient(target.require_jobs_address(), **client_args)
             job_id = client.submit(
                 entrypoint=entrypoint,
+                **submit_args,
                 runtime_env=runtime_env,
             )
             click.echo(f"Algorithm Job submitted: {job_id}")
@@ -2005,13 +2144,13 @@ def _write_best_parameters(path: Path, parameters: dict[str, Any]) -> None:
     "--search-alg",
     default="random",
     type=click.Choice(["random", "bayesopt"]),
-    help="Search algorithm",
+    help="Search algorithm. Set constructor arguments in ray_options.tune.search_alg.",
 )
 @click.option(
     "--scheduler",
     default="fifo",
     type=click.Choice(["fifo", "asha", "hyperband"]),
-    help="Trial scheduler",
+    help="Trial scheduler. Set constructor arguments in ray_options.tune.scheduler.",
 )
 @click.option(
     "--max-concurrent",
@@ -2065,7 +2204,6 @@ def tune_run(
     from tributo.algorithms.core import LocalRuntimeOptions, RayRuntimeManager
     from tributo.config import AlgorithmExecutionConfig
     from tributo.training._tune_common import (
-        _SEARCH_ALG_MAP,
         _join_storage_path,
     )
     from tributo.training.portable_tune import (
@@ -2074,7 +2212,7 @@ def tune_run(
         select_completed_trial,
     )
     from tributo.training.registry import _registry
-    from tributo.training.tune_config import TuneSearchConfig, build_portable_scheduler
+    from tributo.training.tune_config import TuneSearchConfig, build_tune_components
     from tributo.training.tune_space import (
         parse_search_space,
         to_ray_param_space,
@@ -2143,6 +2281,19 @@ def tune_run(
             mode,
             search_paths=ray_param_space,
         )
+        from tributo._common.ray_options import check_tune_budget
+
+        ctx = click.get_current_context()
+        declared = {
+            name: value
+            for name, flag, value in (
+                ("num_samples", "num_samples", num_samples),
+                ("max_concurrent_trials", "max_concurrent", max_concurrent),
+                ("time_budget_s", "time_budget", time_budget),
+            )
+            if ctx.get_parameter_source(flag) is not click.core.ParameterSource.DEFAULT
+        }
+        check_tune_budget(request.ray_options, declared)
         search_config = TuneSearchConfig(
             metric=metric,
             mode=mode,
@@ -2155,21 +2306,21 @@ def tune_run(
             progress_attr=progress_attr,
             scheduler_max_t=scheduler_max_t,
         )
-        search_factory = _SEARCH_ALG_MAP[search_config.search_alg]
+        request, selected_scheduler, searcher = build_tune_components(
+            request,
+            search_config,
+            descriptor,
+            effective_config,
+            frozenset(ray_param_space),
+        )
         tune_config = TuneConfig(
             metric=search_config.metric,
             mode=search_config.mode,
             num_samples=search_config.num_samples,
             max_concurrent_trials=search_config.max_concurrent_trials,
             time_budget_s=search_config.time_budget_s,
-            search_alg=(
-                search_factory(search_config.metric, search_config.mode)
-                if search_factory is not None
-                else None
-            ),
-            scheduler=build_portable_scheduler(
-                search_config, descriptor, effective_config, frozenset(ray_param_space)
-            ),
+            search_alg=searcher,
+            scheduler=selected_scheduler,
         )
         runner = PortableTuneRunner(
             descriptor,
@@ -2190,7 +2341,17 @@ def tune_run(
             else None
         )
         output_context = redirect_stdout(sys.stderr) if json_output else nullcontext()
-        with output_context, manager.open(execution_config.profile) as session:
+        with (
+            output_context,
+            manager.open(
+                execution_config.profile,
+                **(
+                    {"init_options": request.ray_options["init"]}
+                    if request.ray_options.get("init")
+                    else {}
+                ),
+            ) as session,
+        ):
             if execution_config.profile is ExecutionProfile.LOCAL:
                 distribution = descriptor.registration.distribution_spec
                 assert distribution is not None

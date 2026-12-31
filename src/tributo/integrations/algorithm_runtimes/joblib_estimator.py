@@ -11,6 +11,7 @@ from typing import Any
 
 import ray
 
+from tributo._common.ray_options import task_options
 from tributo.algorithms.api import (
     AlgorithmConfigurationError,
     AlgorithmExecutionError,
@@ -63,13 +64,15 @@ class _JoblibFitResult:
 
 
 def _worker_options(plan: ResolvedAlgorithmPlan) -> dict[str, Any]:
-    return {
-        "num_cpus": plan.runtime.num_cpus,
-        "num_gpus": plan.runtime.num_gpus,
-        "memory": plan.runtime.memory_bytes,
-        "resources": dict(plan.runtime.custom_resources),
-        "scheduling_strategy": "SPREAD",
-    }
+    return task_options(
+        plan,
+        "fit",
+        num_cpus=plan.runtime.num_cpus,
+        num_gpus=plan.runtime.num_gpus,
+        memory=plan.runtime.memory_bytes,
+        resources=dict(plan.runtime.custom_resources),
+        scheduling_strategy="SPREAD",
+    )
 
 
 def _policy(plan: ResolvedAlgorithmPlan) -> JoblibEstimatorPolicy:
