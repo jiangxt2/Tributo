@@ -381,6 +381,8 @@ installable
 serializable
 kmeans
 lightgbm
+TabM
+tabm
 Dockerfile
 hostname
 prerelease
