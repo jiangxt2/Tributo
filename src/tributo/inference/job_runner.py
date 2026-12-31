@@ -17,7 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from ray.job_submission import JobStatus, JobSubmissionClient
 
 from tributo._common import DEFAULT_DASHBOARD_URL, build_runtime_env
-from tributo._common.ray_options import freeze_options, native_options, scopes
+from tributo._common.ray_options import job_client_options, job_options
 from tributo._common.retry import retry_with_exponential_backoff
 from tributo._common.submission_id import generate_submission_id
 from tributo.exceptions import JobConfigurationError
@@ -109,13 +109,6 @@ def map_ray_job_status(status: JobStatus | str) -> InferenceJobStatus:
     return mapping[status_name]
 
 
-def _job_options(ray_options: dict[str, Any] | None) -> dict[str, Any]:
-    jobs = scopes(freeze_options({} if ray_options is None else ray_options), "jobs")[
-        "jobs"
-    ]
-    return scopes(jobs, "client", "submit_job")
-
-
 @PublicAPI(stability="alpha")
 def submit_inference_request(
     request: InferenceRequest,
@@ -162,7 +155,7 @@ def submit_inference_request_with_identity(
             )
         dashboard_url = runtime_target.require_jobs_address()
     _validate_env_vars(env_vars)
-    jobs = _job_options(ray_options)
+    jobs = job_options(ray_options)
     deferred = _deferred_request(request, resolver)
     if deferred is not None:
         return _submit_deferred_request(
@@ -227,7 +220,7 @@ def submit_resolved_inference_with_identity(
             )
         dashboard_url = runtime_target.require_jobs_address()
     _validate_env_vars(env_vars)
-    jobs = _job_options(ray_options)
+    jobs = job_options(ray_options)
     client = _get_submission_client(dashboard_url, jobs["client"])
     return _submit_resolved_plan(
         client,
@@ -257,7 +250,7 @@ def submit_inference_request_with_retry(
     if max_attempts < 1:
         raise ValueError("max_attempts must be at least 1")
     _validate_env_vars(env_vars)
-    jobs = _job_options(ray_options)
+    jobs = job_options(ray_options)
     deferred = _deferred_request(request, resolver)
     if runtime_target is not None:
         if (
@@ -586,12 +579,7 @@ def _get_submission_client(
     dashboard_url: str, options: dict[str, Any]
 ) -> JobSubmissionClient:
     """Create the Ray client; retries stop before the submission boundary."""
-    return JobSubmissionClient(
-        dashboard_url,
-        **native_options(
-            "jobs.client", options, owned=("address", "headers", "cookies", "metadata")
-        ),
-    )
+    return JobSubmissionClient(dashboard_url, **job_client_options(options))
 
 
 __all__ = [

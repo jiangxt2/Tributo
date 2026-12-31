@@ -43,6 +43,22 @@ For task-based algorithms, address a role such as `tasks.compute` or
 initializes Ray. For a Ray Jobs target, `jobs.client` and `jobs.submit_job`
 are consumed by the submitting CLI. They do not become model parameters.
 
+For example, pass
+`--ray-options '{"jobs":{"client":{"verify":true},"submit_job":{"entrypoint_num_cpus":1}}}'`
+to `tributo submit`, `infer` or `explain` with a Ray Jobs endpoint.
+The SDK accepts the same object as `ray_options` on `submit_ray_job`,
+`submit_training_job` and `submit_explainability_job`. Existing flat
+submission settings still work on these three functions. Status, logs
+and stop commands accept only `jobs.client`.
+
+For `x_learner`, set `ray_options.x_learner.pseudo.batch_size` to control
+batch size for pseudo labels in each fold and in final training. The
+other batch roles are `validate`, `label`, `score`, `tie_breaker` and
+`scan`. Use `filter`, `fold_filter`, `random_shuffle`, `sort` and
+`actor_pool` for the corresponding Ray Data calls. Tributo controls the
+group conditions, shuffle seeds and sort order. The final scan uses one
+actor in order with retries disabled.
+
 Set `ray_options` on the preprocessing specification to configure the
 surrounding Ray Data operations. For example,
 `{"map_batches": {"batch_size": 256}}` controls the transformation batch

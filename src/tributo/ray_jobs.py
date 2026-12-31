@@ -12,7 +12,11 @@ from ray.job_submission import JobSubmissionClient
 from tributo._common import DEFAULT_DASHBOARD_URL, build_runtime_env
 from tributo._common.logging import emit_event
 from tributo._common.logging_policy import submission_logging_env
-from tributo._common.ray_options import submission_options
+from tributo._common.ray_options import (
+    job_client_options,
+    job_options,
+    submission_options,
+)
 from tributo._common.reporting.session import (
     reporting_operation,
     submission_runtime_env,
@@ -245,7 +249,8 @@ def submit_ray_job(
         extra_py_modules=extra_py_modules,
         runtime_pip_packages=runtime_pip_packages,
     )
-    client = _get_submission_client(dashboard_url)
+    jobs = job_options(ray_options, legacy_submit=True)
+    client = _get_submission_client(dashboard_url, jobs["client"])
     return _submit_ray_job_with_client(
         client,
         entrypoint=entrypoint,
@@ -255,7 +260,7 @@ def submit_ray_job(
         runtime_env=runtime_env,
         metadata=metadata,
         request_digest=request_digest,
-        ray_options=ray_options,
+        ray_options=jobs["submit_job"],
         entrypoint_num_cpus=entrypoint_num_cpus,
         entrypoint_num_gpus=entrypoint_num_gpus,
         entrypoint_memory=entrypoint_memory,
@@ -267,11 +272,14 @@ def get_ray_job_status(
     submission_id: str,
     *,
     dashboard_url: str = DEFAULT_DASHBOARD_URL,
+    ray_options: dict[str, Any] | None = None,
 ) -> str:
     """Return the normalized Ray Jobs status for a submission identity."""
 
     _require_submission_id(submission_id)
-    status = _get_submission_client(dashboard_url).get_job_status(submission_id)
+    status = _get_submission_client(
+        dashboard_url, job_options(ray_options, client_only=True)["client"]
+    ).get_job_status(submission_id)
     if status is None:
         raise LookupError(f"Unknown Ray submission {submission_id!r}")
     return str(getattr(status, "value", status)).upper()
@@ -282,11 +290,14 @@ def get_ray_job_logs(
     submission_id: str,
     *,
     dashboard_url: str = DEFAULT_DASHBOARD_URL,
+    ray_options: dict[str, Any] | None = None,
 ) -> str:
     """Return logs for the Ray Job identified by ``submission_id``."""
 
     _require_submission_id(submission_id)
-    return _get_submission_client(dashboard_url).get_job_logs(submission_id)
+    return _get_submission_client(
+        dashboard_url, job_options(ray_options, client_only=True)["client"]
+    ).get_job_logs(submission_id)
 
 
 @PublicAPI(stability="alpha")
@@ -294,11 +305,16 @@ def stop_ray_job(
     submission_id: str,
     *,
     dashboard_url: str = DEFAULT_DASHBOARD_URL,
+    ray_options: dict[str, Any] | None = None,
 ) -> bool:
     """Request that Ray stop the job identified by ``submission_id``."""
 
     _require_submission_id(submission_id)
-    return bool(_get_submission_client(dashboard_url).stop_job(submission_id))
+    return bool(
+        _get_submission_client(
+            dashboard_url, job_options(ray_options, client_only=True)["client"]
+        ).stop_job(submission_id)
+    )
 
 
 @retry_with_exponential_backoff(
@@ -306,8 +322,10 @@ def stop_ray_job(
     base_delay=1.0,
     exceptions=(ConnectionError, TimeoutError, OSError),
 )
-def _get_submission_client(dashboard_url: str) -> JobSubmissionClient:
-    return JobSubmissionClient(dashboard_url)
+def _get_submission_client(
+    dashboard_url: str, options: dict[str, Any] | None = None
+) -> JobSubmissionClient:
+    return JobSubmissionClient(dashboard_url, **job_client_options(options))
 
 
 __all__ = [

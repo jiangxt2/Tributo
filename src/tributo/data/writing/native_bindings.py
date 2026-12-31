@@ -156,12 +156,25 @@ class _RayFileWriteBinding:
             else input_handle.dataset.write_csv
         )
         objects = context.ray_objects
-        if self.target_kind == "parquet" and "arrow_parquet_args_fn" in objects:
-            callback = objects["arrow_parquet_args_fn"]
+        if self.target_kind == "parquet":
+            stream = objects.get(
+                "arrow_open_stream_args",
+                context.ray_options.get("arrow_open_stream_args"),
+            )
+            # Ray applies stream compression after writer options, then runs the callback.
+            explicit = "compression" in kwargs or "compression" in context.ray_options
             compression = kwargs.get(
                 "compression", context.ray_options.get("compression")
             )
-            if compression is not None:
+            if isinstance(stream, Mapping) and "compression" in stream:
+                if explicit and stream["compression"] != compression:
+                    raise ValueError(
+                        "arrow_open_stream_args conflicts with compression"
+                    )
+                compression = stream["compression"]
+                explicit = True
+            callback = objects.get("arrow_parquet_args_fn")
+            if explicit and callback is not None:
                 # Ray invokes this on workers and merges the result last.
                 def checked_args() -> dict[str, Any]:
                     overrides: dict[str, Any] = callback()

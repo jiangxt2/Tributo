@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from ray.job_submission import JobStatus, JobSubmissionClient
 
 from tributo._common import DEFAULT_DASHBOARD_URL, build_runtime_env
+from tributo._common.ray_options import job_client_options, job_options
 from tributo._common.retry import retry_with_exponential_backoff
 from tributo._common.submission_id import generate_submission_id
 from tributo.algorithms.api import EnvironmentSpec
@@ -285,7 +286,8 @@ def submit_training_job_with_identity(
         ),
     )
 
-    client = _get_submission_client(dashboard_url)
+    jobs = job_options(ray_options, legacy_submit=True)
+    client = _get_submission_client(dashboard_url, jobs["client"])
     return _submit_training_job_attempt(
         client,
         entrypoint=entrypoint,
@@ -295,7 +297,7 @@ def submit_training_job_with_identity(
         submission_id=submission_id,
         metadata=metadata,
         request_digest=request_digest,
-        ray_options=ray_options,
+        ray_options=jobs["submit_job"],
     )
 
 
@@ -343,12 +345,15 @@ def submit_training_job_with_retry(
     if max_attempts < 1:
         raise ValueError("max_attempts must be at least 1")
 
+    jobs = job_options(ray_options, legacy_submit=True)
     if runtime_target is not None:
         if (
             runtime_target.execution_mode is RuntimeExecutionMode.LOCAL
             or runtime_target.is_managed
         ):
-            with open_job_submission_client(runtime_target) as client:
+            with open_job_submission_client(
+                runtime_target, ray_options=jobs["client"]
+            ) as client:
                 return submit_training_job_with_retry(
                     entrypoint,
                     dashboard_url=client.get_address(),
@@ -376,7 +381,7 @@ def submit_training_job_with_retry(
     _validate_metadata(metadata)
     job_env_vars = dict(env_vars or {})
     job_env_vars["TRIBUTO_RUN_ID"] = resolved_run_id
-    client = _get_submission_client(dashboard_url)
+    client = _get_submission_client(dashboard_url, jobs["client"])
     attempts: list[JobAttempt] = []
     last_result: dict[str, Any] | None = None
 
@@ -410,7 +415,7 @@ def submit_training_job_with_retry(
             submission_id=submission_id,
             metadata=metadata,
             request_digest=request_digest,
-            ray_options=ray_options,
+            ray_options=jobs["submit_job"],
         )
         last_result = wait_for_job(
             client,
@@ -462,14 +467,16 @@ def submit_training_job_with_retry(
     base_delay=1.0,
     exceptions=(ConnectionError, TimeoutError, OSError),
 )
-def _get_submission_client(dashboard_url: str) -> JobSubmissionClient:
+def _get_submission_client(
+    dashboard_url: str, options: dict[str, Any] | None = None
+) -> JobSubmissionClient:
     """Create a JobSubmissionClient with retry on connection failures.
 
     Retries are limited to the connection establishment phase to avoid
     duplicate job submissions when the request has already reached the
     Ray server.
     """
-    return JobSubmissionClient(dashboard_url)
+    return JobSubmissionClient(dashboard_url, **job_client_options(options))
 
 
 @PublicAPI(stability="beta")

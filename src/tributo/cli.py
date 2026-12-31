@@ -115,6 +115,27 @@ def main():
     bootstrap_logging(default_format="text")
 
 
+def _jobs_json(value: str | None, *, client_only: bool = False) -> dict[str, Any]:
+    from tributo._common.ray_options import job_options
+
+    try:
+        return job_options(
+            json.loads(value) if value is not None else {}, client_only=client_only
+        )
+    except ValueError:
+        raise click.UsageError("Invalid --ray-options JSON or Jobs scope.") from None
+
+
+_jobs_option = click.option(
+    "--ray-options",
+    "ray_options_json",
+    help="JSON with jobs.client and jobs.submit_job options.",
+)
+_client_option = click.option(
+    "--ray-options", "ray_options_json", help="JSON with jobs.client options."
+)
+
+
 @main.command()
 @click.option(
     "--address",
@@ -143,7 +164,9 @@ def main():
     show_default=True,
     help="Maximum wait time in seconds when --wait is enabled",
 )
+@_jobs_option
 def submit(
+    ray_options_json: str | None,
     address: str | None,
     master: str | None,
     entrypoint: str,
@@ -155,6 +178,7 @@ def submit(
     timeout: float,
 ):
     """Submit a job through the selected deployment-neutral Ray target."""
+    jobs = _jobs_json(ray_options_json)
     try:
         if address is not None and master is not None:
             raise JobConfigurationError("use only one of --master and --address")
@@ -204,6 +228,7 @@ def submit(
         def submit_with_client(client: TributoClient) -> None:
             job_id = client.submit(
                 entrypoint=job_config.entrypoint,
+                ray_options=jobs["submit_job"],
                 runtime_env=job_config.runtime_env,
                 metadata=job_config.metadata,
                 submission_id=job_config.submission_id,
@@ -224,7 +249,9 @@ def submit(
                 _wait_for_job(client, job_id, timeout=timeout)
 
         if target.execution_mode is RuntimeExecutionMode.LOCAL or target.is_managed:
-            with open_job_submission_client(target) as submission_client:
+            with open_job_submission_client(
+                target, ray_options=jobs["client"]
+            ) as submission_client:
                 submit_with_client(
                     TributoClient._from_submission_client(
                         submission_client,
@@ -232,7 +259,9 @@ def submit(
                     )
                 )
         else:
-            submit_with_client(TributoClient(target.require_jobs_address()))
+            submit_with_client(
+                TributoClient(target.require_jobs_address(), ray_options=jobs["client"])
+            )
     except TributoError as e:
         click.echo(f"Error: {e}", err=True)
         sys.exit(1)
@@ -356,10 +385,14 @@ class _AlgorithmRunFailure(click.ClickException):
     help="Ray cluster address (e.g., http://127.0.0.1:8265)",
 )
 @click.argument("job_id")
-def status(address: str, job_id: str):
+@_client_option
+def status(address: str, job_id: str, ray_options_json: str | None):
     """Get the status of a submitted job."""
     try:
-        client = TributoClient(address)
+        client = TributoClient(
+            address,
+            ray_options=_jobs_json(ray_options_json, client_only=True)["client"],
+        )
         job_status = client.get_status(job_id)
 
         click.echo(f"Job {job_id} status: {job_status}")
@@ -378,10 +411,14 @@ def status(address: str, job_id: str):
     help="Ray cluster address (e.g., http://127.0.0.1:8265)",
 )
 @click.argument("job_id")
-def logs(address: str, job_id: str):
+@_client_option
+def logs(address: str, job_id: str, ray_options_json: str | None):
     """Get logs for a submitted job."""
     try:
-        client = TributoClient(address)
+        client = TributoClient(
+            address,
+            ray_options=_jobs_json(ray_options_json, client_only=True)["client"],
+        )
         job_logs = client.get_logs(job_id)
 
         click.echo(job_logs)
@@ -507,11 +544,7 @@ def _batch_result_uri(uri: str) -> str | None:
     help="Polling timeout in seconds for a remote job. The job keeps running on timeout.",
 )
 @click.option("--json", "as_json", is_flag=True, help="Print a JSON result.")
-@click.option(
-    "--ray-options",
-    "ray_options_json",
-    help="JSON with jobs.client and jobs.submit_job options.",
-)
+@_jobs_option
 def infer(
     config: Path,
     master: str,
@@ -525,16 +558,11 @@ def infer(
 
     target = _batch_target(master, option="--master")
     local = target.execution_mode == RuntimeExecutionMode.LOCAL
-    options = {}
-    if ray_options_json is not None:
-        if local:
-            raise click.UsageError("--ray-options requires a Ray Jobs endpoint.")
-        try:
-            options = json.loads(ray_options_json)
-        except ValueError:
-            raise click.UsageError("Invalid --ray-options JSON.") from None
-        if not isinstance(options, dict):
-            raise click.UsageError("--ray-options requires a JSON object.")
+    if local and ray_options_json is not None:
+        raise click.UsageError("--ray-options requires a Ray Jobs endpoint.")
+    options = (
+        {"jobs": _jobs_json(ray_options_json)} if ray_options_json is not None else {}
+    )
     if local and wait is False:
         raise click.UsageError("Local inference requires synchronous execution.")
     if timeout is not None and (local or not wait):
@@ -662,8 +690,13 @@ def _infer_on_jobs(
 )
 @click.option("--master", help="local or an existing HTTP(S) Ray Jobs endpoint")
 @click.option("--json", "as_json", is_flag=True, help="Print a JSON result.")
+@_jobs_option
 def explain(
-    config: Path, address: str | None, master: str | None, as_json: bool
+    ray_options_json: str | None,
+    config: Path,
+    address: str | None,
+    master: str | None,
+    as_json: bool,
 ) -> None:
     """Run local batch explainability or submit a Ray Job."""
     if address is not None and master is not None:
@@ -672,15 +705,23 @@ def explain(
     if master is not None:
         target = _batch_target(master, option="--master")
         if target.execution_mode == RuntimeExecutionMode.LOCAL:
+            if ray_options_json is not None:
+                raise click.UsageError("--ray-options requires a Ray Jobs endpoint.")
             _explain_locally(config, as_json=as_json)
             return
         dashboard_url = target.require_jobs_address()
 
     from tributo.explainability.job_runner import submit_explainability_job
 
+    extra: dict[str, Any] = {}
+    if ray_options_json is not None:
+        extra["ray_options"] = {"jobs": _jobs_json(ray_options_json)}
+
     try:
         with redirect_stdout(sys.stderr):
-            job_id = submit_explainability_job(str(config), dashboard_url=dashboard_url)
+            job_id = submit_explainability_job(
+                str(config), dashboard_url=dashboard_url, **extra
+            )
     except Exception as exc:
         _batch_result(
             "Explainability submission",
@@ -769,10 +810,14 @@ def _explain_locally(config: Path, *, as_json: bool) -> None:
     help="Ray cluster address (e.g., http://127.0.0.1:8265)",
 )
 @click.argument("job_id")
-def stop(address: str, job_id: str):
+@_client_option
+def stop(address: str, job_id: str, ray_options_json: str | None):
     """Stop a running job."""
     try:
-        client = TributoClient(address)
+        client = TributoClient(
+            address,
+            ray_options=_jobs_json(ray_options_json, client_only=True)["client"],
+        )
         result = client.stop_job(job_id)
 
         if result:
@@ -1938,7 +1983,7 @@ def algo_run(
         )
 
     # The submission options belong to this client, not the remote driver.
-    from tributo._common.ray_options import scopes
+    from tributo._common.ray_options import job_options
 
     jobs = execution_config.ray_options.get("jobs", {})
     if jobs and (
@@ -1946,7 +1991,7 @@ def algo_run(
     ):
         raise click.ClickException("ray_options.jobs requires a Ray Jobs target")
     try:
-        job_sections = scopes(jobs, "client", "submit_job")
+        job_sections = job_options({"jobs": jobs})
     except (ValueError, AttributeError) as exc:
         raise click.ClickException("Invalid ray_options.jobs configuration") from exc
     client_args: dict[str, Any] = {}

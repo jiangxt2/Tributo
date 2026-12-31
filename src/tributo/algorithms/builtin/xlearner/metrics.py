@@ -8,6 +8,7 @@ from typing import Any, cast
 
 import numpy as np
 
+from tributo._common.ray_options import native_options
 from tributo.algorithms.builtin.xlearner.model import QUADRANT_CODES
 
 IDENTITY_COLUMN = "__tributo_xlearner_identity"
@@ -394,6 +395,7 @@ def _build_report(
 def evaluate_xlearner_dataset(
     dataset: object,
     *,
+    options: Mapping[str, Any] | None = None,
     rows: int,
     treated_rows: int,
     control_rows: int,
@@ -423,12 +425,58 @@ def evaluate_xlearner_dataset(
     target_ranks.update(rows - value for value in ascending_bounds)
     target_ranks.discard(0)
 
+    options = options or {}
+    pool = ActorPoolStrategy(
+        **native_options(
+            "x_learner.actor_pool",
+            options.get("actor_pool", {}),
+            {"size": 1},
+            owned=(
+                "min_size",
+                "max_size",
+                "initial_size",
+                "max_concurrent_calls_per_actor",
+                "enable_true_multi_threading",
+            ),
+        )
+    )
+    scan_options = native_options(
+        "x_learner.scan",
+        options.get("scan", {}),
+        {
+            "batch_format": "pandas",
+            "compute": pool,
+            "num_cpus": 0.5,
+            "fn_constructor_kwargs": {"target_ranks": sorted(target_ranks)},
+            "max_concurrency": 1,
+            "allow_out_of_order_execution": False,
+            "max_restarts": 0,
+            "max_task_retries": 0,
+        },
+        defaults={"batch_size": None},
+        owned=(
+            "fn",
+            "fn_args",
+            "fn_kwargs",
+            "fn_constructor_args",
+            "fn_constructor_kwargs",
+            "compute",
+            "concurrency",
+            "ray_remote_args_fn",
+            "udf_modifying_row_count",
+        ),
+    )
     scored = (
         cast(Any, dataset)
         .map_batches(
             _attach_stable_tie_breaker,
-            batch_format="pandas",
-            batch_size=None,
+            **native_options(
+                "x_learner.tie_breaker",
+                options.get("tie_breaker", {}),
+                {"batch_format": "pandas"},
+                defaults={"batch_size": None},
+                owned=("fn", "fn_args", "fn_kwargs", "udf_modifying_row_count"),
+            ),
         )
         .sort(
             [
@@ -437,7 +485,12 @@ def evaluate_xlearner_dataset(
                 _TIE_BREAKER_HIGH_COLUMN,
                 _TIE_BREAKER_LOW_COLUMN,
             ],
-            descending=[True, False, False, False],
+            **native_options(
+                "x_learner.sort",
+                options.get("sort", {}),
+                {"descending": [True, False, False, False]},
+                owned=("key",),
+            ),
         )
         .materialize()
     )
@@ -449,18 +502,7 @@ def evaluate_xlearner_dataset(
         # The scan is a lightweight NumPy reduction. A fractional reservation
         # leaves capacity for Ray Data's input operator on small clusters while
         # the fixed one-actor pool preserves global prefix order.
-        scored.map_batches(
-            _OrderedMetricScan,
-            batch_format="pandas",
-            batch_size=None,
-            compute=ActorPoolStrategy(size=1),
-            num_cpus=0.5,
-            fn_constructor_kwargs={"target_ranks": sorted(target_ranks)},
-            max_concurrency=1,
-            allow_out_of_order_execution=False,
-            max_restarts=0,
-            max_task_retries=0,
-        ).take_all(),
+        scored.map_batches(_OrderedMetricScan, **scan_options).take_all(),
     )
     summaries = [
         item for item in scan_rows if item[_RECORD_TYPE_COLUMN] == _SUMMARY_RECORD

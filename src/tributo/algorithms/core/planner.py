@@ -102,6 +102,25 @@ class AlgorithmPlanner:
                 else ()
             )
             scopes(request.ray_options.get("actors", {}), *actors)
+            if "x_learner" in ray_options:
+                if algorithm_request.algorithm != "x_learner":
+                    raise AlgorithmConfigurationError(
+                        "x_learner options require X-Learner"
+                    )
+                scopes(
+                    ray_options["x_learner"],
+                    "validate",
+                    "filter",
+                    "fold_filter",
+                    "random_shuffle",
+                    "label",
+                    "pseudo",
+                    "score",
+                    "tie_breaker",
+                    "sort",
+                    "scan",
+                    "actor_pool",
+                )
             train = request.ray_options.get("train", {})
             if train and strategy in task_roles:
                 raise AlgorithmConfigurationError(

@@ -11,6 +11,8 @@ ROOT = Path(__file__).resolve().parents[1]
 # Only names of call boundaries belong here. Never enumerate Ray parameter names.
 _BUILDERS = {
     "native_options",
+    "job_client_options",
+    "xlearner_batch_options",
     "fit_batch_options",
     "transform_options",
     "submission_options",
@@ -75,27 +77,18 @@ _FIXED = {
     ],
     "algorithms/builtin/xgboost/algorithm.build_trainer": ["options"],
     "algorithms/builtin/xgboost/stages.fit": ["options"],
-    "algorithms/builtin/xlearner/algorithm.fit": ["map_batches"],
-    "algorithms/builtin/xlearner/algorithm.labelled": ["map_batches"],
-    "algorithms/builtin/xlearner/metrics.evaluate_xlearner_dataset": [
-        "ActorPoolStrategy",
-        "map_batches",
-    ],
     "cli.tune_run": ["FailureConfig", "RunConfig", "TuneConfig"],
     "data/ingestion.ray_worker_distribution_probe": ["options"],
     "explainability/batch_job.main": ["ray.init"],
-    "explainability/job_runner.submit_explainability_job": ["JobSubmissionClient"],
     "inference/batch_job.main": ["ray.init"],
     "integrations/algorithm_runtimes/collective.execute": ["FailureConfig"],
     "integrations/algorithm_runtimes/ray_train_torch.execute": ["FailureConfig"],
     "local.start": ["ray.init"],
     "platform_probe.probe": ["submit_job"],
-    "ray_jobs._get_submission_client": ["JobSubmissionClient"],
     "runtime_providers.open_ray_client": ["ray.init"],
     "runtime_providers.provision": ["ray.init"],
     "serving_api.dispatch": ["submit_job"],
     "training/checkpoint.checkpoint_config": ["CheckpointConfig"],
-    "training/job_submitter._get_submission_client": ["JobSubmissionClient"],
     "training/training_tuning.tune_training_request": ["RunConfig", "TuneConfig"],
     "tributo_platform_worker/__main__._worker_algorithm_dependency": ["options"],
     "tributo_platform_worker/__main__.main": ["ray.init"],
@@ -192,7 +185,13 @@ def _bypasses(path: str, source: str) -> list[str]:
             leaf = target.split(".")[-1]
             if target == "pyarrow.csv.read_csv":
                 continue
-            if module == "training/features/fitted" and leaf in {
+            if module.startswith("algorithms/builtin/xlearner/") and leaf in {
+                "sort",
+                "random_shuffle",
+                "filter",
+            }:
+                target = leaf
+            elif module == "training/features/fitted" and leaf in {
                 "aggregate",
                 "groupby",
             }:

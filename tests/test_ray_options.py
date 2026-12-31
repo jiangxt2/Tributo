@@ -378,7 +378,11 @@ def test_parquet_callback_matches_receipt(
     )
     receipt = sink.write(
         ray.data.from_items([{"x": 1}]),
-        ParquetResultSinkRequest(uri=str(target), compression="zstd"),
+        ParquetResultSinkRequest(
+            uri=str(target),
+            compression="zstd",
+            ray_options={"arrow_open_stream_args": {"compression": "zstd"}},
+        ),
         run_id="run",
         plan_digest="a" * 64,
     )
@@ -433,6 +437,16 @@ def test_native_write_objects_are_runtime_only(tmp_path: Path) -> None:
         not in request.model_dump_json() + receipt.model_dump_json()
     )
 
+    stream = {"arrow_open_stream_args": {"compression": "snappy"}}
+    explicit = request.model_copy(update={"options": {"compression": "zstd"}})
+    writer.reset_mock()
+    with pytest.raises(WriteBindingError, match="compression"):
+        gateway.execute(explicit.model_copy(update={"ray_options": stream}), handle)
+    with pytest.raises(WriteBindingError, match="compression"):
+        gateway.execute(
+            explicit, handle, ray_objects=stream, ray_objects_digest="d" * 64
+        )
+    writer.write_parquet.assert_not_called()
     callback = MagicMock(return_value={"compression": "snappy"})
     gateway.execute(
         request.model_copy(update={"options": {"compression": "zstd"}}),

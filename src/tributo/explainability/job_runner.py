@@ -12,7 +12,11 @@ from pathlib import Path
 from ray.job_submission import JobSubmissionClient
 
 from tributo._common import DEFAULT_DASHBOARD_URL, build_runtime_env
-from tributo._common.ray_options import submission_options
+from tributo._common.ray_options import (
+    job_client_options,
+    job_options,
+    submission_options,
+)
 from tributo._common.submission_id import generate_submission_id
 from tributo.exceptions import JobConfigurationError
 from tributo.runtime import RuntimeExecutionMode, RuntimeTarget
@@ -53,7 +57,8 @@ def submit_explainability_job(
         raise ValueError("YAML config is no longer supported; please use JSON")
     runtime_env = build_runtime_env(project_root=project_root, env_vars=env_vars)
     submission_id = explainability_submission_id(config_path)
-    client = JobSubmissionClient(dashboard_url)
+    jobs = job_options(ray_options, legacy_submit=True)
+    client = JobSubmissionClient(dashboard_url, **job_client_options(jobs["client"]))
     with ExitStack() as stack:
         if "working_dir" not in runtime_env and config.is_file():
             staging_dir = Path(
@@ -66,7 +71,7 @@ def submit_explainability_job(
             config_path = "request.json"
         job_id = client.submit_job(
             **submission_options(
-                ray_options,
+                jobs["submit_job"],
                 entrypoint=(
                     "python -m tributo.explainability.batch_job --config "
                     + shlex.quote(config_path)

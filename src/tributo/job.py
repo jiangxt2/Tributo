@@ -15,8 +15,7 @@ from ray.job_submission import JobSubmissionClient
 from tributo._common.logging import emit_event
 from tributo._common.logging_policy import submission_logging_env
 from tributo._common.ray_options import (
-    freeze_options,
-    native_options,
+    job_client_options,
     submission_options,
 )
 from tributo._common.reporting.session import (
@@ -52,11 +51,7 @@ class TributoClient:
     """
 
     def __init__(self, address: str, *, ray_options: dict[str, object] | None = None):
-        self._client_options = native_options(
-            "jobs.client",
-            freeze_options(ray_options or {}),
-            owned=("address", "headers", "cookies", "metadata"),
-        )
+        self._client_options = job_client_options(ray_options)
         self.address = address
         self._client: JobSubmissionClient | None = None
 

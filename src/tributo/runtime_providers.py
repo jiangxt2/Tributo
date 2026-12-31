@@ -22,7 +22,11 @@ from urllib.parse import urlsplit
 import requests
 from ray.job_submission import JobSubmissionClient
 
-from tributo._common.ray_options import freeze_options, native_options
+from tributo._common.ray_options import (
+    freeze_options,
+    job_client_options,
+    native_options,
+)
 from tributo._common.reporting.session import (
     active_session,
     local_reporting_operation,
@@ -427,11 +431,7 @@ def open_job_submission_client(
     target: RuntimeTarget, *, ray_options: dict[str, Any] | None = None
 ) -> Iterator[JobSubmissionClient]:
     """Open a Ray Jobs client, provisioning only for owned targets."""
-    options = native_options(
-        "jobs.client",
-        freeze_options(ray_options or {}),
-        owned=("address", "headers", "cookies", "metadata"),
-    )
+    options = job_client_options(ray_options)
     if target.execution_mode.value == "local":
         with LocalRayJobsProvider().provision(target) as lease:
             yield JobSubmissionClient(lease.address, **options)

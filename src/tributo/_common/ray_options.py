@@ -262,6 +262,31 @@ def train_options(
     )
 
 
+def job_options(
+    options: Mapping[str, Any] | None,
+    *,
+    legacy_submit: bool = False,
+    client_only: bool = False,
+) -> dict[str, Any]:
+    """Split connection and submission settings before opening a Jobs client."""
+    native = freeze_options({} if options is None else options)
+    if legacy_submit and "jobs" not in native:
+        return {"client": {}, "submit_job": native}
+    jobs = scopes(native, "jobs")["jobs"]
+    return (
+        scopes(jobs, "client") if client_only else scopes(jobs, "client", "submit_job")
+    )
+
+
+def job_client_options(options: Mapping[str, Any] | None) -> dict[str, Any]:
+    """Keep connection identity and authentication outside portable options."""
+    return native_options(
+        "jobs.client",
+        freeze_options({} if options is None else options),
+        owned=("address", "headers", "cookies", "metadata"),
+    )
+
+
 def submission_options(
     options: Mapping[str, Any] | None, **configured: Any
 ) -> dict[str, Any]:

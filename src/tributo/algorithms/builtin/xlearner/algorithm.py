@@ -9,6 +9,7 @@ from dataclasses import dataclass, replace
 from typing import Any, cast
 
 from tributo._common.immutable import deep_thaw
+from tributo._common.ray_options import native_options
 from tributo.algorithms.api import (
     AlgorithmConfigurationError,
     AlgorithmExecutionError,
@@ -69,22 +70,37 @@ def _lossless_folds(
     fold_count: int,
     *,
     seed: int,
+    options: Mapping[str, Any] | None = None,
 ) -> tuple[tuple[object, object], ...]:
     """Create stratified folds as separate treated/control datasets."""
     from ray.data.expressions import col
 
-    treated = (
-        cast(Any, dataset)
-        .filter(expr=col(treatment_name) == 1)
-        .random_shuffle(seed=seed)
-        .materialize()
-    )
-    control = (
-        cast(Any, dataset)
-        .filter(expr=col(treatment_name) == 0)
-        .random_shuffle(seed=seed + 1)
-        .materialize()
-    )
+    options = options or {}
+
+    def group(value: int, shuffle_seed: int) -> Any:
+        return (
+            cast(Any, dataset)
+            .filter(
+                **native_options(
+                    "x_learner.fold_filter",
+                    options.get("fold_filter", {}),
+                    {"expr": col(treatment_name) == value},
+                    owned=("expr", "fn", "fn_args", "fn_kwargs"),
+                )
+            )
+            .random_shuffle(
+                **native_options(
+                    "x_learner.random_shuffle",
+                    options.get("random_shuffle", {}),
+                    {"seed": shuffle_seed},
+                    owned=("seed",),
+                )
+            )
+            .materialize()
+        )
+
+    treated = group(1, seed)
+    control = group(0, seed + 1)
     treated_rows = int(treated.count())
     control_rows = int(control.count())
     if treated_rows < fold_count or control_rows < fold_count:
@@ -259,14 +275,30 @@ class _XLearnerDriver:
                 else {},
             )
 
+        options = self.plan.ray_options.get("x_learner", {})
+
+        def xlearner_batch_options(
+            role: str, arguments: dict[str, Any]
+        ) -> dict[str, Any]:
+            return native_options(
+                "x_learner." + role,
+                options.get(role, {}),
+                {"batch_format": "pandas", "fn_kwargs": arguments},
+                owned=("fn", "fn_args", "fn_kwargs", "udf_modifying_row_count"),
+            )
+
+        filter_options = native_options(
+            "x_learner.filter",
+            options.get("filter", {}),
+            owned=("fn", "expr", "fn_args", "fn_kwargs"),
+        )
         dataset = cast(Any, self.dataset)
         dataset = dataset.map_batches(
             _validate_treatment_batch,
-            batch_format="pandas",
-            fn_kwargs={"treatment_name": treatment_name},
+            **xlearner_batch_options("validate", {"treatment_name": treatment_name}),
         )
-        treated = dataset.filter(lambda row: row[treatment_name] == 1)
-        control = dataset.filter(lambda row: row[treatment_name] == 0)
+        treated = dataset.filter(lambda row: row[treatment_name] == 1, **filter_options)
+        control = dataset.filter(lambda row: row[treatment_name] == 0, **filter_options)
         treated_rows = int(treated.count())
         control_rows = int(control.count())
         rows = treated_rows + control_rows
@@ -290,6 +322,7 @@ class _XLearnerDriver:
             treatment_name,
             fold_count,
             seed=int(training.get("seed", 7)),
+            options=options,
         )
         runner = XGBoostStageRunner(
             worker_count=self.plan.runtime.worker_count,
@@ -305,11 +338,29 @@ class _XLearnerDriver:
             environment=self.plan.environment,
         )
 
+        def pseudo(source: Any, booster_raw: bytes, *, treated: bool) -> Any:
+            return source.map_batches(
+                _pseudo_batch,
+                **xlearner_batch_options(
+                    "pseudo",
+                    {
+                        "feature_names": features,
+                        "outcome_name": outcome_name,
+                        "booster_raw": booster_raw,
+                        "environment": self.plan.environment,
+                        "expected_versions": expected_versions,
+                        "expected_xgboost": expected_xgboost,
+                        "treated": treated,
+                    },
+                ),
+            )
+
         def labelled(source: object, label: str) -> object:
             return cast(Any, source).map_batches(
                 _label_batch,
-                batch_format="pandas",
-                fn_kwargs={"feature_names": features, "label_name": label},
+                **xlearner_batch_options(
+                    "label", {"feature_names": features, "label_name": label}
+                ),
             )
 
         outcome_params = dict(cast(Mapping[str, object], model.get("outcome", {})))
@@ -383,32 +434,8 @@ class _XLearnerDriver:
                 params=outcome_params,
                 num_boost_round=rounds,
             )
-            tau0_data = train_control.map_batches(
-                _pseudo_batch,
-                batch_format="pandas",
-                fn_kwargs={
-                    "feature_names": features,
-                    "outcome_name": outcome_name,
-                    "booster_raw": stages["mu1"].booster_raw,
-                    "environment": self.plan.environment,
-                    "expected_versions": expected_versions,
-                    "expected_xgboost": expected_xgboost,
-                    "treated": False,
-                },
-            )
-            tau1_data = train_treated.map_batches(
-                _pseudo_batch,
-                batch_format="pandas",
-                fn_kwargs={
-                    "feature_names": features,
-                    "outcome_name": outcome_name,
-                    "booster_raw": stages["mu0"].booster_raw,
-                    "environment": self.plan.environment,
-                    "expected_versions": expected_versions,
-                    "expected_xgboost": expected_xgboost,
-                    "treated": True,
-                },
-            )
+            tau0_data = pseudo(train_control, stages["mu1"].booster_raw, treated=False)
+            tau1_data = pseudo(train_treated, stages["mu0"].booster_raw, treated=True)
             stages["tau0"] = runner.fit(
                 f"fold-{fold_index}-tau0",
                 tau0_data,
@@ -437,20 +464,22 @@ class _XLearnerDriver:
             scored_folds.append(
                 heldout_data.map_batches(
                     _score_batch,
-                    batch_format="pandas",
-                    fn_kwargs={
-                        "feature_names": features,
-                        "identity_name": identity_name,
-                        "treatment_name": treatment_name,
-                        "outcome_name": outcome_name,
-                        "booster_raw": raw,
-                        "environment": self.plan.environment,
-                        "expected_versions": expected_versions,
-                        "expected_xgboost": expected_xgboost,
-                        "response_threshold": response_threshold,
-                        "propensity_clip": propensity_clip,
-                        "treatment_ratio": treatment_ratio,
-                    },
+                    **xlearner_batch_options(
+                        "score",
+                        {
+                            "feature_names": features,
+                            "identity_name": identity_name,
+                            "treatment_name": treatment_name,
+                            "outcome_name": outcome_name,
+                            "booster_raw": raw,
+                            "environment": self.plan.environment,
+                            "expected_versions": expected_versions,
+                            "expected_xgboost": expected_xgboost,
+                            "response_threshold": response_threshold,
+                            "propensity_clip": propensity_clip,
+                            "treatment_ratio": treatment_ratio,
+                        },
+                    ),
                 )
             )
             for name in STAGES:
@@ -472,6 +501,7 @@ class _XLearnerDriver:
             treated_rows=treated_rows,
             control_rows=control_rows,
             fold_count=fold_count,
+            options=options,
         )
 
         final_state = None
@@ -502,32 +532,10 @@ class _XLearnerDriver:
             params=outcome_params,
             num_boost_round=rounds,
         )
-        final_tau0_data = control.map_batches(
-            _pseudo_batch,
-            batch_format="pandas",
-            fn_kwargs={
-                "feature_names": features,
-                "outcome_name": outcome_name,
-                "booster_raw": final_stages["mu1"].booster_raw,
-                "environment": self.plan.environment,
-                "expected_versions": expected_versions,
-                "expected_xgboost": expected_xgboost,
-                "treated": False,
-            },
+        final_tau0_data = pseudo(
+            control, final_stages["mu1"].booster_raw, treated=False
         )
-        final_tau1_data = treated.map_batches(
-            _pseudo_batch,
-            batch_format="pandas",
-            fn_kwargs={
-                "feature_names": features,
-                "outcome_name": outcome_name,
-                "booster_raw": final_stages["mu0"].booster_raw,
-                "environment": self.plan.environment,
-                "expected_versions": expected_versions,
-                "expected_xgboost": expected_xgboost,
-                "treated": True,
-            },
-        )
+        final_tau1_data = pseudo(treated, final_stages["mu0"].booster_raw, treated=True)
         final_stages["tau0"] = runner.fit(
             "final-tau0",
             final_tau0_data,

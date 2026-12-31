@@ -94,7 +94,7 @@ class ExecutionRequest:
 
     def __post_init__(self) -> None:
         frozen = freeze_options(self.ray_options)
-        scoped = scopes(frozen, "train", "tune", "tasks", "actors", "init")
+        scoped = scopes(frozen, "train", "tune", "tasks", "actors", "init", "x_learner")
         scopes(
             scoped["train"],
             "scaling_config",
