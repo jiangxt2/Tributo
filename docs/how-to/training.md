@@ -316,6 +316,58 @@ Bundle identity. Use the ONNX `inference` role for the case's batch and HTTP
 paths. Read the [model support matrix](../reference/support-matrix.md#bundle-and-inference)
 for formats and runtime combinations.
 
+## Train TabM on numeric features
+
+Install the `tabm` extra on the driver and workers. The alpha implementation
+requires 2 to 64 Ray Train workers to train one model. Each worker processes a separate
+shard and computes the mean loss across all `k` ensemble members per row.
+Changing `worker_count` changes the training parallelism. Changing `model.k`
+changes the ensemble size.
+
+Save this two-worker example as `tabm.json`. Replace the paths with absolute
+paths accessible to both workers. Use finite numeric columns and one integer
+label column containing 0 or 1. Keep the same feature order at prediction time.
+
+```json
+{
+  "algorithm": "tabm",
+  "profile": "local",
+  "worker_count": 2,
+  "local_runtime": {"num_cpus": 4},
+  "input": {
+    "ingestion": {
+      "source": {"type": "parquet", "path": "/data/train"},
+      "engine": "ray"
+    },
+    "features": ["x", "y"],
+    "label": "label"
+  },
+  "algorithm_config": {
+    "model": {"k": 8, "n_blocks": 2, "d_block": 64, "dropout": 0.1},
+    "optimizer": {"learning_rate": 0.001},
+    "training": {"epochs": 5, "batch_size": 128, "seed": 7},
+    "ray": {"storage_path": "/data/checkpoints"},
+    "output": {"bundle_uri": "/data/tabm-bundle"}
+  }
+}
+```
+
+Run `tributo algo run --config tabm.json`. The SDK accepts the same envelope
+through `AlgorithmExecutionConfig` and `algorithm_execution_inputs`.
+The `model` options above are optional. Omitted architecture settings use
+[TabM.make defaults](https://github.com/yandex-research/tabm).
+
+- For multiclass classification, set `algorithm_config.model.num_classes`
+  to the class count C and supply integer labels from 0 through C − 1.
+  Both classification modes average member probabilities after softmax.
+- For single-target regression, set the top-level `implementation_id` to
+  `tributo.official.tabm.regression`, omit `num_classes`, and supply a numeric
+  target. The model averages member predictions in the target's original units.
+
+Use the [TabM batch bindings](inference.md#score-a-tabm-bundle) with the
+returned Bundle URI and manifest digest. The numeric recipe does not accept
+sample weights or raw categorical inputs.
+
 ## Train a tabular DNN
 
 Install the `dnn` extra with Tributo 2.4.0 and Ray 2.59.0. Save

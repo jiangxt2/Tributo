@@ -197,7 +197,7 @@
         "--tb=short",
         "--timeout=180"
       ],
-      "extras": ["dev", "xgboost", "lightgbm", "dnn", "linear-regression"],
+      "extras": ["dev", "xgboost", "lightgbm", "dnn", "tabm", "linear-regression"],
       "test_paths": [],
       "trigger_domains": ["code"],
       "trigger_paths": [],
@@ -496,6 +496,7 @@
         "lightgbm",
         "xlearner",
         "dnn",
+        "tabm",
         "pu",
         "linear-regression",
         "logistic-regression",
@@ -1091,6 +1092,7 @@
       "args": [
         "tests/algorithms/test_decomposition_runtimes.py",
         "tests/algorithms/builtin/test_xgboost_stage_sharding.py",
+        "tests/training/test_tabm_local.py",
         "tests/algorithms/test_ray_worker_shard_recovery.py",
         "-o",
         "addopts=",
@@ -1099,10 +1101,11 @@
         "-vv",
         "--tb=short"
       ],
-      "extras": ["dev", "xgboost", "lightgbm", "dnn", "linear-regression"],
+      "extras": ["dev", "xgboost", "lightgbm", "dnn", "tabm", "linear-regression"],
       "test_paths": [
         "tests/algorithms/test_decomposition_runtimes.py",
         "tests/algorithms/builtin/test_xgboost_stage_sharding.py",
+        "tests/training/test_tabm_local.py",
         "tests/algorithms/test_ray_worker_shard_recovery.py"
       ],
       "trigger_domains": [],
@@ -1112,7 +1115,7 @@
       "ci_allowed": false,
       "forbid_skips": true,
       "log_contract": "pytest output from an isolated local Ray runtime",
-      "rationale": "These tests validate Core-owned local Ray mechanics, worker shard recovery, and XGBoost stage sharding in an isolated Linux container."
+      "rationale": "These tests validate Core-owned local Ray mechanics, worker shard recovery, TabM training and batch inference, and XGBoost stage sharding in an isolated Linux container."
     },
     {
       "id": "distributed-algorithm-local",

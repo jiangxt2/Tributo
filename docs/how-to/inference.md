@@ -132,6 +132,38 @@ structured diagnostics. Check the returned result as well as handling
 exceptions. If a write may have taken effect, reconcile the target before
 retrying. Ray Jobs submissions use the default result behavior.
 
+## Score a TabM Bundle
+
+After [training TabM](training.md#train-tabm-on-numeric-features), load the
+Bundle's ONNX `inference` role with the URI and manifest digest from the
+training result. The scoring environment does not need TabM or PyTorch.
+Bind the ordered numeric columns to `features` as a float32 matrix.
+The `output` tensor contains one row per input. Classification returns a
+vector of probabilities in class-index order, including both classes for
+binary models. Regression returns one value per row.
+
+For the example training columns, use these fields in the inference request.
+The input table must also contain `row_id` to join the predictions by ID.
+
+```json
+{
+  "input_binding": {
+    "tensors": [{"tensor_name": "features", "columns": ["x", "y"], "dtype": "float32"}],
+    "passthrough_columns": ["row_id"]
+  },
+  "output_binding": {
+    "tensors": [{"tensor_name": "output", "column": "prediction", "semantic": "tensor"}]
+  },
+  "execution": {"batch_size": 128, "concurrency": 1}
+}
+```
+
+For regression, add `"squeeze_singleton": true` to the output tensor binding
+to write a scalar column. Use `run_inference` or the CLI below. Batches may
+be smaller than requested. The CPU float32 tests compare predictions by ID
+against the fitted PyTorch model with absolute tolerance 1e-6 and relative
+tolerance 1e-5.
+
 ## Run a JSON request from the CLI
 
 `tributo infer` accepts an [InferenceRequest](../reference/api/inference-serving.md)

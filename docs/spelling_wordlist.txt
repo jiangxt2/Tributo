@@ -387,6 +387,8 @@ serializable
 kmeans
 lightgbm
 realmlp
+TabM
+tabm
 Dockerfile
 hostname
 prerelease

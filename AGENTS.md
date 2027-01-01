@@ -41,6 +41,18 @@ and supported workflows.
   the impact and migration options for breaking public API changes in the release
   notes according to the [version policy](docs/architecture/version-policy.md).
 
+## Pre-commit and PR validation
+
+- Review the cumulative changes against the intended PR target. Before committing
+  changes to built-in algorithms, worker policy, shared input adapters, SDK
+  dependencies, or CPU profiles, run the [focused precheck](docs/developer/testing.md)
+  from the synced development environment with `--focused --base <target>`.
+- Compare the reported CI plan with existing evidence. Run any additional
+  affected checks, including documentation builds and required infrastructure
+  tests, through their documented entry points. Reuse results that still cover
+  the final changes. Report failures and outstanding checks in the PR.
+- Check for conflicts with the latest target branch before opening the PR.
+
 ## SDK and CLI parity
 
 The Python SDK and CLI must offer equivalent behavior for supported, serializable
