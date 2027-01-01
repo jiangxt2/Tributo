@@ -362,6 +362,8 @@ gcm
 graphsage
 pc
 pretrain
+pretrained
+Pretrained
 pyg
 recommender
 recsys
@@ -387,6 +389,7 @@ serializable
 kmeans
 lightgbm
 realmlp
+tabicl
 TabM
 tabm
 Dockerfile

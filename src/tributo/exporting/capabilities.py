@@ -34,6 +34,8 @@ class ArtifactCapability:
     required_dependencies: tuple[str, ...] = ()
     operations: tuple[str, ...] = ()
     conditional_operations: tuple[str, ...] = ()
+    # Require a caller-pinned digest and retain signature checks even with unsafe=True.
+    strict_manifest: bool = False
 
 
 @PublicAPI(stability="stable")
@@ -129,6 +131,9 @@ class CapabilityRegistry:
                         runtime_flavor
                         and getattr(runtime_flavor, "signature_required", False)
                     ),
+                    strict_manifest=bool(
+                        getattr(runtime_flavor, "strict_manifest", False)
+                    ),
                     security_mode=str(
                         getattr(
                             runtime_flavor,
@@ -166,6 +171,7 @@ class CapabilityRegistry:
                     signature_required=bool(
                         getattr(flavor_cls, "signature_required", False)
                     ),
+                    strict_manifest=bool(getattr(flavor_cls, "strict_manifest", False)),
                     security_mode=str(
                         getattr(flavor_cls, "security_mode", "unknown-executable")
                     ),

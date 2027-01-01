@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Literal
+
 from tributo.exceptions import (
     DataSourceError,
     JobConfigurationError,
@@ -31,6 +33,27 @@ class AlgorithmInputError(DataSourceError):
 
 class EstimatorInputError(AlgorithmInputError):
     """A bounded input diagnostic containing only fixed text and counts."""
+
+
+class ContextLimitError(AlgorithmInputError):
+    """Only a dimension and a positive integer cross the Ray error boundary."""
+
+    def __init__(self, dimension: Literal["rows", "features", "classes"], limit: int):
+        if (
+            dimension not in ("rows", "features", "classes")
+            or type(limit) is not int
+            or limit < 1
+        ):
+            raise ValueError("Invalid context limit")
+        super().__init__(dimension, limit)
+
+    def __str__(self) -> str:
+        dimension, limit = self.args
+        if dimension == "classes":
+            return f"Disable kv_cache for more than {limit} classes."
+        if dimension == "features":
+            return f"Reduce the context to at most {limit} features."
+        return f"Context exceeds {limit} rows. Supply a smaller labeled sample."
 
 
 @PublicAPI(stability="alpha")

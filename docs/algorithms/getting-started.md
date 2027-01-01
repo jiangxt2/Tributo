@@ -9,6 +9,7 @@ to install the runtime dependencies for the algorithm you want to run.
 | DNN | `dnn` | [DNN training](../how-to/training.md#train-a-tabular-dnn) |
 | RealMLP | `realmlp` | [Single-worker CPU training](../how-to/training.md#train-realmlp) |
 | Positive-unlabeled learning | `pu` | [PU training](../how-to/pu-learning.md) |
+| TabICLv2 | `tabicl` | [Offline prediction with a labeled context](../how-to/training.md#prepare-a-tabiclv2-context) |
 | X-Learner | `xlearner-cpu` on Linux or `xlearner` on macOS | [X-Learner training](../how-to/x-learner.md) |
 
 For example, from a fresh Linux environment with Python 3.12 run:

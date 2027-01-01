@@ -25,7 +25,7 @@ from tributo.algorithms.api import (
     WorkerExecutionResult,
     WorkerResources,
 )
-from tributo.algorithms.api.errors import EstimatorInputError
+from tributo.algorithms.api.errors import ContextLimitError, EstimatorInputError
 from tributo.algorithms.api.models import FORMAL_DISTRIBUTED_STRATEGY_CONTRACTS
 from tributo.algorithms.spi import (
     FittedModelEvaluator,
@@ -392,6 +392,11 @@ class RayJoblibEstimatorRuntime:
             cause = getattr(exc, "cause", None)
             if type(cause) is EstimatorInputError:
                 raise AlgorithmInputError(str(cause)) from None
+            if (
+                isinstance(exc, ray.exceptions.RayTaskError)
+                and type(cause) is ContextLimitError
+            ):
+                raise ContextLimitError(*cause.args) from None
             raise AlgorithmExecutionError(
                 f"Ray Joblib estimator execution failed: {type(exc).__name__}"
             ) from exc

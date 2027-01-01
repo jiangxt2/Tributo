@@ -18,6 +18,7 @@ from tributo.algorithms.api import (
     RuntimeTopology,
     canonical_digest,
 )
+from tributo.algorithms.api.errors import ContextLimitError
 from tributo.algorithms.input.tabular import InMemoryTabularInputView
 from tributo.algorithms.spi import (
     InputExecutionContext,
@@ -46,6 +47,8 @@ from tributo.util.annotations import DeveloperAPI, PublicAPI
 
 if TYPE_CHECKING:
     from ray.data import Dataset
+
+    from tributo.training.resource import ResourceBudget
 
 INGESTION_RESOLVER_ID = "tributo.ingestion"
 _BRIDGE_DESCRIPTOR_VERSION = 1
@@ -136,6 +139,13 @@ class _IngestionOpenResultDelegate:
 
     def cancel(self) -> None:
         self._result.cancel()
+
+
+@dataclass(frozen=True)
+class _BudgetedInput:
+    handle: RayDataHandle
+    max_rows: int
+    budget: ResourceBudget
 
 
 @dataclass(frozen=True)
@@ -478,10 +488,25 @@ class IngestionInputRuntimeAdapter:
             plan.runtime.topology is RuntimeTopology.RAY_JOBLIB_ESTIMATOR
             and distribution is not None
             and isinstance(distribution.policy, JoblibEstimatorPolicy)
-            and binding.name == plan.input_bindings.primary_role
+            and binding.name == plan.primary_input_binding.name
         ):
-            # Only the primary role is checked for the extra row by the runtime.
-            limit = distribution.policy.max_materialized_rows
+            limit = min(
+                distribution.policy.max_materialized_rows, _MAX_MATERIALIZED_ROWS
+            )
+            budget_config = plan.algorithm_config.get("materialization_budget")
+            if budget_config is not None:
+                from tributo.training.resource import ResourceBudget
+
+                budget = ResourceBudget.model_validate(budget_config)
+                limit = min(limit, budget.max_input_rows_per_worker or limit)
+                return RuntimeInputBinding(
+                    WorkerInputPayload(
+                        input_name=binding.name,
+                        binding=binding,
+                        value=_BudgetedInput(handle, limit, budget),
+                    )
+                )
+            # Retain a sentinel row for the runtime's error, before collecting columns.
             if limit < _MAX_MATERIALIZED_ROWS:
                 handle = RayDataHandle(dataset=handle.dataset.limit(limit + 1))
         if (
@@ -653,6 +678,37 @@ def _bounded_ray_dataset(handle: RayDataHandle, binding: InputBinding) -> Datase
     )
 
 
+def _prepare_budgeted_input(
+    payload: WorkerInputPayload, source: _BudgetedInput
+) -> PreparedInput:
+    import pyarrow as pa
+
+    from tributo.training.resource import BoundedCollector
+
+    names = _required_columns(payload.binding)
+    dataset = source.handle.dataset.select_columns(list(names)).limit(
+        source.max_rows + 1
+    )
+    collector = BoundedCollector(
+        source.budget,
+        algorithm="joblib",
+        split=payload.input_name,
+        max_rows=source.max_rows,
+    )
+    columns: dict[str, list[object]] = {name: [] for name in names}
+    for batch in dataset.iter_batches(
+        batch_format="pyarrow", batch_size=512, prefetch_batches=0
+    ):
+        if not isinstance(batch, pa.Table):
+            raise AlgorithmInputError("Expected an Arrow table for budgeted input")
+        if collector.rows_seen + batch.num_rows > source.max_rows:
+            raise ContextLimitError("rows", source.max_rows)
+        collector.add(batch)
+        for name in names:
+            columns[name].extend(_column_values(batch[name].to_pylist(), column=name))
+    return _prepared_view(payload, columns)
+
+
 @DeveloperAPI
 def prepare_ray_data_input(
     payload: WorkerInputPayload | WorkerInputPayloadSet,
@@ -660,6 +716,8 @@ def prepare_ray_data_input(
     """Materialize required columns from a Ray Dataset inside the Worker."""
     if isinstance(payload, WorkerInputPayloadSet):
         return _prepare_role_payloads(payload, prepare_ray_data_input)
+    if isinstance(payload.value, _BudgetedInput):
+        return _prepare_budgeted_input(payload, payload.value)
     batches: Any
     if isinstance(payload.value, RayDataHandle):
         batches = _bounded_ray_dataset(payload.value, payload.binding)
@@ -698,7 +756,9 @@ def prepare_ingestion_input(
     """Dispatch by typed handle without an implicit engine conversion."""
     if isinstance(payload, WorkerInputPayloadSet):
         return _prepare_role_payloads(payload, prepare_ingestion_input)
-    if isinstance(payload.value, (RayDataHandle, _RayDataIteratorPayload)):
+    if isinstance(
+        payload.value, (RayDataHandle, _RayDataIteratorPayload, _BudgetedInput)
+    ):
         return prepare_ray_data_input(payload)
     raise AlgorithmInputError("unsupported typed ingestion handle")
 

@@ -2471,6 +2471,7 @@ requires-dist = [
     { name = "numpy", marker = "extra == 'explainability'", specifier = ">=2.0.0,<3.0.0" },
     { name = "numpy", marker = "extra == 'linear-regression'", specifier = ">=2,<3" },
     { name = "numpy", marker = "extra == 'realmlp'", specifier = ">=2,<3" },
+    { name = "numpy", marker = "extra == 'tabicl'", specifier = ">=2,<3" },
     { name = "numpy", marker = "extra == 'xlearner'", specifier = ">=2,<3" },
     { name = "numpy", marker = "extra == 'xlearner-cpu'", specifier = ">=2,<3" },
     { name = "onnx", marker = "extra == 'linear-regression'", specifier = ">=1.16" },
@@ -2513,6 +2514,7 @@ requires-dist = [
     { name = "scikit-learn", marker = "extra == 'lightgbm'", specifier = ">=1.4,<2" },
     { name = "scikit-learn", marker = "extra == 'linear-regression'", specifier = ">=1.4,<2" },
     { name = "scikit-learn", marker = "extra == 'realmlp'", specifier = ">=1.4,<2" },
+    { name = "scikit-learn", marker = "extra == 'tabicl'", specifier = ">=1.4,<2" },
     { name = "scikit-learn", marker = "extra == 'test-integration'", specifier = ">=1.4,<2" },
     { name = "scikit-learn", marker = "extra == 'xgboost'", specifier = ">=1.4,<2" },
     { name = "scikit-learn", marker = "extra == 'xgboost-cpu'", specifier = ">=1.4,<2" },
@@ -2521,6 +2523,7 @@ requires-dist = [
     { name = "shap", marker = "extra == 'explainability'", specifier = ">=0.52.0,<0.53.0" },
     { name = "skl2onnx", marker = "extra == 'linear-regression'", specifier = ">=1.17" },
     { name = "skl2onnx", marker = "extra == 'test-integration'", specifier = ">=1.17.0" },
+    { name = "tabicl", marker = "extra == 'tabicl'", specifier = "==2.2.1" },
     { name = "tabm", marker = "extra == 'tabm'", specifier = "==0.0.3" },
     { name = "tokenizers", marker = "extra == 'hf'", specifier = ">=0.19.0" },
     { name = "torch", marker = "extra == 'identity'", specifier = ">=2.5.0" },
@@ -2553,7 +2556,7 @@ requires-dist = [
     { name = "xgboost", marker = "extra == 'xgboost'", specifier = ">=2.1,<4" },
     { name = "xgboost-cpu", marker = "extra == 'xgboost-cpu'", specifier = ">=2.1,<4" },
 ]
-provides-extras = ["catboost-legacy", "xgboost", "xgboost-cpu", "lightgbm", "xlearner", "xlearner-cpu", "dnn", "tabm", "pu", "linear-regression", "logistic-regression", "random-forest", "realmlp", "kmeans", "log-reporting", "dev", "data", "kuberay", "postgresql", "clickhouse", "mysql", "doris-flight", "s3", "model-export", "model-export-torch", "hf", "model-export-hf", "training", "tune", "explainability", "identity", "grpc", "graph", "causal", "test-integration"]
+provides-extras = ["catboost-legacy", "xgboost", "xgboost-cpu", "lightgbm", "xlearner", "xlearner-cpu", "tabicl", "dnn", "tabm", "pu", "linear-regression", "logistic-regression", "random-forest", "realmlp", "kmeans", "log-reporting", "dev", "data", "kuberay", "postgresql", "clickhouse", "mysql", "doris-flight", "s3", "model-export", "model-export-torch", "hf", "model-export-hf", "training", "tune", "explainability", "identity", "grpc", "graph", "causal", "test-integration"]
 
 [package.metadata.requires-dev]
 dev = [
