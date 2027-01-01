@@ -29,27 +29,36 @@ def _observe_worker(config: dict[str, Any], *, root: Path, original: Any) -> Any
     """Capture the real training input and post-step weights per local rank."""
     import ray.train
 
+    from tributo.algorithms.api.torch_runtime import TorchLossContribution
     from tributo.algorithms.builtin.tabm.recipe import TabMRecipe
 
     step = TabMRecipe.training_step
-    rows = []
+    batches = []
     models = []
 
     def observe(recipe: Any, modules: Any, batch: Any, context: Any) -> Any:
-        rows.extend(batch.keyword["features"][: batch.local_rows, 0].tolist())
+        features = batch.keyword["features"]
+        assert len(features) == len(batch.targets) == batch.local_rows
+        batches.append(features[:, 0].tolist())
         models.append(modules["model"].module.model)
-        return step(recipe, modules, batch, context)
+        result = step(recipe, modules, batch, context)
+        if not batch.local_rows:
+            assert isinstance(result.loss, TorchLossContribution)
+            assert isinstance(result.loss.numerator, torch.Tensor)
+            assert result.loss.normalizer == result.loss.numerator.item() == 0
+            assert result.metrics[recipe.quality_metric].normalizer == 0
+        return result
 
     with patch.object(TabMRecipe, "training_step", observe):
         result = original(config)
     if models:
         rank = ray.train.get_context().get_world_rank()
-        torch.save((rows, models[-1].state_dict()), root / f"rank-{rank}.pt")
+        torch.save((batches, models[-1].state_dict()), root / f"rank-{rank}.pt")
     return result
 
 
 def _reference(
-    x: torch.Tensor, y: torch.Tensor, outputs: int, root: Path
+    x: torch.Tensor, y: torch.Tensor, outputs: int, root: Path, batch_size: int
 ) -> np.ndarray:
     import tabm
 
@@ -58,24 +67,45 @@ def _reference(
         n_num_features=2, d_out=outputs, k=3, n_blocks=1, d_block=8, dropout=0.0
     )
     optimizer = torch.optim.Adam(model.parameters(), lr=0.01)
-    raw = model(x)
-    if outputs == 1:
-        loss = (raw.squeeze(-1) - y[:, None]).square().mean()
-    else:
-        loss = torch.nn.functional.cross_entropy(
-            raw.flatten(0, 1), y.repeat_interleave(3)
-        )
-    loss.backward()
-    torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
-    optimizer.step()
+    steps = [torch.arange(len(x))]
+    states = []
     if outputs != 3:
-        observed = []
+        shards = []
         for rank in range(2):
-            features, state = torch.load(root / f"rank-{rank}.pt", weights_only=True)
-            assert features
-            observed.extend(features)
-            torch.testing.assert_close(state, model.state_dict(), rtol=1e-5, atol=1e-6)
-        assert sorted(observed) == x[:, 0].tolist()
+            batches, state = torch.load(root / f"rank-{rank}.pt", weights_only=True)
+            assert batches[0]
+            shards.append(batches)
+            states.append(state)
+        assert (
+            sorted(v for shard in shards for batch in shard for v in batch)
+            == x[:, 0].tolist()
+        )
+        if batch_size == 16:
+            assert sorted([len(batch) for batch in shard] for shard in shards) == [
+                [16, 0],
+                [16, 1],
+            ]
+            # Ray can assign either shard to rank zero. Replay the union of
+            # real rows at each optimizer step using the unique first feature.
+            steps = [
+                torch.isin(x[:, 0], torch.tensor(a + b))
+                for a, b in zip(*shards, strict=True)
+            ]
+    for indices in steps:
+        optimizer.zero_grad()
+        raw = model(x[indices])
+        targets = y[indices]
+        if outputs == 1:
+            loss = (raw.squeeze(-1) - targets[:, None]).square().mean()
+        else:
+            loss = torch.nn.functional.cross_entropy(
+                raw.flatten(0, 1), targets.repeat_interleave(3)
+            )
+        loss.backward()
+        torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+        optimizer.step()
+    for state in states:
+        torch.testing.assert_close(state, model.state_dict(), rtol=1e-5, atol=1e-6)
     with torch.no_grad():
         predictions = model.eval()(x)
         return np.asarray(
@@ -97,9 +127,15 @@ def _cli(root: Path, args: list[str], payload: str) -> str:
 
 
 @pytest.mark.parametrize(
-    "outputs", [2, 3, 1], ids=["binary", "multiclass", "regression"]
+    ("outputs", "batch_size"),
+    [
+        pytest.param(2, 64, id="binary"),
+        pytest.param(3, 64, id="multiclass"),
+        pytest.param(1, 64, id="regression"),
+        pytest.param(1, 16, id="exhausted-rank"),
+    ],
 )
-def test_local_tabm(tmp_path: Path, outputs: int) -> None:
+def test_local_tabm(tmp_path: Path, outputs: int, batch_size: int) -> None:
     # Each owned local Ray driver must start in a fresh process.
     subprocess.run(
         [
@@ -108,13 +144,14 @@ def test_local_tabm(tmp_path: Path, outputs: int) -> None:
             "tests.training.test_tabm_local",
             str(tmp_path),
             str(outputs),
+            str(batch_size),
         ],
         check=True,
         timeout=300,
     )
 
 
-def _exercise(tmp_path: Path, outputs: int) -> None:
+def _exercise(tmp_path: Path, outputs: int, batch_size: int) -> None:
     ids = torch.arange(33)
     x = torch.stack([ids.float() / 16 - 1, (ids % 5).float() / 4], dim=1)
     y = ids % outputs if outputs > 1 else x[:, 0] * 2 - x[:, 1]
@@ -128,8 +165,12 @@ def _exercise(tmp_path: Path, outputs: int) -> None:
             "label": y.numpy(),
         }
     )
-    for i, start in enumerate(range(0, len(ids), 9)):
-        pq.write_table(table.slice(start, 9), source / f"{i}.parquet")
+    if batch_size == 16:
+        pq.write_table(table.slice(0, 16), source / "0.parquet")
+        pq.write_table(table.slice(16), source / "1.parquet")
+    else:
+        for i, start in enumerate(range(0, len(ids), 9)):
+            pq.write_table(table.slice(start, 9), source / f"{i}.parquet")
     model = {"k": 3, "n_blocks": 1, "d_block": 8, "dropout": 0.0}
     if outputs > 2:
         model["num_classes"] = outputs
@@ -147,7 +188,7 @@ def _exercise(tmp_path: Path, outputs: int) -> None:
             "algorithm_config": {
                 "model": model,
                 "optimizer": {"learning_rate": 0.01},
-                "training": {"epochs": 1, "batch_size": 64, "seed": 7},
+                "training": {"epochs": 1, "batch_size": batch_size, "seed": 7},
                 "ray": {"storage_path": str(tmp_path / "ray"), "max_failures": 0},
                 "output": {"bundle_uri": str(tmp_path / "bundle")},
             },
@@ -191,7 +232,9 @@ def _exercise(tmp_path: Path, outputs: int) -> None:
     assert {w["model_state_digest"] for w in workers} == {
         receipt["state"]["global_model_digest"]
     }
-    expected = _reference(x, y, outputs, tmp_path)
+    if batch_size == 16:
+        assert all(w["collective_steps"] == 2 for w in workers)
+    expected = _reference(x, y, outputs, tmp_path, batch_size)
     output = tmp_path / "predictions"
     inference = InferenceRequest.model_validate(
         {
@@ -249,4 +292,4 @@ def _exercise(tmp_path: Path, outputs: int) -> None:
 
 
 if __name__ == "__main__":
-    _exercise(Path(sys.argv[1]), int(sys.argv[2]))
+    _exercise(Path(sys.argv[1]), int(sys.argv[2]), int(sys.argv[3]))

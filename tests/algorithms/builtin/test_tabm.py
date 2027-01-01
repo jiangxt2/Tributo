@@ -1,14 +1,15 @@
 """TabM training and delivery semantics against the upstream model."""
 
 import sys
-from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
 import onnxruntime as ort
 import pytest
 import torch
+from click.testing import CliRunner
 
+from tributo.algorithms import build_algorithm_dispatcher
 from tributo.algorithms.api.errors import AlgorithmConfigurationError
 from tributo.algorithms.api.torch_runtime import TorchLossContribution
 from tributo.algorithms.builtin.tabm.descriptor import TabMConfigValidator
@@ -20,6 +21,11 @@ from tributo.algorithms.spi import (
     TorchRuntimeContext,
     TorchStageContext,
     TorchStepContext,
+)
+from tributo.cli import main
+from tributo.config import AlgorithmExecutionConfig
+from tributo.integrations.algorithm_inputs.execution_config import (
+    algorithm_execution_inputs,
 )
 
 
@@ -71,7 +77,13 @@ def test_members_and_dynamic_onnx(outputs: int, tmp_path: Path) -> None:
     assert isinstance(step.loss.numerator, torch.Tensor)
     torch.testing.assert_close(step.loss.numerator / step.loss.normalizer, loss)
     torch.testing.assert_close(step.outputs["output"], expected)
-    zero = recipe.training_step(modules, replace(batch, local_rows=0), ctx)
+    empty = recipe.adapt_batch(
+        {"x": x[:0, 0], "y": x[:0, 1], "label": y[:0]},
+        TorchBatchContext(stage, feature_names=("x", "y"), label_name="label"),
+    )
+    zero = recipe.training_step(modules, empty, ctx)
+    assert isinstance(zero.outputs["output"], torch.Tensor)
+    assert zero.outputs["output"].shape == (0, outputs)
     assert isinstance(zero.loss, TorchLossContribution)
     assert isinstance(zero.loss.numerator, torch.Tensor)
     assert zero.loss.normalizer == 0 and zero.loss.numerator.item() == 0
@@ -142,3 +154,40 @@ def test_regression_rejects_class_count() -> None:
     stage = _stage(3)
     with pytest.raises(ValueError, match="does not accept num_classes"):
         TabMRegressionRecipe().build_modules(TorchBuildContext(stage.runtime, stage))
+
+
+def test_regression_rejects_class_count_during_planning(tmp_path: Path) -> None:
+    config = AlgorithmExecutionConfig.model_validate(
+        {
+            "algorithm": "tabm",
+            "profile": "local",
+            "worker_count": 2,
+            "input": {
+                "ingestion": {
+                    "source": {"type": "parquet", "path": str(tmp_path / "input")},
+                    "engine": "ray",
+                },
+                "features": ["x", "y"],
+                "label": "label",
+            },
+            "algorithm_config": {
+                "model": {"num_classes": 3},
+                "output": {"bundle_uri": str(tmp_path / "bundle")},
+            },
+        }
+    )
+    dispatcher = build_algorithm_dispatcher()
+    request, _, context = algorithm_execution_inputs(config)
+    dispatcher.plan(request, context)
+    regression = config.model_copy(
+        update={"implementation_id": "tributo.official.tabm.regression"}
+    )
+    request, _, context = algorithm_execution_inputs(regression)
+    with pytest.raises(AlgorithmConfigurationError, match=r"model\.num_classes"):
+        dispatcher.plan(request, context)
+
+    path = tmp_path / "regression.json"
+    path.write_text(regression.model_dump_json(exclude_none=True), encoding="utf-8")
+    result = CliRunner().invoke(main, ["algo", "run", "--config", str(path)])
+    assert result.exit_code == 1
+    assert "model.num_classes" in result.output

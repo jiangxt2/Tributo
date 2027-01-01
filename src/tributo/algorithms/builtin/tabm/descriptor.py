@@ -11,6 +11,7 @@ from typing import Any
 from tributo import __version__
 from tributo.algorithms import AlgorithmBuilder
 from tributo.algorithms.api import (
+    AlgorithmConfigurationError,
     DistributedAlgorithmDescriptor,
     EnvironmentSpec,
     ExecutionProfile,
@@ -67,15 +68,28 @@ class TabMConfigValidator:
         return dict(value)
 
 
+class TabMRegressionConfigValidator(TabMConfigValidator):
+    schema_digest = hashlib.sha256(b"tributo.tabm.numeric.regression.v1").hexdigest()
+
+    def validate(self, value: Mapping[str, Any]) -> Mapping[str, Any]:
+        model = value.get("model")
+        if isinstance(model, Mapping) and "num_classes" in model:
+            raise AlgorithmConfigurationError(
+                "TabM regression does not accept model.num_classes"
+            )
+        return super().validate(value)
+
+
 def _descriptor(recipe: type[TabMRecipe]) -> DistributedAlgorithmDescriptor:
     regression = recipe is TabMRegressionRecipe
+    validator = TabMRegressionConfigValidator if regression else TabMConfigValidator
     contracts = _contracts("tabm", pu=False)
     contracts = replace(
         contracts,
         config=replace(
             contracts.config,
-            schema_digest=TabMConfigValidator.schema_digest,
-            validator_ref=QualifiedReference.parse(f"{__name__}:TabMConfigValidator"),
+            schema_digest=validator.schema_digest,
+            validator_ref=QualifiedReference.parse(f"{__name__}:{validator.__name__}"),
         ),
     )
     spec = replace(
