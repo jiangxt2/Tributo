@@ -43,7 +43,7 @@ def test_hive_connector_is_absent_from_runtime_dependencies() -> None:
 
 def test_pyarrow_minimum_supported_version() -> None:
     project = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]
-    assert "pyarrow>=23.0.1" in project["dependencies"]
+    assert "pyarrow>=26.0.1" in project["dependencies"]
 
 
 def test_connector_extras_declare_minimum_supported_versions() -> None:
