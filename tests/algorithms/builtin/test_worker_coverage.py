@@ -17,7 +17,7 @@ from tributo.algorithms.core.contracts import validate_contract_value
 def test_builtin_fit_worker_policy(entry: EntryPoint) -> None:
     registration = entry.load().registration
     spec = registration.distribution_spec
-    requires_distributed_fit = registration.spec.name in {"dnn", "pu"}
+    requires_distributed_fit = registration.spec.name in {"dnn", "pu", "tabm"}
     assert spec.supports(ExecutionProfile.LOCAL, 1) is not requires_distributed_fit
     assert spec.supports(ExecutionProfile.CLUSTER, 1) is not requires_distributed_fit
     assert spec.supports(ExecutionProfile.CLUSTER, 2)

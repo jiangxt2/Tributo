@@ -48,6 +48,7 @@ lightgbm = ["tributo[model-export]", "lightgbm>=4.5,<5", "onnxmltools>=1.13", "s
 xlearner = ["tributo[xgboost]", "numpy>=2,<3"]
 xlearner-cpu = ["tributo[xgboost-cpu]", "numpy>=2,<3"]
 dnn = ["tributo[model-export-torch]"]
+tabm = ["tributo[model-export-torch]", "tabm==0.0.3"]
 pu = ["tributo[model-export-torch]"]
 linear-regression = ["numpy>=2,<3", "onnx>=1.16", "scikit-learn>=1.4,<2", "scipy>=1.12,<2", "skl2onnx>=1.17"]
 logistic-regression = ["tributo[linear-regression]"]
@@ -163,6 +164,8 @@ tributo = "tributo.cli:main"
 
 [project.entry-points."tributo.algorithms"]
 "dnn" = "tributo.algorithms.builtin.tabular_torch.descriptor:DNN_DESCRIPTOR"
+"tabm" = "tributo.algorithms.builtin.tabm.descriptor:TABM_DESCRIPTOR"
+"tabm.regression" = "tributo.algorithms.builtin.tabm.descriptor:TABM_REGRESSION_DESCRIPTOR"
 "dnn.regression" = "tributo.algorithms.builtin.tabular_torch.descriptor:DNN_REGRESSION_DESCRIPTOR"
 "kmeans.iterative" = "tributo.algorithms.builtin.classical.kmeans_descriptor:KMEANS_DESCRIPTOR"
 "lightgbm.framework_native" = "tributo.algorithms.builtin.lightgbm.lightgbm_descriptor:LIGHTGBM_DESCRIPTOR"
