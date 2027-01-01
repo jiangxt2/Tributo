@@ -478,8 +478,9 @@ class IngestionInputRuntimeAdapter:
             plan.runtime.topology is RuntimeTopology.RAY_JOBLIB_ESTIMATOR
             and distribution is not None
             and isinstance(distribution.policy, JoblibEstimatorPolicy)
+            and binding.name == plan.input_bindings.primary_role
         ):
-            # Retain a sentinel row for the runtime's error, before collecting columns.
+            # Only the primary role is checked for the extra row by the runtime.
             limit = distribution.policy.max_materialized_rows
             if limit < _MAX_MATERIALIZED_ROWS:
                 handle = RayDataHandle(dataset=handle.dataset.limit(limit + 1))
