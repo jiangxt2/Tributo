@@ -2470,6 +2470,7 @@ requires-dist = [
     { name = "mypy", marker = "extra == 'dev'", specifier = ">=1.0.0" },
     { name = "numpy", marker = "extra == 'explainability'", specifier = ">=2.0.0,<3.0.0" },
     { name = "numpy", marker = "extra == 'linear-regression'", specifier = ">=2,<3" },
+    { name = "numpy", marker = "extra == 'realmlp'", specifier = ">=2,<3" },
     { name = "numpy", marker = "extra == 'xlearner'", specifier = ">=2,<3" },
     { name = "numpy", marker = "extra == 'xlearner-cpu'", specifier = ">=2,<3" },
     { name = "onnx", marker = "extra == 'linear-regression'", specifier = ">=1.16" },
@@ -2496,6 +2497,7 @@ requires-dist = [
     { name = "pymysql", marker = "extra == 'doris-flight'", specifier = ">=1.2,<1.3" },
     { name = "pymysql", marker = "extra == 'log-reporting'", specifier = ">=1.2,<1.3" },
     { name = "pymysql", marker = "extra == 'mysql'", specifier = ">=1.2,<1.3" },
+    { name = "pytabkit", marker = "extra == 'realmlp'", specifier = "==1.8.0" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=7.0.0" },
     { name = "pytest", marker = "extra == 'test-integration'", specifier = ">=7.0.0" },
     { name = "pytest-asyncio", marker = "extra == 'dev'", specifier = ">=0.21.0" },
@@ -2510,6 +2512,7 @@ requires-dist = [
     { name = "safetensors", marker = "extra == 'model-export-torch'", specifier = ">=0.4.3" },
     { name = "scikit-learn", marker = "extra == 'lightgbm'", specifier = ">=1.4,<2" },
     { name = "scikit-learn", marker = "extra == 'linear-regression'", specifier = ">=1.4,<2" },
+    { name = "scikit-learn", marker = "extra == 'realmlp'", specifier = ">=1.4,<2" },
     { name = "scikit-learn", marker = "extra == 'test-integration'", specifier = ">=1.4,<2" },
     { name = "scikit-learn", marker = "extra == 'xgboost'", specifier = ">=1.4,<2" },
     { name = "scikit-learn", marker = "extra == 'xgboost-cpu'", specifier = ">=1.4,<2" },
@@ -2537,6 +2540,7 @@ requires-dist = [
     { name = "tributo", extras = ["model-export-torch"], marker = "extra == 'dnn'" },
     { name = "tributo", extras = ["model-export-torch"], marker = "extra == 'graph'" },
     { name = "tributo", extras = ["model-export-torch"], marker = "extra == 'pu'" },
+    { name = "tributo", extras = ["model-export-torch"], marker = "extra == 'realmlp'" },
     { name = "tributo", extras = ["model-export-torch", "hf"], marker = "extra == 'model-export-hf'" },
     { name = "tributo", extras = ["s3"], marker = "extra == 'model-export'" },
     { name = "tributo", extras = ["training"], marker = "extra == 'test-integration'" },
@@ -2547,7 +2551,7 @@ requires-dist = [
     { name = "xgboost", marker = "extra == 'xgboost'", specifier = ">=2.1,<4" },
     { name = "xgboost-cpu", marker = "extra == 'xgboost-cpu'", specifier = ">=2.1,<4" },
 ]
-provides-extras = ["catboost-legacy", "xgboost", "xgboost-cpu", "lightgbm", "xlearner", "xlearner-cpu", "dnn", "pu", "linear-regression", "logistic-regression", "random-forest", "kmeans", "log-reporting", "dev", "data", "kuberay", "postgresql", "clickhouse", "mysql", "doris-flight", "s3", "model-export", "model-export-torch", "hf", "model-export-hf", "training", "tune", "explainability", "identity", "grpc", "graph", "causal", "test-integration"]
+provides-extras = ["catboost-legacy", "xgboost", "xgboost-cpu", "lightgbm", "xlearner", "xlearner-cpu", "dnn", "pu", "linear-regression", "logistic-regression", "random-forest", "realmlp", "kmeans", "log-reporting", "dev", "data", "kuberay", "postgresql", "clickhouse", "mysql", "doris-flight", "s3", "model-export", "model-export-torch", "hf", "model-export-hf", "training", "tune", "explainability", "identity", "grpc", "graph", "causal", "test-integration"]
 
 [package.metadata.requires-dev]
 dev = [
