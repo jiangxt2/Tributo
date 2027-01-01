@@ -175,6 +175,12 @@ selected local tests once. The plan includes changes since the merge base,
 local edits, removed files, and new files that Git does not ignore.
 It does not start CI jobs or external services.
 
+Both modes check the root lock file. Changes to `pyproject.toml`,
+`server/pyproject.toml`, or `server/uv.lock` also trigger
+`uv lock --project server --check --offline`. The Server lock records the
+local SDK's optional dependencies. If it is out of date, run
+`uv lock --project server` and review the changes to `server/uv.lock`.
+
 | Changed inputs | Local regression tests |
 | --- | --- |
 | Built-in algorithms, worker distribution policy, or root `pyproject.toml` | Worker coverage for registered algorithms |

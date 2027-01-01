@@ -207,20 +207,30 @@ def check_format_lint(root: str, changed_files: list[str]) -> list[str]:
     return issues
 
 
-def check_dependency_resolution(root: str) -> list[str]:
-    try:
-        result = subprocess.run(
-            ["uv", "lock", "--check", "--offline"],
-            capture_output=True,
-            text=True,
-            cwd=root,
-            timeout=120,
-        )
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        return [f"FAIL: dependency lock check could not run: {exc}"]
-    if result.returncode:
-        return [f"FAIL: dependency lock check failed:\n{_command_output_tail(result)}"]
-    return []
+def check_dependency_resolution(root: str, paths: list[str]) -> list[str]:
+    checks = [("uv.lock", ["uv", "lock"])]
+    if {"pyproject.toml", "server/pyproject.toml", "server/uv.lock"}.intersection(
+        paths
+    ):
+        # Server locks the local SDK, including its optional dependency metadata.
+        checks.append(("server/uv.lock", ["uv", "lock", "--project", "server"]))
+
+    issues = []
+    for lock, command in checks:
+        try:
+            result = subprocess.run(
+                [*command, "--check", "--offline"],
+                capture_output=True,
+                text=True,
+                cwd=root,
+                timeout=120,
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            issues.append(f"FAIL: {lock} check could not run: {exc}")
+            continue
+        if result.returncode:
+            issues.append(f"FAIL: {lock} check failed:\n{_command_output_tail(result)}")
+    return issues
 
 
 def _command_output_tail(result: subprocess.CompletedProcess[str]) -> str:
@@ -673,7 +683,7 @@ def main() -> None:
         return
     checks = [
         ("Format and lint", lambda: check_format_lint(root, changed_files)),
-        ("Dependency lock", lambda: check_dependency_resolution(root)),
+        ("Dependency lock", lambda: check_dependency_resolution(root, paths)),
         (
             "CI test policy",
             lambda: check_ci_test_policy(root, paths if args.focused else None),

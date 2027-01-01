@@ -143,6 +143,63 @@ def test_static_tool_unavailable_fails(monkeypatch: pytest.MonkeyPatch) -> None:
     assert all(issue.startswith("FAIL:") for issue in issues)
 
 
+@pytest.mark.parametrize(
+    ("paths", "check_server"),
+    [
+        (["pyproject.toml"], True),
+        (["server/pyproject.toml"], True),
+        (["server/uv.lock"], True),
+        (["pyproject.toml", "server/uv.lock"], True),
+        (["uv.lock", "docs/guide.md"], False),
+    ],
+)
+def test_dependency_checks_select_server_lock(
+    paths: list[str], check_server: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    precheck = _load_precheck()
+    commands = []
+
+    def run(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        commands.append(command)
+        return subprocess.CompletedProcess(command, 0)
+
+    monkeypatch.setattr(precheck.subprocess, "run", run)
+    assert precheck.check_dependency_resolution(str(ROOT), paths) == []
+    expected = [["uv", "lock", "--check", "--offline"]]
+    if check_server:
+        expected.append(["uv", "lock", "--project", "server", "--check", "--offline"])
+    assert commands == expected
+
+
+def test_stale_server_lock_fails_precheck(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    precheck = _load_precheck()
+    check_locks = precheck.check_dependency_resolution
+    _stub_static_checks(precheck, monkeypatch)
+    monkeypatch.setattr(precheck, "check_dependency_resolution", check_locks)
+    monkeypatch.setattr(precheck, "check_ci_test_policy", lambda *args: [])
+    monkeypatch.setattr(sys, "argv", ["precheck", "--worktree", str(ROOT)])
+    monkeypatch.setattr(precheck, "resolve_base", lambda *args: "HEAD")
+    monkeypatch.setattr(
+        precheck, "get_changed_files", lambda *args: (["pyproject.toml"], [])
+    )
+
+    def run(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        if "--project" in command:
+            return subprocess.CompletedProcess(command, 1, "", "lock needs updating")
+        return subprocess.CompletedProcess(command, 0)
+
+    monkeypatch.setattr(precheck.subprocess, "run", run)
+    with pytest.raises(SystemExit) as exc:
+        precheck.main()
+    assert exc.value.code == 1
+    assert (
+        "FAIL: server/uv.lock check failed:\nlock needs updating"
+        in capsys.readouterr().out
+    )
+
+
 def test_stale_api_reference_fails_static_docs_checks(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
