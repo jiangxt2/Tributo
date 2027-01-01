@@ -1,18 +1,22 @@
 #!/usr/bin/env python3
-"""Run Tributo's local PR static checks.
+"""Run Tributo's local PR checks.
 
 Validate static documentation contracts. Check spelling when
-documentation inputs change. Run functional tests and documentation builds
-through the repository test plan.
+documentation inputs change. Use --focused for selected offline regressions and a CI plan.
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import re
 import subprocess
 import sys
+import tomllib
+from importlib.metadata import PackageNotFoundError, distribution
+from importlib.util import find_spec
+from pathlib import Path
 
 DEFAULT_WORKTREE = None  # Auto-detect from git
 
@@ -90,18 +94,19 @@ def run_project_command(
     )
 
 
-def resolve_base(root: str) -> str:
+def resolve_base(root: str, target: str | None = None) -> str:
     """Find a usable merge base or fail instead of checking an incomplete diff."""
-    for base in (
+    defaults = (
         "upstream/main",
         "upstream/master",
         "origin/main",
         "origin/master",
         "main",
         "master",
-    ):
+    )
+    for base in (target,) if target is not None else defaults:
         check = subprocess.run(
-            ["git", "rev-parse", "--verify", base],
+            ["git", "rev-parse", "--verify", "--end-of-options", f"{base}^{{commit}}"],
             capture_output=True,
             text=True,
             cwd=root,
@@ -109,7 +114,7 @@ def resolve_base(root: str) -> str:
         if check.returncode:
             continue
         result = subprocess.run(
-            ["git", "merge-base", base, "HEAD"],
+            ["git", "merge-base", check.stdout.strip(), "HEAD"],
             capture_output=True,
             text=True,
             cwd=root,
@@ -119,26 +124,24 @@ def resolve_base(root: str) -> str:
     raise RuntimeError("cannot determine a Git merge base for the PR checks")
 
 
-def get_changed_files(root: str) -> list[str]:
-    base = resolve_base(root)
-    diff = subprocess.run(
-        ["git", "diff", "--name-only", "--diff-filter=ACMR", base],
-        capture_output=True,
-        text=True,
-        cwd=root,
-        check=True,
-    )
-    untracked = subprocess.run(
-        ["git", "ls-files", "--others", "--exclude-standard"],
-        capture_output=True,
-        text=True,
-        cwd=root,
-        check=True,
-    )
-    return sorted(set(diff.stdout.splitlines()) | set(untracked.stdout.splitlines()))
+def get_changed_files(root: str, base: str) -> tuple[list[str], list[str]]:
+    """Return cumulative paths and staged files with different working copies."""
+
+    def paths(*args: str) -> set[str]:
+        output = subprocess.check_output(["git", *args], text=True, cwd=root)
+        return set(output.split("\0")) - {""}
+
+    diff = ("diff", "--name-only", "-z", "--no-renames")
+    changed = paths(*diff, base, "--")
+    untracked = paths("ls-files", "-z", "--others", "--exclude-standard")
+    staged = paths(*diff, "--cached", "--")
+    # A later edit can restore the base content and hide a staged change.
+    # A staged deletion followed by a new copy appears as an untracked file.
+    mixed = staged & (paths(*diff, "--") | untracked) if staged else set()
+    return sorted(changed | untracked | mixed), sorted(mixed)
 
 
-def get_diff_added_lines(root: str, rel_path: str) -> list[tuple[int, str]]:
+def get_diff_added_lines(root: str, rel_path: str, base: str) -> list[tuple[int, str]]:
     tracked = subprocess.run(
         ["git", "ls-files", "--error-unmatch", "--", rel_path],
         capture_output=True,
@@ -151,7 +154,7 @@ def get_diff_added_lines(root: str, rel_path: str) -> list[tuple[int, str]]:
         return list(enumerate(read_file(os.path.join(root, rel_path)).splitlines(), 1))
 
     result = subprocess.run(
-        ["git", "diff", resolve_base(root), "--", rel_path],
+        ["git", "diff", base, "--", rel_path],
         capture_output=True,
         text=True,
         cwd=root,
@@ -204,20 +207,30 @@ def check_format_lint(root: str, changed_files: list[str]) -> list[str]:
     return issues
 
 
-def check_dependency_resolution(root: str) -> list[str]:
-    try:
-        result = subprocess.run(
-            ["uv", "lock", "--check", "--offline"],
-            capture_output=True,
-            text=True,
-            cwd=root,
-            timeout=120,
-        )
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        return [f"FAIL: dependency lock check could not run: {exc}"]
-    if result.returncode:
-        return [f"FAIL: dependency lock check failed:\n{_command_output_tail(result)}"]
-    return []
+def check_dependency_resolution(root: str, paths: list[str]) -> list[str]:
+    checks = [("uv.lock", ["uv", "lock"])]
+    if {"pyproject.toml", "server/pyproject.toml", "server/uv.lock"}.intersection(
+        paths
+    ):
+        # Server locks the local SDK, including its optional dependency metadata.
+        checks.append(("server/uv.lock", ["uv", "lock", "--project", "server"]))
+
+    issues = []
+    for lock, command in checks:
+        try:
+            result = subprocess.run(
+                [*command, "--check", "--offline"],
+                capture_output=True,
+                text=True,
+                cwd=root,
+                timeout=120,
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            issues.append(f"FAIL: {lock} check could not run: {exc}")
+            continue
+        if result.returncode:
+            issues.append(f"FAIL: {lock} check failed:\n{_command_output_tail(result)}")
+    return issues
 
 
 def _command_output_tail(result: subprocess.CompletedProcess[str]) -> str:
@@ -295,14 +308,21 @@ def check_docs_spelling(root: str) -> list[str]:
 # =============================================================================
 
 
-def check_ci_test_policy(root: str) -> list[str]:
+def check_ci_test_policy(root: str, paths: list[str] | None = None) -> list[str]:
     """Fail closed when the declarative CI inventory or workflow drifts."""
     planner = os.path.join(root, "scripts", "ci_test_plan.py")
     if not os.path.isfile(planner):
         return ["FAIL: scripts/ci_test_plan.py is missing"]
+    command = [sys.executable, planner, "--root", root]
+    if paths:
+        # The planner audits the inventory before selecting suites.
+        command.extend(["plan", "--event", "pull_request", "--mode", "pr"])
+        command.extend(f"--changed-path={path}" for path in paths)
+    else:
+        command.append("audit")
     try:
         result = subprocess.run(
-            [sys.executable, planner, "--root", root, "audit"],
+            command,
             capture_output=True,
             text=True,
             cwd=root,
@@ -311,6 +331,12 @@ def check_ci_test_policy(root: str) -> list[str]:
     except (OSError, subprocess.TimeoutExpired) as exc:
         return [f"FAIL: CI test policy audit could not run: {exc}"]
     if result.returncode == 0:
+        if paths:
+            selected = json.loads(result.stdout)["selected"]
+            print("CI plan (not executed):")
+            for tier, suites in selected.items():
+                if suites:
+                    print(f"  {tier}: {', '.join(suites)}")
         return []
     return ["FAIL: CI test policy audit failed:\n" + _command_output_tail(result)]
 
@@ -320,7 +346,7 @@ def check_ci_test_policy(root: str) -> list[str]:
 # =============================================================================
 
 
-def check_python_safety(root: str, changed_files: list[str]) -> list[str]:
+def check_python_safety(root: str, changed_files: list[str], base: str) -> list[str]:
     issues = []
     for rel_path in changed_files:
         if not rel_path.endswith(".py"):
@@ -332,7 +358,7 @@ def check_python_safety(root: str, changed_files: list[str]) -> list[str]:
             _check_hardcoded_sensitive(rel_path, read_file(full_path).splitlines())
         )
         if rel_path != "scripts/pr-precheck.py":
-            issues.extend(_check_internal_references(rel_path, root))
+            issues.extend(_check_internal_references(rel_path, root, base))
     return issues
 
 
@@ -356,11 +382,11 @@ def _check_hardcoded_sensitive(rel_path: str, lines: list[str]) -> list[str]:
     return issues
 
 
-def _check_internal_references(rel_path: str, root: str) -> list[str]:
+def _check_internal_references(rel_path: str, root: str, base: str) -> list[str]:
     """Flag KNOVA / ChinaMobile references in added lines."""
     issues = []
 
-    added = get_diff_added_lines(root, rel_path)
+    added = get_diff_added_lines(root, rel_path, base)
 
     # Only check added lines (not whole-file scan for pre-existing references)
     for lineno, line_text in added:
@@ -389,7 +415,7 @@ def _check_internal_references(rel_path: str, root: str) -> list[str]:
 SUPPRESSION_PATTERN = re.compile(r"# (type: ignore|mypy: ignore|pyright: ignore|noqa)")
 
 
-def check_suppressions(root: str, changed_files: list[str]) -> list[str]:
+def check_suppressions(root: str, changed_files: list[str], base: str) -> list[str]:
     """Reject new warning-suppression comments in added lines.
 
     Mirrors the CI diff-scope check (plan item P1-a): scans only added lines of
@@ -404,7 +430,7 @@ def check_suppressions(root: str, changed_files: list[str]) -> list[str]:
             continue
         if not (rel_path.startswith("src/") or rel_path.startswith("tests/")):
             continue
-        for lineno, content in get_diff_added_lines(root, rel_path):
+        for lineno, content in get_diff_added_lines(root, rel_path, base):
             if SUPPRESSION_PATTERN.search(content):
                 issues.append(
                     f"FAIL: {rel_path}:{lineno}: new warning suppression "
@@ -419,10 +445,9 @@ def check_suppressions(root: str, changed_files: list[str]) -> list[str]:
 # =============================================================================
 
 
-def check_commit_messages(root: str) -> list[str]:
+def check_commit_messages(root: str, base: str) -> list[str]:
     issues = []
 
-    base = resolve_base(root)
     result = subprocess.run(
         [
             "git",
@@ -556,10 +581,85 @@ def _is_safe_public_env_contract(root: str, relative_path: str) -> bool:
     return observed_keys == expected_keys
 
 
+WORKER_TEST = "tests/algorithms/builtin/test_worker_coverage.py"
+INPUT_TEST = "tests/algorithms/test_ingestion_input_bridge.py"
+CPU_TEST = "tests/tools/test_cpu_profile.py"
+
+
+def focused_tests(paths: list[str]) -> list[str]:
+    """Select each offline regression at most once, including for removed paths."""
+    tests = set()
+    for path in paths:
+        if path in {
+            WORKER_TEST,
+            "pyproject.toml",
+            "src/tributo/algorithms/api/distribution.py",
+        } or path.startswith("src/tributo/algorithms/builtin/"):
+            tests.add(WORKER_TEST)
+        if path == INPUT_TEST or path.startswith(
+            (
+                "src/tributo/integrations/algorithm_inputs/",
+                "src/tributo/algorithms/input/",
+            )
+        ):
+            tests.add(INPUT_TEST)
+        if path in {
+            CPU_TEST,
+            "pyproject.toml",
+            "uv.lock",
+            "tools/generate_cpu_profile.py",
+            "tools/host_uv_export.py",
+        } or path.startswith(
+            ("docker/tributo-runtime/cpu/", "docker/tributo-runtime/cpu-py313/")
+        ):
+            tests.add(CPU_TEST)
+    return sorted(tests)
+
+
+def check_focused(root: str, tests: list[str]) -> list[str]:
+    """Use the same interpreter for registration discovery and pytest."""
+    if WORKER_TEST in tests:
+        group = "tributo.algorithms"
+        project = tomllib.loads((Path(root) / "pyproject.toml").read_text())["project"]
+        expected = project.get("entry-points", {}).get(group, {})
+        try:
+            entries = distribution("tributo").entry_points.select(group=group)
+        except PackageNotFoundError:
+            return ["FAIL: Tributo is not installed. Run uv sync --locked --extra dev."]
+        if not expected or {e.name: e.value for e in entries} != expected:
+            return [
+                "FAIL: stale algorithm entry points. Run uv sync --locked --extra dev."
+            ]
+    if WORKER_TEST in tests or INPUT_TEST in tests:
+        spec = find_spec("tributo")
+        source = Path(root) / "src/tributo/__init__.py"
+        if (
+            not spec
+            or not spec.origin
+            or Path(spec.origin).resolve() != source.resolve()
+        ):
+            return [
+                "FAIL: run the focused check from this checkout's synced development environment."
+            ]
+    print("Focused tests:", ", ".join(tests), flush=True)
+    result = subprocess.run(
+        [sys.executable, "-m", "pytest", "-q", *tests], cwd=root, timeout=120
+    )
+    if result.returncode:
+        return [f"FAIL: focused pytest exited with status {result.returncode}"]
+    return []
+
+
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Tributo PR static checks")
+    parser = argparse.ArgumentParser(description="Tributo PR checks")
     parser.add_argument(
         "--worktree", default=DEFAULT_WORKTREE, help="Tributo worktree path"
+    )
+    parser.add_argument("--base", help="Target branch or commit for the merge base")
+    parser.add_argument(
+        "--focused",
+        action="store_true",
+        help="Show the CI plan and run affected offline regressions",
     )
     args = parser.parse_args()
     root = args.worktree or detect_worktree()
@@ -567,29 +667,50 @@ def main() -> None:
         print("ERROR: cannot find a Tributo worktree", file=sys.stderr)
         sys.exit(1)
     try:
-        changed_files = get_changed_files(root)
+        root = os.path.abspath(root)
+        base = resolve_base(root, args.base)
+        paths, mixed = get_changed_files(root, base)
+        changed_files = [
+            path for path in paths if os.path.isfile(os.path.join(root, path))
+        ]
     except (OSError, RuntimeError, subprocess.CalledProcessError) as exc:
         print(f"ERROR: cannot determine changed files: {exc}", file=sys.stderr)
         sys.exit(1)
 
-    print(f"Worktree: {root}\nChanged: {len(changed_files)} files")
-    print("Run functional tests and documentation builds separately.")
-    if not changed_files:
+    print(f"Worktree: {root}\nMerge base: {base}\nChanged: {len(paths)} files")
+    if not paths:
         print("No changed files detected.")
         return
     checks = [
         ("Format and lint", lambda: check_format_lint(root, changed_files)),
-        ("Dependency lock", lambda: check_dependency_resolution(root)),
-        ("CI test policy", lambda: check_ci_test_policy(root)),
+        ("Dependency lock", lambda: check_dependency_resolution(root, paths)),
+        (
+            "CI test policy",
+            lambda: check_ci_test_policy(root, paths if args.focused else None),
+        ),
         ("Static documentation contracts", lambda: check_docs_contracts(root)),
-        ("Python safety", lambda: check_python_safety(root, changed_files)),
-        ("Suppressions", lambda: check_suppressions(root, changed_files)),
-        ("Commit messages", lambda: check_commit_messages(root)),
+        ("Python safety", lambda: check_python_safety(root, changed_files, base)),
+        ("Suppressions", lambda: check_suppressions(root, changed_files, base)),
+        ("Commit messages", lambda: check_commit_messages(root, base)),
         ("File hygiene", lambda: check_hygiene(root, changed_files)),
     ]
-    if any(_affects_docs_spelling(path) for path in changed_files):
+    if any(_affects_docs_spelling(path) for path in paths):
         checks.append(("Documentation spelling", lambda: check_docs_spelling(root)))
+    if args.focused:
+        tests = focused_tests(paths)
+        if tests:
+            checks.append(("Focused regressions", lambda: check_focused(root, tests)))
+        else:
+            print("Focused regressions: not triggered")
     issues = []
+    if mixed:
+        warning = (
+            "WARN: checks use working files, not the staged versions of: "
+            + ", ".join(mixed)
+            + ". Recheck the intended contents before committing."
+        )
+        print(warning)
+        issues.append(warning)
     try:
         for label, check in checks:
             result = check()
@@ -597,14 +718,19 @@ def main() -> None:
             print(f"{label}: {'PASS' if not result else 'ISSUES'}")
             for issue in result:
                 print(f"  {issue}")
-    except (OSError, RuntimeError, subprocess.CalledProcessError) as exc:
-        print(f"ERROR: static check could not complete: {exc}", file=sys.stderr)
+    except (
+        OSError,
+        RuntimeError,
+        ValueError,
+        KeyError,
+        subprocess.SubprocessError,
+    ) as exc:
+        print(f"ERROR: check could not complete: {exc}", file=sys.stderr)
         sys.exit(1)
     errors = sum(issue.startswith("FAIL") for issue in issues)
     warnings = sum(issue.startswith("WARN") for issue in issues)
-    print(
-        f"RESULT: {errors} error(s), {warnings} warning(s). Functional tests not run."
-    )
+    suffix = "" if args.focused else " Functional tests not run."
+    print(f"RESULT: {errors} error(s), {warnings} warning(s).{suffix}")
     if errors:
         sys.exit(1)
 

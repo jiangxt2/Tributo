@@ -52,6 +52,11 @@ checks:
 uv run --locked --no-sync python scripts/pr-precheck.py
 ```
 
+For changes to built-in algorithms, worker policy, shared input adapters,
+dependencies, or CPU profiles, add `--focused --base origin/master` before
+committing. Replace `origin/master` with the intended PR target. See the
+[test guide](docs/developer/testing.md) for the selected regression tests.
+
 The precheck uses the existing locked environment. CI selects its jobs from
 the repository test policy. Run affected tests and documentation checks using
 their own entry points.
