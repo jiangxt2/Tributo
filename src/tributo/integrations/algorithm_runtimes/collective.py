@@ -8,6 +8,7 @@ from typing import Any, cast
 
 import ray
 
+from tributo._common.ray_options import train_options
 from tributo.algorithms.api import (
     AlgorithmConfigurationError,
     AlgorithmExecutionError,
@@ -344,25 +345,45 @@ class RayTrainCollectiveRuntime:
                 name: reducer.value for name, reducer in policy.metric_reducers.items()
             }
             trainer = TorchTrainer(
-                train_loop_per_worker=algorithm.train_loop_per_worker,
-                train_loop_config=train_loop_config,
-                scaling_config=ScalingConfig(
-                    num_workers=plan.runtime.worker_count,
-                    use_gpu=plan.runtime.num_gpus > 0,
-                    resources_per_worker=resource_map,
-                    placement_strategy="SPREAD",
-                ),
-                datasets=dict(cast(Mapping[str, Any], datasets)),
-                run_config=RunConfig(
-                    name=_ray_run_name(plan.resolution.algorithm, envelope.run_id),
-                    storage_path=storage_path,
-                    failure_config=FailureConfig(max_failures=max_failures),
-                    checkpoint_config=checkpoint_config(resume_config),
-                ),
-                torch_config=TorchConfig(
-                    backend=None if policy.backend == "auto" else policy.backend
-                ),
-                dataset_config=ExactCoverageDataConfig(),
+                **train_options(
+                    plan.ray_options,
+                    "trainer",
+                    train_loop_per_worker=algorithm.train_loop_per_worker,
+                    train_loop_config=train_loop_config,
+                    scaling_config=ScalingConfig(
+                        **train_options(
+                            plan.ray_options,
+                            "scaling_config",
+                            num_workers=plan.runtime.worker_count,
+                            use_gpu=plan.runtime.num_gpus > 0,
+                            resources_per_worker=resource_map,
+                            placement_strategy="SPREAD",
+                        )
+                    ),
+                    datasets=dict(cast(Mapping[str, Any], datasets)),
+                    run_config=RunConfig(
+                        **train_options(
+                            plan.ray_options,
+                            "run_config",
+                            name=_ray_run_name(
+                                plan.resolution.algorithm, envelope.run_id
+                            ),
+                            storage_path=storage_path,
+                            failure_config=FailureConfig(max_failures=max_failures),
+                            checkpoint_config=checkpoint_config(resume_config),
+                        )
+                    ),
+                    torch_config=TorchConfig(
+                        **train_options(
+                            plan.ray_options,
+                            "backend_config",
+                            backend=None
+                            if policy.backend == "auto"
+                            else policy.backend,
+                        )
+                    ),
+                    dataset_config=ExactCoverageDataConfig(),
+                )
             )
             from tributo.training.checkpoint_io import fit_on_cpu
 

@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from typing import Any, Literal, cast
 
 import pytest
+from ray.data import Dataset
 
 from tests.support.algorithm_ingestion import (
     StubIngestionGateway,
@@ -294,8 +295,6 @@ def test_opened_receipt_drift_is_rejected_and_owner_is_cancelled() -> None:
 def test_single_worker_joblib_limits_only_the_primary_input(
     role: str, expected_limit: int | None
 ) -> None:
-    from ray.data import Dataset
-
     primary = replace(_binding(), name="fit")
     validation = replace(_binding(), name="validation", reference="tests.validation")
     roles = InputBindingSet((validation, primary), primary_role=primary.name)
@@ -476,6 +475,36 @@ def test_map_reduce_binding_counts_one_snapshot_before_dispatch() -> None:
     finally:
         runtime_binding.close()
         lease.close()
+
+
+def test_joblib_row_limit_applies_only_to_declared_primary_role() -> None:
+    primary = replace(_binding(), name="fit")
+    validation = replace(_binding(), name="validation", reference="tests.validation")
+    roles = InputBindingSet((validation, primary), primary_role=primary.name)
+    plan = cast(
+        ResolvedAlgorithmPlan,
+        SimpleNamespace(
+            runtime=SimpleNamespace(topology=RuntimeTopology.RAY_JOBLIB_ESTIMATOR),
+            input_bindings=roles,
+            primary_input_binding=roles.primary,
+            algorithm_config={},
+            distribution_spec=SimpleNamespace(
+                policy=JoblibEstimatorPolicy(max_materialized_rows=2)
+            ),
+        ),
+    )
+    adapter = IngestionInputRuntimeAdapter()
+    for binding, expected_limit in ((validation, None), (primary, 3)):
+        dataset = StubRayDataset(_COLUMNS)
+        lease = ResolvedInputLease(
+            handle=RayDataHandle(cast(Dataset, dataset)), provenance={}, binding=binding
+        )
+        bound = adapter.bind(lease, plan)
+        try:
+            assert dataset.row_limit == expected_limit
+        finally:
+            bound.close()
+            lease.close()
 
 
 @pytest.mark.parametrize(

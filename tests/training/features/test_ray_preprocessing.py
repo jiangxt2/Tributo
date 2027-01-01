@@ -247,3 +247,81 @@ def test_label_only_preprocessing_rejects_non_feature_columns(non_feature) -> No
             label="outcome",
             invocation={},
         )
+
+
+def test_preprocessing_batch_options_and_replay():
+    from unittest.mock import MagicMock
+
+    from tributo.training.features.fitted import (
+        FittedPreprocessing,
+        PreprocessingSpec,
+        apply_preprocessing,
+        fit_preprocessing,
+    )
+
+    dataset = MagicMock()
+    dataset.select_columns.return_value = dataset
+    spec = PreprocessingSpec.model_validate(
+        {
+            "features": [
+                {"kind": "numeric", "name": "x", "impute": "constant", "fill_value": 0}
+            ],
+            "ray_options": {
+                "fit_map_batches": {"batch_size": 16},
+                "map_batches": {"batch_size": 32},
+            },
+        }
+    )
+    state = fit_preprocessing(dataset, spec)
+    assert dataset.map_batches.call_args.kwargs["batch_size"] == 16
+    restored = FittedPreprocessing.model_validate_json(state.canonical_bytes())
+    apply_preprocessing(dataset, restored)
+    assert dataset.map_batches.call_args.kwargs["batch_size"] == 32
+
+    assert (
+        "ray_options" not in FittedPreprocessing(features=state.features).model_dump()
+    )
+    with pytest.raises(ValueError, match="batch_format"):
+        apply_preprocessing(
+            dataset,
+            FittedPreprocessing(
+                features=state.features,
+                ray_options={"map_batches": {"batch_format": "numpy"}},
+            ),
+        )
+
+
+def test_native_preprocessor_and_outer_batches():
+    from unittest.mock import MagicMock
+
+    from tributo.training.features.ray_preprocessing import fit_ray_preprocessing
+
+    dataset = MagicMock()
+    processor = MagicMock()
+    fit_ray_preprocessing(
+        {"train": dataset, "valid": dataset},
+        processor,
+        ray_options={
+            "fit_transform": {"transform_batch_size": 8},
+            "transform": {"batch_size": 16},
+        },
+    )
+    processor.fit_transform.assert_called_once_with(dataset, transform_batch_size=8)
+    processor.transform.assert_called_once_with(dataset, batch_size=16)
+    dataset.select_columns.return_value = dataset
+    spec_ray = RayPreprocessingSpec.model_validate(
+        {
+            "steps": [{"name": "Concatenator", "args": [["x"]]}],
+            "ray_options": {
+                "map_batches": {"batch_size": 64},
+                "layout": {"batch_size": 1},
+            },
+        }
+    )
+    probe = dataset.map_batches.return_value.limit.return_value.map_batches
+    probe.return_value.take.return_value = [{"width": 0}]
+    prepare_ray_roles(
+        {"train": dataset}, spec_ray, raw_columns=("x",), label=None, invocation={}
+    )
+    assert dataset.map_batches.call_args.kwargs["batch_size"] == 64
+    assert probe.call_args.kwargs["batch_size"] == 1

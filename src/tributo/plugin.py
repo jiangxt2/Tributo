@@ -327,6 +327,7 @@ _MIGRATED_OFFICIAL_IDS = {
             "logistic_regression.iterative",
             "random_forest.joblib",
             "random_forest.native",
+            "realmlp",
             "x_learner.framework_native",
             "xgboost.framework_native",
         }

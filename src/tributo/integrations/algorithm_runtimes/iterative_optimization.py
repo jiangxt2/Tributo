@@ -13,6 +13,7 @@ from typing import Any, cast
 
 import ray
 
+from tributo._common.ray_options import native_options, task_options
 from tributo.algorithms.api import (
     AlgorithmConfigurationError,
     AlgorithmExecutionError,
@@ -547,12 +548,16 @@ def _tree_reduce(
             else:
                 next_level.append(
                     _merge_updates.options(
-                        num_cpus=plan.runtime.num_cpus,
-                        num_gpus=plan.runtime.num_gpus,
-                        memory=plan.runtime.memory_bytes,
-                        resources=dict(plan.runtime.custom_resources),
-                        max_retries=policy.max_retries,
-                        retry_exceptions=True,
+                        **task_options(
+                            plan,
+                            "merge",
+                            num_cpus=plan.runtime.num_cpus,
+                            num_gpus=plan.runtime.num_gpus,
+                            memory=plan.runtime.memory_bytes,
+                            resources=dict(plan.runtime.custom_resources),
+                            max_retries=policy.max_retries,
+                            retry_exceptions=True,
+                        )
                     ).remote(plan, current[index], current[index + 1], artifacts)
                 )
         current = next_level
@@ -593,7 +598,25 @@ class RayIterativeOptimizationRuntime:
             from tributo.training.portable_tune import _trial_round_reporter
 
             progress_reporter = _trial_round_reporter.get()
-        coordinator = cast(Any, _StateCoordinator).remote(
+        coordinator_type = cast(Any, _StateCoordinator)
+        actor_options = envelope.plan.ray_options.get("actors", {}).get(
+            "coordinator", {}
+        )
+        if actor_options:
+            coordinator_type = coordinator_type.options(
+                **native_options(
+                    "actors.coordinator",
+                    actor_options,
+                    owned=(
+                        "num_cpus",
+                        "max_restarts",
+                        "lifetime",
+                        "name",
+                        "get_if_exists",
+                    ),
+                )
+            )
+        coordinator = coordinator_type.remote(
             envelope.plan,
             envelope.artifacts,
             envelope.fitted_preprocessing,
@@ -616,13 +639,17 @@ class RayIterativeOptimizationRuntime:
                 state_ref = coordinator.state.remote()
                 references = [
                     _compute_update.options(
-                        num_cpus=envelope.plan.runtime.num_cpus,
-                        num_gpus=envelope.plan.runtime.num_gpus,
-                        memory=envelope.plan.runtime.memory_bytes,
-                        resources=dict(envelope.plan.runtime.custom_resources),
-                        scheduling_strategy="SPREAD",
-                        max_retries=policy.max_retries,
-                        retry_exceptions=True,
+                        **task_options(
+                            envelope.plan,
+                            "compute",
+                            num_cpus=envelope.plan.runtime.num_cpus,
+                            num_gpus=envelope.plan.runtime.num_gpus,
+                            memory=envelope.plan.runtime.memory_bytes,
+                            resources=dict(envelope.plan.runtime.custom_resources),
+                            scheduling_strategy="SPREAD",
+                            max_retries=policy.max_retries,
+                            retry_exceptions=True,
+                        )
                     ).remote(
                         envelope.plan,
                         payload,

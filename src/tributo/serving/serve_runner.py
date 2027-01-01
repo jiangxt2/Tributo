@@ -34,7 +34,8 @@ def start_serving(
     storage_profile: str | None = None,
     app_name: str = DEFAULT_APP_NAME,
     route_prefix: str = DEFAULT_ROUTE_PREFIX,
-    num_replicas: int = 1,
+    num_replicas: int | None = None,
+    ray_options: dict[str, Any] | None = None,
     ray_address: str | None = None,
 ) -> str:
     """Start ONNX inference service.
@@ -79,6 +80,7 @@ def start_serving(
         app_name=app_name,
         route_prefix=route_prefix,
         num_replicas=num_replicas,
+        ray_options=ray_options,
         ray_address=ray_address,
         model_path=model_path,
         bundle_uri=bundle_uri,

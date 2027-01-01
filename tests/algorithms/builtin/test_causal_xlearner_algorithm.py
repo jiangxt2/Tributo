@@ -613,6 +613,76 @@ def test_oof_summary_identifies_continuous_outcomes_for_binary_reference() -> No
     assert _summarize_batch(frame)["non_binary_outcome_count"] == 1
 
 
+def test_xlearner_native_data_options_preserve_order_and_fold_seeds() -> None:
+    from unittest.mock import MagicMock, patch
+
+    from tributo.algorithms.builtin.xlearner.algorithm import _lossless_folds
+    from tributo.algorithms.builtin.xlearner.metrics import evaluate_xlearner_dataset
+
+    dataset = MagicMock()
+    shuffle = dataset.filter.return_value.random_shuffle
+    shuffle.return_value.materialize.return_value.count.return_value = 4
+    with patch(
+        "tributo.algorithms.builtin.xlearner.algorithm.split_dataset_rows",
+        return_value=(1, 2),
+    ):
+        _lossless_folds(
+            dataset,
+            "treated",
+            2,
+            seed=7,
+            options={
+                "fold_filter": {"num_cpus": 0.5},
+                "random_shuffle": {"num_blocks": 2},
+            },
+        )
+    assert dataset.filter.call_args.kwargs["num_cpus"] == 0.5
+    assert [call.kwargs for call in shuffle.call_args_list] == [
+        {"seed": seed, "num_blocks": 2} for seed in (7, 8)
+    ]
+
+    sort = dataset.map_batches.return_value.sort
+    scored = sort.return_value.materialize.return_value
+    scored.map_batches.side_effect = StopIteration
+    with pytest.raises(StopIteration):
+        evaluate_xlearner_dataset(
+            dataset,
+            rows=8,
+            treated_rows=4,
+            control_rows=4,
+            fold_count=2,
+            options={
+                "tie_breaker": {"batch_size": 8},
+                "sort": {"boundaries": [0.0]},
+                "scan": {"batch_size": 4},
+                "actor_pool": {"max_tasks_in_flight_per_actor": 1},
+            },
+        )
+    assert dataset.map_batches.call_args.kwargs["batch_size"] == 8
+    assert sort.call_args.kwargs["boundaries"] == [0.0]
+    scan = scored.map_batches.call_args.kwargs
+    assert scan["batch_size"] == 4
+    assert scan["compute"].min_size == scan["compute"].max_size == 1
+    assert scan["compute"].max_tasks_in_flight_per_actor == 1
+    assert scan["max_concurrency"] == 1 and not scan["allow_out_of_order_execution"]
+    assert scan["max_task_retries"] == scan["max_restarts"] == 0
+    for role, key in (
+        ("scan", "max_task_retries"),
+        ("scan", "max_concurrency"),
+        ("actor_pool", "size"),
+        ("actor_pool", "max_concurrent_calls_per_actor"),
+    ):
+        with pytest.raises(ValueError, match=key):
+            evaluate_xlearner_dataset(
+                dataset,
+                rows=8,
+                treated_rows=4,
+                control_rows=4,
+                fold_count=2,
+                options={role: {key: 2}},
+            )
+
+
 def test_xlearner_tie_breaker_is_stable_across_input_order() -> None:
     import pandas as pd
 

@@ -11,8 +11,14 @@ import pytest
 from pydantic import BaseModel, ConfigDict
 
 from tests.serving.bundle_fixtures import build_test_bundle
-from tributo.data import IngestionDescriptor, IngestionRequest, SelectColumns
+from tributo.data import (
+    IngestionDescriptor,
+    IngestionGateway,
+    IngestionRequest,
+    SelectColumns,
+)
 from tributo.data.source_config import ParquetSourceConfig
+from tributo.data.transform_ir import transform_ir_digest
 from tributo.exceptions import JobConfigurationError, UnsupportedArtifactFormat
 from tributo.exporting.models import BundleRef
 from tributo.inference.contracts import (
@@ -136,6 +142,47 @@ def _request(
         ),
         run_id=run_id,
     )
+
+
+@pytest.mark.parametrize(
+    "explicit_empty", [False, True], ids=["legacy", "empty-options"]
+)
+def test_default_ray_options_preserve_legacy_identity(
+    monkeypatch: pytest.MonkeyPatch, explicit_empty: bool
+) -> None:
+    # Pin descriptor metadata so installed binding versions cannot change the plan.
+    class Inputs:
+        describe = staticmethod(_resolved_input)
+
+    monkeypatch.delenv("TRIBUTO_JOB_KIND", raising=False)
+    request = _request(Path("/unused")).model_copy(
+        update={"model": PredictorReference(factory="example:Predictor")}
+    )
+    data = request.model_dump(mode="json")
+    if explicit_empty:
+        data["input"]["source"]["ray_options"] = {}
+        data["input"]["data_context"] = {}
+        data["execution"]["ray_options"] = {}
+        data["result_sink"]["ray_options"] = {}
+    restored = InferenceRequest.model_validate(data)
+    assert "ray_options" not in restored.input.source.model_dump()
+    assert "data_context" not in restored.input.model_dump()
+    plan = InferenceResolver(input_resolver=Inputs()).resolve(restored)
+    projected = plan.input.request
+    # Reference values from the unmodified SDK before native options.
+    assert (
+        transform_ir_digest(projected.transforms)
+        == "b9ecee9bce9e444416e5010aaf6a83b3bf0dc579b66a81503a7288afb8da170b"
+    )
+    assert (
+        IngestionGateway().describe(projected).dataset_ref
+        == "204b495f706fd4e05937ed3a2acbdafe7efb194a6cb958dc8189f4285315950b"
+    )
+    assert (
+        plan.plan_digest
+        == "7be8aff8d984b1e7b5c7dbc4eadac115e2157b5cd6cee7fc2360475cb2924eac"
+    )
+    assert plan.run_id == "tributo-infer-run-431f7327c77571ad"
 
 
 class TestInferenceResolver:

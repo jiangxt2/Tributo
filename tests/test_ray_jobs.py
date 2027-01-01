@@ -39,8 +39,10 @@ def test_submission_identity_is_workload_neutral_and_ray_job_id_is_real() -> Non
             operation_namespace="broker",
             run_id="run-1",
             attempt_id="attempt-2",
+            ray_options={"entrypoint_num_cpus": 1},
         )
 
+    assert client.submit_job.call_args.kwargs["entrypoint_num_cpus"] == 1
     assert isinstance(result, RayJobSubmission)
     assert result.run_id == "run-1"
     assert result.attempt_id == "attempt-2"
@@ -57,7 +59,7 @@ def test_submit_ray_job_uses_an_attached_runtime_target() -> None:
     target = RuntimeTarget.from_master("http://ray-head:8265")
 
     with (
-        patch("tributo.ray_jobs._get_submission_client", return_value=client) as get,
+        patch("tributo.ray_jobs.JobSubmissionClient", return_value=client) as get,
         patch(
             "tributo.ray_jobs.build_runtime_env",
             autospec=True,
@@ -68,10 +70,17 @@ def test_submit_ray_job_uses_an_attached_runtime_target() -> None:
             "python -m provider.driver",
             operation_namespace="broker",
             run_id="run-target",
+            ray_options={
+                "jobs": {
+                    "client": {"verify": True},
+                    "submit_job": {"entrypoint_num_cpus": 2},
+                }
+            },
             runtime_target=target,
         )
 
-    get.assert_called_once_with("http://ray-head:8265")
+    get.assert_called_once_with("http://ray-head:8265", verify=True)
+    assert client.submit_job.call_args.kwargs["entrypoint_num_cpus"] == 2
     assert result.ray_job_id == "ray-core-job-target"
 
 
@@ -236,10 +245,18 @@ def test_status_and_stop_use_submission_identity() -> None:
     client.get_job_logs.return_value = "driver logs"
     client.stop_job.return_value = True
 
-    with patch("tributo.ray_jobs._get_submission_client", return_value=client):
-        assert get_ray_job_status("submission-1") == "RUNNING"
-        assert get_ray_job_logs("submission-1") == "driver logs"
-        assert stop_ray_job("submission-1") is True
+    options = {"jobs": {"client": {"verify": "/certs/ca.pem"}}}
+    with patch(
+        "tributo.ray_jobs.JobSubmissionClient", return_value=client
+    ) as constructor:
+        assert get_ray_job_status("submission-1", ray_options=options) == "RUNNING"
+        assert get_ray_job_logs("submission-1", ray_options=options) == "driver logs"
+        assert stop_ray_job("submission-1", ray_options=options) is True
+        assert [call.kwargs for call in constructor.call_args_list] == [
+            options["jobs"]["client"]
+        ] * 3
+        with pytest.raises(ValueError, match="submit_job"):
+            stop_ray_job("submission-1", ray_options={"jobs": {"submit_job": {}}})
 
     client.get_job_status.assert_called_once_with("submission-1")
     client.get_job_logs.assert_called_once_with("submission-1")

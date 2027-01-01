@@ -110,6 +110,15 @@ def test_tuned_training_loads_final_bundle(
     if profile == "cluster":
         request.getfixturevalue("attached_ray")
     raw = _execution_config(tmp_path, profile)
+    if interface == "cli" and profile == "local":
+        # Exercise native options through JSON, both trials and the formal trainer.
+        raw["ray_options"] = {
+            "train": {
+                "scaling_config": {"placement_strategy": "PACK"},
+                "iter_batches": {"prefetch_batches": 2},
+            },
+            "tune": {"tune_config": {"reuse_actors": False}},
+        }
     config = AlgorithmExecutionConfig.model_validate(raw)
     execution, inputs, resolution = _algorithm_execution_inputs(config)
     dispatcher = build_algorithm_dispatcher()
@@ -161,6 +170,8 @@ def test_tuned_training_loads_final_bundle(
     assert depth == winner["config"]["model.max_depth"]
     assert summary["objective_value"] == winner["validation-logloss"]
     assert len(formal_plans) == 1
+    if "ray_options" in raw:
+        assert formal_plans[0].ray_options == {"train": raw["ray_options"]["train"]}
     assert formal_plans[0].algorithm_config["model"]["max_depth"] == depth
     with BundleModelLoader().open(
         outputs["bundle_uri"], expected_manifest_sha256=outputs["manifest_sha256"]

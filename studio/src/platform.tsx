@@ -576,7 +576,7 @@ export interface TrainingSession {
   abort: AbortController;
 }
 
-interface TrainingResources { logLevel?: string; workers: string; cpus: string }
+interface TrainingResources { rayOptions?: string; logLevel?: string; workers: string; cpus: string }
 export interface TrainingSetup extends TrainingResources {
   search?: SearchDraft;
   profile: string; binding: string; inputMode: "sdk" | "binding" | "dataset";
@@ -882,7 +882,7 @@ function RuntimeCheckPanel({ token, profile, datasets, initialDatasetRevision = 
     checking.clear();
     failed?.(false);
   }, [failed, training?.configuration, training?.sdkInputs, training?.binding, training?.inputMode,
-    guided?.resources.search, guided?.resources.tune, guided?.resources.logLevel, guided?.resources.workers, guided?.resources.cpus]);
+    guided?.resources.search, guided?.resources.tune, guided?.resources.logLevel, guided?.resources.workers, guided?.resources.cpus, guided?.resources.rayOptions]);
   useEffect(() => {
     setBusy?.(checking.pending);
     return () => setBusy?.(false);
@@ -913,6 +913,11 @@ function RuntimeCheckPanel({ token, profile, datasets, initialDatasetRevision = 
           request.tune = !!guided.resources.tune;
         }
         const objects: Record<string, string> = { config: training.configuration };
+        const native = (guided?.resources ?? defaults).rayOptions?.trim();
+        if (native) {
+          if (!isConfigObject(native)) throw new Error("Enter Ray options as a JSON object.");
+          objects.ray_options = native;
+        }
         if (algorithm==="xgboost" && guided?.resources.explain !== undefined) {
           objects.config=setTreeShap(training.configuration,guided.resources.explain);
         }
@@ -987,6 +992,18 @@ function RuntimeCheckPanel({ token, profile, datasets, initialDatasetRevision = 
           ? <input name="CPUs per worker" required type="number" min={spec?.min_cpus ?? .1} max={1024} step="any" value={guided.resources.cpus}
               onChange={(event) => guided.update({ cpus: event.target.value })} />
           : <input name="CPUs per worker" required type="number" min={spec?.min_cpus ?? .1} step="any" value={defaults.cpus ?? spec?.min_cpus ?? 1} onChange={(e) => setDefaults({ ...defaults, cpus: e.target.value })} />}</label>
+        {training && <details>
+          <summary>Ray options</summary>
+          <label>Native Ray options (JSON)
+            <textarea rows={5} spellCheck={false} placeholder="{}"
+              value={(guided?.resources ?? defaults).rayOptions ?? ""}
+              onChange={(event) => guided ? guided.update({ rayOptions: event.target.value })
+                : setDefaults({ ...defaults, rayOptions: event.target.value })} />
+          </label>
+          <p className="muted">Use train, tune, tasks or actors for the selected runtime.
+            {algorithm === "x_learner" && " For X-Learner, use x_learner for data operations such as pseudo.batch_size."}
+            {" "}Keep credentials in connection settings.</p>
+        </details>}
         <button className="primary" disabled={!hasSelectedDataset} value="probe">{checking.pending ? t("Working…") : t("Check Worker read")}</button>
         {training && !guided && <>
           <Selector label="Training input" values={[["sdk", t("SDK inputs")], ["binding", t("Saved dataset binding")]]}
@@ -1097,6 +1114,7 @@ interface AttemptTiming {
 }
 
 export interface RunDraft {
+  ray_options_json?: string;
   search?: SearchConfig | null;
   grid?: [string, number[]] | null;
   tune?: boolean;
@@ -1790,7 +1808,7 @@ export interface PredictionDraft {
   model: string; profile: string; connection?: Choice; binding: string;
   inputDraft?: string; outputDraft?: string; appliedVersion: string; preprocessing: string;
   evaluationId?: string; treatmentColumn?: string; truthColumn?: string;
-  path?: string; label?: string; concurrency?: string; cpus?: string; gpus?: string; logLevel?: string;
+  rayOptions?: string; path?: string; label?: string; concurrency?: string; cpus?: string; gpus?: string; logLevel?: string;
   savedId?: string;
 }
 function PredictionForm({ token, session, initialModel = "", initialBinding = "", initialDataset = "", localExamples = false,open }: PredictionProps & {open:(id:string)=>void}) {
@@ -1932,16 +1950,19 @@ function PredictionForm({ token, session, initialModel = "", initialBinding = ""
           const value=String(form.get(key)??"").trim(); return value?[[key,value]]:[];
         })),
         ...(form.get("label_column") ? { label_column: String(form.get("label_column")).trim() } : {}),
-        resources: {
-          concurrency: Number(form.get("concurrency")),
-          num_cpus_per_actor: Number(form.get("num_cpus_per_actor")),
-          num_gpus_per_actor: Number(form.get("num_gpus_per_actor")),
-        },
+
         ...source,
         ...(direct ? { doris_output: direct } : draft.destination ? { destination: draft.destination } : {}),
         ...(builtinMode || model === selected.id || appliedVersion ? { model_version: selected.id } : { alias: model }),
       };
-      const objects: Record<string, string> = { input_binding: input, output_binding: output };
+      const native = draft.rayOptions?.trim();
+      if (native && !isConfigObject(native)) throw new Error("Enter Ray options as a JSON object.");
+      const resources = jsonWithObjects({
+        concurrency: Number(form.get("concurrency")),
+        num_cpus_per_actor: Number(form.get("num_cpus_per_actor")),
+        num_gpus_per_actor: Number(form.get("num_gpus_per_actor")),
+      }, native ? {ray_options: native} : {});
+      const objects: Record<string, string> = { input_binding: input, output_binding: output, resources };
       if (!draft.dataset && preprocessing) objects.preprocessing = preprocessing;
       const payload = `prediction:${JSON.stringify(sortJsonKeys(JSON.parse(jsonWithObjects(fields, objects))))}`;
       const { requests, abort } = session;
@@ -2028,6 +2049,9 @@ function PredictionForm({ token, session, initialModel = "", initialBinding = ""
             <summary>{t("Inference resources")}</summary>
             <div className="field-grid">
               <label>{t("Concurrency")}<input name="concurrency" type="number" min="1" max="1024" required value={draft.concurrency ?? "1"} onChange={(e) => update({ concurrency: e.target.value })} /></label>
+              <details><summary>Ray options</summary><label>Prediction map_batches options (JSON)
+                <textarea rows={4} spellCheck={false} placeholder='{"map_batches":{}}' value={draft.rayOptions ?? ""} onChange={e => update({rayOptions:e.target.value})} />
+              </label></details>
               <label>{t("CPUs per actor")}<input name="num_cpus_per_actor" type="number" min="0" max="1024" step="any" required value={draft.cpus ?? "1"} onChange={(e) => update({ cpus: e.target.value })} /></label>
               <label>{t("GPUs per actor")}<input name="num_gpus_per_actor" type="number" min="0" max="1024" step="any" required value={draft.gpus ?? "0"} onChange={(e) => update({ gpus: e.target.value })} /></label>
             </div>

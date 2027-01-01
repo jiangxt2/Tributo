@@ -22,6 +22,11 @@ from urllib.parse import urlsplit
 import requests
 from ray.job_submission import JobSubmissionClient
 
+from tributo._common.ray_options import (
+    freeze_options,
+    job_client_options,
+    native_options,
+)
 from tributo._common.reporting.session import (
     active_session,
     local_reporting_operation,
@@ -308,6 +313,7 @@ def run_local_entrypoint(
     env_vars: dict[str, str] | None = None,
     num_cpus: float | None = None,
     num_gpus: float | None = None,
+    ray_options: dict[str, Any] | None = None,
     timeout: float | None = None,
 ) -> None:
     """Run an entrypoint with an owned Ray local runtime.
@@ -349,7 +355,11 @@ def run_local_entrypoint(
         ray_kwargs["num_cpus"] = num_cpus
     if num_gpus is not None:
         ray_kwargs["num_gpus"] = num_gpus
-    runtime = ray.init(**ray_kwargs)
+    runtime = ray.init(
+        **native_options(
+            "init", freeze_options(ray_options or {}), ray_kwargs, owned=("address",)
+        )
+    )
     try:
         address_info = getattr(runtime, "address_info", None)
         address = (
@@ -417,20 +427,23 @@ register_runtime_provider(
 
 @DeveloperAPI
 @contextmanager
-def open_job_submission_client(target: RuntimeTarget) -> Iterator[JobSubmissionClient]:
+def open_job_submission_client(
+    target: RuntimeTarget, *, ray_options: dict[str, Any] | None = None
+) -> Iterator[JobSubmissionClient]:
     """Open a Ray Jobs client, provisioning only for owned targets."""
+    options = job_client_options(ray_options)
     if target.execution_mode.value == "local":
         with LocalRayJobsProvider().provision(target) as lease:
-            yield JobSubmissionClient(lease.address)
+            yield JobSubmissionClient(lease.address, **options)
         return
     if target.submission_mode.value != "jobs":
         raise JobConfigurationError("Ray Jobs client requires submission_mode='jobs'")
     if not target.is_managed:
-        yield JobSubmissionClient(target.require_jobs_address())
+        yield JobSubmissionClient(target.require_jobs_address(), **options)
         return
     provider = resolve_runtime_provider(target.provider)
     with provider.provision(target) as lease:
-        yield JobSubmissionClient(lease.address)
+        yield JobSubmissionClient(lease.address, **options)
 
 
 __all__ = [

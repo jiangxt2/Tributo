@@ -160,6 +160,39 @@ Do not call `run` for an external suite. Use the lifecycle-owned command shown
 in the impact report only after recording the suite in the long-running test
 ledger and obtaining any required Docker or infrastructure authorization.
 
+## Focused PR checks
+
+Run the following command from the repository root after preparing the locked
+development environment. Use a current local reference to the PR target branch.
+
+```bash
+uv run --locked --no-sync python scripts/pr-precheck.py --focused --base origin/master
+```
+
+The default command runs static checks, including spelling when its inputs
+change. The `--focused` option also prints the planned CI suites and runs
+selected local tests once. The plan includes changes since the merge base,
+local edits, removed files, and new files that Git does not ignore.
+It does not start CI jobs or external services.
+
+Both modes check the root lock file. Changes to `pyproject.toml`,
+`server/pyproject.toml`, or `server/uv.lock` also trigger
+`uv lock --project server --check --offline`. The Server lock records the
+local SDK's optional dependencies. If it is out of date, run
+`uv lock --project server` and review the changes to `server/uv.lock`.
+
+| Changed inputs | Local regression tests |
+| --- | --- |
+| Built-in algorithms, worker distribution policy, or root `pyproject.toml` | Worker coverage for registered algorithms |
+| Shared algorithm input adapters | Ingestion and algorithm input binding |
+| Root `pyproject.toml`, `uv.lock`, CPU profiles, or their generation and export tools | CPU profile consistency for Python 3.12 and 3.13 |
+
+Changes to a regression test module also select that module. Worker coverage uses
+the installed algorithm entry points. If they differ from the project metadata,
+run `uv sync --locked --extra dev` with any required extras and retry.
+A failed check returns a nonzero exit status. Run other affected tests and
+documentation builds separately.
+
 ## Adding or moving a test
 
 When a new test needs only the default unit environment, no explicit manifest

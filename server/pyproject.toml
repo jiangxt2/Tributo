@@ -11,7 +11,7 @@ dependencies = [
     "fastapi>=0.141,<1",
     "filelock>=3.16",
     "pydantic>=2,<3",
-    "tributo[linear-regression]>=2.4.0.dev0,<=2.5.0.dev0",
+    "tributo[linear-regression]==2.5.0.dev0",
     "uvicorn>=0.52,<1",
 ]
 

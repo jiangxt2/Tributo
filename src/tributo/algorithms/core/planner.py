@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from dataclasses import replace
 from typing import Any, cast
 
+from tributo._common.ray_options import scopes
 from tributo.algorithms.api import (
     AlgorithmConfigurationError,
     AlgorithmResolution,
@@ -78,6 +79,97 @@ class AlgorithmPlanner:
             operation=algorithm_request.operation,
             implementation_id=algorithm_request.implementation_id,
         )
+        ray_options = request.ray_options
+        if ray_options:
+            strategy = (
+                registration.distribution_spec.strategy
+                if registration.distribution_spec
+                else None
+            )
+            task_roles = {
+                DistributionStrategy.RAY_MAP_REDUCE: ("map", "merge", "finalize"),
+                DistributionStrategy.RAY_JOBLIB_ESTIMATOR: ("fit",),
+                DistributionStrategy.RAY_PARALLEL_ENSEMBLE: ("fit", "finalize"),
+                DistributionStrategy.RAY_ITERATIVE_OPTIMIZATION: ("compute", "merge"),
+            }
+            scopes(
+                request.ray_options.get("tasks", {}),
+                *task_roles.get(strategy, ()) if strategy is not None else (),
+            )
+            actors = (
+                ("coordinator",)
+                if strategy == DistributionStrategy.RAY_ITERATIVE_OPTIMIZATION
+                else ()
+            )
+            scopes(request.ray_options.get("actors", {}), *actors)
+            if "x_learner" in ray_options:
+                if algorithm_request.algorithm != "x_learner":
+                    raise AlgorithmConfigurationError(
+                        "x_learner options require X-Learner"
+                    )
+                scopes(
+                    ray_options["x_learner"],
+                    "validate",
+                    "filter",
+                    "fold_filter",
+                    "random_shuffle",
+                    "label",
+                    "pseudo",
+                    "score",
+                    "tie_breaker",
+                    "sort",
+                    "scan",
+                    "actor_pool",
+                )
+            train = request.ray_options.get("train", {})
+            if train and strategy in task_roles:
+                raise AlgorithmConfigurationError(
+                    "Selected runtime does not use Ray Train"
+                )
+            if train:
+                common = ("trainer", "run_config", "scaling_config")
+                if strategy == DistributionStrategy.RAY_TRAIN_TORCH:
+                    assert registration.distribution_spec is not None
+                    policy = registration.distribution_spec.policy
+                    if not isinstance(policy, TorchPolicy):
+                        raise AlgorithmConfigurationError(
+                            "Ray Train Torch requires a TorchPolicy"
+                        )
+                    if policy.loop_owner == "adapter" and (
+                        "prepare_model" in train or "iter_torch_batches" in train
+                    ):
+                        raise AlgorithmConfigurationError(
+                            "RayTorchAdapter owns its training loop; prepare_model and "
+                            "iter_torch_batches require a Core TorchRecipe"
+                        )
+                    if (
+                        request.worker_count > 1
+                        and train.get("prepare_model", {}).get(
+                            "parallel_strategy", "ddp"
+                        )
+                        != "ddp"
+                    ):
+                        raise AlgorithmConfigurationError(
+                            "Multi-worker TorchRecipe requires prepare_model.parallel_strategy='ddp'"
+                        )
+                    scopes(
+                        train,
+                        *common,
+                        "backend_config",
+                        "prepare_model",
+                        "iter_torch_batches",
+                    )
+                elif algorithm_request.algorithm in {"xgboost", "x_learner"}:
+                    scopes(train, *common, "backend_config", "iter_batches")
+                elif strategy == DistributionStrategy.RAY_TRAIN_COLLECTIVE:
+                    scopes(train, *common, "backend_config")
+                else:
+                    scopes(train, *common)
+                # Only normalized values affect the plan and its identity.
+                remaining = {key: value for key, value in train.items() if value}
+                ray_options = {k: v for k, v in ray_options.items() if k != "train"}
+                if remaining:
+                    ray_options = {**ray_options, "train": remaining}
         config = resolve_algorithm_config(
             registration, algorithm_request.algorithm_config
         )
@@ -179,6 +271,7 @@ class AlgorithmPlanner:
             distribution_spec=distribution,
             contract_bindings=None if fit_only else registration.contract_bindings,
             preprocessing=algorithm_request.preprocessing,
+            ray_options=ray_options,
         )
         plan_id = canonical_digest(provisional.to_dict(include_plan_id=False))
         return ResolvedAlgorithmPlan(
@@ -196,6 +289,7 @@ class AlgorithmPlanner:
             distribution_spec=provisional.distribution_spec,
             contract_bindings=provisional.contract_bindings,
             preprocessing=provisional.preprocessing,
+            ray_options=provisional.ray_options,
         )
 
     @staticmethod

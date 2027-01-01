@@ -29,6 +29,92 @@ selected sink. For Ray Jobs and KubeRay, use the
 [cluster steps](../examples/end-to-end.md#submit-the-case-to-a-ray-cluster)
 with worker-visible storage for data, models, and results.
 
+## Configure Ray execution
+
+Set `execution.ray_options.map_batches` for native batch options and
+`execution.ray_options.actor_pool` for the ActorPoolStrategy. An elastic
+pool with `min_size` or `max_size` cannot specify a fixed `concurrency`.
+The Parquet writer reads `result_sink.ray_options`. For example, this
+fragment sets batch size and limits concurrent writes.
+
+```json
+{
+  "execution": {"ray_options": {"map_batches": {"batch_size": 256}}},
+  "result_sink": {
+    "uri": "/data/predictions",
+    "ray_options": {"concurrency": 2}
+  }
+}
+```
+
+For standalone inference on Ray Jobs, pass
+`ray_options={"jobs": {"submit_job": {"entrypoint_num_cpus": 1}}}` to
+`submit_inference_request` or its retry variant. The CLI equivalent is
+`tributo infer --config request.json --master http://localhost:8265 --ray-options '{"jobs":{"submit_job":{"entrypoint_num_cpus":1}}}'`.
+Use `jobs.client` for client settings. These options stay with the
+submitter across attempts and do not change the inference plan.
+
+For online serving, use the SDK's `ray_options` argument or the HTTP and
+gRPC start commands' `--ray-options` JSON option. The scopes are `init`,
+`start`, `deployment` and `run`. For example,
+`--ray-options '{"deployment":{"max_ongoing_requests":8}}'` applies to
+the deployment. Tributo owns the application name, routes and runtime
+environment.
+
+## RealMLP predictions
+
+After [training RealMLP](training.md#train-realmlp), use the returned
+`outputs.bundle_uri` as `model.uri` and `outputs.manifest_sha256` as
+`model.expected_manifest_sha256`. The inference role contains an ONNX graph
+that accepts raw numeric features in training order. The graph returns
+original integer labels and probability columns in the order of `classes`
+in the artifact's `model_config.json`. Inference uses ONNX Runtime and
+does not require PyTabKit.
+
+Save the following as `inference.json`, substitute the URI and digest,
+and run `tributo infer --master local --config inference.json --json`.
+Use distinct output locations when comparing runs.
+
+```json
+{
+  "model": {
+    "kind": "bundle", "uri": "/data/replace-with-returned-manifest-uri",
+    "expected_manifest_sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "input": {"engine": "ray", "source": {"type": "parquet", "path": "/data/eval.parquet"}},
+  "input_binding": {
+    "tensors": [{"tensor_name": "float_input", "columns": ["usage", "tenure"], "dtype": "float32"}],
+    "passthrough_columns": ["row_id"]
+  },
+  "output_binding": {
+    "tensors": [
+      {"tensor_name": "label", "column": "prediction", "semantic": "label"},
+      {"tensor_name": "probabilities", "column": "probabilities", "semantic": "probability"}
+    ]
+  },
+  "execution": {"batch_size": 128, "concurrency": 1},
+  "result_sink": {"sink_id": "parquet-v1", "uri": "/data/predictions"}
+}
+```
+
+For regression replace both output bindings with one entry,
+`{"tensor_name":"variable","column":"score","semantic":"score","squeeze_singleton":true}`.
+Predictions use the original target scale. Match results to inputs by
+`row_id`. To run the same request with the SDK:
+
+```python
+from pathlib import Path
+
+from tributo.algorithms.api import ExecutionProfile
+from tributo.algorithms.core import RayRuntimeManager
+from tributo.inference import InferenceRequest, run_inference
+
+request = InferenceRequest.model_validate_json(Path("inference.json").read_text())
+with RayRuntimeManager().open(ExecutionProfile.LOCAL):
+    result = run_inference(request)
+print(result.status, result.sink_receipt)
+```
+
 ## Catch errors from trusted local components
 
 The in-process Python API normally returns a failed `InferenceResult` with a
@@ -45,6 +131,38 @@ Ray transport errors, and built-in sink materialization failures still use
 structured diagnostics. Check the returned result as well as handling
 exceptions. If a write may have taken effect, reconcile the target before
 retrying. Ray Jobs submissions use the default result behavior.
+
+## Score a TabM Bundle
+
+After [training TabM](training.md#train-tabm-on-numeric-features), load the
+Bundle's ONNX `inference` role with the URI and manifest digest from the
+training result. The scoring environment does not need TabM or PyTorch.
+Bind the ordered numeric columns to `features` as a float32 matrix.
+The `output` tensor contains one row per input. Classification returns a
+vector of probabilities in class-index order, including both classes for
+binary models. Regression returns one value per row.
+
+For the example training columns, use these fields in the inference request.
+The input table must also contain `row_id` to join the predictions by ID.
+
+```json
+{
+  "input_binding": {
+    "tensors": [{"tensor_name": "features", "columns": ["x", "y"], "dtype": "float32"}],
+    "passthrough_columns": ["row_id"]
+  },
+  "output_binding": {
+    "tensors": [{"tensor_name": "output", "column": "prediction", "semantic": "tensor"}]
+  },
+  "execution": {"batch_size": 128, "concurrency": 1}
+}
+```
+
+For regression, add `"squeeze_singleton": true` to the output tensor binding
+to write a scalar column. Use `run_inference` or the CLI below. Batches may
+be smaller than requested. The CPU float32 tests compare predictions by ID
+against the fitted PyTorch model with absolute tolerance 1e-6 and relative
+tolerance 1e-5.
 
 ## Run a JSON request from the CLI
 

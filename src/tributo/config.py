@@ -13,11 +13,13 @@ from pydantic import (
     ConfigDict,
     Field,
     field_validator,
+    model_serializer,
     model_validator,
 )
 
 from tributo._common.config import StrictConfigModel
 from tributo._common.cpu_io import CpuIOConfig
+from tributo._common.ray_options import RayOptions, serialize_ray_options
 from tributo.algorithms.api import AlgorithmOperation, ExecutionProfile
 from tributo.algorithms.api.artifacts import AlgorithmArtifact, ImageProfile
 from tributo.data import IngestionRequest
@@ -199,6 +201,12 @@ class AlgorithmExecutionConfig(StrictConfigModel):
     cpu_io: CpuIOConfig | None = None
     inputs: dict[str, AlgorithmInputConfig] | None = None
     tuning: TrainingTuningConfig | None = None
+    _serialize_ray_options = model_serializer(mode="wrap")(serialize_ray_options)
+    ray_options: RayOptions = Field(
+        default_factory=dict,
+        repr=False,
+        validate_default=True,
+    )
 
     @model_validator(mode="after")
     def validate_profile_options(self) -> AlgorithmExecutionConfig:

@@ -32,7 +32,8 @@ def start_grpc_serving(
     storage_profile: str | None = None,
     app_name: str = DEFAULT_APP_NAME,
     grpc_port: int = DEFAULT_GRPC_PORT,
-    num_replicas: int = 1,
+    num_replicas: int | None = None,
+    ray_options: dict[str, Any] | None = None,
     ray_address: str | None = None,
     enable_http: bool = True,
     runtime_env: dict[str, Any] | None = None,
@@ -68,6 +69,7 @@ def start_grpc_serving(
         app_name=app_name,
         route_prefix=None,  # gRPC does not use route_prefix
         num_replicas=num_replicas,
+        ray_options=ray_options,
         ray_address=ray_address,
         grpc_port=grpc_port,
         enable_http=enable_http,

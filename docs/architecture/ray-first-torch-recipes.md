@@ -12,7 +12,7 @@ Tributo uses the V2 TorchTrainer and configuration types. The training driver
 enables V2 for Ray 2.59.0, and Ray propagates the setting to the controller and
 workers. The source audit uses the `ray-2.59.0` implementation and its public
 annotations. CI also checks dataset assignment and Ray Train contracts on
-Ray 2.60.0. Coverage on that version is limited to those contracts.
+Ray 2.61.0. Coverage on that version is limited to those contracts.
 
 | Concern | Ray capability reused | Tributo responsibility |
 |---|---|---|
@@ -30,7 +30,7 @@ Ray 2.60.0. Coverage on that version is limited to those contracts.
 Ray's public API has no `DataConfig(equal=False)` option in 2.59.0. The custom
 `configure()` override is therefore isolated under
 `tributo.integrations.algorithm_runtimes`, covered by contract tests for Ray
-2.59.0 and 2.60.0, and changes only the `equal` argument while preserving Ray
+2.59.0 and 2.61.0, and changes only the `equal` argument while preserving Ray
 execution options, per-dataset option copying and locality hints. Ray 2.59 owns
 training resource reservation; the removed `set_train_total_resources` API is
 not emulated. A future Ray public option should replace this adapter.

@@ -31,6 +31,10 @@ class AlgorithmInputError(DataSourceError):
     """An algorithm input binding or runtime input is invalid."""
 
 
+class EstimatorInputError(AlgorithmInputError):
+    """A bounded input diagnostic containing only fixed text and counts."""
+
+
 class ContextLimitError(AlgorithmInputError):
     """Only a dimension and a positive integer cross the Ray error boundary."""
 

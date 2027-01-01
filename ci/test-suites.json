@@ -161,6 +161,7 @@
       "entrypoint": ["python", "-m", "pytest"],
       "args": [
         "tests/test_ci_test_plan.py",
+        "tests/test_ray_option_routing.py",
         "-o",
         "addopts=",
         "--strict-markers",
@@ -168,7 +169,7 @@
         "--tb=short"
       ],
       "extras": ["dev"],
-      "test_paths": ["tests/test_ci_test_plan.py"],
+      "test_paths": ["tests/test_ci_test_plan.py", "tests/test_ray_option_routing.py"],
       "trigger_domains": [],
       "trigger_paths": [],
       "requires": [],
@@ -186,9 +187,9 @@
       "workflow": "unit",
       "owns_tests": true,
       "entrypoint": ["python", "-m", "pytest"],
-      "args": ["tests/test_ray_compatibility.py", "tests/algorithms/test_ray_data_config.py", "tests/algorithms/test_ray_train_v2_baseline.py", "-o", "addopts=", "-m", "not manual_it and not quarantine", "-q", "--tb=short"],
+      "args": ["tests/test_ray_options.py", "tests/test_ray_compatibility.py", "tests/algorithms/test_ray_data_config.py", "tests/algorithms/test_ray_train_v2_baseline.py", "-o", "addopts=", "-m", "not manual_it and not quarantine", "-q", "--tb=short"],
       "extras": ["dev"],
-      "test_paths": ["tests/test_ray_compatibility.py"],
+      "test_paths": ["tests/test_ray_compatibility.py", "tests/test_ray_options.py"],
       "trigger_domains": [],
       "trigger_paths": [],
       "requires": [],
@@ -196,7 +197,7 @@
       "ci_allowed": true,
       "forbid_skips": true,
       "log_contract": "pytest terminal output",
-      "rationale": "Checks Ray APIs, bindings, Train dataset assignment, and Train V2 contracts without starting a Ray runtime."
+      "rationale": "Checks Ray APIs, binding and Train contracts, and bounded local Data and Serve option delivery."
     },
     {
       "id": "unit",
@@ -216,7 +217,7 @@
         "--tb=short",
         "--timeout=180"
       ],
-      "extras": ["dev", "xgboost", "lightgbm", "dnn", "linear-regression"],
+      "extras": ["dev", "xgboost", "lightgbm", "dnn", "tabm", "linear-regression"],
       "test_paths": [],
       "trigger_domains": ["code"],
       "trigger_paths": [],
@@ -515,6 +516,7 @@
         "lightgbm",
         "xlearner",
         "dnn",
+        "tabm",
         "pu",
         "linear-regression",
         "logistic-regression",
@@ -1080,6 +1082,26 @@
       "rationale": "Manual GitHub Actions dispatch for the native XGBoost Ray Jobs subset of the explainability cluster suite."
     },
     {
+      "id": "realmlp-local-ray",
+      "owner": "training",
+      "domain": "algorithms",
+      "tier": "manual_external",
+      "workflow": "external",
+      "owns_tests": true,
+      "entrypoint": ["python", "-m", "pytest"],
+      "args": ["tests/algorithms/builtin/test_realmlp.py", "tests/integration/test_realmlp_local.py", "-o", "addopts=", "-m", "manual_it", "-v"],
+      "extras": ["realmlp"],
+      "test_paths": ["tests/algorithms/builtin/test_realmlp.py", "tests/integration/test_realmlp_local.py"],
+      "trigger_domains": [],
+      "trigger_paths": ["src/tributo/algorithms/builtin/classical/realmlp.py", "scripts/probe_realmlp.py", "tests/algorithms/builtin/test_realmlp.py", "tests/integration/test_realmlp_local.py"],
+      "requires": ["isolated_ray_runtime"],
+      "budget_seconds": 1200,
+      "ci_allowed": false,
+      "forbid_skips": true,
+      "log_contract": "Record pytest output and the fitted-model numerical comparisons.",
+      "rationale": "Runs the optional PyTabKit CPU stack with local Ray and ONNX Runtime."
+    },
+    {
       "id": "algorithm-runtime-local-ray",
       "owner": "training",
       "domain": "algorithms",
@@ -1090,6 +1112,7 @@
       "args": [
         "tests/algorithms/test_decomposition_runtimes.py",
         "tests/algorithms/builtin/test_xgboost_stage_sharding.py",
+        "tests/training/test_tabm_local.py",
         "tests/algorithms/test_ray_worker_shard_recovery.py",
         "-o",
         "addopts=",
@@ -1098,10 +1121,11 @@
         "-vv",
         "--tb=short"
       ],
-      "extras": ["dev", "xgboost", "lightgbm", "dnn", "linear-regression"],
+      "extras": ["dev", "xgboost", "lightgbm", "dnn", "tabm", "linear-regression"],
       "test_paths": [
         "tests/algorithms/test_decomposition_runtimes.py",
         "tests/algorithms/builtin/test_xgboost_stage_sharding.py",
+        "tests/training/test_tabm_local.py",
         "tests/algorithms/test_ray_worker_shard_recovery.py"
       ],
       "trigger_domains": [],
@@ -1111,7 +1135,7 @@
       "ci_allowed": false,
       "forbid_skips": true,
       "log_contract": "pytest output from an isolated local Ray runtime",
-      "rationale": "These tests validate Core-owned local Ray mechanics, worker shard recovery, and XGBoost stage sharding in an isolated Linux container."
+      "rationale": "These tests validate Core-owned local Ray mechanics, worker shard recovery, TabM training and batch inference, and XGBoost stage sharding in an isolated Linux container."
     },
     {
       "id": "distributed-algorithm-local",

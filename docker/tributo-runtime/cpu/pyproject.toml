@@ -49,10 +49,12 @@ xlearner = ["tributo[xgboost]", "numpy>=2,<3"]
 xlearner-cpu = ["tributo[xgboost-cpu]", "numpy>=2,<3"]
 tabicl = ["tabicl==2.2.1", "numpy>=2,<3", "scikit-learn>=1.4,<2"]
 dnn = ["tributo[model-export-torch]"]
+tabm = ["tributo[model-export-torch]", "tabm==0.0.3"]
 pu = ["tributo[model-export-torch]"]
 linear-regression = ["numpy>=2,<3", "onnx>=1.16", "scikit-learn>=1.4,<2", "scipy>=1.12,<2", "skl2onnx>=1.17"]
 logistic-regression = ["tributo[linear-regression]"]
 random-forest = ["tributo[linear-regression]"]
+realmlp = ["tributo[model-export-torch]", "pytabkit==1.8.0", "numpy>=2,<3", "scikit-learn>=1.4,<2"]
 kmeans = ["tributo[linear-regression]"]
 log-reporting = [
     "opentelemetry-exporter-otlp-proto-http==1.45.1",
@@ -165,6 +167,8 @@ tributo = "tributo.cli:main"
 [project.entry-points."tributo.algorithms"]
 "tabicl.joblib" = "tributo.algorithms.builtin.tabicl.descriptor:TABICL_DESCRIPTOR"
 "dnn" = "tributo.algorithms.builtin.tabular_torch.descriptor:DNN_DESCRIPTOR"
+"tabm" = "tributo.algorithms.builtin.tabm.descriptor:TABM_DESCRIPTOR"
+"tabm.regression" = "tributo.algorithms.builtin.tabm.descriptor:TABM_REGRESSION_DESCRIPTOR"
 "dnn.regression" = "tributo.algorithms.builtin.tabular_torch.descriptor:DNN_REGRESSION_DESCRIPTOR"
 "kmeans.iterative" = "tributo.algorithms.builtin.classical.kmeans_descriptor:KMEANS_DESCRIPTOR"
 "lightgbm.framework_native" = "tributo.algorithms.builtin.lightgbm.lightgbm_descriptor:LIGHTGBM_DESCRIPTOR"
@@ -173,6 +177,7 @@ tributo = "tributo.cli:main"
 "pu" = "tributo.algorithms.builtin.tabular_torch.descriptor:PU_DESCRIPTOR"
 "random_forest.joblib" = "tributo.algorithms.builtin.classical.descriptors:RANDOM_FOREST_JOBLIB_DESCRIPTOR"
 "random_forest.native" = "tributo.algorithms.builtin.classical.descriptors:RANDOM_FOREST_NATIVE_DESCRIPTOR"
+"realmlp" = "tributo.algorithms.builtin.classical.descriptors:REALMLP_DESCRIPTOR"
 "x_learner.framework_native" = "tributo.algorithms.builtin.xlearner.descriptor:X_LEARNER_DESCRIPTOR"
 "xgboost.framework_native" = "tributo.algorithms.builtin.xgboost.descriptor:XGBOOST_DESCRIPTOR"
 

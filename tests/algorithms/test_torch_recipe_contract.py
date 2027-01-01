@@ -27,6 +27,12 @@ from tributo.algorithms.api import (
     WorkerRange,
     WorkerResources,
 )
+from tributo.algorithms.core import AlgorithmPlanner, AlgorithmRegistrationRegistry
+from tributo.config import AlgorithmExecutionConfig
+from tributo.integrations.algorithm_inputs import IngestionInputResolver
+from tributo.integrations.algorithm_inputs.execution_config import (
+    algorithm_execution_inputs,
+)
 
 from .conftest import make_spec
 
@@ -72,6 +78,66 @@ def _descriptor(**metric_options: Any) -> DistributedAlgorithmDescriptor:
         **_builder_options(),
         **metric_options,
     )
+
+
+@pytest.mark.parametrize(
+    ("owner", "section", "options", "error"),
+    [
+        ("adapter", "iter_torch_batches", {"prefetch_batches": 2}, "RayTorchAdapter"),
+        ("adapter", "prepare_model", {"move_to_device": False}, "RayTorchAdapter"),
+        (
+            "core_recipe",
+            "prepare_model",
+            {"parallel_strategy": None},
+            "parallel_strategy",
+        ),
+        (
+            "core_recipe",
+            "prepare_model",
+            {"parallel_strategy": "fsdp"},
+            "parallel_strategy",
+        ),
+        ("core_recipe", "prepare_model", {"parallel_strategy": "ddp"}, None),
+        ("core_recipe", "iter_torch_batches", {"prefetch_batches": 2}, None),
+    ],
+)
+def test_torch_options_match_loop_owner(owner, section, options, error) -> None:
+    descriptor = _descriptor()
+    if owner == "adapter":
+        distribution = descriptor.registration.distribution_spec
+        assert distribution is not None
+        descriptor = AlgorithmBuilder.from_torch_adapter(
+            **_builder_options(),
+            adapter="tests.training.jobs.graph_core_gate_job:GraphCoreAdapter",
+            policy=replace(distribution.policy, loop_owner="adapter"),
+        )
+    registry = AlgorithmRegistrationRegistry()
+    registry.register(descriptor.registration)
+    resolver = IngestionInputResolver()
+    planner = AlgorithmPlanner(registry, {resolver.resolver_id: resolver})
+    config = AlgorithmExecutionConfig.model_validate(
+        {
+            "algorithm": descriptor.name,
+            "algorithm_config": {},
+            "input": {
+                "ingestion": {
+                    "source": {"type": "parquet", "path": "/data/train"},
+                    "engine": "ray",
+                },
+                "features": ["x0", "x1"],
+                "label": "label",
+            },
+            "profile": "local",
+            "worker_count": 2,
+            "ray_options": {"train": {section: options}},
+        }
+    )
+    request, _, context = algorithm_execution_inputs(config)
+    if error:
+        with pytest.raises(AlgorithmConfigurationError, match=error):
+            planner.plan(request, context)
+    else:
+        assert planner.plan(request, context).ray_options == request.ray_options
 
 
 def test_torch_recipe_has_only_typed_math_and_export_hooks() -> None:

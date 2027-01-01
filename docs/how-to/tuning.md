@@ -140,6 +140,34 @@ only at completion. You can use them with `progress_attr`, but they cannot
 drive early pruning. A periodic report is skipped when the selected objective
 has no value for that step.
 
+## Pass native scheduler and search options
+
+Choose components with `--scheduler` and `--search-alg` for `tributo tune run`.
+For a training request with tuning enabled, use `tuning.scheduler`,
+`tuning.progress_attr` and `tuning.search_alg`. Put constructor arguments in
+the execution JSON. For example, use this fragment with
+`--scheduler asha --progress-attr round --search-alg bayesopt` for an
+iterative model that reports each round. BayesOpt requires the `tune`
+extra and a compatible search space.
+
+```json
+{
+  "ray_options": {
+    "tune": {
+      "scheduler": {"grace_period": 2, "reduction_factor": 3, "brackets": 2},
+      "search_alg": {"random_state": 42, "random_search_steps": 5}
+    }
+  }
+}
+```
+
+The default random search accepts `BasicVariantGenerator` options such as
+`random_state`. Use `max_concurrent_trials` for its concurrency limit.
+The objective, progress field and completion policy remain managed by
+Tributo. If you pass constructed Ray objects in a Python `TuneConfig`, set
+their options when you create them. Ray 2.59 and 2.61 reserve both arguments
+of `tune.report` for the metrics and checkpoint supplied by Tributo.
+
 ## Tune the iteration limit
 
 For linear regression, logistic regression, and K-Means, use FIFO to search

@@ -11,6 +11,7 @@ from typing import Any
 
 import ray
 
+from tributo._common.ray_options import task_options
 from tributo.algorithms.api import (
     AlgorithmConfigurationError,
     AlgorithmExecutionError,
@@ -24,7 +25,7 @@ from tributo.algorithms.api import (
     WorkerExecutionResult,
     WorkerResources,
 )
-from tributo.algorithms.api.errors import ContextLimitError
+from tributo.algorithms.api.errors import ContextLimitError, EstimatorInputError
 from tributo.algorithms.api.models import FORMAL_DISTRIBUTED_STRATEGY_CONTRACTS
 from tributo.algorithms.spi import (
     FittedModelEvaluator,
@@ -64,13 +65,15 @@ class _JoblibFitResult:
 
 
 def _worker_options(plan: ResolvedAlgorithmPlan) -> dict[str, Any]:
-    return {
-        "num_cpus": plan.runtime.num_cpus,
-        "num_gpus": plan.runtime.num_gpus,
-        "memory": plan.runtime.memory_bytes,
-        "resources": dict(plan.runtime.custom_resources),
-        "scheduling_strategy": "SPREAD",
-    }
+    return task_options(
+        plan,
+        "fit",
+        num_cpus=plan.runtime.num_cpus,
+        num_gpus=plan.runtime.num_gpus,
+        memory=plan.runtime.memory_bytes,
+        resources=dict(plan.runtime.custom_resources),
+        scheduling_strategy="SPREAD",
+    )
 
 
 def _policy(plan: ResolvedAlgorithmPlan) -> JoblibEstimatorPolicy:
@@ -229,9 +232,9 @@ def _fit_estimator(envelope: RuntimeExecutionEnvelope) -> _JoblibFitResult:
     try:
         rows = _row_count(prepared.views, plan.input_bindings.primary_role)
         if rows > policy.max_materialized_rows:
-            raise AlgorithmInputError(
+            raise EstimatorInputError(
                 "Joblib estimator input exceeds max_materialized_rows: "
-                f"actual={rows}, limit={policy.max_materialized_rows}"
+                f"observed={rows}, limit={policy.max_materialized_rows}"
             )
         estimator = recipe.build_estimator(plan.algorithm_config)
         fit = getattr(estimator, "fit", None)
@@ -386,12 +389,14 @@ class RayJoblibEstimatorRuntime:
             result = ray.get(_fit_estimator.remote(envelope))
             workers, task_count = _joblib_workers(envelope.plan, result)
         except ray.exceptions.RayError as exc:
-            # Never render the worker traceback or arbitrary input errors in the CLI.
+            cause = getattr(exc, "cause", None)
+            if type(cause) is EstimatorInputError:
+                raise AlgorithmInputError(str(cause)) from None
             if (
                 isinstance(exc, ray.exceptions.RayTaskError)
-                and type(exc.cause) is ContextLimitError
+                and type(cause) is ContextLimitError
             ):
-                raise ContextLimitError(*exc.cause.args) from None
+                raise ContextLimitError(*cause.args) from None
             raise AlgorithmExecutionError(
                 f"Ray Joblib estimator execution failed: {type(exc).__name__}"
             ) from exc

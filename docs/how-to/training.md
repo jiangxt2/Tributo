@@ -15,6 +15,126 @@ for the training dataset. To consume the winning parameters of an independent
 search, pass `--best-params` to `tributo algo run`.
 See [Tune hyperparameters](tuning.md#run-and-export-a-search-from-the-cli).
 
+## Configure native Ray calls
+
+Put `ray_options` beside `worker_count` in the algorithm execution JSON.
+The SDK and `tributo algo run --config` use the same scopes. For an XGBoost
+training job with tuning enabled, the following fragment selects a worker
+placement strategy and sets the number of batches to load in advance.
+
+```json
+{
+  "ray_options": {
+    "train": {
+      "scaling_config": {"placement_strategy": "PACK"},
+      "iter_batches": {"prefetch_batches": 2}
+    },
+    "tune": {"tune_config": {"reuse_actors": false}}
+  }
+}
+```
+
+Use `train.run_config` for Train settings and `tune.run_config` for the
+search controller. The controller options are removed before trial and
+final training. Configure only the scopes used by the selected runtime.
+Worker count and resources must agree with the execution request.
+For task-based algorithms, address a role such as `tasks.compute` or
+`tasks.merge` for iterative optimization. Use `init` only when Tributo
+initializes Ray. For a Ray Jobs target, `jobs.client` and `jobs.submit_job`
+are consumed by the submitting CLI. They do not become model parameters.
+
+For example, pass
+`--ray-options '{"jobs":{"client":{"verify":true},"submit_job":{"entrypoint_num_cpus":1}}}'`
+to `tributo submit`, `infer` or `explain` with a Ray Jobs endpoint.
+The SDK accepts the same object as `ray_options` on `submit_ray_job`,
+`submit_training_job` and `submit_explainability_job`. Existing flat
+submission settings still work on these three functions. Status, logs
+and stop commands accept only `jobs.client`.
+
+For `x_learner`, set `ray_options.x_learner.pseudo.batch_size` to control
+batch size for pseudo labels in each fold and in final training. The
+other batch roles are `validate`, `label`, `score`, `tie_breaker` and
+`scan`. Use `filter`, `fold_filter`, `random_shuffle`, `sort` and
+`actor_pool` for the corresponding Ray Data calls. Tributo controls the
+group conditions, shuffle seeds and sort order. The final scan uses one
+actor in order with retries disabled.
+
+Set `ray_options` on the preprocessing specification to configure the
+surrounding Ray Data operations. For example,
+`{"map_batches": {"batch_size": 256}}` controls the transformation batch
+size. Ray preprocessing steps keep their constructor `args` and `kwargs`.
+Use `layout` for the output width check and `bind` for vector expansion.
+For fitted tabular features, use `fit_map_batches`, `groupby` and `aggregate`
+during fitting. Only `map_batches` options follow the fitted state into
+replay. Tributo controls the functions, batch format and grouping keys.
+
+See [native data options](../data/index.md#pass-native-ray-data-options)
+for the options on each input source.
+
+## Train RealMLP
+
+Install the `realmlp` extra on the driver and workers. This CPU baseline
+uses the PyTabKit 1.8.0 classifier or regressor, including its fitted
+preprocessing and internal validation split. Use one worker, one unweighted
+`train` input, and keep the evaluation rows in a separate dataset. For
+comparisons, preserve the train/evaluation split, input order and seed.
+
+Save this example as `train.json`. Replace the paths with absolute paths
+accessible to Ray. The example uses two epochs for a quick run. The default
+is 256, the allowed range is 1 to 256, and the default seed is 42.
+
+```json
+{
+  "algorithm": "realmlp",
+  "profile": "local",
+  "worker_count": 1,
+  "input": {
+    "ingestion": {"engine": "ray", "source": {"type": "parquet", "path": "/data/train.parquet"}},
+    "features": ["usage", "tenure"],
+    "label": "target"
+  },
+  "algorithm_config": {
+    "task": "classification",
+    "seed": 42,
+    "n_epochs": 2,
+    "output": {"bundle_uri": "/data/realmlp-models"}
+  }
+}
+```
+
+Run `tributo algo run --master local --config train.json` or submit the
+same configuration from Python. Use a fresh output location for each run.
+
+```python
+from pathlib import Path
+
+from tributo.algorithms import build_algorithm_dispatcher
+from tributo.config import AlgorithmExecutionConfig
+from tributo.integrations.algorithm_inputs.execution_config import algorithm_execution_inputs
+
+config = AlgorithmExecutionConfig.model_validate_json(Path("train.json").read_text())
+request, inputs, context = algorithm_execution_inputs(config)
+run = build_algorithm_dispatcher().execute(request, inputs, resolution_context=context)
+print(run.execution.outputs["bundle_uri"], run.execution.outputs["manifest_sha256"])
+```
+
+The input must have 32 to 10,000 rows and 1 to 64 ordered numeric features
+that remain finite as float32. Classification requires 2 to 64 distinct
+integer labels representable as int64. For a single nonconstant numeric
+target, set `task` to `regression`. The largest dense float32 feature array
+plus int64 labels occupies 2,640,000 bytes. Budget additional memory for
+Ray batches, Python objects, training and export. The estimator runtime
+rejects encoded model state larger than 64 MiB before publication.
+Use a smaller training set or fewer columns if the input exceeds a limit.
+
+Use the returned manifest URI and digest for
+[offline predictions](inference.md#realmlp-predictions).
+For the CPU float32 export checks, compare labels exactly and probabilities
+with relative tolerance 1e-5 and absolute tolerance 1e-6. For regression
+use the same relative tolerance and an absolute tolerance of 32 times
+float32 machine epsilon times the fitted target standard deviation.
+These comparisons use the same fitted estimator before and after export.
+
 ## Limit iterative training rounds
 
 Set `algorithm_config.max_iter` to a positive integer in the execution JSON
@@ -195,6 +315,58 @@ Check `training-result.json` for the validation metric, worker receipt, and
 Bundle identity. Use the ONNX `inference` role for the case's batch and HTTP
 paths. Read the [model support matrix](../reference/support-matrix.md#bundle-and-inference)
 for formats and runtime combinations.
+
+## Train TabM on numeric features
+
+Install the `tabm` extra on the driver and workers. The alpha implementation
+requires 2 to 64 Ray Train workers to train one model. Each worker processes a separate
+shard and computes the mean loss across all `k` ensemble members per row.
+Changing `worker_count` changes the training parallelism. Changing `model.k`
+changes the ensemble size.
+
+Save this two-worker example as `tabm.json`. Replace the paths with absolute
+paths accessible to both workers. Use finite numeric columns and one integer
+label column containing 0 or 1. Keep the same feature order at prediction time.
+
+```json
+{
+  "algorithm": "tabm",
+  "profile": "local",
+  "worker_count": 2,
+  "local_runtime": {"num_cpus": 4},
+  "input": {
+    "ingestion": {
+      "source": {"type": "parquet", "path": "/data/train"},
+      "engine": "ray"
+    },
+    "features": ["x", "y"],
+    "label": "label"
+  },
+  "algorithm_config": {
+    "model": {"k": 8, "n_blocks": 2, "d_block": 64, "dropout": 0.1},
+    "optimizer": {"learning_rate": 0.001},
+    "training": {"epochs": 5, "batch_size": 128, "seed": 7},
+    "ray": {"storage_path": "/data/checkpoints"},
+    "output": {"bundle_uri": "/data/tabm-bundle"}
+  }
+}
+```
+
+Run `tributo algo run --config tabm.json`. The SDK accepts the same envelope
+through `AlgorithmExecutionConfig` and `algorithm_execution_inputs`.
+The `model` options above are optional. Omitted architecture settings use
+[TabM.make defaults](https://github.com/yandex-research/tabm).
+
+- For multiclass classification, set `algorithm_config.model.num_classes`
+  to the class count C and supply integer labels from 0 through C − 1.
+  Both classification modes average member probabilities after softmax.
+- For single-target regression, set the top-level `implementation_id` to
+  `tributo.official.tabm.regression`, omit `num_classes`, and supply a numeric
+  target. The model averages member predictions in the target's original units.
+
+Use the [TabM batch bindings](inference.md#score-a-tabm-bundle) with the
+returned Bundle URI and manifest digest. The numeric recipe does not accept
+sample weights or raw categorical inputs.
 
 ## Train a tabular DNN
 

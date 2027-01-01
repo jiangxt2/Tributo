@@ -73,7 +73,7 @@ def test_ray_compatibility_matrix_is_required_by_core_gate(
     )
     jobs = workflow["jobs"]
     matrix = jobs["ray-compatibility"]
-    assert matrix["strategy"]["matrix"]["ray-version"] == ["2.59.0", "2.60.0"]
+    assert matrix["strategy"]["matrix"]["ray-version"] == ["2.59.0", "2.61.0"]
     assert matrix["if"] == "needs.test-plan.outputs.run_unit == 'true'"
     install = next(
         step
@@ -87,6 +87,9 @@ def test_ray_compatibility_matrix_is_required_by_core_gate(
         for step in matrix["steps"]
     )
     suite = manifest.suite("ray-version-compatibility")
+    assert "tests/test_ray_options.py" in suite.args
+    policy = manifest.suite("policy")
+    assert policy.always_run and "tests/test_ray_option_routing.py" in policy.args
     assert "tests/algorithms/test_ray_data_config.py" in suite.args
     assert "tests/algorithms/test_ray_train_v2_baseline.py" in suite.args
     gate = jobs["core-gate"]

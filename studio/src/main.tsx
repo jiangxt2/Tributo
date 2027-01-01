@@ -391,7 +391,7 @@ export function Studio() {
         revision: mapping.revision, features: mapping.features.join(", "), label: mapping.label ?? "",
         identity: mapping.identity ?? "", treatment: mapping.treatment ?? "",
       }])),
-      setup: { search: restoreSearch(draft.search), grid: draft.grid ?? undefined, tune: draft.tune, logLevel: draft.log_level, profile: draft.profile_revision, workers: String(draft.workers), cpus: String(draft.cpus_per_worker),
+      setup: { rayOptions: draft.ray_options_json, search: restoreSearch(draft.search), grid: draft.grid ?? undefined, tune: draft.tune, logLevel: draft.log_level, profile: draft.profile_revision, workers: String(draft.workers), cpus: String(draft.cpus_per_worker),
         datasetInputs: libraryInput ? draft.sdk_inputs_json ?? "" : undefined,
         ...(libraryInput && draft.algorithm === "x_learner" ? {
           identity: JSON.parse(draft.configuration_json).data?.identity_col,

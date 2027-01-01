@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import json
+import shlex
 from collections.abc import Iterator
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+import click
 import pytest
 from click.testing import CliRunner
 from pydantic import BaseModel, ConfigDict, Field
@@ -371,8 +373,9 @@ class TestAlgoRun:
         assert "Unable to apply best parameters" in result.stderr
         client.assert_not_called()
 
+    @pytest.mark.parametrize("with_jobs", [False, True], ids=["legacy", "native"])
     def test_run_master_submits_the_same_cluster_workload_through_ray_jobs(
-        self, runner, tmp_path
+        self, runner, tmp_path, monkeypatch, with_jobs
     ) -> None:
         config_file = tmp_path / "execution.json"
         config_file.write_text(
@@ -397,6 +400,14 @@ class TestAlgoRun:
             )
         )
 
+        if with_jobs:
+            payload = json.loads(config_file.read_text())
+            payload["ray_options"] = {
+                "jobs": {"submit_job": {"entrypoint_num_cpus": 0.5}},
+                "init": {"log_to_driver": False},
+            }
+            config_file.write_text(json.dumps(payload))
+        original = config_file.read_bytes()
         with (
             patch("tributo.cli.TributoClient") as client_cls,
             patch("tributo.cli._wait_for_job") as wait_for_job,
@@ -419,9 +430,25 @@ class TestAlgoRun:
         assert result.exit_code == 0, result.output
         client_cls.assert_called_once_with("http://ray-head:8265")
         submit_kwargs = client.submit.call_args.kwargs
-        assert submit_kwargs["entrypoint"] == (
-            "python -m tributo.cli algo run --config execution.json"
-        )
+        if with_jobs:
+            assert submit_kwargs["ray_options"] == {"entrypoint_num_cpus": 0.5}
+            args = shlex.split(submit_kwargs["entrypoint"])[3:]
+            monkeypatch.chdir(tmp_path)
+            with patch(
+                "tributo.cli._algorithm_execution_inputs",
+                side_effect=click.exceptions.Exit(0),
+            ) as inputs:
+                driver = runner.invoke(main, args)
+            assert driver.exit_code == 0, driver.output
+            assert inputs.call_args.args[0].ray_options == {
+                "init": {"log_to_driver": False}
+            }
+        else:
+            assert (
+                submit_kwargs["entrypoint"]
+                == "python -m tributo.cli algo run --config execution.json"
+            )
+        assert config_file.read_bytes() == original
         assert submit_kwargs["runtime_env"]["working_dir"] == str(tmp_path)
         diagnostic_id = submit_kwargs["runtime_env"]["env_vars"][
             "TRIBUTO_ALGO_JOB_DIAGNOSTIC_ID"
@@ -677,7 +704,14 @@ class TestAlgoRun:
             execution_receipt=receipt,
             tuning=None,
         )
-        fake_dispatcher = SimpleNamespace(execute=Mock(return_value=fake_result))
+
+        def execute_with_progress(*args: object, **kwargs: object) -> SimpleNamespace:
+            print("Ray worker exporting model")
+            return fake_result
+
+        fake_dispatcher = SimpleNamespace(
+            execute=Mock(side_effect=execute_with_progress)
+        )
 
         with patch(
             "tributo.algorithms.composition.build_algorithm_dispatcher",
@@ -687,6 +721,7 @@ class TestAlgoRun:
 
         assert result.exit_code == 0, result.output
         payload = json.loads(result.stdout)
+        assert "Ray worker exporting model" in result.stderr
         assert payload["status"] == "succeeded"
         assert "tuning" not in payload
         assert payload["execution_receipt"]["execution_profile"] == "local"

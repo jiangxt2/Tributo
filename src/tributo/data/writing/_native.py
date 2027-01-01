@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import unquote, urlsplit
 from uuid import uuid4
 
+from tributo._common.ray_options import native_options
 from tributo.data._s3 import (
     merge_iceberg_properties,
     to_pyarrow_s3_kwargs,
@@ -183,9 +184,16 @@ def create_iceberg_table(
     try:
         dataset.write_parquet(
             path,
-            filesystem=filesystem,
-            ray_remote_args=ray_remote_args or {},
-            **parquet_options,
+            **native_options(
+                "write_parquet",
+                {},
+                {
+                    "filesystem": filesystem,
+                    "ray_remote_args": ray_remote_args or {},
+                    **parquet_options,
+                },
+                io="connector",
+            ),
         )
         files = filesystem.get_file_info(pafs.FileSelector(path, allow_not_found=True))
         file_paths: list[str] = []

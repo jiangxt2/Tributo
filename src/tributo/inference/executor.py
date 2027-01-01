@@ -8,6 +8,7 @@ from typing import Any, ClassVar, Literal, TypedDict
 
 from tributo._common.cpu_io import cpu_io_scope
 from tributo._common.logging import active_logging_policy
+from tributo._common.ray_options import batch_options
 from tributo._common.reporting.session import current_policy
 from tributo.data import IngestionPlanReceipt, WriteError
 from tributo.data.ingestion import _failure_diagnostic
@@ -218,17 +219,17 @@ class RayMapBatchesExecutor:
                 constructor_options["_reporting_policy"] = policy
             predicted = opened.dataset.map_batches(
                 KernelBatchPredictor,
-                fn_constructor_args=(
-                    kernel_factory,
-                    plan.input_binding,
-                    plan.output_binding,
+                **batch_options(
+                    plan.execution,
+                    ray.data.ActorPoolStrategy,
+                    fn_constructor_args=(
+                        kernel_factory,
+                        plan.input_binding,
+                        plan.output_binding,
+                    ),
+                    fn_constructor_kwargs=constructor_options,
+                    batch_format="numpy",
                 ),
-                fn_constructor_kwargs=constructor_options,
-                batch_format="numpy",
-                batch_size=plan.execution.batch_size,
-                compute=ray.data.ActorPoolStrategy(size=plan.execution.concurrency),
-                num_cpus=plan.execution.num_cpus_per_actor,
-                num_gpus=plan.execution.num_gpus_per_actor,
             )
         except Exception as exc:
             _cancel_safely(opened)

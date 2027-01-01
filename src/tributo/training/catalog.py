@@ -336,18 +336,30 @@ class AlgorithmCatalog:
         return spec
 
     def get_config_schema(self, name: str) -> dict[str, Any]:
-        """Return the JSON Schema for *name*'s ``config_model``.
+        """Return the JSON Schema from the spec or its default fit validator.
 
         Raises:
             JobConfigurationError: The algorithm has no ``config_model``.
         """
         spec = self.get_spec(name)
-        if spec.config_model is None:
+        model = spec.config_model
+        registry = getattr(self._registry, "execution_registry", None)
+        if model is None and spec.config_contract_ref and callable(registry):
+            from tributo.algorithms.api import AlgorithmOperation
+            from tributo.algorithms.core.contracts import _load_validator
+
+            registration = registry().resolve(
+                algorithm=name, operation=AlgorithmOperation.FIT, implementation_id=None
+            )
+            if registration.contract_bindings is not None:
+                validator = _load_validator(registration.contract_bindings.config)
+                model = getattr(validator, "config_model", None)
+        if model is None:
             raise JobConfigurationError(
                 f"Algorithm {name!r} does not declare a config_model. "
                 f"Cannot generate config schema."
             )
-        return spec.config_model.model_json_schema()
+        return model.model_json_schema()
 
     def supports_classification(self, name: str) -> bool:
         """Return True if *name* supports any classification problem type."""

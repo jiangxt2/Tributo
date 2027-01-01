@@ -1,5 +1,6 @@
 """Check path passthrough and job result ownership without external services."""
 
+import json
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -7,7 +8,12 @@ from uuid import uuid4
 
 import httpx
 import pytest
-from tributo_server import prediction_api, training_api, training_controller
+from tributo_server import (
+    data_export,
+    prediction_api,
+    training_api,
+    training_controller,
+)
 from tributo_server.app import create_app
 from tributo_server.platform_probe import ProbeClient, RayJobNotFound
 from tributo_server.prediction_api import PredictionResources
@@ -92,6 +98,8 @@ def test_prediction_actor_resources():
     for invalid in (
         {"concurrency": 0},
         {"num_gpus_per_actor": -1},
+        {"ray_options": {"map_batches": None}},
+        {"ray_options": {"map_batches": 1}},
         {"executor_id": "x"},
     ):
         with pytest.raises(ValueError):
@@ -231,6 +239,9 @@ async def test_training_api_passes_sdk_paths_without_rewriting(
             json={
                 "request_key": "demo",
                 "algorithm": "xgboost",
+                "ray_options": {
+                    "train": {"scaling_config": {"placement_strategy": "PACK"}}
+                },
                 "profile_revision": str(profile.revision),
                 "sdk_inputs": {
                     "train": {
@@ -255,6 +266,7 @@ async def test_training_api_passes_sdk_paths_without_rewriting(
     assert response.status_code == 202, response.text
     (execution,) = persisted
     config = execution.sdk_config()
+    assert config.ray_options["train"]["scaling_config"]["placement_strategy"] == "PACK"
     assert config.algorithm_config["output"]["bundle_uri"] == bundle_path
     assert config.algorithm_config["ray"]["storage_path"] == storage_path
     assert config.inputs["train"].ingestion.source.path == source_path
@@ -323,6 +335,12 @@ async def test_studio_submits_catalog_fit_to_worker(monkeypatch, algorithm):
             "workers": spec["min_workers"],
             "cpus_per_worker": spec["min_cpus"],
         }
+        if algorithm == "random_forest":
+            request["ray_options"] = {
+                "tasks": {"finalize": {"scheduling_strategy": "SPREAD"}}
+            }
+        if algorithm == "x_learner":
+            request["ray_options"] = {"x_learner": {"pseudo": {"batch_size": 256}}}
         preflight = await api.post("/api/platform/runs/validate", json=request)
         assert preflight.json() == {"valid": True}
         assert not persisted
@@ -332,6 +350,16 @@ async def test_studio_submits_catalog_fit_to_worker(monkeypatch, algorithm):
         config = execution.sdk_config()
         assert config.algorithm == algorithm
         assert set(config.inputs) == set(inputs)
+        if "ray_options" in request:
+            assert config.ray_options == request["ray_options"]
+        if algorithm == "random_forest":
+            invalid = {
+                **request,
+                "ray_options": {"x_learner": {"pseudo": {"batch_size": 256}}},
+            }
+            response = await api.post("/api/platform/runs/validate", json=invalid)
+            assert response.status_code == 422
+            assert "require X-Learner" in response.text
         assert config.worker_count == (2 if algorithm in ("dnn", "pu") else 1)
         request["sdk_inputs"] = {"train": entry, "unknown": entry}
         assert (await api.post("/api/platform/runs", json=request)).status_code == 422
@@ -766,8 +794,132 @@ def test_invalid_search_grids_fail_early(grid):
         Search(action="search", grid=grid)
 
 
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("num_samples", 2),
+        ("num_samples", -1),
+        ("num_samples", True),
+        ("max_concurrent_trials", 0),
+        ("time_budget_s", None),
+    ],
+)
+def test_studio_rejects_native_trial_budget_overrides(key, value):
+    search = training.Search(
+        action="search", grid={"x": list(range(128))}, time_budget_s=30
+    )
+    with pytest.raises(ValueError, match=key):
+        training.check_studio_budget({"tune": {"tune_config": {key: value}}}, search)
+
+
+def test_studio_rejects_preset_points_outside_trial_budget():
+    search = training.Search(action="search", grid={"x": [1, 2]})
+    with pytest.raises(ValueError, match="points_to_evaluate"):
+        training.check_studio_budget(
+            {"tune": {"search_alg": {"points_to_evaluate": [{}, {}]}}}, search
+        )
+
+
+def test_studio_accepts_identical_budget_and_other_native_fields():
+    search = training.Search(
+        action="fit", grid={"x": [1, 2]}, concurrency=2, time_budget_s=30
+    )
+    training.check_studio_budget(
+        {
+            "tune": {
+                "search_alg": {"random_state": 7},
+                "tune_config": {
+                    "num_samples": 1,
+                    "max_concurrent_trials": 2,
+                    "time_budget_s": 30.0,
+                    "reuse_actors": False,
+                },
+            }
+        },
+        search,
+    )
+    with pytest.raises(ValueError, match="num_samples"):
+        training.check_studio_budget(
+            {"tune": {"tune_config": {"num_samples": 2}}}, None
+        )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("algorithm", "scope", "role", "message"),
+    [
+        ("kmeans", "actors", "coordinator", "Coordinator resources"),
+        ("random_forest", "tasks", "finalize", "Task resources"),
+        ("x_learner", "x_learner", "pseudo", "X-Learner resources"),
+    ],
+)
+async def test_studio_rejects_managed_resources_before_store_access(
+    algorithm, scope, role, message
+):
+    platform = SimpleNamespace(engine=None, project="ml")
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(
+            app=create_app("test-token", store=platform, deployment=_deployment())
+        ),
+        base_url="http://localhost",
+        headers={"Authorization": "Bearer test-token"},
+    ) as client:
+        for key, value in (
+            ("num_cpus", 2),
+            ("num_gpus", 1),
+            ("memory", 1024),
+            ("resources", {"custom": 1}),
+        ):
+            response = await client.post(
+                "/api/platform/runs/validate",
+                json={
+                    "request_key": role,
+                    "algorithm": algorithm,
+                    "profile_revision": str(uuid4()),
+                    "workers": 1,
+                    "cpus_per_worker": 1,
+                    "config": {},
+                    "ray_options": {scope: {role: {key: value}}},
+                },
+            )
+            assert response.status_code == 422
+            assert message in response.text
+
+
+def test_selection_removes_tune_only_from_final_draft_and_export():
+    train_options = {"train": {"scaling_config": {"placement_strategy": "PACK"}}}
+    native = {**train_options, "tune": {"tune_config": {"reuse_actors": False}}}
+    execution = _execution().model_dump(mode="json")
+    execution.update(
+        config={"model": {"max_depth": 2}},
+        search={"action": "search", "grid": {"model.max_depth": [2, 3]}},
+        ray_options=native,
+        sdk_inputs={
+            "train": {
+                "ingestion": {
+                    "engine": "ray",
+                    "source": {"type": "parquet", "path": "/data/train"},
+                },
+                "features": ["x"],
+                "label": "target",
+            }
+        },
+    )
+    row = {"execution": execution}
+    pending = training_api._run_draft(row, {})
+    assert json.loads(pending["ray_options_json"]) == native
+    row["receipt"] = {"tuning": {"parameters": {"model.max_depth": 3}}}
+    draft = training_api._run_draft(row, {})
+    assert draft["search"] is None
+    assert json.loads(draft["configuration_json"])["model"]["max_depth"] == 3
+    assert json.loads(draft["ray_options_json"]) == train_options
+    exported = data_export._config(row, "runs")
+    assert exported["ray_options"] == train_options
+    assert exported["algorithm_config"]["model"]["max_depth"] == 3
+    assert "tune" in execution["ray_options"]
+
+
 def test_unfinished_search_draft_preserves_large_integer_grid():
-    import json
 
     grid = {"seed": [9007199254740992, 9007199254740993]}
     job = _execution().model_copy(
