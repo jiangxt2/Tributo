@@ -2485,7 +2485,7 @@ requires-dist = [
     { name = "pandas-stubs", marker = "extra == 'dev'", specifier = "~=2.1.4" },
     { name = "pre-commit", marker = "extra == 'dev'", specifier = ">=4.6.1" },
     { name = "psycopg", extras = ["binary"], marker = "extra == 'postgresql'", specifier = ">=3.2,<4" },
-    { name = "pyarrow", specifier = ">=23.0.1" },
+    { name = "pyarrow", specifier = ">=26.0.1" },
     { name = "pydantic", specifier = ">=2.0.0" },
     { name = "pyiceberg", extras = ["sql-sqlite"], marker = "extra == 'data'", specifier = ">=0.11.1,<0.12.0" },
     { name = "pymysql", marker = "extra == 'doris-flight'", specifier = ">=1.2,<1.3" },
