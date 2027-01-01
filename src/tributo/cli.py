@@ -1796,6 +1796,7 @@ def algo_run(
 
     For linear regression, logistic regression and K-Means, set
     ``algorithm_config.max_iter`` in the JSON file to limit training rounds.
+    RealMLP uses one CPU worker and ``algorithm_config.n_epochs``.
     """
     from pydantic import ValidationError
     from ray.exceptions import RayError
@@ -1895,14 +1896,10 @@ def algo_run(
             )
         )
         try:
-            dispatcher = build_algorithm_dispatcher(runtime_manager=manager)
-            # Tune can emit a console summary even at its silent verbosity.
-            workload_output = (
-                redirect_stdout(sys.stderr)
-                if request.tuning is not None and request.tuning.enabled
-                else nullcontext()
-            )
-            with workload_output:
+            # Ray can forward worker output even during shutdown. Reserve stdout
+            # for the JSON result across the entire dispatcher lifetime.
+            with redirect_stdout(sys.stderr):
+                dispatcher = build_algorithm_dispatcher(runtime_manager=manager)
                 result = dispatcher.execute(
                     request,
                     input_context,

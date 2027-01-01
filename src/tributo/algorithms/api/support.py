@@ -65,7 +65,7 @@ def descriptor_distributed_semantics(
 ) -> DistributedSemantics:
     """Derive the only execution semantic a descriptor may be awarded."""
     distribution = descriptor.registration.distribution_spec
-    if distribution is None:
+    if distribution is None or distribution.supported_worker_range.maximum == 1:
         return DistributedSemantics.SINGLE_WORKER
     if distribution.strategy is DistributionStrategy.RAY_JOBLIB_ESTIMATOR:
         return DistributedSemantics.ESTIMATOR_INTERNAL_PARALLEL

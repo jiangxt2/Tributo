@@ -704,7 +704,14 @@ class TestAlgoRun:
             execution_receipt=receipt,
             tuning=None,
         )
-        fake_dispatcher = SimpleNamespace(execute=Mock(return_value=fake_result))
+
+        def execute_with_progress(*args: object, **kwargs: object) -> SimpleNamespace:
+            print("Ray worker exporting model")
+            return fake_result
+
+        fake_dispatcher = SimpleNamespace(
+            execute=Mock(side_effect=execute_with_progress)
+        )
 
         with patch(
             "tributo.algorithms.composition.build_algorithm_dispatcher",
@@ -714,6 +721,7 @@ class TestAlgoRun:
 
         assert result.exit_code == 0, result.output
         payload = json.loads(result.stdout)
+        assert "Ray worker exporting model" in result.stderr
         assert payload["status"] == "succeeded"
         assert "tuning" not in payload
         assert payload["execution_receipt"]["execution_profile"] == "local"

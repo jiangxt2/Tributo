@@ -29,6 +29,10 @@ class AlgorithmInputError(DataSourceError):
     """An algorithm input binding or runtime input is invalid."""
 
 
+class EstimatorInputError(AlgorithmInputError):
+    """A bounded input diagnostic containing only fixed text and counts."""
+
+
 @PublicAPI(stability="alpha")
 class AlgorithmDependencyError(JobExecutionError):
     """A Worker environment does not satisfy declared dependencies."""

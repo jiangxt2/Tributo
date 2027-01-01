@@ -61,6 +61,60 @@ gRPC start commands' `--ray-options` JSON option. The scopes are `init`,
 the deployment. Tributo owns the application name, routes and runtime
 environment.
 
+## RealMLP predictions
+
+After [training RealMLP](training.md#train-realmlp), use the returned
+`outputs.bundle_uri` as `model.uri` and `outputs.manifest_sha256` as
+`model.expected_manifest_sha256`. The inference role contains an ONNX graph
+that accepts raw numeric features in training order. The graph returns
+original integer labels and probability columns in the order of `classes`
+in the artifact's `model_config.json`. Inference uses ONNX Runtime and
+does not require PyTabKit.
+
+Save the following as `inference.json`, substitute the URI and digest,
+and run `tributo infer --master local --config inference.json --json`.
+Use distinct output locations when comparing runs.
+
+```json
+{
+  "model": {
+    "kind": "bundle", "uri": "/data/replace-with-returned-manifest-uri",
+    "expected_manifest_sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "input": {"engine": "ray", "source": {"type": "parquet", "path": "/data/eval.parquet"}},
+  "input_binding": {
+    "tensors": [{"tensor_name": "float_input", "columns": ["usage", "tenure"], "dtype": "float32"}],
+    "passthrough_columns": ["row_id"]
+  },
+  "output_binding": {
+    "tensors": [
+      {"tensor_name": "label", "column": "prediction", "semantic": "label"},
+      {"tensor_name": "probabilities", "column": "probabilities", "semantic": "probability"}
+    ]
+  },
+  "execution": {"batch_size": 128, "concurrency": 1},
+  "result_sink": {"sink_id": "parquet-v1", "uri": "/data/predictions"}
+}
+```
+
+For regression replace both output bindings with one entry,
+`{"tensor_name":"variable","column":"score","semantic":"score","squeeze_singleton":true}`.
+Predictions use the original target scale. Match results to inputs by
+`row_id`. To run the same request with the SDK:
+
+```python
+from pathlib import Path
+
+from tributo.algorithms.api import ExecutionProfile
+from tributo.algorithms.core import RayRuntimeManager
+from tributo.inference import InferenceRequest, run_inference
+
+request = InferenceRequest.model_validate_json(Path("inference.json").read_text())
+with RayRuntimeManager().open(ExecutionProfile.LOCAL):
+    result = run_inference(request)
+print(result.status, result.sink_receipt)
+```
+
 ## Catch errors from trusted local components
 
 The in-process Python API normally returns a failed `InferenceResult` with a

@@ -71,6 +71,70 @@ replay. Tributo controls the functions, batch format and grouping keys.
 See [native data options](../data/index.md#pass-native-ray-data-options)
 for the options on each input source.
 
+## Train RealMLP
+
+Install the `realmlp` extra on the driver and workers. This CPU baseline
+uses the PyTabKit 1.8.0 classifier or regressor, including its fitted
+preprocessing and internal validation split. Use one worker, one unweighted
+`train` input, and keep the evaluation rows in a separate dataset. For
+comparisons, preserve the train/evaluation split, input order and seed.
+
+Save this example as `train.json`. Replace the paths with absolute paths
+accessible to Ray. The example uses two epochs for a quick run. The default
+is 256, the allowed range is 1 to 256, and the default seed is 42.
+
+```json
+{
+  "algorithm": "realmlp",
+  "profile": "local",
+  "worker_count": 1,
+  "input": {
+    "ingestion": {"engine": "ray", "source": {"type": "parquet", "path": "/data/train.parquet"}},
+    "features": ["usage", "tenure"],
+    "label": "target"
+  },
+  "algorithm_config": {
+    "task": "classification",
+    "seed": 42,
+    "n_epochs": 2,
+    "output": {"bundle_uri": "/data/realmlp-models"}
+  }
+}
+```
+
+Run `tributo algo run --master local --config train.json` or submit the
+same configuration from Python. Use a fresh output location for each run.
+
+```python
+from pathlib import Path
+
+from tributo.algorithms import build_algorithm_dispatcher
+from tributo.config import AlgorithmExecutionConfig
+from tributo.integrations.algorithm_inputs.execution_config import algorithm_execution_inputs
+
+config = AlgorithmExecutionConfig.model_validate_json(Path("train.json").read_text())
+request, inputs, context = algorithm_execution_inputs(config)
+run = build_algorithm_dispatcher().execute(request, inputs, resolution_context=context)
+print(run.execution.outputs["bundle_uri"], run.execution.outputs["manifest_sha256"])
+```
+
+The input must have 32 to 10,000 rows and 1 to 64 ordered numeric features
+that remain finite as float32. Classification requires 2 to 64 distinct
+integer labels representable as int64. For a single nonconstant numeric
+target, set `task` to `regression`. The largest dense float32 feature array
+plus int64 labels occupies 2,640,000 bytes. Budget additional memory for
+Ray batches, Python objects, training and export. The estimator runtime
+rejects encoded model state larger than 64 MiB before publication.
+Use a smaller training set or fewer columns if the input exceeds a limit.
+
+Use the returned manifest URI and digest for
+[offline predictions](inference.md#realmlp-predictions).
+For the CPU float32 export checks, compare labels exactly and probabilities
+with relative tolerance 1e-5 and absolute tolerance 1e-6. For regression
+use the same relative tolerance and an absolute tolerance of 32 times
+float32 machine epsilon times the fitted target standard deviation.
+These comparisons use the same fitted estimator before and after export.
+
 ## Limit iterative training rounds
 
 Set `algorithm_config.max_iter` to a positive integer in the execution JSON

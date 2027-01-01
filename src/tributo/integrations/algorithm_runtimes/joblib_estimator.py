@@ -25,6 +25,7 @@ from tributo.algorithms.api import (
     WorkerExecutionResult,
     WorkerResources,
 )
+from tributo.algorithms.api.errors import EstimatorInputError
 from tributo.algorithms.api.models import FORMAL_DISTRIBUTED_STRATEGY_CONTRACTS
 from tributo.algorithms.spi import (
     FittedModelEvaluator,
@@ -231,9 +232,9 @@ def _fit_estimator(envelope: RuntimeExecutionEnvelope) -> _JoblibFitResult:
     try:
         rows = _row_count(prepared.views, plan.input_bindings.primary_role)
         if rows > policy.max_materialized_rows:
-            raise AlgorithmInputError(
+            raise EstimatorInputError(
                 "Joblib estimator input exceeds max_materialized_rows: "
-                f"actual={rows}, limit={policy.max_materialized_rows}"
+                f"observed={rows}, limit={policy.max_materialized_rows}"
             )
         estimator = recipe.build_estimator(plan.algorithm_config)
         fit = getattr(estimator, "fit", None)
@@ -388,6 +389,9 @@ class RayJoblibEstimatorRuntime:
             result = ray.get(_fit_estimator.remote(envelope))
             workers, task_count = _joblib_workers(envelope.plan, result)
         except ray.exceptions.RayError as exc:
+            cause = getattr(exc, "cause", None)
+            if type(cause) is EstimatorInputError:
+                raise AlgorithmInputError(str(cause)) from None
             raise AlgorithmExecutionError(
                 f"Ray Joblib estimator execution failed: {type(exc).__name__}"
             ) from exc

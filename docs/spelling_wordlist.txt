@@ -182,6 +182,8 @@ NaN
 NPY
 ndarray
 nnPU
+nonconstant
+nonnegative
 normalizer
 num
 nullable
@@ -233,6 +235,7 @@ PyPI
 pytest
 quantized
 quantizer
+quartiles
 Quickstart
 quickstart
 Ray
@@ -245,6 +248,8 @@ ReadOptions
 redirect
 registry
 RegistryModelReference
+regressor
+representable
 repos
 repartitioning
 ResolvedInference
@@ -381,6 +386,7 @@ installable
 serializable
 kmeans
 lightgbm
+realmlp
 TabM
 tabm
 Dockerfile
