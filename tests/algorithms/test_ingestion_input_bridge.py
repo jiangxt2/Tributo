@@ -19,6 +19,8 @@ from tributo.algorithms.api import (
     AlgorithmOperation,
     AlgorithmRequest,
     InputBinding,
+    InputBindingSet,
+    JoblibEstimatorPolicy,
     QualifiedReference,
     ResolvedAlgorithmPlan,
     ResultPolicy,
@@ -283,6 +285,60 @@ def test_opened_receipt_drift_is_rejected_and_owner_is_cancelled() -> None:
         )
 
     assert gateway.lifecycle_events == ["cancelled"]
+
+
+@pytest.mark.parametrize(
+    ("role", "expected_limit"),
+    [("fit", 4), ("validation", None)],
+)
+def test_single_worker_joblib_limits_only_the_primary_input(
+    role: str, expected_limit: int | None
+) -> None:
+    from ray.data import Dataset
+
+    primary = replace(_binding(), name="fit")
+    validation = replace(_binding(), name="validation", reference="tests.validation")
+    roles = InputBindingSet((validation, primary), primary_role=primary.name)
+
+    # Match Ray's chained limits: a later, higher limit cannot restore lost rows.
+    class Source(StubRayDataset):
+        def limit(self, count: int) -> StubRayDataset:
+            return super().limit(
+                min(self.row_limit, count) if self.row_limit is not None else count
+            )
+
+    values = ("a", "b", "c", "d", "e")
+    source = Source({"x0": values, "x1": range(5), "label": range(5)})
+    lease = ResolvedInputLease(
+        handle=RayDataHandle(cast(Dataset, source)),
+        provenance={},
+        binding=roles.get(role),
+    )
+    plan = cast(
+        ResolvedAlgorithmPlan,
+        SimpleNamespace(
+            runtime=SimpleNamespace(topology=RuntimeTopology.RAY_JOBLIB_ESTIMATOR),
+            input_bindings=roles,
+            primary_input_binding=roles.primary,
+            distribution_spec=SimpleNamespace(
+                policy=JoblibEstimatorPolicy(max_materialized_rows=3),
+                supported_worker_range=SimpleNamespace(maximum=1),
+            ),
+            algorithm_config={"max_context_rows": 1},
+        ),
+    )
+    binding = IngestionInputRuntimeAdapter().bind(lease, plan)
+    try:
+        prepared = prepare_ingestion_input(binding.payloads[0])
+        try:
+            view = prepared.views[role]
+            assert isinstance(view, MaterializedTabularInputView)
+            assert view.columns()["x0"] == values[:expected_limit]
+        finally:
+            prepared.close()
+    finally:
+        binding.close()
+        lease.close()
 
 
 def test_managed_materialization_fails_closed_above_row_limit(

@@ -41,6 +41,7 @@ class TabICLConfigValidator(ClassicalConfigValidator):
         "output",
         "runtime",
         "max_context_rows",
+        "materialization_budget",
         "kv_cache",
         "n_estimators",
         "random_state",
@@ -67,6 +68,18 @@ class TabICLConfigValidator(ClassicalConfigValidator):
             raise AlgorithmConfigurationError("output.bundle_uri is required")
         if config.get("task", "classification") not in ("classification", "regression"):
             raise AlgorithmConfigurationError("Invalid TabICL task")
+        # Derive the resource limits here so the shared adapter needs no knowledge
+        # of context size, caching or the estimator's accepted column types.
+        budget = {
+            "max_input_rows_per_worker": config["max_context_rows"],
+            "max_batch_bytes": 1024**2,
+            "max_worker_materialization_bytes": 16 * 1024**2,
+        }
+        if config.get("materialization_budget", budget) != budget:
+            raise AlgorithmConfigurationError(
+                "TabICL materialization limits are derived from max_context_rows"
+            )
+        config["materialization_budget"] = budget
         return config
 
 

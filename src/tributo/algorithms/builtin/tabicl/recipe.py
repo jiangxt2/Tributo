@@ -78,11 +78,24 @@ class ContextCodec:
         return value.state
 
 
-class TabICLRecipe(JoblibEstimatorRecipe):
-    def build_estimator(self, config: Mapping[str, Any]) -> object:
+@dataclass
+class _TabICLFit:
+    """Carry only configuration across the coordinator-to-fit task boundary."""
+
+    task: str
+    kv_cache: bool
+    n_estimators: int
+    random_state: int
+    n_jobs: int = 1
+
+    def set_params(self, *, n_jobs: int) -> _TabICLFit:
+        self.n_jobs = n_jobs
+        return self
+
+    def fit(self, x: np.ndarray, y: np.ndarray) -> object:
         from tabicl import TabICLClassifier, TabICLRegressor
 
-        self.task = config.get("task", "classification")
+        # The coordinator and the fit worker can have different local mounts.
         path = checkpoint(self.task)
         estimator = TabICLRegressor if self.task == "regression" else TabICLClassifier
         return estimator(
@@ -90,7 +103,18 @@ class TabICLRecipe(JoblibEstimatorRecipe):
             checkpoint_version=path.name,
             allow_auto_download=False,
             device="cpu",
-            n_jobs=1,
+            n_jobs=self.n_jobs,
+            kv_cache=self.kv_cache,
+            n_estimators=self.n_estimators,
+            random_state=self.random_state,
+        ).fit(x, y)
+
+
+class TabICLRecipe(JoblibEstimatorRecipe):
+    def build_estimator(self, config: Mapping[str, Any]) -> _TabICLFit:
+        self.task = config.get("task", "classification")
+        return _TabICLFit(
+            task=self.task,
             kv_cache=config.get("kv_cache", False),
             n_estimators=config.get("n_estimators", 2),
             random_state=config.get("random_state", 42),

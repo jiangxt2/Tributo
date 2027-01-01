@@ -106,6 +106,11 @@ def test_kv_cache_applies_tighter_limits() -> None:
         {"output": {"bundle_uri": "result"}, "kv_cache": True},
     )
     assert config["max_context_rows"] == 128
+    assert config["materialization_budget"]["max_input_rows_per_worker"] == 128
+    with pytest.raises(AlgorithmConfigurationError, match="derived"):
+        resolve_algorithm_config(
+            TABICL_DESCRIPTOR.registration, {**config, "materialization_budget": {}}
+        )
     with pytest.raises(AlgorithmConfigurationError, match="max_context_rows"):
         resolve_algorithm_config(
             TABICL_DESCRIPTOR.registration, {**config, "max_context_rows": 129}
@@ -119,16 +124,22 @@ def test_kv_cache_applies_tighter_limits() -> None:
 
 
 def test_context_adapter_rejects_extra_row_before_conversion() -> None:
+    from types import SimpleNamespace
+    from typing import cast
     from unittest.mock import Mock
 
     import pyarrow as pa
 
-    from tributo.algorithms.api import InputBinding
-    from tributo.algorithms.spi import WorkerInputPayload
+    from tributo.algorithms.api import (
+        InputBinding,
+        ResolvedAlgorithmPlan,
+        RuntimeTopology,
+    )
+    from tributo.algorithms.spi import ResolvedInputLease
     from tributo.data import RayDataHandle
-    from tributo.integrations.algorithm_inputs.ingestion import (
-        _BoundedContext,
-        prepare_ray_data_input,
+    from tributo.integrations.algorithm_inputs import (
+        IngestionInputRuntimeAdapter,
+        prepare_ingestion_input,
     )
 
     dataset = Mock()
@@ -137,14 +148,30 @@ def test_context_adapter_rejects_extra_row_before_conversion() -> None:
         pa.table({"x": [1, 2], "y": [0, 1]}),
         pa.table({"x": [3], "y": [0]}),
     ]
-    payload = WorkerInputPayload(
-        input_name="train",
-        binding=InputBinding("train", "tributo.ingestion", "context", ("x",), "y"),
-        value=_BoundedContext(RayDataHandle(dataset), 2),
+    registration = TABICL_DESCRIPTOR.registration
+    plan = cast(
+        ResolvedAlgorithmPlan,
+        SimpleNamespace(
+            runtime=SimpleNamespace(topology=RuntimeTopology.RAY_JOBLIB_ESTIMATOR),
+            primary_input_binding=InputBinding(
+                "train", "tributo.ingestion", "context", ("x",), "y"
+            ),
+            distribution_spec=registration.distribution_spec,
+            algorithm_config=resolve_algorithm_config(
+                registration,
+                {"max_context_rows": 2, "output": {"bundle_uri": "result"}},
+            ),
+        ),
     )
-    with pytest.raises(AlgorithmInputError, match="exceeds 2 rows"):
-        prepare_ray_data_input(payload)
-    projected.limit.assert_called_once_with(3)
+    lease = ResolvedInputLease(handle=RayDataHandle(dataset), provenance={})
+    binding = IngestionInputRuntimeAdapter().bind(lease, plan)
+    try:
+        with pytest.raises(AlgorithmInputError, match="exceeds 2 rows"):
+            prepare_ingestion_input(binding.payloads[0])
+        projected.limit.assert_called_once_with(3)
+    finally:
+        binding.close()
+        lease.close()
 
 
 def test_tabicl_requires_pinned_typed_manifest_even_with_unsafe(tmp_path: Path) -> None:

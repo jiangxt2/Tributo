@@ -242,3 +242,37 @@ def test_context_overflow_is_actionable(tmp_path: Path, interface: str) -> None:
     assert "Context exceeds 2 rows. Supply a smaller labeled sample." in message
     assert source.name not in message
     assert not output.exists()
+
+
+def test_fit_worker_rejects_different_checkpoint_at_same_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Simulate two node-local mounts by changing only the worker's file view."""
+    import shutil
+
+    import ray
+
+    from tributo.algorithms.api import AlgorithmConfigurationError
+    from tributo.algorithms.builtin.tabicl.recipe import TabICLRecipe
+
+    original = checkpoint("classification")
+    local = tmp_path / original.name
+    shutil.copyfile(original, local)
+    monkeypatch.setenv("TRIBUTO_TABICL_DIR", str(tmp_path))
+
+    @ray.remote(num_cpus=1, max_retries=0)
+    def fit_on_worker(fit: Any) -> None:
+        fit(np.arange(32, dtype=np.float32).reshape(16, 2), np.arange(16) % 2)
+
+    with ray.init(num_cpus=2, include_dashboard=False):
+        # The coordinator sees the correct bytes when it hands off the fit callable.
+        assert checkpoint("classification") == local
+        estimator = TabICLRecipe().build_estimator({"kv_cache": True})
+        fit = ray.put(estimator.fit)
+        # Keep the path and length unchanged. Only the worker-side digest differs.
+        with local.open("r+b") as stream:
+            first = stream.read(1)
+            stream.seek(0)
+            stream.write(bytes([first[0] ^ 1]))
+        with pytest.raises(AlgorithmConfigurationError, match="SHA-256 mismatch"):
+            ray.get(fit_on_worker.remote(fit))
