@@ -112,8 +112,8 @@ msgstr ""
 
 msgid ""
 "The `stable-torch` suite now uses the `data-ingestion` profile with Python 3.13 and PyArrow "
-"23.0.1. This combination still needs two-node validation."
-msgstr "`stable-torch` 套件当前使用 `data-ingestion` 配置，运行环境为 Python 3.13 和 PyArrow 23.0.1。该组合仍需双节点验证。"
+"26.0.1. This combination still needs two-node validation."
+msgstr "`stable-torch` 套件当前使用 `data-ingestion` 配置，运行环境为 Python 3.13 和 PyArrow 26.0.1。该组合仍需双节点验证。"
 
 msgid ""
 "Mount one shared filesystem at the same path on the driver and both training nodes. All nodes "

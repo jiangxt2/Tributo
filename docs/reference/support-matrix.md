@@ -102,7 +102,7 @@ is available for explicit selection and has separate validation status.
 The two-node Ray Jobs run verified `tributo algo run` for DNN and PU on
 Linux arm64 with Python 3.12.15 and PyArrow 19.0.1. The
 [current test profile](../how-to/training.md#validated-dnn-and-pu-cpu-training)
-uses Python 3.13 and PyArrow 23.0.1 and still needs two-node validation.
+uses Python 3.13 and PyArrow 26.0.1 and still needs two-node validation.
 
 The run verified the candidate and Tributo 2.0.0 wheel installations, two
 workers on distinct nodes, complete input and PU group coverage, synchronized
