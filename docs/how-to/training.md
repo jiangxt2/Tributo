@@ -419,7 +419,7 @@ PyArrow 19.0.1. For a released SDK, use the wheel and locked dependencies
 from the same release.
 
 The `stable-torch` suite now uses the `data-ingestion` profile with Python 3.13
-and PyArrow 23.0.1. This combination still needs two-node validation.
+and PyArrow 26.0.1. This combination still needs two-node validation.
 
 Mount one shared filesystem at the same path on the driver and both training
 nodes. All nodes need read access to the Parquet input and write access to

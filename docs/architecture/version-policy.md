@@ -191,7 +191,7 @@ to those references; historical recipes retain the versions actually tested.
   FileIO rejection, empty-table, and MinIO Iceberg tests. Tributo must not
   support a second FileIO by inheriting backend-specific string semantics;
   that requires a separately declared and tested Connector/Binding.
-- The SDK requires `pyarrow>=23.0.1`. The ClickHouse extra requires `ray-clickhouse>=2.0`
+- The SDK requires `pyarrow>=26.0.1`. The ClickHouse extra requires `ray-clickhouse>=2.0`
   because 1.2 requires PyArrow below 20. Both Doris extras require `ray-doris>=2.0`.
   These minimums apply to master and release branches. Raise them only when
   required APIs or fixes justify a change.

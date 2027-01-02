@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from tests.support.runtime_versions import RAY_VERSION
+from tests.support.runtime_versions import RAY_VERSION, locked_version
 
 _ROOT = Path(__file__).resolve().parents[2]
 _WORKFLOW = _ROOT / ".github" / "workflows" / "pr-test-suite.yml"
@@ -29,14 +29,15 @@ def test_inference_it_versions_are_explicit_and_immutable() -> None:
     assert f"rayproject/ray:{RAY_VERSION}-py312@sha256:" in versions
     assert "TRIBUTO_INFERENCE_UV_IMAGE" not in versions
     assert "minio/minio:RELEASE.2025-09-07T16-13-09Z@sha256:" in versions
+    version_lines = versions.splitlines()
     for expected in (
         f"TRIBUTO_EXPECTED_RAY_VERSION={RAY_VERSION}",
         "TRIBUTO_EXPECTED_ONNX_VERSION=1.22.0",
         "TRIBUTO_EXPECTED_ONNXRUNTIME_VERSION=1.28.0",
-        "TRIBUTO_EXPECTED_PYARROW_VERSION=23.0.1",
+        f"TRIBUTO_EXPECTED_PYARROW_VERSION={locked_version('pyarrow')}",
         "TRIBUTO_EXPECTED_XGBOOST_VERSION=3.3.0",
     ):
-        assert expected in versions
+        assert expected in version_lines
 
 
 def test_inference_image_uses_one_locked_project_environment() -> None:
